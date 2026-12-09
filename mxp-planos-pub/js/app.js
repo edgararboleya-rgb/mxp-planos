@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v36.E';
+  var APP_VERSION = 'v36.F';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -15513,6 +15513,26 @@
     function add(name, qty, unit, codigo) { if (qty > 0) out.push({ name: name, qty: qty, unit: unit, codigo: codigo || CODIGO_DEFECTO }); }
     var byKey = {}, oc = {}, wg = {}, pz = {}, pzLum = {}, pzFt = {}, wl = {}, areaSumE = {}, lf = {}, cnt = {}, rt = {}, rp = {}, circAreas = [];   // rp: rutas con hilos y tamaño, por código de partida + item exacto   // lf: líneas que se cotizan por pie (LED strip); cnt: el Count por categoría; rt: las rutas de conduit por tipo (E5)
     var lfCod = {};   // (v36.D) el código de partida de cada estilo medido
+    /* (PL-F2, 28/11) LAS CORRIDAS. El estimador ponía straps y conectores por
+       pies sumados (1 strap cada 10 ft, 2 conectores por caja) y no sabía cuántas
+       corridas hay: en corridas cortas faltaban straps (el NEC pide uno a ≤ 3 ft
+       de cada punta) y una corrida que termina en un panel no sacaba conectores.
+       Cada ruta y cada homerun de tubo es una corrida: se apunta su largo en pies,
+       por el renglón de tubo que la cobra. Los whips de liquidtight y el flex no
+       (van con su punto), ni la demolición (no se compra tubo). Lo puesto a mano
+       en pies no tiene corridas. Con × Unidades, cada unidad es SU corrida: 3
+       pisos de 40 ft son 3 corridas de 40, no una de 120. */
+    var corr = {};
+    /* Cada corrida va pegada a SU renglón (tubo + partida), no solo a su tubo: en una
+       propuesta Edgar puede dejar los homeruns (08-ROUGH) en A y el feeder del mismo tubo
+       (06-FEED) en B, y cada letra solo debe llevar sus corridas. corr = {tubo: {partida: [pies]}} */
+    function corrida(item, codigo, pulg, veces, esTubo) {
+      if (!item || !(pulg > 0) || !(esTubo || ES_TUBO_TXT(item)) || /FLEX|LFMC|LIQUID|DEMO/i.test(String(item))) return;
+      var porCod = corr[item] || (corr[item] = {}), cod = codigo || CODIGO_DEFECTO;   // la misma partida que pone add()
+      var a = porCod[cod] || (porCod[cod] = []), n = Math.max(1, Math.round(+veces || 1));
+      for (var v = 0; v < n; v++) a.push(Math.round(pulg / 12 * 100) / 100);
+    }
+    var unidades = function (m) { return Math.max(1, Math.round(+m || 1)); };
     var fuentes = soloHoja
       ? [{ symbols: state.symbols, openings: state.openings, wires: state.wires, areas: state.areas, walls: state.walls, counts: state.counts }]
       : state.sheets.map(function (sh) { var d = {}; try { d = JSON.parse(sh.data || '{}'); } catch (e) {} return d; });
@@ -15529,6 +15549,8 @@
         var key = w.label || WIRE_STYLE_NAMES[w.style || 'dashed'] || 'Cableado';
         wg[key] = (wg[key] || 0) + wireLen(w);
         suma(key, wireLen(w));
+        // (PL-F2) un cableado con estilo de tubo también es una corrida, diga lo que diga su etiqueta
+        corrida(key, '08-ROUGH', wireLen(w), 1, ES_TUBO[w.style || 'dashed'] != null);
       });
       // homeruns: el cable sale con el nombre que el estimador ya entiende
       // ('12/2' → '12/2   ROMEX' via alias_takeoff) y con el drop sumado
@@ -15538,18 +15560,29 @@
       (d.areas || []).forEach(function (ar) {
         if (!ar || !ar.open || !ar.ruta || !ar.ruta.tipo) return;
         var Lr = largoRuta(ar); if (!(Lr > 0)) return;
+        var mR = unidades(ar.ruta.mult);   // largoRuta ya va × Unidades: cada unidad es una corrida
         // con hilos y tamaño puestos, la ruta sale como lo que se COMPRA: el
         // tubo exacto y los conductores (15/09); si no, por tipo, como siempre
         var pr = partidasRuta(ar);
-        if (pr) { var codR = (rutaTipo(ar.ruta.tipo) || {}).codigo || '08-ROUGH'; pr.forEach(function (q) { var kq = codR + '\u0001' + q.item; rp[kq] = (rp[kq] || 0) + q.ft; suma(q.item, q.ft); }); return; }
+        if (pr) {
+          var codR = (rutaTipo(ar.ruta.tipo) || {}).codigo || '08-ROUGH';
+          pr.forEach(function (q) {
+            var kq = codR + '\u0001' + q.item; rp[kq] = (rp[kq] || 0) + q.ft; suma(q.item, q.ft);
+            // el tubo de la ruta: una corrida por cada juego en paralelo (2 sets = 2 tubos) y por cada unidad
+            if (!q.lt && !q.n && q.ft > 0) corrida(q.item, codR, Lr / mR, mR * Math.round(q.ft / Lr));
+          });
+          return;
+        }
         rt[ar.ruta.tipo] = (rt[ar.ruta.tipo] || 0) + Lr;
         ph.tubo += Lr;
+        var tR0 = rutaTipo(ar.ruta.tipo); if (tR0) corrida(tR0.item || tR0.nom, tR0.codigo, Lr / mR, mR);
       });
       (d.areas || []).forEach(function (ar) {
         if (!ar.open || !ar.circ || ar.propuesta) return;   // una ruta PROPUESTA no se cotiza hasta que se acepta
         partidasHomerun(ar).forEach(function (q) {
           if (q.n) { pz[q.item] = (pz[q.item] || 0) + q.n; return; }   // los conectores del whip: por pieza
           wg[q.item] = (wg[q.item] || 0) + q.ft; suma(q.item, q.ft);
+          if (!q.lt) { var mH = unidades(ar.circ.mult); corrida(q.item, '08-ROUGH', q.ft / mH, mH); }   // (PL-F2) el tubo del homerun: una corrida por unidad
         });
         circAreas.push(ar);   // los breakers se cuentan al final, por circuito y no por tramo
       });
@@ -15563,7 +15596,7 @@
           var lfA = polyPerim(a.pts, a.open);
           if (lfA >= 1) {
             if (estA.pieza) { var trmA = +a.tramo || estA.pieza; pzLum[estA.ft] = (pzLum[estA.ft] || 0) + Math.ceil(lfA / 12 / trmA); pzFt[estA.ft] = (pzFt[estA.ft] || 0) + lfA; }
-            else { lf[estA.ft] = (lf[estA.ft] || 0) + lfA; lfCod[estA.ft] = estA.codigo || '11-LIGHT'; }   // (v36.D) cada estilo con su partida
+            else { lf[estA.ft] = (lf[estA.ft] || 0) + lfA; lfCod[estA.ft] = estA.codigo || '11-LIGHT'; corrida(estA.ft, estA.codigo || '11-LIGHT', lfA, 1); }   // (v36.D) cada estilo con su partida · (PL-F2) si es tubo, una corrida
           }
         }
         if (a.open || !AREA_PATTERNS[a.pattern] || a.pattern === 'none') return;
@@ -15630,8 +15663,10 @@
       if (pr[2] === 'L') { eR.luz = true; eR.codigo = '11-LIGHT'; if (pr[3]) eR.luzModo = pr[3]; }   // (v35.Y) una luz con receta: para «solo labor»
       out.push(eR);
     });
+    out.corridas = corr;   // (PL-F2) viaja pegado a ESTE takeoff, no en una variable que otro recálculo pise
     return out;
   }
+  window.__corridasDbg = function (soloHoja) { var e = buildTakeoffEntries(soloHoja !== false); return e.corridas; };
   /* LUMINARIAS QUE PONE OTRO (v34.C, 17/09). Edgar, con los STAK/SCR/LDN4 de
      Nicklaus «SIN MAPEAR» delante: «la IA tiene que saber que nosotros no
      ponemos las luces: por materiales sería solo hora… la de 2.000 lm y la de
@@ -15717,6 +15752,9 @@
      abre el estimador (sin el tubo ni el cable si esos se miden aparte), y la
      luminaria va a $0. PURA: recibe la receta, sus componentes y el catálogo. */
   var ES_LINEAL_CABLE_E = function (n) { return /ROMEX|MC\b|THHN|THW|MCM|SPEAKER WIRE|CAT ?[56]/.test(n) && !/CONNECTOR|STAPLE|SNAP/.test(n); };
+  // (PL-F2) lo que el estimador pone por corrida: conectores, straps, tornillos y colgadores
+  // (los acoples no: van por pie, con o sin corridas)
+  var FIT_CORRIDA = /CONNECTOR|STRAP|SCREW|HANGER/i;
   function recetaLuzSoloLabor(comps, qty, full, catByNorm, nrm) {
     var out = [], falta = [];
     (comps || []).forEach(function (cmp) {
@@ -15780,20 +15818,20 @@
   window.__takeoffCmp = diferenciasTakeoff;
   if ($('#btnEst')) $('#btnEst').addEventListener('click', function () {
     if (!SB || typeof fetch === 'undefined') { uiAlert('La conexión al estimador no está configurada.'); return; }
-    var entries = null;
+    var entries = null, corridas = null;   // (PL-F2) las corridas del MISMO takeoff que se manda
     // (auditoría takeoff 03/09) con E-1 y E-2 sobre la misma planta, el SET
     // duplicaba paredes, puertas y áreas sin avisar; Materiales y CSV son de
     // la hoja activa. Se pregunta, como al imprimir.
     syncSheet();
     if (state.sheets.length > 1) {
       uiConfirm('¿Qué se manda al estimador?\n\nOK = SOLO ESTA HOJA (lo mismo que ve Materiales)\nCancelar = TODO EL SET (' + state.sheets.length + ' hojas; ojo: una planta repetida en dos hojas se cuenta dos veces)', function (soloHoja) {
-        entries = buildTakeoffEntries(!!soloHoja);
+        entries = buildTakeoffEntries(!!soloHoja); corridas = entries.corridas || null;
         if (!entries.length) { uiAlert('No hay nada que contar en ' + (soloHoja ? 'esta hoja' : 'el set') + '.'); return; }
         go();
       });
       return;
     }
-    entries = buildTakeoffEntries(true);
+    entries = buildTakeoffEntries(true); corridas = entries.corridas || null;
     if (!entries.length) { uiAlert('El plano no tiene nada que contar todavía — coloca símbolos, paredes o cableado primero.'); return; }
     function go() {
       // (v35.Y) con luces en el takeoff, primero: ¿con precio o solo labor?
@@ -15802,7 +15840,7 @@
         return;
       }
       var soloLabor = entries.some(function (e) { return esEntradaLuz(e) && modoDeEntrada(e) === 'labor'; });
-      var sinColumnaCodigo = false, sinColumnaLineal = false;
+      var sinColumnaCodigo = false, sinColumnaLineal = false, sinColumnaCorridas = false;
       setHint('Leyendo el catálogo del estimador…');
       Promise.all([
         sbFetchTodo('/rest/v1/catalogo_items?select=item,unidad,precio,horas_unidad,codigo&order=orden,id'),
@@ -15828,6 +15866,12 @@
         var catByNorm = {}; cat.forEach(function (c) { catByNorm[normTxt2(c.item)] = c; });
         var aliasByNorm = {}; alias.forEach(function (a) { aliasByNorm[normTxt2(a.alias)] = a; });
         var mapped = {}, unmapped = [], recetas = {}, recSin = [], luces = [], porAlias = [], labor = [];
+        // (PL-F2) las corridas van con el nombre del renglón del CATÁLOGO que las cobra
+        // (el estimador no conoce los nombres de Planos); las que no llegan a un renglón, no van
+        var corrMap = {}, corrYa = {};
+        var deRecFit = {};   // (PL-F2) conectores y grapas de las recetas COMPLETAS de luz abiertas, por renglón del catálogo
+        var aManoMap = {};   // (PL-F2) los pies de tubo puestos a mano en Planos, por renglón del catálogo y partida
+        var mermaMap = {};   // (PL-F2) los pies de merma de un alias (factor > 1) sobre el tubo medido
         if (soloLabor && !ensItemsL) { uiAlert('No pude leer las recetas del estimador para mandar las luces como SOLO LABOR. Vuelve a intentar.'); setHint(''); return; }
         /* (v35.Y) SOLO LABOR: la receta de una luz se abre en sus renglones (caja,
            whip, anillo, wirenuts… y la luminaria a $0, con sus horas). */
@@ -15841,8 +15885,19 @@
                cada pieza con la partida de SU item: la caja 1900 de la receta de luz va a
                09-COND y se junta con las cajas contadas; solo la luminaria va a 11-LIGHT */
             var codL = m.luz ? '11-LIGHT' : (esCodigo(m.codigo) ? m.codigo : '11-LIGHT');
-            var kL = m.item + '|' + codL + (m.luz ? '|L' : '');
-            if (!mapped[kL]) mapped[kL] = { item: m.item, unidad: m.unidad, precio: m.precio, horas: m.horas, cantidad: 0, origen: 'takeoff', codigo: codL };
+            /* (PL-F2) una receta COMPLETA abierta trae su propio tubo y los conectores y
+               grapas de ESE tubo, que el estimador no debe usar para las corridas medidas:
+               · su TUBO va marcado («takeoff-receta»): ya es un renglón aparte del tubo
+                 medido (09-COND frente a 08-ROUGH), así que marcarlo no parte nada;
+               · sus conectores y grapas NO se marcan en el renglón (se partiría en dos
+                 el mismo conector y el panel le quita los botones al juntarlos): lo que
+                 traen va aparte, en la cabecera (corridas.__deReceta). La caja y lo demás
+                 se siguen juntando en un renglón (v36.B). */
+            // el tubo, con la misma regla que el panel (ES_TUBERIA: dice CONDUIT), sin el flex ni los fittings
+            var tuboRec = full && !m.luz && /CONDUIT/i.test(m.item) && !/FLEX|LFMC|LIQUID|COUPLING/i.test(m.item) && !FIT_CORRIDA.test(m.item);
+            if (full && !m.luz && FIT_CORRIDA.test(m.item)) deRecFit[m.item] = (deRecFit[m.item] || 0) + m.cantidad;
+            var kL = m.item + '|' + codL + (m.luz ? '|L' : '') + (tuboRec ? '|R' : '');
+            if (!mapped[kL]) mapped[kL] = { item: m.item, unidad: m.unidad, precio: m.precio, horas: m.horas, cantidad: 0, origen: tuboRec ? 'takeoff-receta' : 'takeoff', codigo: codL };
             mapped[kL].cantidad += m.cantidad;
           });
           labor.push({ name: quien, qty: qty, receta: nomReceta });
@@ -15907,6 +15962,40 @@
           if (!mapped[k]) mapped[k] = { item: target.item, unidad: target.unidad, precio: aLabor ? 0 : (target.precio || 0), horas: target.horas_unidad || 0, cantidad: 0, origen: 'takeoff', codigo: cod };
           mapped[k].cantidad += e.qty * factor;
           if (aLabor) labor.push({ name: e.name, qty: e.qty, receta: '' });
+          // las corridas de ESTE renglón (su nombre y su partida), una vez, con la partida del renglón que las cobra
+          // (un alias con desperdicio, factor ≥ 1, sigue siendo el mismo tubo: sus corridas caben;
+          //  un alias que lleva a un whip de flex o liquidtight, o a demolición, no es corrida)
+          var kCorr = e.name + '\u0001' + (e.codigo || CODIGO_DEFECTO);
+          var runsE = corridas && corridas[e.name] && corridas[e.name][e.codigo || CODIGO_DEFECTO];
+          if (runsE && runsE.length && !corrYa[kCorr] && factor >= 1 && /^(LF|FT)/i.test(String(target.unidad || 'LF')) && !/DEMO|FLEX|LFMC|LIQUID/i.test(target.item)) {
+            corrYa[kCorr] = 1;
+            var porC = corrMap[target.item] || (corrMap[target.item] = {});
+            porC[cod] = (porC[cod] || []).concat(runsE);
+          }
+          /* (revisión 28/11) los pies de tubo puestos A MANO en Planos se juntan al renglón del
+             tubo medido (v35.I) y el estimador no los distingue de los de las tiradas: van
+             aparte en la cabecera (corridas.__aMano), para que sus fittings no se resten de
+             las tiradas */
+          if (e.aMano > 0 && factor >= 1 && ES_TUBO_TXT(target.item) && !/DEMO|FLEX|LFMC|LIQUID/i.test(target.item)) {
+            var pm = aManoMap[target.item] || (aManoMap[target.item] = {});
+            pm[cod] = Math.round(((pm[cod] || 0) + e.aMano * factor) * 100) / 100;
+          }
+          // (6ª revisión) y la merma de un alias (factor > 1) sobre lo medido: tampoco es tubo de las tiradas ni tubo aparte
+          if (factor > 1 && ES_TUBO_TXT(target.item) && !/DEMO|FLEX|LFMC|LIQUID/i.test(target.item)) {
+            var pmM = mermaMap[target.item] || (mermaMap[target.item] = {});
+            pmM[cod] = Math.round(((pmM[cod] || 0) + Math.max(0, e.qty - (e.aMano || 0)) * (factor - 1)) * 100) / 100;
+          }
+        });
+        /* (PL-F2, 2ª revisión) El tubo de una receta completa abierta solo va aparte
+           («takeoff-receta») si ese tubo tiene corridas: sin corridas no hace falta
+           y, partido, el panel le quitaría los botones al juntarlo con el tubo puesto
+           a mano de la misma partida. Sin corridas sale como antes de PL-F2. */
+        Object.keys(mapped).forEach(function (kM) {
+          if (!/\|R$/.test(kM)) return;
+          var mR = mapped[kM]; if (corrMap[mR.item]) return;
+          var kN = kM.slice(0, -2);
+          if (mapped[kN]) mapped[kN].cantidad += mR.cantidad; else { mR.origen = 'takeoff'; mapped[kN] = mR; }
+          delete mapped[kM];
         });
         var items = Object.keys(mapped).sort().map(function (k, i) { var m = mapped[k]; m.orden = i + 1; return m; });
         if (luces.length && lucesModo() !== 'labor') {
@@ -15967,12 +16056,26 @@
         var enTubo = entries.some(function (e) { return /\bEMT\b|CONDUIT|THHN|\bIMC\b|\bGRS\b|\bPVC\b/i.test((e.receta || '') + ' ' + (e.name || '')); });
         var cabecera = { nombre: (state.project.name || 'Takeoff MXP Planos') + ' [' + estId + ']', cliente: state.project.client || null, direccion: state.project.address || null, estado: 'borrador' };
         if (enTubo) cabecera.cable = 'emt';
+        // (PL-F2) las corridas de tubo, para que el estimador ponga straps y conectores por corrida
+        if (Object.keys(corrMap).length) {
+          cabecera.corridas = Object.assign({}, corrMap);
+          // lo que traen las recetas completas abiertas: el estimador no lo usa para las corridas
+          if (Object.keys(deRecFit).length) cabecera.corridas.__deReceta = deRecFit;
+          if (Object.keys(aManoMap).length) cabecera.corridas.__aMano = aManoMap;
+          if (Object.keys(mermaMap).length) cabecera.corridas.__merma = mermaMap;
+        }
         var creaEst = function (body) { return sbFetch('/rest/v1/estimados', { method: 'POST', prefer: 'return=representation', body: [body] }); };
-        creaEst(cabecera).then(null, function (err) {
-          // un estimador viejo sin ese valor de cable: se crea sin él y se sigue
-          if (cabecera.cable && /cable/i.test(err && err.message || '')) { delete cabecera.cable; return creaEst(cabecera); }
-          throw err;
-        }).then(function (rows) {
+        /* Los dos campos que un estimador viejo puede no tener: se quita el que nombre
+           el error y se vuelve a intentar (los dos, en el orden que vengan) */
+        var creaQuitando = function (intentos) {
+          return creaEst(cabecera).then(null, function (err) {
+            var msg = String(err && err.message || err || '');
+            if (intentos > 0 && cabecera.corridas && /corridas/i.test(msg)) { delete cabecera.corridas; sinColumnaCorridas = true; return creaQuitando(intentos - 1); }   // sigue la regla por pie
+            if (intentos > 0 && cabecera.cable && /cable/i.test(msg)) { delete cabecera.cable; return creaQuitando(intentos - 1); }
+            throw err;
+          });
+        };
+        creaQuitando(2).then(function (rows) {
           var est = rows && rows[0];
           if (!est) throw new Error('no se recibió el estimado creado');
           items.forEach(function (it) { it.estimado_id = est.id; });
@@ -16018,6 +16121,7 @@
             (sinColumnaLineal ? '\n\n🛑 OJO, ESTO CUESTA DINERO: el estimador no tiene la columna «sin_lineales», así que las ' + ensRows.length + ' receta(s) —' + nPuntos + ' punto(s)— fueron CON su tubo y su cable, ADEMÁS de los pies que mediste. Ese material está DOS VECES y el bid sale ALTO.\nArréglalo antes de sacar el número: corre max-power-panel/docs/sql/e17-punto-completo.sql en Supabase y vuelve a mandar el takeoff.' : '') +
             (textoLinealesPorHoja() ? '\n\n' + textoLinealesPorHoja() : '') +
             (sinColumnaCodigo ? '\n\n⚠ El estimador aún no tiene la columna "codigo" en estimado_items: los renglones fueron SIN código de partida. SQL listo en docs/takeoff/sql/e2-codigo-partida.sql.' : '') +
+            (sinColumnaCorridas ? '\n\n⚠ El estimador aún no tiene la columna «corridas»: los straps y conectores salen por pie, como antes (en corridas cortas pueden faltar). Corre max-power-panel/docs/sql/pl-f2-corridas.sql y vuelve a mandar.' : '') +
             (porAlias.length ? '\n\n🔁 CATEGORÍAS QUE YA SABEN SU RECETA (por la tabla de alias — no hay que marcarlas una por una):\n• ' + porAlias.map(function (a) { return a.name + ' ×' + a.qty + ' → ' + a.receta + (a.full ? ' (con su tubo)' : ''); }).join('\n• ') : '') +
             (avisoCajas ? '\n\n⚠ CAJAS QUE PUEDEN IR DOS VECES: mandaste puntos completos (cada uno trae su caja, su anillo y su tapa) y además estas cajas contadas aparte:\n• ' + avisoCajas + '\nSi esas cajas son las de los puntos, bórralas del estimado.' : '') +
             (labor.length ? '\n\n💡 LUCES SOLO LABOR (así lo dice el proyecto): la luminaria a $0, con su mano, su caja y su whip:\n• ' + labor.map(function (l) { return l.name + ' ×' + l.qty + (l.receta ? ' (receta ' + l.receta + ' abierta)' : ''); }).join('\n• ') : '') +
