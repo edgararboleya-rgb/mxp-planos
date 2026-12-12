@@ -19,6 +19,8 @@
   <header id="toolbar">
     <div class="tbRow tbRow1">
     <div class="brand"><img id="brandLogo" alt="Max Power" hidden><b>max power</b><span>PLANOS</span></div>
+    <!-- D1 hasta 1340 px (tableta y PC de 1290): la nube como un cuadrito de color en el sitio del logo (la píldora no cabe en la fila) -->
+    <button id="nubePunto" class="gris" title="La nube de tus planos" hidden></button>
 
     <button id="btnPal" class="touch-only" title="Abrir / cerrar la paleta de símbolos" data-ico="symbols"><label>Símbolos</label></button>
 
@@ -69,6 +71,8 @@
 
 
     <div class="tgroup right">
+      <!-- D1 (09/12): la nube a la vista, como píldora de color; tocarla = subir ahora (o entrar / poner el código) -->
+      <button id="nubePill" class="gris" title="La nube de tus planos" hidden></button>
       <button id="btnProps" class="touch-only" title="Abrir / cerrar propiedades y capas" data-ico="props"><label>Panel</label></button>
       <button id="btnBarras" title="Organizar las barras: cuáles ves, dónde van (arriba, abajo, a un lado) y qué herramientas tienes a mano" data-ico="bars">⋮⋮<label>Barras</label></button>
     </div>
@@ -165,6 +169,7 @@
         <g id="world">
           <g id="gGridBase"></g>
           <g id="gBackground"></g>
+          <g id="gLinks"></g>
           <g id="gAreas"></g>
           <g id="gFurniture"></g>
           <g id="gWalls"></g>
@@ -179,6 +184,19 @@
         </g>
       </svg>
       <div id="sheetTabs"></div>
+      <!-- N1 (09/12): pantalla dividida, otra hoja (o la leyenda) a la vista mientras se dibuja -->
+      <button id="btnVisor" title="Al lado: ver otra hoja (o la leyenda de esta) junto al plano mientras dibujas o cuentas" data-ico="split"><label>Al lado</label></button>
+    </div>
+    <!-- N1 (09/12): el visor de al lado (solo mirar: arrastrar para moverse, rueda o dos dedos para acercar) -->
+    <div id="visor" hidden>
+      <div id="visorHead">
+        <select id="visorHoja" title="Qué hoja ves al lado"></select>
+        <button id="visorMenos" title="Alejar">−</button>
+        <button id="visorMas" title="Acercar">+</button>
+        <button id="visorAjusta" title="Ver la hoja entera">⤢</button>
+        <button id="visorCierra" title="Cerrar el visor" data-ico="close"></button>
+      </div>
+      <div id="visorCuerpo"><img id="visorImg" alt="" draggable="false"><div id="visorVacio" hidden></div></div>
     </div>
     <div class="dock vert" id="dockRight"></div>
     <div id="rpGrip" title="Arrastra: ensanchar o estrechar el panel · Clic: esconderlo o mostrarlo"><span class="tab"></span></div>
@@ -278,6 +296,14 @@
           </div>
           <div class="row"><label>Nube</label><span id="pjNube" class="nubeBadge off"></span>
             <button id="pjEntrar" title="Entra con tu usuario del panel de Max Power: a partir de ahí los planos suben solos a la nube">Entrar</button></div>
+          <!-- N11 (09/12): copia de seguridad de TODOS los proyectos de este aparato en un solo archivo -->
+          <div class="row" title="Copia de seguridad: todos los proyectos guardados en este aparato, con sus PDF, en un solo archivo. Guárdalo en un USB o mándatelo por correo. «Meter» lo vuelve a cargar aquí o en otro aparato sin pisar nada.">
+            <label>Copia</label>
+            <button id="pjCopiaTodo" data-ico="download" title="Bajar UN archivo con todos los proyectos de este aparato y sus PDF">Guardar todo</button>
+            <button id="pjCopiaMete" data-ico="upload" title="Cargar una copia de todo: lo que ya está aquí igual o más nuevo no se toca">Meter</button>
+            <input type="file" id="pjCopiaArchivo" hidden><!-- sin «accept»: el iPad apagaría los .mxpcopia (tipo que no conoce) -->
+          </div>
+          <div id="pjCopiaNota" class="rpNota"></div>
           <input id="pjName" placeholder="Nombre del proyecto">
           <input id="pjClient" placeholder="Cliente">
           <input id="pjAddress" placeholder="Dirección">
@@ -300,6 +326,15 @@
                   <option value="48">1/4" = 1'-0"</option>
                   <option value="64">3/16" = 1'-0"</option>
                   <option value="96">1/8" = 1'-0"</option>
+                </select>
+              </div>
+              <!-- F7 (09/12): el tamaño del papel; la ciudad y los GC piden 11×17 o 24×36 -->
+              <div class="row"><label>Papel</label>
+                <select id="pjPapel" style="flex:1" title="Tamaño del papel al imprimir o guardar el PDF. La ciudad y los GC suelen pedir 11×17 o 24×36. En «Guardar como PDF» el PDF sale de este tamaño.">
+                  <option value="carta" selected>Carta 8.5×11</option>
+                  <option value="tabloide">Tabloide 11×17</option>
+                  <option value="archC">ARCH C 18×24</option>
+                  <option value="archD">ARCH D 24×36</option>
                 </select>
               </div>
               <div class="row" title="El sello que va estampado sobre el plano al imprimir o exportar (como el de un plano de ingeniero)"><label>Sello</label>

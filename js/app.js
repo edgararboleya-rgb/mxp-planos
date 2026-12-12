@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v36.F';
+  var APP_VERSION = 'v36.G';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -567,7 +567,9 @@
     for (i = 0; i < s.length; i++) hsh = ((hsh * 33) ^ s.charCodeAt(i)) >>> 0;
     return 'f' + hsh.toString(36);
   }
-  function idValido(id) { return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id); }
+  /* (revisión 09/12) «index» no puede ser un proyecto: proj_index es la LISTA de proyectos, y un
+     archivo (copia o .mxp.json) con ese id la pisaba y la lista quedaba con una sola ficha rota. */
+  function idValido(id) { return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) && id.toLowerCase() !== 'index'; }
   function aseguraIdProyecto() {
     var pj = state.project;
     if (!idValido(pj.id)) pj.id = idDeterminista(pj) || nuevoIdProyecto();
@@ -616,10 +618,11 @@
     });
   }
   function leeIndice(cb) {
-    idbGet('proj_index', function (raw, to) {
+    idbGet('proj_index', function (raw, to, err) {
       var arr = null;
       try { arr = raw ? JSON.parse(raw) : null; } catch (e) { arr = null; }
-      cb(Array.isArray(arr) ? arr.map(metaDe).filter(Boolean) : [], to);
+      // un fallo al leer se trata como «tardó»: no se sabe qué hay, así que no se escribe encima
+      cb(Array.isArray(arr) ? arr.map(metaDe).filter(Boolean) : [], to || err);
     });
   }
   function ordenaIndice() { libIndex.sort(function (x, y) { return String(y.updatedAt || '').localeCompare(String(x.updatedAt || '')); }); }
@@ -631,6 +634,8 @@
         libListo = false; setTimeout(function () { cargaIndice(); }, 4000); pintaLista(); if (cb) cb(true); return;
       }
       libIndex = arr; libListo = true;
+      // (3ª ronda) cambios hechos antes de poder leer la lista (o que no se pudieron escribir): se aplican ahora
+      if (idxSinEscribir.length) enFilaIndice(idxReintento);
       if (!libIndex.length) reconstruirIndice(function () { if (cb) cb(false); });
       else { pintaLista(); if (cb) cb(false); }
     });
@@ -665,6 +670,12 @@
      vez —importar 3 archivos de golpe, duplicar mientras sube algo— cada uno
      leería el mismo índice viejo y el último borraría lo de los otros. */
   var colaIdx = [], colaIdxCorriendo = false;
+  /* (revisión 09/12, 2ª ronda) Los cambios que no se pudieron escribir porque leer el índice
+     TARDÓ (más de 6 s: un iPad ocupado guardando un set grande) se guardan aquí y se vuelven a
+     aplicar sobre el índice del disco en la siguiente lectura buena. Antes se tiraban: el
+     siguiente cambio leía el índice viejo del disco y la obra recién metida o importada
+     desaparecía de la lista (y la limpieza borraba su PDF original). */
+  var idxSinEscribir = [];
   function enFilaIndice(fn, done) {
     colaIdx.push({ fn: fn, done: done });
     if (!colaIdxCorriendo) siguienteIndice();
@@ -674,13 +685,31 @@
     if (!t) { colaIdxCorriendo = false; return; }
     colaIdxCorriendo = true;
     leeIndice(function (arr, to) {
-      var base = to ? libIndex.slice() : arr;
+      var base;
+      if (to) base = libIndex.slice();            // libIndex ya lleva los pendientes aplicados
+      else { base = arr; idxSinEscribir.forEach(function (f) { try { base = f(base); } catch (e) {} }); }
       libIndex = t.fn(base); ordenaIndice(); pintaLista();
       function fin(ok) { if (t.done) t.done(ok); siguienteIndice(); }
-      if (libListo && !to && !soloLectura) idbSet('proj_index', JSON.stringify(libIndex), fin);
-      else fin(false);
+      if (libListo && !to && !soloLectura) {
+        idbSet('proj_index', JSON.stringify(libIndex), function (ok) {
+          if (ok) idxSinEscribir = [];
+          else {
+            if (t.fn !== idxReintento) idxSinEscribir.push(t.fn);
+            // (3ª ronda) tampoco se pudo ESCRIBIR: se reintenta igual que cuando leer tarda
+            if (!soloLectura && !idxReintentoT) idxReintentoT = setTimeout(function () { idxReintentoT = null; enFilaIndice(idxReintento); }, 4000);
+          }
+          fin(ok);
+        });
+      } else {
+        if (!soloLectura && t.fn !== idxReintento) idxSinEscribir.push(t.fn);
+        // reintenta escribirlo en 4 s (una sola espera a la vez; el reintento no se apunta como cambio)
+        if (to && !soloLectura && idxSinEscribir.length && !idxReintentoT) idxReintentoT = setTimeout(function () { idxReintentoT = null; enFilaIndice(idxReintento); }, 4000);
+        fin(false);
+      }
     });
   }
+  var idxReintentoT = null;
+  function idxReintento(b) { return b; }
   function actualizaIndice(meta, done) {
     if (!meta) { if (done) done(false); return; }
     enFilaIndice(function (base) {
@@ -774,7 +803,7 @@
   function estadoVacio() {
     return { app: 'mxp-planos', version: 1, view: { tx: 120, ty: 90, z: 1 }, state: {
       walls: [], openings: [], symbols: [], texts: [], dims: [], areas: [], wires: [], leaders: [], panels: [], guia: [], huecos: [], inks: [], counts: [], countCats: [],
-      bg: null, bg2: null, precision: 4, symEsc: 0.5, lwEsc: 0.5, cntEsc: 0.45, printScale: 'fit', printSello: '', sheets: [{ no: '', title: '', data: null }], curSheet: 0,
+      bg: null, bg2: null, precision: 4, symEsc: 0.5, lwEsc: 0.5, cntEsc: 0.45, printScale: 'fit', printSello: '', printPapel: 'carta', sheets: [{ no: '', title: '', data: null }], curSheet: 0,
       project: { name: '', client: '', address: '', job: '', sheetNo: '', sheetTitle: '', drawn: '', id: nuevoIdProyecto(), rev: 0, creado: new Date().toISOString() }
     } };
   }
@@ -885,8 +914,12 @@
     // con sesión pero sin el código del teléfono: lo dice, en vez de un «no subió» mudo
     var falta = !!(SB && SB.url && nubeUid() && sbFaltaCodigo());
     var est = falta ? 'codigo' : nube.estado;   // sin el código nada sube: ni «al día» ni «pendiente» serían verdad
-    var txt = { off: '☁ sin conexión al panel', espera: '☁ pendiente de subir', subiendo: '☁ subiendo…', ok: '☁ al día', error: '⚠ no subió', sinred: '☁ sin internet', conflicto: '⚠ conflicto con otro aparato', nuevo: '☁ hay una versión más nueva', codigo: '⚠ falta el código del teléfono' }[est] || '';
     var nPend = Object.keys(nube.pendientes).length;
+    // (revisión 09/12) «al día» con proyectos en la cola no es verdad: está pendiente
+    if (est === 'ok' && nPend > 0) est = 'espera';
+    // (revisión 09/12) con la sesión buena pero sin haber mirado todavía (se abrió sin señal): no es «sin nube»
+    if (est === 'off' && nubeActiva()) est = navigator.onLine === false ? 'sinred' : (nPend ? 'espera' : 'ok');
+    var txt = { off: '☁ sin conexión al panel', espera: '☁ pendiente de subir', subiendo: '☁ subiendo…', ok: '☁ al día', error: '⚠ no subió', sinred: '☁ sin internet', conflicto: '⚠ conflicto con otro aparato', nuevo: '☁ hay una versión más nueva', codigo: '⚠ falta el código del teléfono' }[est] || '';
     n.textContent = txt + (est === 'ok' && nube.ultimoOk ? ' · ' + nube.ultimoOk : '') + (nPend > 1 ? ' (' + nPend + ')' : '');
     n.title = est === 'codigo'
       ? 'Tu cuenta tiene activado el código del teléfono y esta sesión no lo pasó. Toca aquí (o «Código») y escribe los 6 dígitos: lo pendiente sube solo.' + (nPend ? '\nEn cola: ' + nPend + '.' : '')
@@ -902,6 +935,33 @@
       be.title = falta ? 'Escribe los 6 dígitos del código del teléfono para completar la sesión'
         : 'Entra con tu usuario del panel de Max Power: a partir de ahí los planos suben solos a la nube';
     }
+    /* D1 (09/12) la misma nube, arriba y de color: verde al día, ámbar pendiente o sin
+       señal, rojo cuando no sube o falta el código, gris sin entrar. Tocarla hace lo que
+       haría falta: subir ahora, entrar o pedir el código. */
+    var pill = $('#nubePill');
+    if (pill) {
+      var corto = { off: '☁ Sin nube', espera: '☁ Pendiente', subiendo: '☁ Subiendo…', ok: '☁ Al día', error: '⚠ No subió', sinred: '☁ Sin internet', conflicto: '⚠ Conflicto', nuevo: '☁ Hay versión nueva', codigo: '⚠ Falta el código' }[est] || '☁';
+      var color = { ok: 'verde', espera: 'ambar', subiendo: 'ambar', sinred: 'ambar', nuevo: 'ambar', error: 'rojo', codigo: 'rojo', conflicto: 'rojo' }[est] || 'gris';
+      /* (revisión 09/12) sin sesión y con trabajo sin subir NO es gris: es lo que pasó tres
+         semanas sin que se notara. Rojo, con cuántos proyectos faltan */
+      var nSin = 0;
+      if (est === 'off') { try { nSin = libIndex.filter(function (m) { return m && m.rev > 0 && (m.revNube == null || m.rev !== m.revNube); }).length; } catch (e) {} }
+      if (nSin) { corto = '⚠ Sin sesión: ' + nSin + ' sin subir'; color = 'rojo'; }
+      pill.textContent = corto + (est !== 'ok' && est !== 'off' && nPend > 1 ? ' (' + nPend + ')' : '');
+      pill.className = color;
+      pill.title = (est === 'off' ? (nSin ? 'Hay ' + nSin + ' proyecto(s) sin subir y no hay sesión: tócala para entrar con tu usuario y que suban solos.' : 'Sin conexión al panel: tócala para entrar con tu usuario y que los planos suban solos.') : n.title);
+      pill.hidden = !(SB && SB.url);
+      // en tableta, el cuadrito: solo el signo y el color; lo que dice va en el título
+      var punto = $('#nubePunto');
+      if (punto) {
+        punto.textContent = /^⚠/.test(corto) ? '⚠' : '☁';
+        punto.className = color;
+        punto.title = corto + ' — ' + pill.title;
+        punto.setAttribute('aria-label', corto);
+        punto.hidden = pill.hidden;
+      }
+    }
+    copiaNota();   // N11: sin nube y sin copia reciente, la nota de la copia se pone ámbar
   }
   /* Entrar sin pasar por el Estimador (pedido de Edgar 04/09): misma sesión del
      panel de Max Power; al entrar, lo pendiente se encola y se revisa la nube. */
@@ -916,6 +976,7 @@
      sea el botón que lo pidió (antes solo desde «Entrar»: si el código se
      escribía desde el estimador, lo guardado en ese rato no volvía a la cola). */
   function nubeTrasSesion() {
+    try { olvidaFallosPdf(); } catch (e) {}   // (6ª ronda) con sesión, los PDF que no bajaron se vuelven a pedir
     if (!nubeActiva()) { pintaNube(); return; }
     try { refrescaNubeLista(); } catch (e) {}   // (v35.P) la lista del panel enseña lo de la nube
     nubeSet('espera', '');
@@ -939,6 +1000,8 @@
     subeCola();
   }
   function nubeSet(estado, msg) { nube.estado = estado; nube.msg = msg || ''; pintaNube(); }
+  // (revisión 09/12) un fallo: sin señal es ámbar «sin internet», no rojo «no subió»
+  function nubeFallo(msg) { nubeSet(/Sin internet/.test(msg || '') ? 'sinred' : 'error', msg); }
   function gzipTexto(txt, cb) {
     try {
       if (typeof CompressionStream !== 'function') return cb(new Blob([txt], { type: 'application/json' }), false);
@@ -1000,7 +1063,8 @@
         // reintento con espera creciente; no se pierde nada: sigue en la cola
         var esp = NUBE_REINTENTO[Math.min(nube.intentos, NUBE_REINTENTO.length - 1)];
         nube.intentos++;
-        nubeSet('error', msg || 'No se pudo subir; se reintenta solo.');
+        // (F9) sin señal no es «no subió»: la sesión sigue y se sube al volver
+        nubeFallo(msg || 'No se pudo subir; se reintenta solo.');
         clearTimeout(nube.timer); nube.timer = setTimeout(subeCola, esp);
       }
     });
@@ -1166,7 +1230,7 @@
       subeProyecto(id, function (ok, msg) {
         nube.subiendo = false; nube.conflictoAbierto = false;
         if (ok) { delete nube.pendientes[id]; delete nube.pospuestos[id]; nubeSet('ok'); setHint('☁ Subida la versión de este aparato; la anterior quedó como revisión en la nube'); }
-        else { nubeSet('error', msg); setHint('⚠ No se pudo subir: ' + (msg || '')); }
+        else { nubeFallo(msg); setHint('⚠ No se pudo subir: ' + (msg || '')); }
         clearTimeout(nube.timer); nube.timer = setTimeout(subeCola, 400);
       }, { forzar: true });
     });
@@ -1177,7 +1241,7 @@
     var id = state.project.id, aqui = nombreAparato(), tok = ++abriendoTok;
     setHint('☁ Bajando la versión de la nube…');
     bajaProyecto(fila, function (o, err) {
-      if (!o || validaProyecto(o)) { nube.conflictoAbierto = false; nubeSet('error', err || 'La versión de la nube llegó dañada'); uiAlert('No se pudo bajar la versión de la nube (' + (err || 'dañada') + '). Lo de aquí sigue intacto.'); return; }
+      if (!o || validaProyecto(o)) { nube.conflictoAbierto = false; nubeFallo(err || 'La versión de la nube llegó dañada'); uiAlert('No se pudo bajar la versión de la nube (' + (err || 'dañada') + '). Lo de aquí sigue intacto.'); return; }
       // mientras bajaba pudo pasar de todo: si ya no es este proyecto o hay
       // otro cambio de proyecto en curso, no se toca nada
       if (state.project.id !== id || tok !== abriendoTok) { posponeConflicto(id, 'Cambiaste de proyecto mientras bajaba; se vuelve a preguntar.'); return; }
@@ -1234,7 +1298,7 @@
       var tok = ++abriendoTok, revAntes = pj.rev;
       setHint('☁ Trayendo la versión más nueva (' + (fila.aparato || 'otro aparato') + ')…');
       bajaProyecto(fila, function (o, err) {
-        if (!o || validaProyecto(o)) { nubeSet('error', err || 'La versión de la nube llegó dañada'); return; }
+        if (!o || validaProyecto(o)) { nubeFallo(err || 'La versión de la nube llegó dañada'); return; }
         // mientras bajaba: ¿Edgar dibujó, cambió de proyecto, o hay un trazo a medias? entonces NO se pisa
         if (state.project.id !== id || tok !== abriendoTok || sucio || drawing || drag || state.project.rev !== revAntes || undoStack.length) {
           nubeSet('nuevo', 'Hay una versión más nueva en la nube; hubo cambios aquí mientras bajaba.'); return;
@@ -1281,9 +1345,11 @@
       .catch(function (e) { done(null, e && e.message === 'login' ? msgSesionCaida(true) : (e && e.message) || 'Error de red'); });
   }
   try {
-    window.addEventListener('online', function () { if (Object.keys(nube.pendientes).length) { nube.intentos = 0; clearTimeout(nube.timer); nube.timer = setTimeout(subeCola, 800); } });
-    window.addEventListener('offline', function () { if (Object.keys(nube.pendientes).length) nubeSet('sinred', 'Sin internet: se sube en cuanto vuelva.'); });
+    // (revisión 09/12) al volver la señal también se mira la nube, aunque no haya nada pendiente
+    window.addEventListener('online', function () { if (Object.keys(nube.pendientes).length) { nube.intentos = 0; clearTimeout(nube.timer); nube.timer = setTimeout(subeCola, 800); } setTimeout(function () { revisaNube('online'); pintaNube(); }, 1500); });
+    window.addEventListener('offline', function () { if (Object.keys(nube.pendientes).length) nubeSet('sinred', 'Sin internet: se sube en cuanto vuelva.'); else pintaNube(); });
   } catch (e) {}
+  window.__nubeEst = function (e, m) { nubeSet(e, m || ''); };   // (pruebas) pinta un estado de la nube
   window.__nubeDbg = { refrescaLista: function (cb) { refrescaNubeLista(cb); }, abrirDeNube: function (f) { abrirDeNube(f); }, estado: function () { return { estado: nube.estado, pendientes: Object.keys(nube.pendientes), intentos: nube.intentos, ultimoOk: nube.ultimoOk, conflicto: nube.conflictoAbierto, pospuestos: Object.keys(nube.pospuestos) }; }, revisa: function (m) { revisaNube(m || 'test'); }, fila: filaNube, despospone: function () { nube.pospuestos = {}; }, reanuda: reanudaSubidas,
     encola: encolaSubida, sube: subeProyecto, baja: bajaProyecto, lista: listaNube, ruta: rutaNube, gzip: gzipTexto, gunzip: gunzipBlob, cola: subeCola, activa: nubeActiva };
 
@@ -1415,16 +1481,20 @@
       } catch (e) { if (done) done(0); }
     });
   }
+  /* (revisión 09/12, 3ª ronda) el tercer valor dice si FALLÓ la lectura (conexión, transacción,
+     el «Connection to Indexed Database server lost» de Safari): no es lo mismo que «no existe».
+     Para la lista de proyectos, tomar un fallo por «lista vacía» la escribía con una sola obra
+     y las demás desaparecían (y la limpieza borraba sus PDF). */
   function idbGet(k, done) {
     var called = false;
-    function fin(v, to) { if (!called) { called = true; done(v, !!to); } }
+    function fin(v, to, err) { if (!called) { called = true; done(v, !!to, !!err); } }
     idbKV('readonly', function (st) {
-      if (!st) return fin(null);
+      if (!st) return fin(null, false, true);
       try {
         var g = st.get(k);
         g.onsuccess = function () { fin(g.result || null); };
-        g.onerror = function () { fin(null); };
-      } catch (e) { fin(null); }
+        g.onerror = function () { fin(null, false, true); };
+      } catch (e) { fin(null, false, true); }
     });
     // un PDF de 30MB en un iPad puede tardar varios segundos la primera vez
     setTimeout(function () { fin(null, true); }, 6000);
@@ -1523,6 +1593,8 @@
   var svgRect = null;
   function svgBox() { if (!svgRect) svgRect = svg.getBoundingClientRect(); return svgRect; }
   window.addEventListener('resize', function () { svgRect = null; });
+  // (revisión 09/12) el lienzo también cambia de tamaño sin que cambie la ventana (la barra que se parte, el visor de al lado)
+  try { if (window.ResizeObserver) new ResizeObserver(function () { svgRect = null; }).observe(document.getElementById('canvas')); } catch (e) {}
   window.addEventListener('orientationchange', function () { svgRect = null; });
   window.addEventListener('scroll', function () { svgRect = null; }, true);
   function screenToWorld(sx, sy) {
@@ -5220,7 +5292,225 @@
     }
     scheduleHires();
     pintaPanelDer();
+    pintaLinksHojas();
   }
+
+  /* ================= N7 (09/12) · ENLACES ENTRE HOJAS =================
+     En el PDF del ingeniero, un texto que es el número de OTRA hoja del set («E-2»,
+     «SEE E-2», el índice de la carátula) se vuelve enlace: un recuadro azul claro y,
+     con Seleccionar o la mano, un toque te lleva a esa hoja (como en Bluebeam).
+     Contando o dibujando no estorban (el toque pasa a la herramienta), y no se
+     imprimen ni salen en el PDF ni en el DXF. Solo números con letra y cifra
+     (E-2, PG-1, E2.01): un «2» suelto no es una hoja. */
+  var linksTok = 0, linksCache = { k: '', items: [] };
+  function nomHojaNorm(s) { return String(s || '').toUpperCase().replace(/\s+/g, '').replace(/[‐-―]/g, '-').replace(/\.+$/, ''); }
+  function pintaLinksHojas() {
+    var g = document.getElementById('gLinks'); if (!g || !linksCache) return;
+    var bg = state.bg, cur = state.curSheet, rec = pdfLive[cur], hojas = state.sheets || [];
+    if (!bg || !bg.pdfId || !rec || !rec.doc || hojas.length < 2) { if (g.firstChild) g.innerHTML = ''; linksCache.pintado = ''; return; }
+    var mapa = {}, sinGuion = {}, firma = [];
+    hojas.forEach(function (sh, i) {
+      if (i === cur) return;
+      var n = nomHojaNorm(sh && sh.no);
+      if (!(n.length >= 2 && /[A-Z]/.test(n) && /\d/.test(n))) return;
+      mapa[n] = i; firma.push(n + '=' + i);
+      // «E2» casa con «E-2» si no hay otra (solo sin el guion: «E1.1» no es «E-11»)
+      var s = n.replace(/-/g, ''); sinGuion[s] = sinGuion[s] == null ? i : -1;
+    });
+    if (!firma.length) { if (g.firstChild) g.innerHTML = ''; linksCache.pintado = ''; return; }
+    var k = bg.pdfId + ':' + rec.page + '|' + firma.join(',');
+    function dibuja() {
+      var pint = k + '|' + [bg.x, bg.y, bg.w, bg.h].join(',') + '|' + (G.bg.style.display || '');
+      if (linksCache.pintado === pint) return;
+      linksCache.pintado = pint;
+      g.style.display = G.bg.style.display || '';
+      g.innerHTML = linksCache.items.map(function (l) {
+        var x = bg.x + l.x * bg.w, y = bg.y + l.y * bg.h, w = l.w * bg.w, h = l.h * bg.h, pad = Math.max(Math.min(w, h) * 0.15, 0.4);
+        var no = (hojas[l.i] || {}).no || '';
+        return '<rect class="hojaLink" data-hoja="' + l.i + '" x="' + (x - pad).toFixed(2) + '" y="' + (y - pad).toFixed(2) + '" width="' + (w + pad * 2).toFixed(2) +
+          '" height="' + (h + pad * 2).toFixed(2) + '" rx="' + (pad * 1.5).toFixed(2) + '"><title>Ir a la hoja ' + esc(no) + '</title></rect>';
+      }).join('');
+    }
+    if (linksCache.k === k) { dibuja(); return; }
+    // (4ª ronda) mientras se lee el texto de ESTA hoja, fuera los recuadros de la anterior: seguían
+    // pintados encima de la hoja nueva y, al tocarlos, saltaban a donde apuntaba la otra hoja
+    if (g.firstChild) g.innerHTML = '';
+    linksCache.pintado = '';
+    if (linksPidiendo === k) return;   // ya se está pidiendo ese texto: no se apila otra espera en cada repintado
+    var tok = ++linksTok;
+    linksPidiendo = k;
+    textoDePagina({ doc: rec.doc, page: rec.page, key: bg.pdfId }, function (items) {
+      if (linksPidiendo === k) linksPidiendo = '';
+      if (tok !== linksTok || cur !== state.curSheet) return;
+      // (3ª ronda) el texto no llegó a tiempo (iPad muy ocupado): no se guarda «ninguno», se vuelve a pedir al repintar
+      if (items == null) {
+        if (g.firstChild) g.innerHTML = ''; linksCache = { k: '', items: [], pintado: '' };
+        // (4ª ronda) a lo más 3 veces seguidas por hoja: una página dañada (pdf.js da error, no tarda)
+        // se leía cada 2 s sin fin mientras la hoja estuviera abierta (CPU y batería en el iPad).
+        // Después, solo se vuelve a pedir cuando se repinta la hoja (al volver a ella, al cambiar el fondo…).
+        if (linksReint.k !== k) linksReint = { k: k, n: 0 };
+        if (++linksReint.n <= 3) setTimeout(pintaLinksHojas, 2000 * linksReint.n);   // se une a la lectura en curso
+        return;
+      }
+      linksReint = { k: '', n: 0 };
+      /* (revisión 09/12) NO TODO «E1» ES UNA HOJA: la etiqueta de una luminaria, un circuito o
+         un cuarto puede escribirse igual que el número de una hoja, y el plano se llenaba de
+         enlaces falsos. Un número de hoja es enlace si:
+           · el renglón dice que es una referencia (SEE, SHEET, REFER, DWG, DETAIL, MATCH LINE…
+             o una llamada de detalle «3/E-2»), o
+           · está escrito IGUAL que la hoja, no es un nombre corto de dos letras (E1, T1) y sale
+             pocas veces en la página (una etiqueta se repite; una referencia, casi nunca).
+         «E2» por «E-2» (sin el guion) solo con referencia.
+         (2ª ronda) La referencia vale solo para el número que va JUSTO DESPUÉS de SEE / SHEET /
+         REFER TO / DWG / DETAIL… (o los que siguen en la lista: «SEE E-2, E-3 AND E-4»), no para
+         cualquier número del renglón: en «PROVIDE TYPE E1 FIXTURE, SEE SCHEDULE ON E-601» la
+         etiqueta E1 no es la hoja E-1. Y el índice de la carátula («E1 ELECTRICAL PLAN», «E2 PANEL
+         SCHEDULES»…) cuenta como referencia cuando trae 3 o más hojas así. */
+      // (3ª ronda) también «CONT'D ON E3» y «SEE ONE-LINE DIAGRAM ON E4» / «SEE DETAIL 3 ON E2» (un SEE corto con ON)
+      var ANTES = /(?:\bSEE|\bSHEETS?|\bSHT\.?|\bREFER(?:RED)?(?:\s+TO)?|\bREF\.?|\bDWGS?\.?|\bDRAWINGS?|\bDETAILS?|\bDET\.?|\bCONT(?:INUED|\.|['’]?D)?\s+ON|\bMATCH\s*LINE|\bSEE\b[^.;:]{0,40}\bON)\s*(?:-\s*SEE\s*)?(?:SHEETS?|SHT\.?|DWG\.?)?\s*(?:NO\.?|#|:)?\s*$/i;
+      function conContexto(pre) {
+        if (/\d\s*\/\s*$/.test(pre)) return true;   // «3/E-2»: llamada de detalle
+        // las hojas anteriores de una lista («SEE E2, E3, AND », «SEE E2; »): se quitan para mirar qué hay antes
+        var limpio = pre.replace(/(?:[A-Z]{1,3}[-.]?\d[A-Z0-9.\-]*\s*(?:,\s*(?:&|\bAND\b|\bOR\b)?|;|&|\bAND\b|\bOR\b|\bTHRU\b|\bTO\b)\s*)+$/i, '');
+        return ANTES.test(limpio);
+      }
+      /* (4ª ronda) una nota partida en dos renglones: «…REFER TO» y abajo «E-4 FOR PANEL SCHEDULE.».
+         El número empieza su renglón y la referencia quedó en el de arriba (en el PDF de AutoCAD o Revit
+         cada renglón es su propio texto). Se lee el final del renglón de ARRIBA, en la misma columna:
+         los textos que están justo encima (a menos de un renglón), con letra del mismo tamaño, que
+         pasan por encima de donde empieza este, juntados de izquierda a derecha. Solo texto horizontal. */
+      function renglonDeArriba(it) {
+        if ((it.dir || 'h+') !== 'h+' || !(it.h > 0)) return '';
+        var h = it.h;
+        var fila = (items || []).filter(function (p) {
+          if (p === it || (p.dir || 'h+') !== 'h+' || !(p.h > h * 0.6) || p.h > h * 1.7) return false;
+          var hueco = it.y - (p.y + p.h);
+          return hueco >= -h * 0.35 && hueco <= h * 1.2;
+        }).sort(function (a, b) { return a.x - b.x; });
+        // los textos seguidos (sin un hueco grande) forman un renglón; vale el que pasa por encima del inicio de este
+        var tramo = [], elegido = null;
+        for (var q = 0; q <= fila.length; q++) {
+          var p = fila[q];
+          if (p && tramo.length) { var u = tramo[tramo.length - 1]; if (p.x - (u.x + u.w) > h * 1.5) { if (!elegido && cubre(tramo)) elegido = tramo; tramo = []; } }
+          if (p) tramo.push(p);
+          else if (tramo.length && !elegido && cubre(tramo)) elegido = tramo;
+        }
+        function cubre(t) { var x0 = t[0].x, x1 = t[t.length - 1].x + t[t.length - 1].w; return x0 <= it.x + h * 2 && x1 >= it.x; }
+        if (!elegido) return '';
+        // (5ª ronda) si el renglón de arriba también EMPIEZA, en la misma columna, con una etiqueta de letra y
+        // cifra («A1 … SEE ARCH. DWGS.» encima de «A2 …»), es una lista de tipos, no una nota partida
+        if (Math.abs(elegido[0].x - it.x) <= h && /^\s*[A-Z]{1,3}[-.]?\d/i.test(elegido[0].txt)) return '';
+        return elegido.map(function (p) { return p.txt; }).join(' ');
+      }
+      var cands = [], cuenta = {}, indiceHojas = {};
+      (items || []).forEach(function (it) {
+        var t = it.txt, len = t.length || 1, m, re = /[A-Za-z0-9][A-Za-z0-9.\-‐-―]*[A-Za-z0-9]/g;
+        while ((m = re.exec(t))) {
+          var n = nomHojaNorm(m[0]), i = mapa[n], exacto = i != null;
+          if (i == null) { var s = sinGuion[n.replace(/-/g, '')]; if (s != null && s >= 0 && /[A-Z]/.test(n) && /\d/.test(n)) i = s; }
+          if (i == null) continue;
+          cuenta[n] = (cuenta[n] || 0) + 1;
+          // ¿renglón de índice? empieza con el número de la hoja y sigue con palabras («E2 PANEL SCHEDULES», «E2 - PANEL…»)
+          var resto = t.slice(m[0].length), inicio = m.index === 0 && /^\s*[-–:.]?\s+[A-Za-z]{2,}/.test(resto);
+          // (3ª ronda) un renglón que trae el TÍTULO guardado de esa hoja es índice aunque no haya más
+          var tituloH = String((hojas[i] || {}).title || '').trim().toUpperCase();
+          var conTitulo = inicio && tituloH.length >= 4 && resto.toUpperCase().indexOf(tituloH) >= 0;
+          if (inicio) indiceHojas[i] = 1;
+          var ctx = conContexto(t.slice(0, m.index)) || conTitulo;
+          if (!ctx && m.index === 0) { var arriba = renglonDeArriba(it); ctx = !!arriba && conContexto(arriba.replace(/\s+$/, '') + ' '); }
+          cands.push({ it: it, n: n, i: i, idx: m.index, l: m[0].length, len: len, exacto: exacto, inicio: inicio, ctx: ctx });
+        }
+      });
+      /* (3ª ronda) 3 renglones que empiezan con hojas no bastan: la tabla de luminarias de una hoja
+         de alumbrado («A1 RECESSED LED DOWNLIGHT», «A2 LINEAR PENDANT»…) se parece; hace falta que la
+         página diga que es un índice («DRAWING INDEX», «SHEET INDEX», «LIST OF DRAWINGS»…). */
+      // (4ª ronda) también «DWG INDEX», «SHEET SCHEDULE», «INDEX TO DRAWINGS», «INDEX OF ELECTRICAL DRAWINGS»
+      var hayTituloIndice = (items || []).some(function (it) { return /\b(?:SHEET|DRAWING|DWG)S?\.?\s+(?:INDEX|LIST|SCHEDULE)\b|\b(?:INDEX|LIST)\s+(?:OF|TO)\s+(?:[A-Z]+\s+)?(?:DRAWINGS|SHEETS)\b/i.test(it.txt); });
+      var out = [], esIndice = hayTituloIndice && Object.keys(indiceHojas).length >= 3;
+      cands.forEach(function (c) {
+        // «E1», «T1» sin guion: así se escriben las etiquetas de luminaria; «E-2» con guion es casi siempre una hoja
+        var conSep = /[-.]/.test(c.n), corto = !conSep && c.n.length <= 2;
+        var vale = c.ctx || (esIndice && c.inicio && c.exacto) || (c.exacto && !corto && cuenta[c.n] <= (conSep ? 3 : 2));
+        // un renglón que EMPIEZA con el número y sigue con palabras, en una página sin título de índice,
+        // es una fila de tabla («E-2 WALL SCONCE LED» en la de luminarias), no una referencia
+        if (c.inicio && !hayTituloIndice && !c.ctx) vale = false;
+        if (!vale) return;
+        // el trozo de la línea donde va ese número (la letra del PDF es casi siempre pareja),
+        // siguiendo hacia dónde corre el texto (de lado, de arriba abajo o al revés)
+        var it = c.it, f0 = c.idx / c.len, f1 = (c.idx + c.l) / c.len, d = it.dir || 'h+';
+        if (d === 'h+') out.push({ i: c.i, x: it.x + it.w * f0, y: it.y, w: Math.max(it.w * (f1 - f0), it.h * 0.6), h: it.h });
+        else if (d === 'h-') out.push({ i: c.i, x: it.x + it.w * (1 - f1), y: it.y, w: Math.max(it.w * (f1 - f0), it.h * 0.6), h: it.h });
+        else if (d === 'v-') out.push({ i: c.i, x: it.x, y: it.y + it.h * (1 - f1), w: it.w, h: Math.max(it.h * (f1 - f0), it.w * 0.6) });
+        else out.push({ i: c.i, x: it.x, y: it.y + it.h * f0, w: it.w, h: Math.max(it.h * (f1 - f0), it.w * 0.6) });
+      });
+      linksCache = { k: k, items: out, pintado: '' };
+      dibuja();
+    }, (linksReint.k === k && linksReint.n >= 3) ? 0 : 20000);   // (5ª ronda) el último intento espera lo que haga falta: si el texto llega tarde, los enlaces salen
+  }
+  var linksPidiendo = '', linksReint = { k: '', n: 0 };
+  /* (4ª ronda) el interior de una superficie deja pasar el toque al enlace (el contorno del piso, una
+     nube, un cuarto con trama), PERO no el de un resalte de Buscar ni el de una superficie chica con
+     relleno o trama encima del número: ahí Edgar quiere escoger ESO (para borrarlo o cambiarlo), como
+     antes. «Chica» = menos de 10 veces el recuadro del enlace. */
+  function interiorDejaPasar(id, rect) {
+    var a = null;
+    for (var q = 0; q < (state.areas || []).length; q++) if (state.areas[q] && state.areas[q].id === id) { a = state.areas[q]; break; }
+    if (!a) return true;
+    if (a.resalte) return false;
+    var lleno = (a.relleno && a.relleno !== 'none') || (a.pattern && a.pattern !== 'none');
+    if (!lleno) return true;
+    var lw = +rect.getAttribute('width') || 0, lh = +rect.getAttribute('height') || 0;
+    return Math.abs(polyArea(a.pts || [])) >= 10 * lw * lh;
+  }
+  (function () {
+    var g = document.getElementById('gLinks'); if (!g || !svg) return;
+    var ini = null;
+    svg.addEventListener('pointerdown', function (ev) {   // en captura, antes que la herramienta (que no se toca)
+      ini = null;
+      if (tool !== 'select' && tool !== 'pan') return;
+      /* (3ª ronda) el enlace se busca por DÓNDE cae el toque, no por qué elemento lo recibe: una
+         superficie con trama (la de fábrica de la herramienta Área) o con relleno va encima de los
+         enlaces y se quedaba con el toque, así que los enlaces de debajo no respondían nunca. */
+      var r = null, ls = g.querySelectorAll('.hojaLink');
+      for (var q = 0; q < ls.length && !r; q++) {
+        var b = ls[q].getBoundingClientRect();
+        if (b.width && ev.clientX >= b.left && ev.clientX <= b.right && ev.clientY >= b.top && ev.clientY <= b.bottom) r = ls[q];
+      }
+      // (revisión 09/12) solo el botón principal (el derecho y la rueda no saltan de hoja)
+      if (!r || ev.isPrimary === false || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+      // a medias de otra cosa que usa Seleccionar («Mover/Copiar desde…», «Coger del plano»): el toque es de esa cosa
+      if (drawing || buscaCogiendo) return;
+      // con Seleccionar, si debajo del dedo hay una marca o un símbolo, se escoge ESO, no se salta
+      // (revisión 09/12, 2ª ronda) caer DENTRO de una nube, un rectángulo o una superficie no cuenta
+      // (el contorno del piso cubre toda la hoja y apagaba todos los enlaces); su borde sí
+      if (tool === 'select') {
+        try {
+          var hit = hitTest(screenToWorld(ev.clientX, ev.clientY));
+          if (hit && !(hit.kind === 'area' && hit.d === 0 && hit.prio < 1 && interiorDejaPasar(hit.id, r))) return;
+        } catch (e) {}
+      }
+      ini = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, t: Date.now(), i: +r.getAttribute('data-hoja') };
+    }, true);
+    window.addEventListener('pointerdown', function (ev) { if (ini && ev.pointerId !== ini.id) ini = null; }, true);   // dos dedos: es pellizco, no enlace
+    window.addEventListener('pointerup', function (ev) {
+      var a = ini; ini = null;
+      if (!a || ev.pointerId !== a.id) return;
+      if (Math.hypot(ev.clientX - a.x, ev.clientY - a.y) > 6 || Date.now() - a.t > 700) return;   // fue arrastrar, no tocar
+      if (tool !== 'select' && tool !== 'pan') return;
+      var de = (state.sheets[state.curSheet] || {}).no || '', dest = state.sheets[a.i];
+      if (!dest || a.i === state.curSheet) return;
+      setTimeout(function () {
+        switchSheet(a.i);
+        setHint('↪ Hoja ' + (dest.no || '') + ' (enlace desde ' + de + ') — para volver, toca la pestaña ' + de + ' abajo');
+      }, 0);
+    });
+  })();
+  window.__linksDbg = function () {
+    var enExport = null;
+    try { enExport = !!cleanSvgClone({ x: 0, y: 0, w: 100, h: 100 }).querySelector('#gLinks .hojaLink'); } catch (e) {}
+    return { k: linksCache.k, n: linksCache.items.length, rects: document.querySelectorAll('#gLinks .hojaLink').length, enExport: enExport, fueraDxf: !!DIBUJO_FUERA.gLinks,
+      items: linksCache.items.map(function (l) { return { i: l.i, x: +l.x.toFixed(4), y: +l.y.toFixed(4), w: +l.w.toFixed(4), h: +l.h.toFixed(4) }; }) };
+  };
 
   /* --- re-dibujado nítido de la zona visible (nivel Bluebeam) ---
      El raster base se queda corto al acercarse en hojas de 36". Si la hoja
@@ -5294,12 +5584,31 @@
         idbSet(pdfId, buf.slice(0));
         idbSet('pdfnube_' + pdfId, uid);   // ya está en la nube: no hay que volver a subirlo
         cb(buf);
-      }, function (e) { cb(null, (e && e.message) || 'red'); });
+      }, function (e) { cb(null, (e && e.message) || 'red', !!(e && e.sinSenal)); });
   }
   // tras recargar la página, el PDF vivo se rehidrata desde IndexedDB — y si
   // no está aquí (otro aparato), baja de la nube. Quien lo necesite YA (el
   // conteo, la leyenda) espera con un callback; el zoom simplemente reintenta.
-  var pdfBinLoading = {}, pdfBinCbs = {}, pdfSinNube = {};
+  /* (6ª ronda) pdfSinNube = la nube CONTESTÓ que ese PDF no está (no se vuelve a pedir en la sesión).
+     pdfFalloRed = no se pudo preguntar (sin señal, sin sesión, la nube no contestó): se vuelve a
+     intentar pasado un minuto, o en cuanto vuelve la señal o se entra al estimador. Antes, una sola
+     búsqueda en «Todo el set» sin señal marcaba TODO el set como «no está en la nube» hasta recargar. */
+  /* (7ª ronda) pdfFalloRed[key] = { t: cuándo, por: 'aparato' | 'red' | 'nube' | 'sesion' }: el porqué
+     sirve para decir la verdad en los avisos y en la nota de Buscar («sin señal» solo si fue la señal), y
+     para no frenar la nube cuando lo que tardó fue el aparato. */
+  var pdfBinLoading = {}, pdfBinCbs = {}, pdfSinNube = {}, pdfFalloRed = {}, pdfFalloAparato = {};
+  // (8ª ronda) los errores del APARATO no se olvidan aquí (no son de la red): si no, «Buscar otra vez» nunca llegaba al
+  // «segundo error seguido» que manda el PDF a la nube; se borran solos cuando el aparato vuelve a leer ese PDF
+  function olvidaFallosPdf() { var av = pdfSinNube.__avisado; pdfSinNube = {}; if (av) pdfSinNube.__avisado = av; pdfFalloRed = {}; }
+  window.addEventListener('online', olvidaFallosPdf);
+  // ¿cómo contestó la nube? 'no' = no está (404, o un 400 que dice «not found»); 'sesion' = el token; 'red' = sin señal; 'nube' = otro error
+  function porQueNoBajo(err, sinRed) {
+    var s = String(err || '');
+    if (err === 'vacío' || /HTTP 404|not.?found|"statusCode":"404"/i.test(s)) return 'no';
+    if (err === 'sin sesión' || err === 'login' || /jwt|unauthori[sz]ed|"statusCode":"40[13]"/i.test(s)) return 'sesion';
+    if (sinRed) return 'red';
+    return 'nube';
+  }
   function loadPdfLive(bg, cb) {
     var key = bg && bg.pdfId;
     if (!key || typeof pdfjsLib === 'undefined') { if (cb) cb(false); return; }
@@ -5322,19 +5631,39 @@
           if (o.bg && o.bg.pdfId === key) pdfLive[i] = { doc: doc, page: o.bg.pdfPage || 1 };
         });
         scheduleHires();
+        pintaLinksHojas();   // N7: con el PDF ya abierto, sus números de hoja son enlaces
+        try { buscaLlegoPdf(key); } catch (e) {}   // (chequeo final) Buscar esperaba este PDF
         fin(true);
       }).catch(function () { fin(false); });
     }
-    idbGet(key, function (bytes) {
-      if (bytes) { abre(bytes); return; }
+    idbGet(key, function (bytes, to, err) {
+      if (bytes) { delete pdfFalloAparato[key]; abre(bytes); return; }
+      /* (6ª ronda) el aparato tardó o dio error al leerlo: puede estar aquí; se vuelve a intentar luego.
+         (7ª ronda) pero si el aparato da ERROR dos veces seguidas con ese PDF (Safari perdió el almacenamiento
+         hasta recargar), se va a la nube como antes: si no, la hoja quedaba borrosa toda la sesión. */
+      if (to || err) {
+        var nA = pdfFalloAparato[key] = (pdfFalloAparato[key] || 0) + (err ? 1 : 0);
+        if (!(err && nA >= 2)) { pdfFalloRed[key] = { t: Date.now(), por: 'aparato' }; fin(false); return; }
+      }
       // no está en este aparato: a la nube
       if (pdfSinNube[key]) { fin(false); return; }   // ya se intentó y no estaba: no se martillea
-      bajaPdfNube(key, function (buf, err) {
-        if (buf) { abre(buf); return; }
-        pdfSinNube[key] = err || 'no está';
-        if (!pdfSinNube.__avisado) {
-          pdfSinNube.__avisado = true;
-          setHint('⚠ El PDF de esta hoja no está en este aparato ni en la nube' + (err === 'sin sesión' ? ' (entra en el estimador para que baje)' : '') + ': se ve la vista general. Ábrelo desde el aparato donde lo importaste para que suba.');
+      var fr = pdfFalloRed[key];
+      // sin señal (o la nube no contestó) hace un momento: se espera un poco. Si lo que falló fue el aparato, no se frena la nube
+      if (fr && fr.por !== 'aparato' && Date.now() - fr.t < 60000) { fin(false); return; }
+      bajaPdfNube(key, function (buf, err2, sinRed) {
+        if (buf) { delete pdfFalloRed[key]; abre(buf); return; }
+        // solo si la nube dice que NO ESTÁ se deja de pedir; si fue la señal, la sesión o un error de la nube, se reintenta luego
+        var por = porQueNoBajo(err2, sinRed);
+        if (por === 'no') pdfSinNube[key] = err2 || 'no está'; else pdfFalloRed[key] = { t: Date.now(), por: por };
+        /* el aviso es de la hoja que se ve (el PDF que falló puede ser de otra hoja, al buscar en todo el set).
+           (7ª ronda) Uno por tipo: un «sin señal» no gasta el aviso de «no está en la nube» que pueda venir después. */
+        var deEsta = !!(state.bg && state.bg.pdfId === key), av = pdfSinNube.__avisado;
+        if (deEsta && (!av || (por === 'no' && av !== 'no'))) {
+          pdfSinNube.__avisado = por;
+          setHint(por === 'no' ? '⚠ El PDF de esta hoja no está en este aparato ni en la nube: se ve la vista general. Ábrelo desde el aparato donde lo importaste para que suba.'
+            : por === 'sesion' ? '⚠ El PDF de esta hoja no está en este aparato: entra en el estimador para que baje de la nube (mientras, se ve la vista general).'
+            : por === 'red' ? '⚠ Sin señal: el PDF de esta hoja baja de la nube en cuanto vuelva (mientras, se ve la vista general).'
+            : '⚠ La nube no contestó bien al pedir el PDF de esta hoja: se vuelve a intentar sola (mientras, se ve la vista general).');
         }
         fin(false);
       });
@@ -5797,7 +6126,8 @@
       if (Math.abs(a.d - b.d) > eps) return a.d - b.d;
       return b.prio - a.prio;
     });
-    return { kind: cand[0].kind, id: cand[0].id };
+    // d y prio: para saber si solo se cayó DENTRO de un área (el enlace entre hojas lo necesita)
+    return { kind: cand[0].kind, id: cand[0].id, d: cand[0].d, prio: cand[0].prio };
   }
 
   function nearestWall(p, maxDist) {
@@ -11834,7 +12164,9 @@
     /* 1) el texto del PDF, si la hoja lo trae (exacto y gratis) */
     var rP = pdfLive[hoja];
     if (rP && rP.doc) {
-      textoDePagina(rP, function (items) {
+      // (revisión 09/12) con la llave del PDF de ESTA hoja: sin ella, dos PDF distintos «página 1» compartían el texto
+      var bgL = fondoDeHoja(hoja);
+      textoDePagina({ doc: rP.doc, page: rP.page, key: (bgL && bgL.pdfId) || '' }, function (items) {
         if (!vivo()) return;
         var dentro = leyTextoPdfARect(items || [], ley.rect, state.bg, W, H);
         var enTexto = dentro.filter(function (l) { return (l.x0 + l.x1) / 2 > colX; });
@@ -14614,8 +14946,11 @@
       byCat[d.cat][s.key] = (byCat[d.cat][s.key] || 0) + 1;
     });
     // el conteo es de ESTA hoja (el estimador pregunta hoja o set)
-    var tabAct = document.querySelector('#sheetTabs .stab.active');
-    if (tabAct && state.sheets && state.sheets.length > 1) rows += '<tr class="cat"><td colspan="2" class="muted small">Hoja ' + esc(tabAct.textContent.replace('×', '').trim()) + ' (solo esta hoja)</td></tr>';
+    // D6 (09/12): el aviso en texto normal y el dato (la hoja) en negrita; antes iba en mayúsculas chicas turquesa.
+    // El nombre sale de la hoja abierta, no de la pestaña: al cambiar de hoja el conteo se pinta
+    // ANTES que las pestañas y decía el nombre de la hoja de antes.
+    var shAct = state.sheets && state.sheets[state.curSheet];
+    if (shAct && state.sheets.length > 1) rows += '<tr class="hojaAviso"><td colspan="2">Conteo de la hoja <b>' + esc(shAct.no || ('H' + (state.curSheet + 1))) + '</b> · solo esta hoja</td></tr>';
     if (desconocidos) rows += '<tr><td colspan="2" style="color:#a33">⚠ ' + desconocidos + ' símbolo(s) de una versión anterior no reconocidos: no se dibujan ni se cuentan</td></tr>';
     Object.keys(SYMBOL_CATS).forEach(function (cat) {
       if (!byCat[cat]) return;
@@ -15160,6 +15495,16 @@
     return a;
   }
   function sbOlvida() { try { localStorage.removeItem('mxp_sb_auth'); } catch (e) {} }
+  /* (F9, 09/12) Sin señal la renovación falla por la RED, no porque la sesión ya no
+     sirva. Antes cualquier fallo la borraba, y en una obra sin señal Planos volvía a
+     pedir contraseña y código del teléfono. Ahora solo se olvida cuando el SERVIDOR
+     contesta que el refresh ya no vale (un 4xx); sin red, un 5xx o un 429, la sesión
+     se queda guardada y se renueva sola cuando vuelva la señal. */
+  var SB_SIN_SENAL = 'Sin internet: la sesión sigue guardada y se renueva sola cuando vuelva la señal.';
+  // (revisión 09/12) el servidor contestó pero con un fallo suyo (5xx, 429, 408): no es falta de señal
+  function sbServidorCaido(st) { return 'El servidor de la nube no contesta bien (HTTP ' + st + '): la sesión sigue guardada y se reintenta sola.'; }
+  // (revisión 09/12) el fetch que no llega al servidor es «sin internet», se diga como se diga en cada navegador
+  function sbRedCaida() { var e = new Error(SB_SIN_SENAL); e.sinSenal = true; return e; }
   var sbRefreshing = null;
   function sbRefresh() {
     var a = sbAuth();
@@ -15171,12 +15516,18 @@
       method: 'POST',
       headers: { 'apikey': SB.key, 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: a.refresh_token })
-    }).then(function (r) { return r.json(); }).then(function (d) {
-      if (!d || !d.access_token) throw new Error('login');
-      return sbGuardaAuth(d, a.email);
-    }).catch(function () {
-      sbOlvida();                       // el refresh ya no sirve: que pida contrasena
-      throw new Error('login');
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var d = null; try { d = t ? JSON.parse(t) : null; } catch (e) {}
+        if (r.ok && d && d.access_token) return sbGuardaAuth(d, a.email);
+        if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) {
+          sbOlvida();                   // el servidor dice que el refresh ya no sirve: que pida contraseña
+          throw new Error('login');
+        }
+        throw new Error(sbServidorCaido(r.status));   // el servidor falló (5xx, 429) o contestó raro: la sesión se queda
+      }, function () { throw sbRedCaida(); });          // la respuesta se cortó a medias: sin señal
+    }, function () {
+      throw sbRedCaida();               // fetch no llegó al servidor: sin señal
     });
     var fin = function () { sbRefreshing = null; };
     sbRefreshing.then(fin, fin);
@@ -15194,6 +15545,8 @@
     if (opts.prefer) headers['Prefer'] = opts.prefer;
     if (opts.headers) Object.keys(opts.headers).forEach(function (k) { headers[k] = opts.headers[k]; });
     return fetch(SB.url + path, { method: opts.method || 'GET', headers: headers, body: opts.rawBody !== undefined ? opts.rawBody : (opts.body ? JSON.stringify(opts.body) : undefined) })
+      // (revisión 09/12) sin señal se dice igual aunque al token le quede una hora
+      .then(null, function () { throw sbRedCaida(); })
       .then(function (r) {
         if (r.status === 401) {
           // el token murio antes de tiempo (contrasena cambiada, sesion
@@ -15233,7 +15586,7 @@
         method: metodo || 'GET',
         headers: { 'apikey': SB.key, 'Authorization': 'Bearer ' + a2.access_token, 'Content-Type': 'application/json' },
         body: cuerpo ? JSON.stringify(cuerpo) : undefined
-      });
+      }).then(null, function () { throw sbRedCaida(); });   // (revisión 09/12) sin señal
     }).then(function (r) {
       return r.text().then(function (t) {
         var d = null; try { d = t ? JSON.parse(t) : null; } catch (e) {}
@@ -16897,7 +17250,7 @@
     filas: function () { return docC && docC.filas ? JSON.parse(JSON.stringify(docC.filas)) : null; }, crea: docCrea };
 
   /* ---------------- capas ---------------- */
-  var LAYER_GROUPS = { background: ['gBackground'], architecture: ['gWalls'], areas: ['gAreas'], furniture: ['gFurniture'], electrical: ['gElectrical'], annotation: ['gAnnot'], count: ['gCount'], grid: ['gGridBase'] };
+  var LAYER_GROUPS = { background: ['gBackground', 'gLinks'], architecture: ['gWalls'], areas: ['gAreas'], furniture: ['gFurniture'], electrical: ['gElectrical'], annotation: ['gAnnot'], count: ['gCount'], grid: ['gGridBase'] };
   /* NOMBRES DEL EQUIPO DEL RISER (Edgar, 31/08). Es una casilla, no una
      decisión mía: el que arma el riser decide si quiere el nombre impreso
      dentro de cada caja o la caja limpia. Se guarda con el proyecto. */
@@ -17031,7 +17384,9 @@
       if (hs && sc && sl) {
         var hojaTxt = { limpia: 'hoja limpia', marco: 'con marco', full: 'con carátula' }[hs.value] || hs.value;
         var escTxt = sc.value === 'fit' ? 'ajustada' : (sc.options[sc.selectedIndex] || {}).text || sc.value;
-        var sr = g('rpgSalidaRes'); if (sr) sr.textContent = hojaTxt + ' · ' + escTxt + ' · ' + (sl.value ? sl.value.toLowerCase() : 'sin sello');
+        // (PAPELES se define más abajo: si esto corre antes al arrancar, dice «carta»)
+        var pp = g('pjPapel'), papTxt = (pp && PAPELES && PAPELES[pp.value]) ? PAPELES[pp.value].nom : 'carta';
+        var sr = g('rpgSalidaRes'); if (sr) sr.textContent = hojaTxt + ' · ' + escTxt + ' · ' + papTxt + ' · ' + (sl.value ? sl.value.toLowerCase() : 'sin sello');
         var sn = g('pjSelloNota'); if (sn) sn.hidden = !(sl.value && hs.value === 'limpia');
       }
     } catch (e) {}
@@ -18110,6 +18465,28 @@
     b.addEventListener('click', function () { chatAbre(true); });
     // vive DENTRO del lienzo: así nunca tapa el panel derecho (Entrar, Nube…) ni la barra de abajo
     ($('#canvasWrap') || document.body).appendChild(b);
+    /* D5 (09/12): la burbuja (y «Al lado», a su lado) tapaban la esquina de abajo a la
+       derecha del plano, donde van el cajetín y el número de hoja. Quietas van medio
+       transparentes (enteras al pasar el ratón); mientras dibujas o arrastras en el plano
+       casi desaparecen y dejan pasar el toque, y vuelven al soltar. */
+    (function () {
+      var cw = $('#canvasWrap'), t = null;
+      if (!cw || !svg) return;
+      /* (revisión 09/12) dos cosas separadas: «dejar pasar el toque» solo MIENTRAS el dedo o el
+         botón están abajo (si duraba los 700 ms, tocar «Al lado» justo después de poner una marca
+         ponía otra marca fantasma debajo del botón); la transparencia sí espera los 700 ms. */
+      svg.addEventListener('pointerdown', function () { clearTimeout(t); cw.classList.add('trazando', 'trazandoVis'); }, true);
+      /* (2ª ronda) y al soltar vuelven ENSEGUIDA, visibles y tocables: si se quedaban 0,7 s al 10 %
+         ya atrapaban el toque sin verse (contando rápido en esa esquina, el toque abría «Al lado») */
+      function suelta() {
+        if (!cw.classList.contains('trazandoVis')) return;
+        clearTimeout(t);
+        cw.classList.remove('trazando', 'trazandoVis');
+      }
+      window.addEventListener('pointerup', suelta, true);
+      window.addEventListener('pointercancel', suelta, true);
+      window.addEventListener('blur', suelta);   // soltado fuera de la ventana: que no se quede pegado
+    })();
     var abierto = false;
     try { abierto = localStorage.getItem('mxpChatOpen') === '1'; } catch (e) {}
     if (abierto && cerebroCfg().url) setTimeout(function () { chatAbre(false); }, 300);
@@ -19194,6 +19571,8 @@
   });
   pintaEscalas();
   (function () { var sl = $('#pjSello'); if (sl) sl.addEventListener('change', function () { state.printSello = sl.value; scheduleAutosave(); pintaPanelDer(); }); })();
+  // F7: el papel viaja con el proyecto, como la escala
+  (function () { var pp = $('#pjPapel'); if (pp) pp.addEventListener('change', function () { state.printPapel = this.value; scheduleAutosave(); pintaPanelDer(); }); })();
   $('#pjScale').addEventListener('change', function () {
     state.printScale = this.value; scheduleAutosave(); pintaPanelDer();
   });
@@ -19340,7 +19719,129 @@
   $('#pmImport').addEventListener('click', function () { $('#fileProyectos').click(); });
   $('#fileProyectos').addEventListener('change', function () { pmImporta(this.files); this.value = ''; });
   $('#btnProyectos').addEventListener('click', pmAbrir);
-  $('#pjNube').addEventListener('click', nubeAhora);
+  $('#pjNube').addEventListener('click', function () { nubeToque(); });
+
+  /* ===== N1 (09/12) PANTALLA DIVIDIDA =====
+     Edgar cuenta con la leyenda o el schedule a la vista, como en Bluebeam. «Al lado» abre
+     un visor junto al plano con otra hoja del set (o esta misma, para tener su leyenda a la
+     vista mientras se trabaja en otra parte): solo mirar — arrastrar para moverse, la rueda
+     o dos dedos para acercar, ⤢ para ver la hoja entera. El plano de siempre sigue igual. */
+  var visorSt = { abierto: false, hoja: -1, esc: 1, x: 0, y: 0, cargada: '' };
+  function visorNombreHoja(i) {
+    var sh = state.sheets[i] || {};
+    return (sh.no || ('Hoja ' + (i + 1))) + (sh.title ? ' · ' + sh.title : '') + (i === state.curSheet ? ' (la que tienes abierta)' : '');
+  }
+  function visorLlenaHojas() {
+    var sel = $('#visorHoja'); if (!sel) return;
+    var n = (state.sheets || []).length, h = visorSt.hoja;
+    if (h < 0 || h >= n) h = n > 1 ? (state.curSheet === 0 ? 1 : 0) : state.curSheet;
+    visorSt.hoja = h;
+    sel.innerHTML = (state.sheets || []).map(function (sh, i) { return '<option value="' + i + '">' + esc(visorNombreHoja(i)) + '</option>'; }).join('');
+    sel.value = String(h);
+  }
+  function visorAplica() { var img = $('#visorImg'); if (img) img.style.transform = 'translate(' + visorSt.x + 'px,' + visorSt.y + 'px) scale(' + visorSt.esc + ')'; }
+  function visorAjusta() {
+    var img = $('#visorImg'), c = $('#visorCuerpo'); if (!img || !c || !img.naturalWidth) return;
+    var r = c.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return;
+    visorSt.esc = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+    visorSt.x = (r.width - img.naturalWidth * visorSt.esc) / 2;
+    visorSt.y = (r.height - img.naturalHeight * visorSt.esc) / 2;
+    visorAplica();
+  }
+  function visorPinta() {
+    var img = $('#visorImg'), vac = $('#visorVacio'); if (!img || !vac) return;
+    var bg = fondoDeHoja(visorSt.hoja), url = bg && bg.url;
+    if (!url) {
+      img.hidden = true; vac.hidden = false; visorSt.cargada = '';
+      vac.textContent = 'Esa hoja no tiene plano de fondo (PDF o foto): no hay nada que ver al lado. Escoge otra arriba.';
+      return;
+    }
+    img.hidden = false; vac.hidden = true;
+    if (visorSt.cargada !== url) {
+      visorSt.cargada = url;
+      img.onload = visorAjusta;
+      img.src = url;
+      if (img.complete && img.naturalWidth) visorAjusta();
+    } else visorAplica();
+  }
+  function visorRefresca() { if (visorSt.abierto) { visorLlenaHojas(); visorPinta(); } }
+  function visorZoom(f, cx, cy) {
+    var c = $('#visorCuerpo'); if (!c) return;
+    var r = c.getBoundingClientRect();
+    if (cx == null) { cx = r.width / 2; cy = r.height / 2; }
+    var e0 = visorSt.esc, e1 = Math.max(0.02, Math.min(40, e0 * f));
+    visorSt.x = cx - (cx - visorSt.x) * (e1 / e0);
+    visorSt.y = cy - (cy - visorSt.y) * (e1 / e0);
+    visorSt.esc = e1;
+    visorAplica();
+  }
+  function visorAbre(abrir) {
+    var v = $('#visor'); if (!v) return;
+    visorSt.abierto = abrir == null ? !visorSt.abierto : !!abrir;
+    v.hidden = !visorSt.abierto;
+    var b = $('#btnVisor'); if (b) b.classList.toggle('active', visorSt.abierto);
+    if (visorSt.abierto) { visorLlenaHojas(); visorSt.cargada = ''; visorPinta(); }
+    window.dispatchEvent(new Event('resize'));   // el lienzo cambió de ancho
+  }
+  window.__visorDbg = { abre: visorAbre, st: visorSt, zoom: visorZoom, ajusta: visorAjusta };
+  (function () {
+    var bv = $('#btnVisor'); if (bv) bv.addEventListener('click', function () { visorAbre(); });
+    var cierra = $('#visorCierra'); if (cierra) cierra.addEventListener('click', function () { visorAbre(false); });
+    var sel = $('#visorHoja'); if (sel) sel.addEventListener('change', function () { visorSt.hoja = +this.value; visorSt.cargada = ''; visorPinta(); });
+    var mas = $('#visorMas'); if (mas) mas.addEventListener('click', function () { visorZoom(1.4); });
+    var menos = $('#visorMenos'); if (menos) menos.addEventListener('click', function () { visorZoom(1 / 1.4); });
+    var aj = $('#visorAjusta'); if (aj) aj.addEventListener('click', visorAjusta);
+    var c = $('#visorCuerpo'); if (!c) return;
+    // arrastrar con un dedo o el ratón; con dos dedos, acercar
+    var ptrs = {}, ult = null, dist0 = 0;
+    var local = function (ev) { var r = c.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; };
+    c.addEventListener('pointerdown', function (ev) {
+      ptrs[ev.pointerId] = local(ev);
+      try { c.setPointerCapture(ev.pointerId); } catch (e) {}
+      c.classList.add('arrastra');
+      var ks = Object.keys(ptrs);
+      if (ks.length === 2) { var a = ptrs[ks[0]], b2 = ptrs[ks[1]]; dist0 = Math.hypot(a.x - b2.x, a.y - b2.y); }
+      ult = local(ev);
+      ev.preventDefault();
+    });
+    c.addEventListener('pointermove', function (ev) {
+      if (!ptrs[ev.pointerId]) return;
+      var p = local(ev); ptrs[ev.pointerId] = p;
+      var ks = Object.keys(ptrs);
+      if (ks.length >= 2) {
+        var a = ptrs[ks[0]], b2 = ptrs[ks[1]], d = Math.hypot(a.x - b2.x, a.y - b2.y);
+        if (dist0 > 0 && d > 0) visorZoom(d / dist0, (a.x + b2.x) / 2, (a.y + b2.y) / 2);
+        dist0 = d;
+      } else if (ult) {
+        visorSt.x += p.x - ult.x; visorSt.y += p.y - ult.y; visorAplica();
+      }
+      ult = p;
+    });
+    var suelta = function (ev) {
+      delete ptrs[ev.pointerId];
+      var ks = Object.keys(ptrs);
+      ult = ks.length ? ptrs[ks[0]] : null; dist0 = 0;
+      if (!ks.length) c.classList.remove('arrastra');
+    };
+    c.addEventListener('pointerup', suelta); c.addEventListener('pointercancel', suelta);
+    c.addEventListener('wheel', function (ev) { ev.preventDefault(); var p = local(ev); visorZoom(ev.deltaY < 0 ? 1.15 : 1 / 1.15, p.x, p.y); }, { passive: false });
+    window.addEventListener('resize', function () { if (visorSt.abierto && !visorSt.x && !visorSt.y) visorAjusta(); });
+  })();
+  // D1: la píldora de arriba hace lo mismo (sin sesión o sin el código, nubeAhora abre la entrada)
+  /* (revisión 09/12) tocar la nube hace lo que su estado pide: con «hay una versión más
+     nueva» la trae (antes intentaba subir la de aquí y abría un conflicto falso); lo demás,
+     subir ahora (o entrar / pedir el código, que ya lo hace nubeAhora) */
+  function nubeToque() {
+    if (nube.estado === 'nuevo' && nubeActiva() && !nube.conflictoAbierto) {
+      delete nube.pospuestos[state.project.id];
+      setHint('☁ Mirando la versión más nueva de la nube…');
+      revisaNube('abrir');
+      return;
+    }
+    nubeAhora();
+  }
+  (function () { ['#nubePill', '#nubePunto'].forEach(function (s) { var np = $(s); if (np) np.addEventListener('click', nubeToque); }); })();
   $('#pjLista').addEventListener('change', function () {
     var v = String(this.value || '');
     if (v.indexOf('nube:') === 0) {
@@ -19356,6 +19857,379 @@
     if (!hayAlgoQueGuardar()) { setHint('Este proyecto ya está vacío'); return; }
     nuevoProyecto();
   });
+
+  /* ================= N11 (09/12) · COPIA DE TODA LA BIBLIOTECA =================
+     Mientras la nube no suba (F1: nada sube desde el 22/10), todo lo de Planos vive
+     solo en este aparato: si la PC falla, se pierde. «Guardar todo» baja UN archivo
+     con todos los proyectos guardados aquí y sus PDF originales (para el zoom nítido y
+     el «PDF encima del original»); «Meter» lo vuelve a cargar en este u otro aparato
+     SIN PISAR NADA.
+     (revisión 09/12, lo que cambió):
+       · «Meter» decide por el CONTENIDO, no por el número de guardado (rev): ese número
+         sube con solo hojear el plano, y una copia de la PC con trabajo DISTINTO se saltaba
+         diciendo «ya estaba». Ahora: igual que lo de aquí → se deja; distinto → entra APARTE
+         («… (de la copia del 9/12)»), sea más nuevo o más viejo, y Edgar escoge. Una huella
+         del contenido evita meterlo aparte dos veces.
+       · El archivo ya no es UN texto JSON: con más de ~500 MB el navegador no lo podía leer
+         de vuelta (y la copia no servía justo el día que hacía falta). Es un contenedor
+         «MXPCOPIA2»: un índice al principio y cada proyecto y cada PDF (en binario, sin
+         base64: un 25 % más chico) por separado; se lee pieza por pieza.
+       · Una operación a la vez; si lo pendiente no se puede guardar, la copia sale igual con
+         lo guardado y lo dice; lo metido se pone en la cola de la nube. */
+  var COPIA_APP = 'mxp-planos-biblioteca', COPIA_KEY = 'mxp_copia_fecha', COPIA_FIRMAS = 'mxp_copia_firmas', COPIA_MAGIA = 'MXPCOPIA2\n';
+  var copiaOcupada = false;
+  function copiaFecha() { try { return localStorage.getItem(COPIA_KEY) || ''; } catch (e) { return ''; } }
+  function copiaNota() {
+    var el = $('#pjCopiaNota'); if (!el) return;
+    var f = copiaFecha(), d = f ? new Date(f) : null, dias = null;
+    // días de calendario (una copia de anoche es «ayer», no «hoy»)
+    if (d && !isNaN(d)) { var h0 = new Date(); h0.setHours(0, 0, 0, 0); var d0 = new Date(d.getTime()); d0.setHours(0, 0, 0, 0); dias = Math.round((h0 - d0) / 864e5); }
+    // lo que de verdad está SOLO aquí: lo que no ha subido a la nube (o cambió desde que subió)
+    var sinSubir = libIndex.filter(function (m) { return m && (m.revNube == null || m.rev !== m.revNube); }).length;
+    el.textContent = dias == null ? 'Copia de todo: nunca' + (sinSubir ? ' · ' + sinSubir + ' proyecto(s) sin subir a la nube: solo están en este aparato' : '')
+      : 'Última copia bajada: ' + (dias <= 0 ? 'hoy' : dias === 1 ? 'ayer' : 'hace ' + dias + ' días') + ' (' + (d.getMonth() + 1) + '/' + d.getDate() + ')';
+    el.classList.toggle('aviso', sinSubir > 0 && (dias == null || dias > 7));
+  }
+  function leeTrozo(blob, comoTexto, cb) {
+    try {
+      var fr = new FileReader();
+      fr.onload = function () { cb(fr.result); };
+      fr.onerror = function () { cb(null); };
+      if (comoTexto) fr.readAsText(blob); else fr.readAsArrayBuffer(blob);
+    } catch (e) { cb(null); }
+  }
+  function idbHas(k, cb) {
+    var hecho = false;
+    function fin(v) { if (!hecho) { hecho = true; cb(v); } }
+    idbKV('readonly', function (st) {
+      if (!st) return fin(false);
+      try { var rq = st.count(k); rq.onsuccess = function () { fin(rq.result > 0); }; rq.onerror = function () { fin(false); }; } catch (e) { fin(false); }
+    });
+    setTimeout(function () { fin(false); }, 6000);
+  }
+  // los campos que todo proyecto trae (para comparar dos copias del mismo con la misma forma)
+  function normPj(st) { st.project = Object.assign({ name: '', client: '', address: '', job: '' }, st.project || {}); return st; }
+  var COPIA_POR_HOJA = ['walls', 'openings', 'symbols', 'texts', 'dims', 'areas', 'wires', 'leaders', 'inks', 'counts', 'bg', 'bg2', 'guia', 'huecos', 'bgEnHoja'];
+  // lo que se escribe solo al abrir un proyecto: si vale lo de siempre, es como si no estuviera
+  var COPIA_DEFECTOS = { printScale: 'fit', printSello: '', printPapel: 'carta', printSheet: 'limpia' };
+  // JSON con las llaves en orden: el mismo proyecto guardado dos veces puede traerlas en otro orden
+  // (2ª ronda) vacío = ausente: al abrir un proyecto viejo la app añade campos vacíos (areas:[], bg2:null, drawn:'')
+  // (3ª ronda) false NO es vacío: «Sin tierra» en una ruta se guarda gnd:false y sin gnd es «tierra por código»
+  function copiaVacio(v) { return v === undefined || v === null || v === '' || typeof v === 'function' || (Array.isArray(v) && !v.length) || (v && typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length); }
+  function jsonEstable(v) {
+    if (Array.isArray(v)) return '[' + v.map(function (x) { var s = jsonEstable(x); return s === undefined ? 'null' : s; }).join(',') + ']';
+    if (v && typeof v === 'object') return '{' + Object.keys(v).sort().filter(function (k) { return !copiaVacio(v[k]); })
+      .map(function (k) { var s = jsonEstable(v[k]); return (s === undefined || s === '{}' || s === '[]') ? null : JSON.stringify(k) + ':' + s; })   // lo que queda vacío por dentro, también
+      .filter(function (x) { return x !== null; }).join(',') + '}';
+    return JSON.stringify(v);
+  }
+  // el plano de fondo (megas en base64) se compara por su huella, sin meterlo entero en el texto a comparar
+  function fondoLigero(bg) {
+    if (!bg || typeof bg !== 'object') return bg;
+    var o = Object.assign({}, bg);
+    ['url', 'origUrl'].forEach(function (k) { if (typeof o[k] === 'string' && o[k].length > 256) o[k] = 'h:' + huella(o[k]); });
+    return o;
+  }
+  /* El TRABAJO de un proyecto, sin lo que cambia con solo mirarlo o abrirlo: el número de
+     guardado, las fechas, la nube, la hoja abierta (y su copia arriba: cada hoja ya va en
+     sheets), el zoom de cada hoja, el orden de las llaves y los ajustes de imprimir que se
+     ponen solos al abrir (revisión 09/12: sin esto, solo abrir una obra la volvía «distinta»). */
+  function contenidoDe(st) {
+    /* (3ª ronda) un proyecto de antes del multi-hoja (todo arriba, sin sheets) se compara como lo
+       deja la app al abrirlo: envuelto en UNA hoja con el número y el título del proyecto (si no,
+       con solo abrirlo ya salía «distinto»). */
+    if (!(Array.isArray(st.sheets) && st.sheets.length) && st) {
+      var d0 = {}, pj0 = st.project || {};
+      COPIA_POR_HOJA.forEach(function (k) { if (k !== 'bgEnHoja' && st[k] !== undefined) d0[k] = st[k]; });
+      st = Object.assign({}, st, { sheets: [{ no: pj0.sheetNo || 'E-1', title: pj0.sheetTitle || '', data: JSON.stringify(d0) }] });
+    }
+    var o = {}, porHoja = Array.isArray(st.sheets) && st.sheets.length > 0;
+    Object.keys(st || {}).forEach(function (k) {
+      if (k === 'curSheet' || (porHoja && COPIA_POR_HOJA.indexOf(k) >= 0)) return;
+      if (COPIA_DEFECTOS.hasOwnProperty(k) && st[k] === COPIA_DEFECTOS[k]) return;
+      o[k] = (k === 'bg' || k === 'bg2') ? fondoLigero(st[k]) : st[k];
+    });
+    var pj = Object.assign({}, o.project || {});
+    delete pj.rev; delete pj.updatedAt; delete pj.revNube; delete pj.sheetNo; delete pj.sheetTitle; delete pj.creado;
+    delete pj.copiaDe;   // de dónde salió un «aparte» no es trabajo
+    o.project = pj;
+    if (porHoja) o.sheets = st.sheets.map(function (sh0) {
+      if (!sh0 || typeof sh0 !== 'object') return sh0;
+      var sh = {};   // sin las marcas de uso de la hoja (_zf: «aún no se ha encuadrado», se quita al abrirla; dataRoto)
+      Object.keys(sh0).forEach(function (k) { if (k.charAt(0) !== '_' && k !== 'dataRoto') sh[k] = sh0[k]; });
+      if (typeof sh.data !== 'string') return sh;
+      var d = null; try { d = JSON.parse(sh.data); } catch (e) {}
+      if (d && typeof d === 'object') { delete d.view; d.bg = fondoLigero(d.bg); d.bg2 = fondoLigero(d.bg2); sh.data = d; }
+      else sh.data = 'h:' + huella(sh.data.replace(/"view":\{[^{}]*\}/g, ''));
+      return sh;
+    });
+    return jsonEstable(o);
+  }
+  function huella(s) {
+    var h1 = 5381, h2 = 52711, i, c;
+    for (i = 0; i < s.length; i++) { c = s.charCodeAt(i); h1 = ((h1 * 33) ^ c) >>> 0; h2 = (h2 * 31 + c) >>> 0; }
+    return s.length.toString(36) + '.' + h1.toString(36) + '.' + h2.toString(36);
+  }
+  function leeFirmas() { try { var o = JSON.parse(localStorage.getItem(COPIA_FIRMAS) || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } }
+  function guardaFirmas(o) {
+    try { var ks = Object.keys(o); if (ks.length > 500) ks.slice(0, ks.length - 500).forEach(function (k) { delete o[k]; }); localStorage.setItem(COPIA_FIRMAS, JSON.stringify(o)); } catch (e) {}
+  }
+  // guarda lo pendiente del proyecto abierto; a diferencia de cierraPendiente, SIEMPRE sigue (y dice si pudo)
+  function guardaPendiente(cb) {
+    clearTimeout(autosaveTimer);
+    if (!sucio || restaurando) { cb(true); return; }
+    // (2ª ronda) un proyecto de más de ~512 MB hace LANZAR al guardado (JSON.stringify): se sigue
+    // igual, con lo que sí está guardado, en vez de dejar la copia trabada hasta recargar
+    var dado = false;
+    try { guardaEnBiblioteca(true, function (ok) { if (dado) return; dado = true; if (ok) sucio = false; cb(ok); }); }
+    catch (e) { if (!dado) { dado = true; cb(false); } }
+  }
+  // ninguna excepción deja el candado puesto: si algo truena a media copia, se suelta y se dice
+  function copiaSeguro(fn) {
+    return function () {
+      try { return fn.apply(this, arguments); }
+      catch (e) {
+        copiaOcupada = false;
+        uiAlert('⚠️ La copia se detuvo por un error (' + (e && e.message ? e.message : e) + '). No se cambió nada más: vuelve a intentarlo.');
+      }
+    };
+  }
+  function copiaDeTodo() {
+    if (copiaOcupada) { uiAlert('Ya hay una copia en marcha (guardando o metiendo): espera a que termine.'); return; }
+    copiaOcupada = true;
+    // primero se guarda lo pendiente del proyecto abierto, y se espera a que su ficha entre
+    // en el índice (va en fila, después del guardado): si no, el recién guardado no salía.
+    // Si no se puede guardar, la copia sale igual con lo que sí está guardado, y lo dice.
+    guardaPendiente(copiaSeguro(function (okPend) { enFilaIndice(function (base) { return base; }, copiaSeguro(function () { copiaDeTodoYa(okPend); })); }));
+  }
+  function copiaDeTodoYa(okPend) {
+    function sale(msg) { copiaOcupada = false; if (msg) uiAlert(msg); }
+    if (!libListo) return sale('La lista de proyectos todavía se está leyendo. Prueba otra vez en unos segundos.');
+    var fichas = libIndex.slice();
+    if (!fichas.length) return sale('No hay proyectos guardados en este aparato: no hay nada que copiar.');
+    setHint('Haciendo la copia de todo (' + fichas.length + ' proyecto(s))…');
+    var cab = { app: COPIA_APP, version: 2, creado: new Date().toISOString(), aparato: (function () { try { return nombreAparato(); } catch (e) { return ''; } })(), proyectos: [], pdfs: [] };
+    var trozos = [], pos = 0, fallos = [], vacios = 0, pdfs = {}, pdfFallo = 0;
+    // cada pieza va como Blob aparte: nada se junta en un solo texto (ni al guardar ni al meter)
+    function pon(blob) { var a = pos; trozos.push(blob); pos += blob.size; return { a: a, n: blob.size }; }
+    fichas.forEach(function (m) { (m.pdfs || []).forEach(function (id) { if (/^pdfbin_/.test(id)) pdfs[id] = 1; }); });
+    var listaPdf = Object.keys(pdfs);
+    (function sigProy(i) {
+      if (i >= fichas.length) return sigPdf(0);
+      var m = fichas[i];
+      idbGet('proj_' + m.id, copiaSeguro(function (pl, to) {
+        if (to) fallos.push(m.nombre || m.id);           // tardó: puede estar ahí y no se leyó
+        else if (!pl) vacios++;                           // ficha sin proyecto (un borrado a medias)
+        else {
+          // se comprueba sin JSON.parse (un proyecto puede pesar cientos de MB)
+          var cabeza = pl.slice(0, 400);
+          if (/"app"\s*:\s*"mxp-planos"/.test(cabeza) && pl.indexOf('"state"') >= 0) {
+            var t = pon(new Blob([pl]));
+            cab.proyectos.push({ id: m.id, nombre: m.nombre || '', a: t.a, n: t.n });
+          } else vacios++;
+        }
+        setTimeout(function () { sigProy(i + 1); }, 0);
+      }));
+    })(0);
+    function sigPdf(j) {
+      if (j >= listaPdf.length) return termina();
+      idbGet(listaPdf[j], copiaSeguro(function (buf, to) {
+        if (buf && !to && (buf instanceof ArrayBuffer || ArrayBuffer.isView(buf))) {
+          var t = pon(new Blob([buf]));
+          cab.pdfs.push({ key: listaPdf[j], a: t.a, n: t.n });
+        } else if (to) pdfFallo++;                        // null = ese PDF nunca estuvo en este aparato
+        setTimeout(function () { sigPdf(j + 1); }, 0);
+      }));
+    }
+    function termina() {
+      var cabBlob = new Blob([JSON.stringify(cab)]);
+      var blob = new Blob([COPIA_MAGIA + ('000000000000' + cabBlob.size).slice(-12) + '\n', cabBlob].concat(trozos), { type: 'application/octet-stream' });
+      var f = new Date(), fecha = f.getFullYear() + '-' + ('0' + (f.getMonth() + 1)).slice(-2) + '-' + ('0' + f.getDate()).slice(-2);
+      saveFile('Planos - copia de todo ' + fecha + '.mxpcopia', blob);
+      if (!fallos.length) { try { localStorage.setItem(COPIA_KEY, f.toISOString()); } catch (e) {} }
+      copiaOcupada = false;
+      copiaNota();
+      var mb = (blob.size / 1048576).toFixed(1);
+      var msg = '💾 Copia de todo: ' + cab.proyectos.length + ' proyecto(s) y ' + cab.pdfs.length + ' PDF original(es), ' + mb + ' MB.';
+      var avisos = [];
+      if (fallos.length) avisos.push('⚠️ NO lleva ' + fallos.length + ' proyecto(s) que este aparato tardó demasiado en leer: ' + fallos.slice(0, 6).join(', ') + (fallos.length > 6 ? '…' : '') + '. Vuelve a hacer la copia en un momento.');
+      if (!okPend) avisos.push('⚠️ Lo último del proyecto abierto NO se pudo guardar en este aparato (almacenamiento lleno o que falla): la copia lleva su versión guardada anterior. Usa también 💾 Guardar para bajar el proyecto abierto tal como está.');
+      if (pdfFallo) avisos.push('Ojo: ' + pdfFallo + ' PDF original(es) tardaron demasiado en leerse; esos planos van como imagen (se ven, pero sin el zoom nítido).');
+      if (vacios) avisos.push(vacios + ' ficha(s) de la lista no tienen proyecto guardado detrás (un borrado a medias): no van en la copia, y no hace falta.');
+      if (avisos.length) uiAlert(msg + '\n\n' + avisos.join('\n\n'));
+      setHint(msg + ' Comprueba que el archivo quedó en Descargas (en el iPad, en Archivos) y guárdalo FUERA de este aparato: un USB o tu correo.');
+    }
+  }
+  var COPIA_NO_ES = 'Ese archivo no es una «copia de todo» de Planos (las que hace Proyecto → Copia → Guardar todo).\n\n(Un proyecto suelto, .mxp.json, se abre con Abrir.)';
+  function meteArchivo(file) {
+    if (copiaOcupada) { uiAlert('Ya hay una copia en marcha (guardando o metiendo): espera a que termine.'); return; }
+    copiaOcupada = true;
+    function sale(msg) { copiaOcupada = false; if (msg) uiAlert(msg); }
+    // «MXPCOPIA2\n» + 12 cifras con el largo del índice + «\n» = 23 bytes; luego el índice; luego las piezas
+    var CORTADA = 'Esta «copia de todo» está INCOMPLETA: el archivo se cortó (una descarga o una copia a medias). No se metió nada.\n\nVuelve a bajarla o a copiarla, o haz otra con «Guardar todo» en el aparato de donde salió.';
+    leeTrozo(file.slice(0, 23), true, copiaSeguro(function (pre) {
+      if (typeof pre !== 'string' || pre.slice(0, 10) !== COPIA_MAGIA) return sale(COPIA_NO_ES);
+      if (!/^\d{12}\n$/.test(pre.slice(10, 23))) return sale(file.size < 23 ? CORTADA : COPIA_NO_ES);
+      var L = parseInt(pre.slice(10, 22), 10), base = 23 + L;
+      if (!(L > 0 && L < 64 * 1048576)) return sale(COPIA_NO_ES);
+      if (base > file.size) return sale(CORTADA);   // empieza bien pero se cortó antes de terminar el índice
+      leeTrozo(file.slice(23, base), true, copiaSeguro(function (txt) {
+        var cab = null; try { cab = JSON.parse(txt); } catch (e) {}
+        if (!cab || cab.app !== COPIA_APP || cab.version !== 2 || !Array.isArray(cab.proyectos) || !Array.isArray(cab.pdfs)) return sale(COPIA_NO_ES);
+        metePiezas(file, cab, base, sale);
+      }));
+    }));
+  }
+  function metePiezas(file, cab, base, sale) {
+    guardaPendiente(copiaSeguro(function () {
+      var r = { nuevos: 0, iguales: 0, propios: 0, copias: 0, yaMetidas: 0, malos: 0, noGuardados: 0, pdfs: 0, pdfsFaltan: 0, vuelven: 0 }, hoy = new Date();
+      // (2ª ronda) el nombre del aparte dice de qué aparato viene: dos «(de la copia del 12/9)» no se confunden
+      var deDonde = String(cab.aparato || '').replace(/[\x00-\x1f«»]/g, '').slice(0, 40);
+      var sufijo = ' (de la copia ' + (deDonde ? 'de ' + deDonde + ', ' : 'del ') + (hoy.getMonth() + 1) + '/' + hoy.getDate() + ')';
+      var firmas = leeFirmas(), huAbierto = null;
+      setHint('Metiendo la copia (' + cab.proyectos.length + ' proyecto(s))…');
+      function trozo(x) {
+        var a = +x.a, n = +x.n;
+        return (Number.isFinite(a) && Number.isFinite(n) && a >= 0 && n >= 0 && base + a + n <= file.size) ? file.slice(base + a, base + a + n) : null;
+      }
+      // la huella de un proyecto guardado aquí (o null si no está, o el lugar de su ficha tardó)
+      function huellaDeAqui(idA, cb) {
+        idbGet('proj_' + idA, copiaSeguro(function (pl2, to) {
+          if (to) return cb('tardo');
+          if (!pl2) return cb(null);
+          var g = null; try { g = JSON.parse(pl2); } catch (e) {}
+          pl2 = null;
+          if (!g || !g.state || validaProyecto(g)) return cb('danado');
+          cb(huella(contenidoDe(normPj(g.state))), g);
+        }));
+      }
+      /* (4ª ronda) el proyecto ya está aquí IGUAL, pero puede faltar en la LISTA (la lista no llegó a
+         escribirse: la pestaña se recargó justo después de meter una copia, o un guardado muy lento se
+         rindió). Sin ficha, no se ve y la limpieza borraba su PDF; y meter la copia otra vez decía
+         «ya estaban iguales» sin devolverlo. Ahora vuelve a la lista. */
+      function enLista(idL) { return libIndex.some(function (m) { return m && m.id === idL; }); }
+      function vuelveALista(pjL, stL, tam, luego) {
+        if (!pjL || !idValido(pjL.id) || enLista(pjL.id) || soloLectura) return luego();
+        r.vuelven++;
+        actualizaIndice(fichaDe(pjL, stL, tam || 0), function () { luego(); });
+      }
+      (function sig(i) {
+        if (i >= cab.proyectos.length) return sigPdf(0);
+        function luego() { setTimeout(function () { sig(i + 1); }, 0); }
+        var t = trozo(cab.proyectos[i] || {});
+        if (!t) { r.malos++; return luego(); }
+        leeTrozo(t, true, copiaSeguro(function (pl) {
+          var p = null; try { p = typeof pl === 'string' ? JSON.parse(pl) : null; } catch (e) {}
+          pl = null;
+          if (!p || p.app !== 'mxp-planos' || validaProyecto(p)) { r.malos++; return luego(); }
+          normPj(p.state);
+          var pj = p.state.project, id = idValido(pj.id) ? pj.id : idDeterminista(pj);
+          // la huella se calcula solo si hace falta comparar (en un iPad, un set grande cuesta)
+          var hu = null;
+          function H() { return hu || (hu = huella(contenidoDe(p.state))); }
+          function registra(comoCopiaAparte, idN) {
+            if (comoCopiaAparte) {
+              // de dónde salió: si esta copia vuelve al aparato de origen SIN CAMBIOS, se reconoce como
+              // su propio trabajo. (3ª ronda) Con la huella del aparte tal como entra: si alguien trabajó
+              // en él, ya no es «lo mismo que salió» y tiene que entrar.
+              var idOrig = pj.id || id || '', hOrig = H();
+              pj.name = (pj.name || 'Proyecto') + sufijo; delete pj.revNube;
+              pj.id = idN;
+              pj.copiaDe = { id: idOrig, huella: hOrig };
+              pj.copiaDe.huellaAparte = huella(contenidoDe(p.state));   // contenidoDe no cuenta copiaDe
+            }
+            pj.id = idN;
+            registraSinAbrir(p, copiaSeguro(function (ok) {
+              if (!ok) { r.noGuardados++; return luego(); }
+              if (comoCopiaAparte) { r.copias++; firmas[H()] = idN; guardaFirmas(firmas); } else r.nuevos++;
+              if (nubeActiva()) encolaSubida(idN);         // que suba, si hay sesión
+              luego();
+            }));
+          }
+          // DISTINTO de lo de aquí (más nuevo o más viejo, no se sabe): entra aparte, una sola vez
+          function aparte() {
+            var ya = firmas[H()];
+            if (ya && libIndex.some(function (m) { return m && m.id === ya; })) { r.yaMetidas++; return luego(); }
+            registra(true, nuevoIdProyecto());
+          }
+          // un aparte que vuelve a casa: si su original sigue aquí IGUAL, es el propio trabajo de este aparato
+          function noEstaAqui() {
+            var cd = pj.copiaDe;
+            if (!(cd && idValido(cd.id) && cd.huella)) return registra(false, id);
+            // se trabajó en el aparte (o no se sabe): entra con su propio id, que no pisa nada
+            if (!cd.huellaAparte || cd.huellaAparte !== H()) return registra(false, id);
+            if (cd.id === (state.project && state.project.id)) {
+              if (huAbierto == null) { try { huAbierto = huella(contenidoDe(normPj(JSON.parse(payloadProyecto()).state))); } catch (e) { huAbierto = ''; } }
+              if (huAbierto === cd.huella) { r.propios++; return luego(); }
+              return registra(false, id);
+            }
+            huellaDeAqui(cd.id, function (h, g) {
+              if (h === cd.huella) { r.propios++; return vuelveALista(g && g.state && g.state.project, g && g.state, 0, luego); }
+              registra(false, id);
+            });
+          }
+          if (!id) return aparte();
+          // el proyecto ABIERTO se compara con lo que hay en pantalla (si está en blanco y sin
+          // guardar, escribir su proj_<id> por debajo lo pisaría el siguiente guardado)
+          if (id === (state.project && state.project.id)) {
+            if (huAbierto == null) { try { huAbierto = huella(contenidoDe(normPj(JSON.parse(payloadProyecto()).state))); } catch (e) { huAbierto = ''; } }
+            if (huAbierto === H()) { r.iguales++; return luego(); }
+            return aparte();
+          }
+          huellaDeAqui(id, function (h, g) {
+            if (h === 'tardo' || h === 'danado') return aparte();   // no se sabe qué hay, o está dañado: no se pisa
+            if (h == null) return noEstaAqui();                     // no está aquí: entra con su id (o es de aquí mismo)
+            // la ficha sale de lo guardado AQUÍ (su rev y su nube), no de lo que trae la copia
+            if (h === H()) { r.iguales++; return vuelveALista(g && g.state && g.state.project, g && g.state, 0, luego); }
+            aparte();
+          });
+        }));
+      })(0);
+      function sigPdf(j) {
+        if (j >= cab.pdfs.length) return fin();
+        var x = cab.pdfs[j] || {}, k = String(x.key || '');
+        // solo PDF: una copia (dañada o hecha a mano) no puede escribir ninguna otra clave
+        if (!/^pdfbin_[A-Za-z0-9_.-]{1,120}$/.test(k)) return sigPdf(j + 1);
+        var t = trozo(x); if (!t) { r.pdfsFaltan++; return sigPdf(j + 1); }   // la copia se cortó antes de ese PDF
+        idbHas(k, copiaSeguro(function (ya) {
+          if (ya) return sigPdf(j + 1);
+          leeTrozo(t, false, copiaSeguro(function (buf) {
+            if (!buf || !buf.byteLength) { r.pdfsFaltan++; return sigPdf(j + 1); }
+            idbSet(k, buf, copiaSeguro(function (ok) { if (ok) r.pdfs++; else r.pdfsFaltan++; sigPdf(j + 1); }));
+          }));
+        }));
+      }
+      function fin() {
+        guardaFirmas(firmas);
+        sale();
+        pintaLista(); copiaNota();
+        var partes = [];
+        if (r.nuevos) partes.push(r.nuevos + ' proyecto(s) nuevos en este aparato');
+        if (r.copias) partes.push(r.copias + ' DISTINTO(S) de lo que hay aquí: entraron aparte, como «…' + sufijo + '», y lo de aquí no se tocó — revisa cuál vale');
+        if (r.iguales) partes.push(r.iguales + ' ya estaban iguales');
+        if (r.vuelven) partes.push(r.vuelven + ' estaban guardados pero no salían en la lista: ya vuelven a salir');
+        if (r.propios) partes.push(r.propios + ' eran trabajo de este mismo aparato que ya está aquí igual (no se repiten)');
+        if (r.yaMetidas) partes.push(r.yaMetidas + ' ya se habían metido aparte antes (no se repiten)');
+        if (r.pdfs) partes.push(r.pdfs + ' PDF original(es)');
+        if (r.pdfsFaltan) partes.push('⚠️ ' + r.pdfsFaltan + ' PDF original(es) NO entraron (la copia está cortada o el aparato está lleno): esos planos se ven, pero sin zoom nítido, ni Buscar, ni enlaces entre hojas');
+        if (r.malos) partes.push('⚠️ ' + r.malos + ' proyecto(s) no se pudieron leer de la copia (está dañada o cortada)');
+        if (r.noGuardados) partes.push('⚠️ ' + r.noGuardados + ' proyecto(s) no se pudieron GUARDAR en este aparato (¿lleno?): la copia está bien, libera espacio y vuelve a meterla');
+        uiAlert('Copia metida: ' + (partes.join('; ') || 'no traía nada') + '.\n\nLos proyectos están en la lista de Proyecto.');
+        setHint('Copia metida');
+      }
+    }));
+  }
+  (function () {
+    var bG = $('#pjCopiaTodo'), bM = $('#pjCopiaMete'), inp = $('#pjCopiaArchivo');
+    if (bG) bG.addEventListener('click', copiaDeTodo);
+    if (bM && inp) {
+      bM.addEventListener('click', function () { inp.value = ''; inp.click(); });
+      inp.addEventListener('change', function () { var f = inp.files && inp.files[0]; if (f) meteArchivo(f); });
+    }
+    setTimeout(copiaNota, 2500);
+  })();
+  window.__copiaDbg = { nota: function () { copiaNota(); return ($('#pjCopiaNota') || {}).textContent; }, ocupada: function () { return copiaOcupada; },
+    contenido: function () { return huella(contenidoDe(normPj(JSON.parse(payloadProyecto()).state))); } };
   var PJ_FIELDS = { pjName: 'name', pjClient: 'client', pjAddress: 'address', pjJob: 'job', pjSheetNo: 'sheetNo', pjSheetTitle: 'sheetTitle', pjDrawn: 'drawn' };
   Object.keys(PJ_FIELDS).forEach(function (id) {
     $('#' + id).addEventListener('input', function () {
@@ -19367,6 +20241,7 @@
           if (id === 'pjSheetNo') sh.no = this.value;
           else sh.title = this.value;
           renderSheetTabs();
+          if (id === 'pjSheetNo') refreshCounts();   // D6: el aviso «Conteo de la hoja …» dice el nombre nuevo
         }
       }
       scheduleAutosave();
@@ -19550,6 +20425,9 @@
   function renderSheetTabs() {
     var el = $('#sheetTabs');
     if (!el) return;
+    // N1: el visor de al lado sigue a las hojas (nombres, altas, bajas, la que está abierta)
+    if (typeof visorRefresca === 'function') setTimeout(visorRefresca, 0);
+    setTimeout(pintaLinksHojas, 0);   // N7: un nombre de hoja nuevo puede volver enlace un texto del PDF
     var html = '';
     state.sheets = (state.sheets || []).filter(function (sh) { return sh && typeof sh === 'object'; });
     if (!state.sheets.length) state.sheets.push({ no: 'E-1', title: '', data: null });
@@ -19607,11 +20485,16 @@
         uiPrompt('Número de la hoja (ej: E-2):', state.sheets[i].no || '', function (v) {
           if (v === null || v === '') return;
           state.sheets[i].no = v;
-          if (i === state.curSheet) { state.project.sheetNo = v; syncProjectInputs(); }
+          if (i === state.curSheet) { state.project.sheetNo = v; syncProjectInputs(); refreshCounts(); }
           renderSheetTabs(); scheduleAutosave();
         });
       });
+      // D9: con ratón, al pararse encima sale la miniatura de la hoja (su plano de fondo)
+      b.addEventListener('mouseenter', function () { if (hojaPreviaCabe()) hojaPreviaPide(parseInt(b.dataset.i, 10), b); });
+      b.addEventListener('mouseleave', hojaPreviaQuita);
+      b.addEventListener('mousedown', hojaPreviaQuita);
     });
+    hojaPreviaQuita();
     var ad = $('#stAdd');
     if (ad) ad.addEventListener('click', function () {
       uiPrompt('Número de la hoja nueva (ej: E-2):', 'E-' + (state.sheets.length + 1), function (v) {
@@ -19619,6 +20502,72 @@
         addSheet(v);
       });
     });
+  }
+
+  /* D9 (09/12) · miniatura de cada hoja al pasar el ratón por su pestaña: se reconoce la
+     hoja por su dibujo antes de cambiar. Sale del plano de fondo, reducido UNA vez a 240 px
+     (se guarda por fondo: el set de 25 hojas no decodifica 25 planos enteros cada vez).
+     En el iPad no hay «pasar por encima»: ahí no sale (la × solo va en la hoja abierta). */
+  var hojaMini = {}, hojaMiniBg = typeof WeakMap === 'function' ? new WeakMap() : null, hojaPreviaT = null, hojaPreviaI = -1;
+  function hojaPreviaCabe() {
+    try { return !document.body.classList.contains('touch') && window.matchMedia && window.matchMedia('(hover: hover)').matches; } catch (e) { return false; }
+  }
+  /* La miniatura de la hoja i. fondoDeHoja lee el JSON entero de la hoja, así que por hoja se
+     guarda SOLO la miniatura ya hecha (no el plano entero: un set de 25 hojas no se duplica en
+     memoria) mientras su data no cambie. La dirección del plano pasa por urlFondoSegura, igual
+     que el fondo (una hoja dañada o hecha a mano no da error). */
+  function hojaPreviaFuente(i, cb) {
+    var sh = (state.sheets || [])[i], guardable = i !== state.curSheet && sh && typeof sh.data === 'string' && hojaMiniBg;
+    // al acertar se apunta al texto de AHORA: «Guardar» reescribe sh.data igual pero nuevo, y el viejo se quedaba retenido
+    if (guardable) { var c = hojaMiniBg.get(sh); if (c && c.data === sh.data) { c.data = sh.data; cb(c.mini); return; } }
+    var bg = i === state.curSheet ? state.bg : fondoDeHoja(i), u = null;
+    try { u = bg && urlFondoSegura(bg.url); } catch (e) { u = null; }
+    function guarda(m) { if (guardable) hojaMiniBg.set(sh, { data: sh.data, mini: m }); cb(m); }
+    if (u) hojaMiniDe(u, guarda); else guarda(null);
+  }
+  function hojaMiniDe(url, cb) {
+    var k = url.length + ':' + url.slice(0, 64) + url.slice(-64);
+    if (hojaMini[k]) { cb(hojaMini[k]); return; }
+    var im = new Image();
+    im.onload = function () {
+      var r = null;
+      try {
+        var W = 240, H = Math.max(1, Math.round(W * im.naturalHeight / (im.naturalWidth || 1)));
+        var c = document.createElement('canvas'); c.width = W; c.height = H;
+        var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(im, 0, 0, W, H);
+        r = c.toDataURL('image/jpeg', 0.75);
+      } catch (e) {}
+      if (r) hojaMini[k] = r;
+      cb(r || url);
+    };
+    im.onerror = function () { cb(null); };
+    im.src = url;
+  }
+  function hojaPreviaQuita() {
+    clearTimeout(hojaPreviaT); hojaPreviaI = -1;
+    var el = document.getElementById('hojaPrevia'); if (el) el.hidden = true;
+  }
+  function hojaPreviaPide(i, tab) {
+    clearTimeout(hojaPreviaT); hojaPreviaI = i;
+    hojaPreviaT = setTimeout(function () {
+      if (hojaPreviaI !== i || !tab.isConnected) return;
+      var sh = state.sheets[i] || {};
+      var nombre = (sh.no || ('Hoja ' + (i + 1))) + (sh.title ? ' · ' + sh.title : '');
+      function pinta(src) {
+        if (hojaPreviaI !== i || !tab.isConnected) return;
+        var cw = $('#canvasWrap'); if (!cw) return;
+        var el = document.getElementById('hojaPrevia');
+        if (!el) { el = document.createElement('div'); el.id = 'hojaPrevia'; el.setAttribute('aria-hidden', 'true'); cw.appendChild(el); }
+        el.innerHTML = (src ? '<img alt="" src="' + esc(src) + '">' : '<div class="hpVacia">Sin plano de fondo</div>') +
+          '<div class="hpNom">' + esc(nombre) + (i === state.curSheet ? ' <span>(la abierta)</span>' : '') + '</div>';
+        el.hidden = false;
+        var rc = cw.getBoundingClientRect(), rt = tab.getBoundingClientRect();
+        var x = Math.max(6, Math.min(rt.left - rc.left, rc.width - el.offsetWidth - 6));
+        el.style.left = x + 'px';
+        el.style.bottom = (rc.bottom - rt.top + 6) + 'px';
+      }
+      hojaPreviaFuente(i, pinta);
+    }, 350);
   }
 
   /* ---------------- archivo: fondo, abrir, guardar ---------------- */
@@ -19990,6 +20939,7 @@
             pdfLive[state.curSheet] = { doc: ar.doc, page: q.pg };
             if (ar.pdfKey) { state.bg.pdfId = ar.pdfKey; state.bg.pdfPage = q.pg; if (vista) state.bg.vista = 1; }
             pintaPanelDer();   // (v36.C) el «PDF encima del original» aparece en cuanto hay pdfId
+            pintaLinksHojas();   // N7: el PDF nuevo de esta hoja trae sus propios números de hoja
           } else {
             // las demás se arman enteras, sin activarlas: así no se pierde el undo
             S.nuevas.push({ hoja: hojaConFondo(nom, bgDePagina(url, Math.round(vp.width), Math.round(vp.height), vp1.width / 72, vp1.height / 72, ar.pdfKey, q.pg, vista)), doc: ar.doc, pg: q.pg });
@@ -20171,10 +21121,11 @@
             pdfLive[state.curSheet] = { doc: doc, page: pageNum };
             if (pdfKey) { state.bg.pdfId = pdfKey; state.bg.pdfPage = pageNum; if (vista) state.bg.vista = 1; encolaPdfNube(pdfKey); }
             pintaPanelDer();   // (v36.C) el «PDF encima del original» aparece en cuanto hay pdfId
+            pintaLinksHojas();   // N7: el PDF nuevo de esta hoja trae sus propios números de hoja
             if (!state.sheets[state.curSheet].no) {
               state.sheets[state.curSheet].no = 'PG-1';
               state.project.sheetNo = 'PG-1';
-              syncProjectInputs(); renderSheetTabs();
+              syncProjectInputs(); renderSheetTabs(); refreshCounts();   // D6: el aviso del conteo con el nombre nuevo
             }
             scheduleHires();
           }
@@ -22187,6 +23138,8 @@
     state.printScale = o.state.printScale || 'fit';
     state.printSello = o.state.printSello || '';
     $('#pjScale').value = state.printScale;
+    // F7: el papel del proyecto (los de antes, en carta)
+    var pp0 = $('#pjPapel'); if (pp0) { pp0.value = o.state.printPapel || 'carta'; if (!pp0.value) pp0.value = 'carta'; state.printPapel = pp0.value; }
     ponEqName(!!o.state.eqNameOff);   // la casilla de los nombres viaja con el proyecto
     // (auditoria 31/08) se guardaba y no se restauraba. (v36.C) Y si el proyecto
     // no la trae, de fábrica: antes se quedaba la del proyecto anterior.
@@ -22204,6 +23157,7 @@
     try { migraDemoNombres(); } catch (e) {}
     renderSheetTabs(); updateBgLinesBtn();
     applyView(); refresh();
+    try { limpiaBusca(); } catch (e) {}   // (4ª ronda) los resultados de Buscar eran del proyecto anterior
     try { purgaPdfBin(); } catch (e) {}   // lo que el proyecto nuevo no usa, fuera
     // (7.1) lo abierto queda registrado en la biblioteca, sin subir el rev
     if (!restaurando) { try { guardaEnBiblioteca(false); } catch (e) {} }
@@ -22398,7 +23352,7 @@
     // 'bgHires' (auditoria 31/08): la teja nitida del PDF de fondo es una
     // ayuda de PANTALLA que se pinta encima de la imagen del fondo; al PNG/PDF
     // iban las dos al 0.7 una sobre otra y salia un rectangulo mas oscuro
-    ['gGridBase', 'gSel', 'gPreview', 'gMeasure', 'gGuia', 'gBusca', 'gVisual', 'bgHires'].forEach(function (id) {
+    ['gGridBase', 'gSel', 'gPreview', 'gMeasure', 'gGuia', 'gBusca', 'gVisual', 'bgHires', 'gLinks'].forEach(function (id) {   // gLinks: N7, los enlaces entre hojas son de pantalla
       var n = clone.querySelector('#' + id);
       if (n) n.parentNode.removeChild(n);
     });
@@ -22449,6 +23403,26 @@
   // landscape siempre, una casa mas alta que ancha se imprimia metida en una
   // franja del medio con medio papel en blanco a los lados — y el plano salia
   // la mitad de grande de lo que se ve en la app.
+  /* F7 (09/12) EL TAMAÑO DEL PAPEL. Solo se imprimía en carta; la ciudad y los GC piden
+     11×17 o 24×36 y había que rehacer el PDF en otro programa. Lados en pulgadas (L =
+     largo, S = corto); zoom = cuánto crecen la carátula y la leyenda para que en un
+     papel grande no queden como una tarjetita. */
+  var PAPELES = {
+    carta:    { L: 11, S: 8.5, nom: 'carta', zoom: 1 },
+    tabloide: { L: 17, S: 11,  nom: '11×17', zoom: 1.35 },
+    archC:    { L: 24, S: 18,  nom: '18×24', zoom: 1.9 },
+    archD:    { L: 36, S: 24,  nom: '24×36', zoom: 2.6 }
+  };
+  function papelActual() {
+    var el = document.getElementById('pjPapel');
+    var v = (el && el.value) || state.printPapel || 'carta';
+    return PAPELES[v] ? v : 'carta';
+  }
+  // el área de dibujo que deja el papel (pulgadas): márgenes, marco y carátula (que crece con el zoom)
+  function utilPapel(vertical) {
+    var P = PAPELES[papelActual()];
+    return vertical ? { w: P.S - 0.9, h: P.L - (0.6 + 1.0 * P.zoom) } : { w: P.L - 0.7, h: P.S - (0.6 + 1.7 * P.zoom) };
+  }
   function ponOrientacion(vertical) {
     var st = document.getElementById('printPageCss');
     if (!st) {
@@ -22456,7 +23430,12 @@
       st.id = 'printPageCss';
       document.head.appendChild(st);
     }
-    st.textContent = '@media print{@page{size:' + (vertical ? 'portrait' : 'landscape') + ';margin:8mm}}';
+    var P = PAPELES[papelActual()], mm = 25.4;
+    // la altura de la hoja: en carta da los 186 mm (apaisada) y 262 mm (de pie) de siempre
+    var alto = vertical ? (P.L * mm - 17.4) : (P.S * mm - 30);
+    st.textContent = '@media print{@page{size:' + (vertical ? P.S + 'in ' + P.L + 'in' : P.L + 'in ' + P.S + 'in') + ';margin:8mm}}' +
+      '#printSheet .sheetFrame,#printSheet.vert .sheetFrame{height:' + alto.toFixed(1) + 'mm}' +
+      (P.zoom !== 1 ? '#printSheet .titleBlock,#printSheet .legend{zoom:' + P.zoom + '}' : '');
     var ps = document.getElementById('printSheet');
     if (ps) ps.classList.toggle('vert', !!vertical);
   }
@@ -22580,10 +23559,33 @@
 
   /* Texto de una página, normalizado a 0..1 sobre el papel: así vale para
      cualquier tamaño del fondo, y no hay que rehacerlo si se recalibra. */
-  function textoDePagina(rec, cb) {
+  var buscaEnCurso = {};      // (revisión 09/12) 'pdfId:pagina' → los que esperan su texto: se extrae UNA vez
+  function textoDePagina(rec, cb, plazo) {
     if (!rec || !rec.doc) { cb(null); return; }
-    var k = (rec.key || 'x') + ':' + rec.page;
-    if (buscaCache[k]) { cb(buscaCache[k]); return; }
+    /* (revisión 09/12) SIN llave (el pdfId de la hoja) no se guarda ni se comparte: antes caía a
+       «x:página», y dos hojas de PDF distintos, las dos «página 1», compartían el texto (la
+       segunda leyenda salía con las descripciones de la primera tabla). */
+    var conLlave = !!rec.key, k = rec.key + ':' + rec.page;
+    if (conLlave && buscaCache[k]) { cb(buscaCache[k]); return; }
+    /* los enlaces entre hojas (N7) lo piden en cada repintado: mientras la página se lee, las
+       demás llamadas esperan a esa misma lectura (antes, una hoja de 12 000 textos se extraía
+       14 veces seguidas en el mismo worker del zoom nítido).
+       (3ª ronda) El plazo es de quien lo pide (`plazo`, en ms): los enlaces no esperan para
+       siempre, pero Buscar y Leer leyenda esperan el texto de verdad (con un plazo común, en un
+       set grande del iPad las últimas hojas quedaban fuera de «Buscar en todo el set» sin avisar). */
+    var yo = { f: cb, hecho: false };
+    if (plazo > 0) setTimeout(function () { if (!yo.hecho) { yo.hecho = true; try { yo.f(null); } catch (e) {} } }, plazo);
+    if (conLlave) {
+      buscaEnCurso = buscaEnCurso || {};
+      if (buscaEnCurso[k]) { buscaEnCurso[k].push(yo); return; }
+      buscaEnCurso[k] = [yo];
+    }
+    function fin(v) {
+      var ws = conLlave ? (buscaEnCurso[k] || []) : [yo];
+      if (conLlave) delete buscaEnCurso[k];
+      ws.forEach(function (w) { if (!w.hecho) { w.hecho = true; try { w.f(v); } catch (e) {} } });
+    }
+    cb = function (v) { if (v && conLlave) buscaCache[k] = v; fin(v); };
     rec.doc.getPage(rec.page).then(function (page) {
       var vp = page.getViewport({ scale: 1 });
       return page.getTextContent().then(function (tc) {
@@ -22597,19 +23599,30 @@
              multiplicarlos otra vez por la escala de la letra, la caja de
              "PANEL A" salía 24 veces más alta y el recuadro caía FUERA de la
              hoja, por encima del borde de arriba (y = -0.61 del papel). */
-          var escY = Math.hypot(tr[1], tr[3]) || 1;      // alto de la letra, en puntos
+          var escY = Math.hypot(tr[2], tr[3]) || 1;      // alto de la letra, en puntos
           var an = (it.width > 0 ? it.width : t.length * escY * 0.5);
           var al = (it.height > 0 ? it.height : escY);
+          /* (revisión 09/12) TEXTO GIRADO: «MATCH LINE - SEE SHEET E-2» va en vertical junto a la
+             línea de corte. La caja se arma con las cuatro esquinas reales (a lo largo de la línea
+             base y hacia arriba de la letra, con un 25 % de bajada), no como si estuviera acostado:
+             antes caía lejos del texto. En texto horizontal da exactamente lo mismo que antes. */
+          var ul = Math.hypot(tr[0], tr[1]) || 1, ux = tr[0] / ul, uy = tr[1] / ul;
+          var vx = tr[2] / escY, vy = tr[3] / escY;        // «hacia arriba» de la letra, en pantalla
+          var e = tr[4], f = tr[5], xs = [], ys = [];
+          [[0, 1], [an, 1], [0, -0.25], [an, -0.25], [0, 0], [an, 0]].forEach(function (q) {
+            xs.push(e + ux * q[0] + vx * al * q[1]); ys.push(f + uy * q[0] + vy * al * q[1]);
+          });
+          var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
           out.push({
             txt: t,
-            x: tr[4] / vp.width,
-            y: (tr[5] - al) / vp.height,        // tr[5] es la línea base: la caja empieza arriba
-            w: an / vp.width,
-            h: al * 1.25 / vp.height
+            x: x0 / vp.width,
+            y: y0 / vp.height,
+            w: (x1 - x0) / vp.width,
+            h: (y1 - y0) / vp.height,
+            dir: Math.abs(ux) >= Math.abs(uy) ? (ux >= 0 ? 'h+' : 'h-') : (uy < 0 ? 'v-' : 'v+')   // hacia dónde corre el texto
           });
         });
-        buscaCache[k] = out;
-        cb(out);
+        cb(out);   // (lo guarda en la caché solo si la página trae su llave)
       });
     }).catch(function () { cb(null); });
   }
@@ -22628,8 +23641,8 @@
   var diagCache = {};
   function diagnosticoPagina(rec, cb) {
     if (!rec || !rec.doc || typeof pdfjsLib === 'undefined' || !pdfjsLib.OPS) { cb(null); return; }
-    var k = (rec.key || 'x') + ':' + rec.page;
-    if (diagCache[k]) { cb(diagCache[k]); return; }
+    var k = rec.key ? rec.key + ':' + rec.page : null;   // sin llave no se guarda (dos PDF «página 1» no son la misma)
+    if (k && diagCache[k]) { cb(diagCache[k]); return; }
     rec.doc.getPage(rec.page).then(function (page) {
       return Promise.all([page.getOperatorList(), page.getTextContent()]).then(function (a) {
         var OPS = pdfjsLib.OPS, fn = a[0].fnArray || [];
@@ -22644,7 +23657,7 @@
                : (d.trazos >= 40 && d.trazos > d.imgs * 20) ? 'curvas'
                : (d.imgs > 0 && d.trazos < 40) ? 'escaneado'
                : 'vacio';
-        diagCache[k] = d;
+        if (k) diagCache[k] = d;
         cb(d);
       });
     }).catch(function () { cb(null); });
@@ -22668,15 +23681,119 @@
     });
     return out;
   }
+  /* (revisión 09/12) cada búsqueda lleva su número y solo vale la ÚLTIMA: si Edgar escribía
+     mientras pdf.js todavía leía la página, los resultados de la búsqueda vieja («LP») se
+     juntaban con los de la nueva («LP-1») y «→ Conteo» ponía marcas de más. */
+  var buscaTok = 0, buscaResQ = '';
+  /* (3ª ronda) de qué búsqueda son los resultados que hay: la palabra y las dos casillas. Enter,
+     «→ Conteo» y «Resaltar» comprueban que siguen siendo los de la casilla (escribir «GFCI» y dar
+     Enter enseguida usaba los de «PANEL», con el nombre nuevo). */
+  function firmaBusca() { return String(($('#buscaTxt') || {}).value || '').trim() + '|' + !!($('#buscaTodas') || {}).checked + '|' + !!($('#buscaEntera') || {}).checked; }
+  /* (4ª ronda) los resultados son de UN proyecto y de unas hojas: buscar «GFCI» en la Obra A y abrir
+     la Obra B dejaba los 3 de A, y «→ Conteo» ponía 3 marcas en B donde no hay nada. Se apunta en qué
+     proyecto, en qué hoja (por posición) y con qué PDF se buscó; si algo de eso cambió (otro proyecto,
+     una hoja borrada o movida, otro plano de fondo), los resultados ya no valen y se vuelve a buscar. */
+  var buscaProjQ = null, buscaHojasQ = [], buscaVivasQ = null, buscaNota = '', buscaTrasAbrir = false, buscaAbriendo = null, buscaNotaReintenta = false, buscaEsperaPdf = null;
+  /* (chequeo final) llamado al abrirse un PDF (loadPdfLive, por cualquier camino): si Buscar lo esperaba, se busca;
+     con Buscar cerrado, se deja para cuando se abra (los resultados quedan viejos y al abrir se busca). */
+  function buscaLlegoPdf(key) {
+    if (!buscaEsperaPdf || buscaEsperaPdf !== key) return;
+    buscaEsperaPdf = null;
+    if (buscaAbierto()) buscaEnPdf(); else buscaResQ = '';
+  }
+  // cuántas hojas tienen su PDF abierto en esta sesión (sin leer el JSON de cada hoja: Enter se toca mucho)
+  function buscaVivas() { var n = 0; Object.keys(pdfLive).forEach(function (k) { if (pdfLive[k] && pdfLive[k].doc && state.sheets && state.sheets[+k]) n++; }); return n; }
+  function buscaAlDia() {
+    if (buscaResQ !== firmaBusca() || buscaProjQ !== ((state.project || {}).id || '')) return false;
+    // (5ª ronda) con «Todo el set»: si desde la búsqueda se abrió el PDF de otra hoja, esa hoja no se buscó
+    if (buscaVivasQ != null && buscaVivas() !== buscaVivasQ) return false;
+    return buscaHojasQ.every(function (s) { var r = pdfLive[s.i]; return state.sheets && state.sheets[s.i] === s.sh && r && r.doc === s.doc; });
+  }
+  // (4ª ronda) al abrir otro proyecto, la búsqueda del anterior se vacía (la lista, los recuadros amarillos y la casilla)
+  function limpiaBusca() {
+    buscaTok++; buscaRes = []; buscaIdx = -1; buscaResQ = ''; buscaProjQ = null; buscaHojasQ = []; buscaVivasQ = null; buscaNota = ''; buscaAbriendo = null; buscaNotaReintenta = false; buscaEsperaPdf = null;
+    var bt = $('#buscaTxt'); if (bt) bt.value = '';
+    pintaBusca(''); pintaMarcasBusca();
+  }
   function buscaEnPdf() {
+    var miBusca = ++buscaTok, res = [];
+    var trasAbrir = buscaTrasAbrir; buscaTrasAbrir = false;
+    buscaResQ = firmaBusca(); buscaProjQ = (state.project || {}).id || ''; buscaHojasQ = []; buscaVivasQ = null; buscaNota = ''; buscaAbriendo = null; buscaNotaReintenta = false; buscaEsperaPdf = null;
     var q = String(($('#buscaTxt') || {}).value || '').trim();
     var todas = !!($('#buscaTodas') || {}).checked;
     buscaRes = []; buscaIdx = -1;
     pintaBusca(q ? 'buscando' : '');
     if (!q) { pintaMarcasBusca(); return; }
+    /* F22 (5ª ronda) · «Todo el set» buscaba solo en las hojas cuyo PDF ya estaba abierto. Con un set de
+       PDF sueltos (uno por hoja, lo normal), al volver a abrir la app solo está abierto el de la hoja que
+       se ve: «GFCI» daba 2 en vez de 8 y «→ Conteo» se quedaba corto, sin aviso. Ahora se abren primero
+       los PDF que falten (de uno en uno: el iPad no se ahoga) y después se busca; si alguno no está en
+       este aparato ni en la nube, se dice cuántas hojas no se buscaron. */
+    if (todas) {
+      // (6ª/7ª ronda) para la nota: por qué no se buscó cada hoja (la nube dijo que no está, la señal, la nube, la sesión, el aparato)
+      var faltan = {}, ks = [], noEstan = [], porMotivo = { red: [], nube: [], sesion: [], aparato: [] };
+      (state.sheets || []).forEach(function (sh, i) {
+        if (pdfLive[i] && pdfLive[i].doc) return;
+        var bgI = fondoDeHoja(i);
+        if (!bgI || !bgI.pdfId) return;
+        var nom = (sh && sh.no) || ('H' + (i + 1)), fr = pdfFalloRed[bgI.pdfId];
+        if (pdfSinNube[bgI.pdfId]) noEstan.push(nom);
+        else (porMotivo[(fr && fr.por) || 'red'] || porMotivo.red).push(nom);
+        /* (7ª ronda) con señal débil cada bajada se cuelga hasta un minuto: una búsqueda nueva NO vuelve a
+           pedir los PDF que ya fallaron por la señal, la nube o la sesión (eso lo hace «Buscar otra vez», la
+           señal que vuelve o entrar al estimador). Lo que tardó en el aparato sí se vuelve a leer. */
+        // (8ª ronda) lo de la sesión o la nube se vuelve a intentar pasado un minuto (la señal débil, solo con el botón)
+        if (fr && fr.por !== 'aparato' && (fr.por === 'red' || Date.now() - fr.t < 60000)) return;
+        if (!faltan[bgI.pdfId]) { faltan[bgI.pdfId] = bgI; ks.push(bgI.pdfId); }
+      });
+      if (ks.length && !trasAbrir) {
+        buscaAbriendo = { tok: miBusca, n: ks.length, hecho: 0 };
+        pintaBusca('abriendo');
+        (function sig(j) {
+          if (miBusca !== buscaTok) return;                     // otra búsqueda más nueva (o se cerró Buscar): esta ya no sigue
+          if (j >= ks.length) { buscaAbriendo = null; buscaTrasAbrir = true; buscaEnPdf(); return; }
+          buscaAbriendo.hecho = j; if (j && buscaAbierto()) pintaBusca('abriendo');   // «Abriendo 2 de 5…»
+          loadPdfLive(faltan[ks[j]], function () { setTimeout(function () { sig(j + 1); }, 0); });
+        })(0);
+        return;
+      }
+      var cuales = function (l) { return l.slice(0, 6).join(', ') + (l.length > 6 ? '…' : ''); };
+      var notas = [], otraVez = ' Toca «Buscar otra vez» cuando haya señal.';
+      if (noEstan.length) notas.push('⚠ ' + noEstan.length + ' hoja(s) no se buscaron (' + cuales(noEstan) + '): su PDF no está en este aparato ni en la nube (ábrelo en el aparato donde lo importaste para que suba).');
+      if (porMotivo.red.length) notas.push('⚠ ' + porMotivo.red.length + ' hoja(s) no se buscaron (' + cuales(porMotivo.red) + '): su PDF no pudo bajar de la nube (sin señal).' + otraVez);
+      if (porMotivo.nube.length) notas.push('⚠ ' + porMotivo.nube.length + ' hoja(s) no se buscaron (' + cuales(porMotivo.nube) + '): la nube no contestó bien al pedir su PDF. Toca «Buscar otra vez» en un momento.');
+      if (porMotivo.sesion.length) notas.push('⚠ ' + porMotivo.sesion.length + ' hoja(s) no se buscaron (' + cuales(porMotivo.sesion) + '): su PDF no está en este aparato; entra en el estimador para que baje de la nube.');
+      if (porMotivo.aparato.length) notas.push('⚠ ' + porMotivo.aparato.length + ' hoja(s) no se buscaron (' + cuales(porMotivo.aparato) + '): este aparato no pudo leer su PDF a tiempo. Toca «Buscar otra vez» (si sigue igual, recarga la app).');
+      buscaNotaReintenta = !!(porMotivo.red.length || porMotivo.nube.length || porMotivo.aparato.length || (porMotivo.sesion.length && nubeUid()));
+      buscaNota = notas.join(' ');
+      buscaVivasQ = buscaVivas();
+    }
     var hojas = hojasConPdf(todas);
+    buscaHojasQ = hojas.map(function (h) { return { i: h.i, sh: state.sheets[h.i], doc: h.rec.doc }; });
     if (!hojas.length) {
-      pintaBusca(state.bg ? 'sinpdf' : 'sinfondo');
+      /* (8ª ronda) la hoja SÍ tiene PDF, pero todavía no está abierto (bajando de la nube, o no pudo bajar): no se
+         dice «el fondo es una imagen, vuelve a importarlo» (falso). Se dice lo que pasa, se abre, y se busca sola al llegar. */
+      if (!buscaNota && !todas && state.bg && state.bg.pdfId) {
+        var idH = state.bg.pdfId;
+        // (chequeo final) si ya se sabe por qué no está, se dice eso (no «se busca en cuanto llegue», que no va a llegar)
+        var notaH = function () {
+          var fr = pdfFalloRed[idH];
+          if (pdfSinNube[idH]) return { t: 'El PDF de esta hoja no está en este aparato ni en la nube: aquí no se puede buscar (ábrelo en el aparato donde lo importaste para que suba).', re: false };
+          if (fr && fr.por === 'red') return { t: 'El PDF de esta hoja no pudo bajar de la nube (sin señal). Toca «Buscar otra vez» cuando haya señal.', re: true };
+          if (fr && fr.por === 'nube') return { t: 'La nube no contestó bien al pedir el PDF de esta hoja. Toca «Buscar otra vez» en un momento.', re: true };
+          if (fr && fr.por === 'sesion') return { t: 'El PDF de esta hoja no está en este aparato: entra en el estimador para que baje de la nube.', re: !!nubeUid() };
+          if (fr && fr.por === 'aparato') return { t: 'Este aparato no pudo leer el PDF de esta hoja a tiempo. Toca «Buscar otra vez» (si sigue igual, recarga la app).', re: true };
+          return { t: 'El PDF de esta hoja todavía no está abierto (está bajando de la nube): se busca en cuanto llegue.', re: true };
+        };
+        var nh = notaH(); buscaNota = nh.t; buscaNotaReintenta = nh.re;
+        // (chequeo final) Buscar se acuerda de qué PDF espera: si llega por otro lado (el zoom) o con Buscar cerrado, se busca igual
+        buscaEsperaPdf = idH;
+        loadPdfLive(state.bg, function (ok) {
+          if (miBusca !== buscaTok) return;
+          if (!ok) { var n2 = notaH(); buscaNota = n2.t; buscaNotaReintenta = n2.re; if (buscaAbierto()) pintaBusca('nota'); }
+        });
+      }
+      pintaBusca(buscaNota ? 'nota' : state.bg ? 'sinpdf' : 'sinfondo');
       return;
     }
     var pend = hojas.length, ql = q.toLowerCase(), conTexto = 0;
@@ -22698,21 +23815,23 @@
     }
     hojas.forEach(function (h) {
       textoDePagina(h.rec, function (items) {
+        if (miBusca !== buscaTok) return;          // ya hay una búsqueda más nueva
         if (items && items.length) conTexto++;
         (items || []).forEach(function (it) {
           if (!casa(it.txt)) return;
-          buscaRes.push({
+          res.push({
             hoja: h.i, txt: it.txt,
             x: h.bg.x + it.x * h.bg.w, y: h.bg.y + it.y * h.bg.h,
             w: it.w * h.bg.w, h: it.h * h.bg.h
           });
         });
         if (--pend === 0) {
-          buscaRes.sort(function (a, b) { return a.hoja - b.hoja || a.y - b.y || a.x - b.x; });
+          buscaRes = res.sort(function (a, b) { return a.hoja - b.hoja || a.y - b.y || a.x - b.x; });
           if (conTexto) { pintaBusca(''); pintaMarcasBusca(); return; }
           // ninguna hoja trae texto: antes de decir "es una foto", se mira
           pintaBusca('buscando');
           diagnosticoPagina(hojas[0].rec, function (d) {
+            if (miBusca !== buscaTok) return;
             pintaBusca(d && d.tipo === 'curvas' ? 'curvas' : d && d.tipo === 'vacio' ? 'vacio' : 'escaneado', d);
             pintaMarcasBusca();
           });
@@ -22725,7 +23844,18 @@
   function pintaBusca(estado, diag) {
     var lista = $('#buscaLista'), n = $('#buscaN');
     if (!lista) return;
-    if (estado === 'buscando') { lista.innerHTML = '<div class="bMuted">Buscando…</div>'; if (n) n.textContent = ''; return; }
+    if (estado === 'buscando') { lista.innerHTML = '<div class="bMuted">Buscando…</div>'; if (n) n.textContent = ''; pintaBotonesBusca(); return; }
+    // (6ª ronda) mientras se abren los PDF del set no se dice «No aparece» (aún no se buscó), aunque se cierre y se abra Buscar
+    if (estado === 'abriendo' || (!estado && buscaAbriendo && buscaAbriendo.tok === buscaTok)) {
+      var ab = buscaAbriendo || {}, cuenta = ab.hecho ? (ab.hecho + 1) + ' de ' + ab.n : String(ab.n || '');
+      // (8ª ronda) la sugerencia solo si la hoja que se ve ya tiene su PDF abierto (si no, quitar «Todo el set» no ayuda)
+      var yaEsta = pdfLive[state.curSheet] && pdfLive[state.curSheet].doc;
+      lista.innerHTML = '<div class="bMuted">Abriendo ' + cuenta + ' PDF del set para buscar en todas las hojas…' + (yaEsta ? ' <span class="bMuted">(quita «Todo el set» para buscar ya en esta hoja)</span>' : '') + '</div>';
+      if (n) n.textContent = ''; pintaBotonesBusca(); return;   // (7ª ronda) sin los botones de la búsqueda anterior
+    }
+    // F22 (5ª ronda): hojas del set que no se pudieron buscar (y por qué); si fue la señal, un botón para volver a buscar
+    var notaH = buscaNota ? '<div class="bMuted bNota">' + esc(buscaNota) + (buscaNotaReintenta ? ' <button type="button" class="bReintenta">Buscar otra vez</button>' : '') + '</div>' : '';
+    if (estado === 'nota') { lista.innerHTML = notaH; if (n) n.textContent = ''; enganchaReintenta(); return; }
     if (estado === 'sinfondo') { lista.innerHTML = '<div class="bMuted">Esta hoja no tiene plano de fondo. Importa el PDF del ingeniero con el botón <b>Abrir</b>.</div>'; if (n) n.textContent = ''; return; }
     if (estado === 'sinpdf') { lista.innerHTML = '<div class="bMuted">El fondo de esta hoja es una <b>imagen</b>, no un PDF: no trae texto que buscar. Vuelve a importarlo como PDF y se puede buscar dentro.</div>'; if (n) n.textContent = ''; return; }
     if (estado === 'escaneado') {
@@ -22747,7 +23877,8 @@
     if (!estado && !String(($('#buscaTxt') || {}).value || '').trim()) { lista.innerHTML = '<div class="bMuted">Escribe una palabra del plano: PANEL A, GFCI, 2-WAY, DISHWASHER…</div>'; if (n) n.textContent = ''; return; }
     if (n) n.textContent = buscaRes.length ? buscaRes.length + (buscaRes.length === 1 ? ' resultado' : ' resultados') : '';
     pintaBotonesBusca();
-    if (!buscaRes.length) { lista.innerHTML = '<div class="bMuted">No aparece en el texto del PDF.</div>'; return; }
+    // (8ª ronda) si no se pudo buscar en NINGUNA hoja, no se dice «No aparece» (no se buscó): solo la nota
+    if (!buscaRes.length) { lista.innerHTML = notaH + (buscaNota && !buscaHojasQ.length ? '' : '<div class="bMuted">No aparece en el texto del PDF.</div>'); enganchaReintenta(); return; }
     var h = '';
     buscaRes.forEach(function (r, i) {
       var sh = (state.sheets || [])[r.hoja] || {};
@@ -22755,10 +23886,15 @@
         '<span class="bHoja">' + esc(sh.no || ('H' + (r.hoja + 1))) + '</span>' +
         '<span class="bTxt">' + esc(r.txt.length > 60 ? r.txt.slice(0, 60) + '…' : r.txt) + '</span></div>';
     });
-    lista.innerHTML = h;
+    lista.innerHTML = notaH + h;
     $$('#buscaLista .bFila').forEach(function (f) {
       f.addEventListener('click', function () { vaAResultado(+f.dataset.i); });
     });
+    enganchaReintenta();
+  }
+  function enganchaReintenta() {
+    var b = document.querySelector('#buscaLista .bReintenta');
+    if (b) b.addEventListener('click', function () { olvidaFallosPdf(); buscaEnPdf(); });
   }
   /* Los recuadros amarillos sobre el plano: solo los de la hoja que se ve. */
   function pintaMarcasBusca() {
@@ -22767,7 +23903,7 @@
     var s2 = '';
     buscaRes.forEach(function (r, i) {
       if (r.hoja !== state.curSheet) return;
-      var pad = Math.max(r.h * 0.12, 0.5);
+      var pad = Math.max(Math.min(r.w, r.h) * 0.12, 0.5);   // el lado corto: en texto vertical r.h es el largo
       s2 += '<rect class="busca' + (i === buscaIdx ? ' cur' : '') + '" x="' + (r.x - pad).toFixed(2) + '" y="' + (r.y - pad).toFixed(2) +
         '" width="' + (r.w + pad * 2).toFixed(2) + '" height="' + (r.h + pad * 2).toFixed(2) + '"/>';
     });
@@ -22775,6 +23911,8 @@
   }
   function vaAResultado(i) {
     if (!buscaRes.length) return;
+    // (4ª ronda) con resultados de antes (otra palabra, otro proyecto, hojas que cambiaron), se busca de nuevo
+    if (!buscaAlDia()) { buscaEnPdf(); return; }
     buscaIdx = ((i % buscaRes.length) + buscaRes.length) % buscaRes.length;
     var r = buscaRes[buscaIdx];
     if (r.hoja !== state.curSheet && state.sheets[r.hoja]) switchSheet(r.hoja);
@@ -22812,12 +23950,13 @@
   }
   function resaltaBusca(color) {
     var q = String(($('#buscaTxt') || {}).value || '').trim();
+    if (q && !buscaAlDia()) { buscaEnPdf(); setHint('La búsqueda cambió: la hago de nuevo — vuelve a tocar «Resaltar» cuando salgan los resultados'); return 0; }
     if (!q || !buscaRes.length) return 0;
     var col = colorSeguro(color || buscaColor);
     pushUndo();
     var otras = {}, n = 0;
     buscaRes.forEach(function (r) {
-      var pad = Math.max(r.h * 0.15, 1);
+      var pad = Math.max(Math.min(r.w, r.h) * 0.15, 1);
       var x0 = r.x - pad, y0 = r.y - pad, x1 = r.x + r.w + pad, y1 = r.y + r.h + pad;
       var e = { id: uid(), pts: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], pattern: 'none', rot: 0,
                 relleno: col, rellenoOp: 0.4, color: col, lw: 0.6, resalte: q };
@@ -22862,26 +24001,51 @@
      búsqueda visual. */
   function buscaAlConteo() {
     var q = String(($('#buscaTxt') || {}).value || '').trim();
+    if (q && !buscaAlDia()) { buscaEnPdf(); setHint('La búsqueda cambió: la hago de nuevo — vuelve a tocar «→ Conteo» cuando salgan los resultados'); return 0; }
     if (!q || !buscaRes.length) return 0;
-    pushUndo();
     var cat = catsCount().filter(function (c) { return String(c.nom || '').trim().toLowerCase() === q.toLowerCase(); })[0];
+    /* (4ª ronda) tocar «→ Conteo» dos veces (un doble toque en el iPad, o volver a tocar porque no se
+       notó) ponía cada marca DOS veces, una encima de otra: no se veía, pero el conteo y el takeoff se
+       doblaban. Donde ya hay una marca de esa categoría en ese mismo punto, no se pone otra. */
+    var datos = {}, yaHay = 0, nuevas = [];
+    function marcasDe(h) {
+      if (h === state.curSheet) return state.counts;
+      if (!(h in datos)) { var sh = state.sheets[h], o = null; try { o = JSON.parse((sh && sh.data) || '{}'); } catch (e) { o = null; } datos[h] = o; }
+      return (datos[h] && Array.isArray(datos[h].counts)) ? datos[h].counts : [];
+    }
+    buscaRes.forEach(function (r) {
+      var x = Math.round(r.x + r.w / 2), y = Math.round(r.y + r.h / 2);
+      var igual = function (c) { return c && cat && c.cat === cat.id && Math.abs(c.x - x) <= 1 && Math.abs(c.y - y) <= 1; };
+      if (marcasDe(r.hoja).some(igual)) { yaHay++; return; }
+      nuevas.push({ h: r.hoja, m: { id: uid(), x: x, y: y, cat: null } });
+    });
+    if (!nuevas.length) {
+      setHint('Esas ' + yaHay + ' marca(s) de «' + q + '» ya estaban en el Count: no se ponen otra vez');
+      return 0;
+    }
+    pushUndo();
     if (!cat) { cat = nuevaCatCount(q); cat.color = colorSeguro(buscaColor); }
     catActiva = cat.id;
     var otras = {}, n = 0;
-    buscaRes.forEach(function (r) {
-      var m = { id: uid(), x: Math.round(r.x + r.w / 2), y: Math.round(r.y + r.h / 2), cat: cat.id };
+    nuevas.forEach(function (nv) {
+      var m = nv.m; m.cat = cat.id;
       n++;
-      if (r.hoja === state.curSheet) state.counts.push(m); else (otras[r.hoja] = otras[r.hoja] || []).push(m);
+      if (nv.h === state.curSheet) state.counts.push(m); else (otras[nv.h] = otras[nv.h] || []).push(m);
     });
     Object.keys(otras).forEach(function (k) {
       var sh = state.sheets[+k]; if (!sh) return;
-      var o = null; try { o = JSON.parse(sh.data || '{}'); } catch (e) { o = null; }
+      var o = datos[+k] !== undefined ? datos[+k] : null;
+      if (o === null) { try { o = JSON.parse(sh.data || '{}'); } catch (e) { o = null; } }
       if (!o) return;
       o.counts = (o.counts || []).concat(otras[k]);
       sh.data = JSON.stringify(o);
     });
     refresh(); refreshCounts(); scheduleAutosave();
-    setHint('✔ ' + n + ' marca(s) de «' + q + '» en el Count · Ctrl+Z las quita');
+    // (5ª ronda) Ctrl+Z deshace solo la hoja abierta: el aviso ya no promete quitar las de las otras hojas
+    var enOtras = 0; Object.keys(otras).forEach(function (k) { enOtras += otras[k].length; });
+    setHint('✔ ' + n + ' marca(s) de «' + q + '» en el Count' + (yaHay ? ' (' + yaHay + ' ya estaban y no se repiten)' : '') +
+      (enOtras ? ' · ' + enOtras + ' en otras hojas · Ctrl+Z quita solo las de esta hoja' : ' · Ctrl+Z las quita') +
+      (buscaNota ? ' · ⚠ hay hojas que no se buscaron (míralo en Buscar)' : ''));
     return n;
   }
   /* «Coger del plano»: el siguiente toque sobre un texto del PDF lo mete en
@@ -22897,7 +24061,7 @@
       var mejor = null, dm = Infinity;
       (items || []).forEach(function (it) {
         var x = h.bg.x + it.x * h.bg.w, y = h.bg.y + it.y * h.bg.h, w = it.w * h.bg.w, hh = it.h * h.bg.h;
-        var tol = Math.max(hh, 6 / view.z);
+        var tol = Math.max(Math.min(w, hh), 6 / view.z);   // con la letra, no con el largo (texto vertical)
         if (p[0] < x - tol || p[0] > x + w + tol || p[1] < y - tol || p[1] > y + hh + tol) return;
         var d = Math.hypot(p[0] - (x + w / 2), p[1] - (y + hh / 2));
         if (d < dm) { dm = d; mejor = it; }
@@ -22906,7 +24070,10 @@
       // si el texto trae varias palabras («NL2-40 NHI-2»), se coge la más cercana al dedo
       var partes = mejor.txt.trim().split(/\s+/), pick = mejor.txt.trim();
       if (partes.length > 1) {
-        var x0 = h.bg.x + mejor.x * h.bg.w, w0 = mejor.w * h.bg.w, f = Math.max(0, Math.min(1, (p[0] - x0) / (w0 || 1)));
+        // dónde cae el dedo a lo largo del texto, según hacia dónde corre (de lado, hacia arriba o hacia abajo)
+        var x0 = h.bg.x + mejor.x * h.bg.w, w0 = mejor.w * h.bg.w, y0 = h.bg.y + mejor.y * h.bg.h, h0 = mejor.h * h.bg.h, dr = mejor.dir || 'h+';
+        var f = dr === 'v-' ? (y0 + h0 - p[1]) / (h0 || 1) : dr === 'v+' ? (p[1] - y0) / (h0 || 1) : dr === 'h-' ? 1 - (p[0] - x0) / (w0 || 1) : (p[0] - x0) / (w0 || 1);
+        f = Math.max(0, Math.min(1, f));
         var iP = Math.min(partes.length - 1, Math.floor(f * partes.length));
         pick = partes[iP];
         // una «B» o un «A» sueltos no sirven para buscar: se juntan con la palabra de al lado («PANEL B»)
@@ -22945,19 +24112,35 @@
     var bt = $('#btnBuscaPdf');
     if (bt) bt.addEventListener('click', function () {
       box.classList.toggle('oculto');
-      if (buscaAbierto()) { pintaBusca(''); pintaMarcasBusca(); var i = $('#buscaTxt'); if (i) { i.focus(); i.select(); } }
-      else { var g = document.getElementById('gBusca'); if (g) g.innerHTML = ''; }
+      if (buscaAbierto()) {
+        // (6ª ronda) si al cerrar se cortó la apertura de los PDF del set, al volver a abrir se busca otra vez
+        var q0 = String(($('#buscaTxt') || {}).value || '').trim();
+        if (q0 && buscaResQ === '') buscaEnPdf(); else { pintaBusca(''); pintaMarcasBusca(); }
+        var i = $('#buscaTxt'); if (i) { i.focus(); i.select(); }
+      }
+      else { var g = document.getElementById('gBusca'); if (g) g.innerHTML = ''; apagaCoger(); cortaApertura(); }
     });
+    // (6ª ronda) cerrar Buscar corta la apertura de los PDF del set (no sigue bajando de la nube sin que Edgar lo vea)
+    function cortaApertura() {
+      if (buscaAbriendo && buscaAbriendo.tok === buscaTok) { buscaTok++; buscaAbriendo = null; buscaResQ = ''; }
+      // (7ª ronda) cerrar justo después de escribir: la búsqueda que iba a salir a los 260 ms no sale con Buscar cerrado (sale al abrirlo)
+      if (ti) { clearTimeout(ti); ti = null; buscaResQ = ''; }
+    }
+    // (revisión 09/12) al cerrar Buscar se apaga «Coger del plano»: si no, el siguiente toque
+    // (escoger una marca, o un enlace entre hojas) se lo comía una búsqueda escondida
+    function apagaCoger() { buscaCogiendo = false; var c = $('#buscaCoge'); if (c) c.classList.remove('activo'); }
     var bc = $('#buscaCerrar');
-    if (bc) bc.addEventListener('click', function () { box.classList.add('oculto'); var g = document.getElementById('gBusca'); if (g) g.innerHTML = ''; });
+    if (bc) bc.addEventListener('click', function () { box.classList.add('oculto'); var g = document.getElementById('gBusca'); if (g) g.innerHTML = ''; apagaCoger(); cortaApertura(); });
     var ti = null;
     var inp = $('#buscaTxt');
     if (inp) {
-      inp.addEventListener('input', function () { clearTimeout(ti); ti = setTimeout(buscaEnPdf, 260); });
+      inp.addEventListener('input', function () { clearTimeout(ti); ti = setTimeout(function () { ti = null; buscaEnPdf(); }, 260); });
       inp.addEventListener('keydown', function (ev) {
         if (ev.key !== 'Enter') return;
         ev.preventDefault();
-        if (buscaRes.length) vaAResultado(buscaIdx + (ev.shiftKey ? -1 : 1)); else buscaEnPdf();
+        clearTimeout(ti); ti = null;   // Enter y el temporizador no lanzan la misma búsqueda dos veces
+        // con resultados de ESTA búsqueda, al siguiente; si la casilla cambió, se busca lo nuevo
+        if (buscaRes.length && buscaAlDia()) vaAResultado(ev.shiftKey ? buscaAtras() : buscaIdx + 1); else buscaEnPdf();
       });
     }
     var tt = $('#buscaTodas'); if (tt) tt.addEventListener('change', buscaEnPdf);
@@ -22970,7 +24153,9 @@
       bcg.classList.toggle('activo', buscaCogiendo);
       if (buscaCogiendo) { if (tool !== 'select') setTool('select'); setHint('Toca un texto del plano (un número de circuito, un panel…) y te busco todos los iguales'); }
     });
-    var bp = $('#buscaPrev'); if (bp) bp.addEventListener('click', function () { vaAResultado(buscaIdx - 1); });
+    // (5ª ronda) sin ningún resultado escogido, ◀ y Shift+Enter van al ÚLTIMO (antes, al penúltimo)
+    function buscaAtras() { return buscaIdx < 0 ? -1 : buscaIdx - 1; }
+    var bp = $('#buscaPrev'); if (bp) bp.addEventListener('click', function () { vaAResultado(buscaAtras()); });
     var bs = $('#buscaSig'); if (bs) bs.addEventListener('click', function () { vaAResultado(buscaIdx + 1); });
     arrastraPanel($('#buscaCab'), box);
   })();
@@ -23313,7 +24498,7 @@
      estilo. Se hace UNA vez y los dos formatos lo usan; si mañana se arregla
      algo aquí, se arregla en los dos.
      Devuelve por callback piezas { tipo:'poli'|'circ'|'texto', ... }. */
-  var DIBUJO_FUERA = { gGridBase: 1, gSel: 1, gPreview: 1, gMeasure: 1, gGuia: 1, gBusca: 1, gVisual: 1, bgHires: 1, gBackground: 1 };
+  var DIBUJO_FUERA = { gGridBase: 1, gSel: 1, gPreview: 1, gMeasure: 1, gGuia: 1, gBusca: 1, gVisual: 1, bgHires: 1, gBackground: 1, gLinks: 1 };
   function recorreDibujo(cb) {
     var world = G.world;
     var inv = world.getScreenCTM();
@@ -23694,6 +24879,158 @@
     return '1 0 0 1 ' + pdfNum(x0) + ' ' + pdfNum(y0);
   }
   window.__giroDbg = matrizGiro;
+
+  /* ===== F6 (09/12) LOS PDF MODERNOS (1.5+): índice comprimido y objetos en ObjStm =====
+     AutoCAD y Revit sacan el índice (xref) como un FLUJO comprimido y meten la página,
+     sus recursos y sus fuentes dentro de flujos de objetos (ObjStm). Antes se rechazaban
+     («usa el botón PDF de siempre») y el PDF marcado y nítido no salía con la mayoría de
+     los planos de ingeniero. Ahora se lee el índice entero (con su predictor PNG y sus
+     /Prev), se saca la página de su ObjStm, y la actualización va al final con un índice
+     del MISMO tipo (un flujo /XRef sin comprimir) que redefine la página y sus recursos.
+     El archivo de antes no se toca. Y como siempre: si al volver a abrirlo no cuadra, no
+     se baja nada (exportaPdfEncima). */
+  function pdfBytesDe(s) { var u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255; return u; }
+  function pdfStrDe(u8) { var s = ''; for (var i = 0; i < u8.length; i += 32768) s += String.fromCharCode.apply(null, u8.subarray(i, Math.min(i + 32768, u8.length))); return s; }
+  // FlateDecode es zlib: DecompressionStream('deflate') (Chrome, Edge, Safari 16.4+)
+  function pdfInflar(s) {
+    if (typeof DecompressionStream !== 'function') return Promise.reject(new Error('este navegador no sabe descomprimir (DecompressionStream)'));
+    return new Response(new Blob([pdfBytesDe(s)]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer()
+      .then(function (ab) { return pdfStrDe(new Uint8Array(ab)); });
+  }
+  // deshace el predictor PNG (10–15) de un flujo de filas de `cols` bytes
+  function pdfDesPredice(s, cols) {
+    var filas = [], prev = new Array(cols).fill(0), fila = cols + 1;
+    for (var i = 0; i + fila <= s.length; i += fila) {
+      var tipo = s.charCodeAt(i), cur = new Array(cols);
+      for (var j = 0; j < cols; j++) {
+        var x = s.charCodeAt(i + 1 + j), a = j ? cur[j - 1] : 0, bb = prev[j], c = j ? prev[j - 1] : 0, v;
+        if (tipo === 0) v = x; else if (tipo === 1) v = x + a; else if (tipo === 2) v = x + bb; else if (tipo === 3) v = x + ((a + bb) >> 1);
+        else if (tipo === 4) { var p = a + bb - c, pa = Math.abs(p - a), pb = Math.abs(p - bb), pc = Math.abs(p - c); v = x + (pa <= pb && pa <= pc ? a : pb <= pc ? bb : c); }
+        else return null;
+        cur[j] = v & 255;
+      }
+      filas.push(cur); prev = cur;
+    }
+    return filas;
+  }
+  // el diccionario << … >> que empieza en `i` (contando los << >> anidados)
+  function pdfDicEn(str, i) {
+    var ini = str.indexOf('<<', i); if (ini < 0) return null;
+    var prof = 0;
+    for (var q = ini; q < str.length - 1; q++) {
+      if (str[q] === '<' && str[q + 1] === '<') { prof++; q++; }
+      else if (str[q] === '>' && str[q + 1] === '>') { prof--; q++; if (!prof) return { ini: ini, fin: q + 1, txt: str.slice(ini, q + 1) }; }
+    }
+    return null;
+  }
+  // el objeto "N G obj … endobj" que empieza en `off`: su cuerpo y, si es flujo, dónde empiezan sus datos
+  function pdfObjEn(str, off) {
+    var m = /^\s*(\d+)\s+(\d+)\s+obj\b/.exec(str.slice(off, off + 40));
+    if (!m) return null;
+    var ini = off + m[0].length, finObj = str.indexOf('endobj', ini);
+    if (finObj < 0) return null;
+    var dic = pdfDicEn(str, ini), o = { num: +m[1], gen: +m[2], cuerpo: str.slice(ini, finObj), dic: dic && dic.ini < finObj ? dic.txt : '' };
+    if (dic && dic.fin < finObj) {
+      var ms = /^\s*stream(\r\n|\n|\r)/.exec(str.slice(dic.fin, dic.fin + 20));
+      if (ms) o.datos = dic.fin + ms[0].length;
+    }
+    return o;
+  }
+  // un número directo (no «12 0 R»: el \b impide quedarse con el «1» de «12 0 R»)
+  var pdfNumDe = function (dic, clave) { var m = new RegExp('/' + clave + '\\s+(\\d+)\\b(?!\\s+\\d+\\s+R)').exec(dic); return m ? +m[1] : null; };
+  /* Los datos de un flujo, ya descomprimidos. /Length puede ser otro objeto (se busca en el
+     índice); si no se sabe, hasta «endstream». Solo FlateDecode (o sin filtro). */
+  function pdfFlujo(str, o, ix) {
+    if (o.datos == null) return Promise.reject(new Error('no es un flujo'));
+    var len = pdfNumDe(o.dic, 'Length');
+    var mL = /\/Length\s+(\d+)\s+(\d+)\s+R/.exec(o.dic);
+    if (mL && ix) { var eL = ix.entradas[+mL[1]]; if (eL && eL.t === 1) { var oL = pdfObjEn(str, eL.a); if (oL) len = parseInt(oL.cuerpo, 10); } }
+    if (!(len >= 0)) { var fin = str.indexOf('endstream', o.datos); len = fin - o.datos; while (len > 0 && /[\r\n]/.test(str[o.datos + len - 1])) len--; }
+    var crudo = str.substr(o.datos, len);
+    var filtro = (/\/Filter\s*(\[\s*)?\/(\w+)/.exec(o.dic) || [])[2];
+    if (!filtro) return Promise.resolve(crudo);
+    if (filtro !== 'FlateDecode' || /\/Filter\s*\[\s*\/\w+\s*\/\w+/.test(o.dic)) return Promise.reject(new Error('filtro ' + filtro + ' que no sé leer'));
+    return pdfInflar(crudo);
+  }
+  /* El índice entero: {entradas: {num: {t, a, b}}, top: dic del trailer o del /XRef más nuevo,
+     esFlujo, startxref}. t=1: suelto en a (gen b); t=2: dentro del ObjStm a, posición b. Lo
+     más nuevo gana: se sigue /Prev (y /XRefStm de los híbridos) sin pisar lo ya visto. */
+  function pdfLeeIndice(str) {
+    var iSx = str.lastIndexOf('startxref');
+    var sx = iSx >= 0 ? parseInt((str.slice(iSx).match(/startxref\s+(\d+)/) || [])[1], 10) : NaN;
+    if (!isFinite(sx)) return Promise.reject(new Error('sin startxref'));
+    var ix = { entradas: {}, top: null, esFlujo: false, startxref: sx }, vistos = {};
+    function una(off) {
+      if (off == null || !isFinite(off) || vistos[off]) return Promise.resolve();
+      vistos[off] = 1;
+      if (/^\s*xref\b/.test(str.slice(off, off + 12))) {
+        var p = str.indexOf('xref', off) + 4, t = str.indexOf('trailer', p);
+        if (t < 0) return Promise.reject(new Error('xref sin trailer'));
+        var tk = str.slice(p, t).trim().split(/\s+/), i = 0;
+        while (i + 1 < tk.length) {
+          var st0 = +tk[i], cnt = +tk[i + 1]; i += 2;
+          for (var k = 0; k < cnt && i + 2 < tk.length; k++, i += 3) {
+            var num = st0 + k;
+            if (!(num in ix.entradas)) ix.entradas[num] = tk[i + 2] === 'n' ? { t: 1, a: +tk[i], b: +tk[i + 1] } : { t: 0 };
+          }
+        }
+        var tr = pdfDicEn(str, t);
+        if (!tr) return Promise.reject(new Error('trailer ilegible'));
+        if (!ix.top) ix.top = tr.txt;
+        var xs = pdfNumDe(tr.txt, 'XRefStm'), pv = pdfNumDe(tr.txt, 'Prev');
+        return una(xs).then(function () { return una(pv); });
+      }
+      var o = pdfObjEn(str, off);
+      if (!o || !/\/Type\s*\/XRef\b/.test(o.dic)) return Promise.reject(new Error('el índice no tiene la forma de un PDF'));
+      if (!ix.top) { ix.top = o.dic; ix.esFlujo = true; }
+      return pdfFlujo(str, o, null).then(function (datos) {
+        var W = ((/\/W\s*\[([^\]]*)\]/.exec(o.dic) || [])[1] || '').trim().split(/\s+/).map(Number);
+        if (W.length !== 3) throw new Error('/W raro');
+        var cols = W[0] + W[1] + W[2];
+        var pr = pdfNumDe(o.dic, 'Predictor') || 1, colsP = pdfNumDe(o.dic, 'Columns') || cols;
+        var filas;
+        if (pr >= 10) { filas = pdfDesPredice(datos, colsP); if (!filas) throw new Error('predictor raro'); }
+        else if (pr === 1) { filas = []; for (var r = 0; r + cols <= datos.length; r += cols) { var f = []; for (var c = 0; c < cols; c++) f.push(datos.charCodeAt(r + c)); filas.push(f); } }
+        else throw new Error('predictor ' + pr + ' que no sé leer');
+        var idx = ((/\/Index\s*\[([^\]]*)\]/.exec(o.dic) || [])[1] || ('0 ' + pdfNumDe(o.dic, 'Size'))).trim().split(/\s+/).map(Number);
+        var campo = function (f, desde, n, def) { if (!n) return def; var v = 0; for (var q = 0; q < n; q++) v = v * 256 + f[desde + q]; return v; };
+        var fi = 0;
+        for (var s2 = 0; s2 + 1 < idx.length; s2 += 2) {
+          for (var k2 = 0; k2 < idx[s2 + 1] && fi < filas.length; k2++, fi++) {
+            var fl = filas[fi], num2 = idx[s2] + k2;
+            if (num2 in ix.entradas) continue;
+            var tt = campo(fl, 0, W[0], 1), aa = campo(fl, W[0], W[1], 0), bb = campo(fl, W[0] + W[1], W[2], 0);
+            ix.entradas[num2] = tt === 1 ? { t: 1, a: aa, b: bb } : tt === 2 ? { t: 2, a: aa, b: bb } : { t: 0 };
+          }
+        }
+        return una(pdfNumDe(o.dic, 'Prev'));
+      });
+    }
+    return una(sx).then(function () { return ix; });
+  }
+  /* El cuerpo de un objeto por su número: suelto, o sacado de su ObjStm (se guardan los ya abiertos) */
+  function pdfObjPorNum(str, ix, num, cache) {
+    var e = ix.entradas[num];
+    if (!e) { var r0 = objRaw(str, num, 0); return Promise.resolve(r0 ? { cuerpo: r0.cuerpo, gen: 0 } : null); }
+    if (e.t === 1) { var o1 = pdfObjEn(str, e.a); return Promise.resolve(o1 && o1.num === num ? { cuerpo: o1.cuerpo, gen: o1.gen } : null); }
+    if (e.t !== 2) return Promise.resolve(null);
+    var eS = ix.entradas[e.a];
+    if (!eS || eS.t !== 1) return Promise.resolve(null);
+    var pS = cache[e.a];
+    if (!pS) {
+      var oS = pdfObjEn(str, eS.a);
+      if (!oS || !/\/Type\s*\/ObjStm\b/.test(oS.dic)) return Promise.resolve(null);
+      pS = cache[e.a] = pdfFlujo(str, oS, ix).then(function (d) { return { d: d, n: pdfNumDe(oS.dic, 'N'), first: pdfNumDe(oS.dic, 'First') }; });
+    }
+    return pS.then(function (S) {
+      var cab = S.d.slice(0, S.first).trim().split(/\s+/).map(Number), pos = -1;
+      for (var i = 0; i + 1 < cab.length; i += 2) if (cab[i] === num) { pos = i; break; }
+      if (pos < 0) return null;
+      var ini = S.first + cab[pos + 1], fin = pos + 2 < cab.length ? S.first + cab[pos + 3] : S.d.length;
+      return { cuerpo: ' ' + S.d.slice(ini, fin).trim() + '\n', gen: 0, enStm: true };
+    });
+  }
+
   function pdfEncimaDelOriginal(cb) {
     var bg = state.bg, rec = pdfLive[state.curSheet];
     if (!bg || !bg.pdfId || !rec || !rec.doc) { cb({ err: 'Esta hoja no tiene un PDF del ingeniero de fondo. El PDF vectorial encima solo tiene sentido si hay uno debajo.' }); return; }
@@ -23720,17 +25057,20 @@
         var str = '';
         for (var i = 0; i < u8.length; i += 32768) str += String.fromCharCode.apply(null, u8.subarray(i, Math.min(i + 32768, u8.length)));
 
-        // el trailer clásico: si no está, el PDF usa xref comprimido y aquí no entramos
-        var iTr = str.lastIndexOf('trailer');
-        var iSx = str.lastIndexOf('startxref');
-        if (iTr < 0 || iSx < 0) { cb({ err: 'Ese PDF usa el índice comprimido (PDF 1.5 o más nuevo). Para estamparle encima habría que reescribir medio archivo, y un PDF corrupto entregado en un permiso es mucho peor que un PDF con el fondo en imagen. Usa el botón PDF de siempre.' }); return; }
-        var mRoot = str.slice(iTr).match(/\/Root\s+(\d+)\s+(\d+)\s+R/);
-        var mSize = str.slice(iTr).match(/\/Size\s+(\d+)/);
-        var startxrefViejo = parseInt((str.slice(iSx).match(/startxref\s+(\d+)/) || [])[1], 10);
-        if (!mRoot || !mSize || !isFinite(startxrefViejo)) { cb({ err: 'El final de ese PDF no tiene la forma que sé leer. Usa el botón PDF de siempre.' }); return; }
-
-        var pg = objRaw(str, ref.num, ref.gen || 0);
-        if (!pg) { cb({ err: 'La página está comprimida dentro del PDF (ObjStm) y no la puedo reescribir sin riesgo. Usa el botón PDF de siempre.' }); return; }
+        /* F6 (09/12): el índice, sea clásico o comprimido (PDF 1.5+ de AutoCAD/Revit), y la
+           página y sus recursos aunque estén dentro de un ObjStm */
+        return pdfLeeIndice(str).then(null, function () { return null; }).then(function (ix) {
+          if (!ix || !ix.top) { cb({ err: 'El índice de ese PDF no tiene la forma que sé leer. Usa el botón PDF de siempre.' }); return; }
+          if (/\/Encrypt\b/.test(ix.top)) { cb({ err: 'Ese PDF está protegido (cifrado): estamparle encima lo dejaría roto. Usa el botón PDF de siempre.' }); return; }
+          var mRoot = ix.top.match(/\/Root\s+(\d+)\s+(\d+)\s+R/);
+          var mSize = [null, pdfNumDe(ix.top, 'Size')];
+          var startxrefViejo = ix.startxref;
+          if (!mRoot || !(mSize[1] > 0)) { cb({ err: 'El final de ese PDF no tiene la forma que sé leer. Usa el botón PDF de siempre.' }); return; }
+          var cache = {};
+          return pdfObjPorNum(str, ix, ref.num, cache).then(function (pg) {
+            if (!pg) { cb({ err: 'No pude encontrar la página dentro del PDF. Usa el botón PDF de siempre.' }); return; }
+            var mR0 = pg.cuerpo.match(/\/Resources\s*(\d+)\s+(\d+)\s+R/);
+            return (mR0 ? pdfObjPorNum(str, ix, parseInt(mR0[1], 10), cache) : Promise.resolve(null)).then(function (ro) {
 
         /* La página COMO SE VE: con 90 o 270 el ancho y el alto se cambian.
            El dibujo se hace sobre [0,0,Wd,Hd] y la matriz lo coloca. */
@@ -23766,8 +25106,8 @@
           return dic.slice(0, i2 + 2) + ' /Font << /MXPF ' + numFont + ' 0 R >> ' + dic.slice(i2 + 2);
         }
         if (mR) {
-          var ro = objRaw(str, parseInt(mR[1], 10), parseInt(mR[2], 10));
-          if (!ro) { cb({ err: 'Los recursos de esa página están comprimidos y no los puedo ampliar sin riesgo. Usa el botón PDF de siempre.' }); return; }
+          // (F6) `ro` ya viene del índice: suelto o sacado de su ObjStm
+          if (!ro) { cb({ err: 'No pude leer los recursos de esa página. Usa el botón PDF de siempre.' }); return; }
           var nd = meteFuente(ro.cuerpo);
           if (nd == null) { cb({ err: 'Las fuentes de esa página están montadas de una forma que no sé ampliar sin arriesgarme. Usa el botón PDF de siempre.' }); return; }
           resObj = { num: parseInt(mR[1], 10), gen: parseInt(mR[2], 10), txt: nd };
@@ -23803,26 +25143,54 @@
           offs[o.num] = salida.length;
           salida += o.num + ' ' + (o.gen || 0) + ' obj\n' + o.txt + '\nendobj\n';
         });
-        var nums = Object.keys(offs).map(Number).sort(function (a, b) { return a - b; });
+        var genDe = {}; nuevos.forEach(function (o) { genDe[o.num] = o.gen || 0; });
+        // (F6) con el índice comprimido, el nuevo va también como flujo /XRef (sin comprimir) que se incluye a sí mismo
+        var numXref = ix.esFlujo ? siguiente++ : null;
         var xrefPos = salida.length;
-        var xref = 'xref\n';
-        var i3 = 0;
+        if (numXref != null) { offs[numXref] = xrefPos; genDe[numXref] = 0; }
+        var nums = Object.keys(offs).map(Number).sort(function (a, b) { return a - b; });
+        var tramos = [], i3 = 0;
         while (i3 < nums.length) {
           var j3 = i3;
           while (j3 + 1 < nums.length && nums[j3 + 1] === nums[j3] + 1) j3++;
-          xref += nums[i3] + ' ' + (j3 - i3 + 1) + '\n';
-          for (var k3 = i3; k3 <= j3; k3++) {
-            var off = String(offs[nums[k3]]);
-            while (off.length < 10) off = '0' + off;
-            xref += off + ' 00000 n \n';
-          }
+          tramos.push([nums[i3], j3 - i3 + 1]);
           i3 = j3 + 1;
         }
-        salida += xref + 'trailer\n<< /Size ' + siguiente + ' /Root ' + mRoot[1] + ' ' + mRoot[2] + ' R /Prev ' + startxrefViejo + ' >>\nstartxref\n' + xrefPos + '\n%%EOF\n';
+        var extra = '';
+        var mInfo = ix.top.match(/\/Info\s+\d+\s+\d+\s+R/); if (mInfo) extra += ' ' + mInfo[0];
+        var mId = ix.top.match(/\/ID\s*\[[^\]]*\]/); if (mId) extra += ' ' + mId[0];
+        if (numXref == null) {
+          var xref = 'xref\n';
+          tramos.forEach(function (t) {
+            xref += t[0] + ' ' + t[1] + '\n';
+            for (var k3 = 0; k3 < t[1]; k3++) {
+              var n3 = t[0] + k3, off = String(offs[n3]), gg = String(genDe[n3] || 0);
+              while (off.length < 10) off = '0' + off;
+              while (gg.length < 5) gg = '0' + gg;
+              xref += off + ' ' + gg + ' n \n';
+            }
+          });
+          salida += xref + 'trailer\n<< /Size ' + siguiente + ' /Root ' + mRoot[1] + ' ' + mRoot[2] + ' R' + extra + ' /Prev ' + startxrefViejo + ' >>\nstartxref\n' + xrefPos + '\n%%EOF\n';
+        } else {
+          // cada entrada: tipo 1 (1 byte), dónde empieza (4 bytes), generación (2 bytes)
+          var datos = '';
+          tramos.forEach(function (t) {
+            for (var k3 = 0; k3 < t[1]; k3++) {
+              var n3 = t[0] + k3, o3 = offs[n3], g3 = genDe[n3] || 0;
+              datos += String.fromCharCode(1, (o3 >>> 24) & 255, (o3 >>> 16) & 255, (o3 >>> 8) & 255, o3 & 255, (g3 >> 8) & 255, g3 & 255);
+            }
+          });
+          salida += numXref + ' 0 obj\n<< /Type /XRef /Size ' + siguiente + ' /Root ' + mRoot[1] + ' ' + mRoot[2] + ' R' + extra +
+            ' /Prev ' + startxrefViejo + ' /W [1 4 2] /Index [' + tramos.map(function (t) { return t[0] + ' ' + t[1]; }).join(' ') + '] /Length ' + datos.length +
+            ' >>\nstream\n' + datos + '\nendstream\nendobj\nstartxref\n' + xrefPos + '\n%%EOF\n';
+        }
 
         var bin = new Uint8Array(salida.length);
         for (var b2 = 0; b2 < salida.length; b2++) bin[b2] = salida.charCodeAt(b2) & 0xff;
         cb({ bytes: bin, n: cont.n });
+            });
+          });
+        });
       }).catch(function (e) { cb({ err: 'No pude leer esa página del PDF: ' + (e && e.message || e) }); });
     });
   }
@@ -24371,18 +25739,19 @@
          area util de la hoja (Letter menos margenes y caratula) y, si no
          cabe, se baja a la mayor escala estandar que si cabe — y se dice. */
       var vert = b.h > b.w * 1.02;
-      var utilW = vert ? 7.6 : 10.3, utilH = vert ? 9.4 : 6.2;   // pulgadas de papel disponibles
+      // pulgadas de papel disponibles (F7: del papel elegido; en carta, las de siempre: 10.3×6.2 / 7.6×9.4)
+      var ut = utilPapel(vert), utilW = ut.w, utilH = ut.h, papelNom = PAPELES[papelActual()].nom;
       if (b.w / f > utilW || b.h / f > utilH) {
         var fOk = null;
         Object.keys(PRINT_SCALES).map(Number).sort(function (a2, b2) { return a2 - b2; }).forEach(function (fc) {
           if (fOk == null && b.w / fc <= utilW && b.h / fc <= utilH) fOk = fc;
         });
         if (fOk) {
-          setHint('⚠️ A ' + PRINT_SCALES[f] + ' el plano no cabe en la hoja (' + (b.w / f).toFixed(1) + '×' + (b.h / f).toFixed(1) +
-            ' in): se imprime a ' + PRINT_SCALES[fOk] + ', la mayor que cabe. Para ' + PRINT_SCALES[f] + ' hace falta papel más grande.');
+          setHint('⚠️ A ' + PRINT_SCALES[f] + ' el plano no cabe en la hoja ' + papelNom + ' (' + (b.w / f).toFixed(1) + '×' + (b.h / f).toFixed(1) +
+            ' in): se imprime a ' + PRINT_SCALES[fOk] + ', la mayor que cabe. Para ' + PRINT_SCALES[f] + ' hace falta papel más grande (Papel, en Imprimir y exportar).');
           f = fOk; scaleVal = String(fOk);
         } else {
-          setHint('⚠️ El plano no cabe a ninguna escala estándar en Letter: se imprime a escala gráfica (ajustado a la hoja).');
+          setHint('⚠️ El plano no cabe a ninguna escala estándar en papel ' + papelNom + ': se imprime a escala gráfica (ajustado a la hoja).');
           scaleVal = 'fit';
         }
       }

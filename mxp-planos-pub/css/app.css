@@ -168,6 +168,20 @@ body[data-barras="grandes"] { --tb: 1.25; }
   line-height: 1; font-size: 15px;
 }
 #toolbar .tgroup #btnBarras label, #toolbar .tgroup #btnPal label, #toolbar .tgroup #btnProps label { font-size: 9px; letter-spacing: .3px; line-height: 1.1; margin-top: 2px; }
+/* N1: «Al lado» (pantalla dividida) va abajo a la derecha del plano, a la altura de las
+   pestañas de las hojas: es cosa de hojas, y en la barra de arriba no cabía en el iPad.
+   Queda a la IZQUIERDA de la burbuja del chat (💬, right 18 + 52/58 px de ancho), que si no lo tapa. */
+#btnVisor {
+  position: absolute; right: 80px; bottom: 22px; z-index: 40;
+  display: flex; align-items: center; gap: 6px; border: 1.5px solid var(--mp-line); background: #fff; border-radius: 10px;
+  padding: 5px 12px; font: inherit; font-size: 11.5px; font-weight: 600; color: var(--mp-ink); cursor: pointer;
+  box-shadow: 0 2px 8px rgba(11, 32, 54, .14);
+}
+#btnVisor:hover { border-color: var(--mp-blue); }
+#btnVisor.active { background: var(--mp-deep); color: var(--mp-cyan); border-color: var(--mp-deep); }
+#btnVisor svg.ico { width: 15px; height: 15px; }
+#btnVisor label { cursor: pointer; }
+body.touch #btnVisor { font-size: 14px; padding: 9px 16px; min-height: 44px; right: 88px; bottom: 26px; }
 #toolbar .tgroup #btnBarras svg.ico, #toolbar .tgroup #btnPal svg.ico, #toolbar .tgroup #btnProps svg.ico { width: 16px; height: 16px; }
 #toolbar .tgroup button:not(.tool):hover {
   background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.22); transform: translateY(-1px);
@@ -326,7 +340,7 @@ body.touch .pbody .txtBar select { height: 32px !important; width: 86px !importa
 body.touch .pbody .txtBar input.n { height: 32px !important; width: 50px !important; font-size: 13px !important; }
 
 /* pestañas de hojas (multi-hoja, estilo Bluebeam sets) */
-#sheetTabs { position: absolute; left: 10px; bottom: 10px; z-index: 40; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; max-width: 70%; }
+#sheetTabs { position: absolute; left: 10px; bottom: 10px; z-index: 40; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; max-width: min(70%, calc(100% - 210px)); } /* deja sitio a «Al lado» y a la burbuja 💬 */
 #sheetTabs .stab {
   border: 1.5px solid var(--mp-line); background: #fff; border-radius: 10px; padding: 5px 12px;
   font-size: 11.5px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px;
@@ -337,6 +351,17 @@ body.touch .pbody .txtBar input.n { height: 32px !important; width: 50px !import
 #sheetTabs .stab.active { background: var(--mp-deep); color: var(--mp-cyan); border-color: var(--mp-deep); }
 #sheetTabs .stab .sx { font-weight: 400; opacity: .55; padding: 0 2px; }
 #sheetTabs .stab .sx:hover { opacity: 1; color: var(--mp-danger); }
+/* D9 (09/12): la × de borrar solo en la hoja abierta; en las demás, solo al pasar el ratón
+   (sin mover la pestaña: ocupa su sitio, invisible). En el iPad no hay «pasar»: solo la abierta. */
+#sheetTabs .stab:not(.active) .sx { visibility: hidden; pointer-events: none; }
+@media (hover: hover) { body:not(.touch) #sheetTabs .stab:not(.active):hover .sx { visibility: visible; pointer-events: auto; } }
+#hojaPrevia { position: absolute; z-index: 60; width: 240px; background: #fff; border: 1px solid var(--mp-line); border-radius: 10px;
+  box-shadow: 0 6px 18px rgba(11, 32, 54, .22); padding: 6px; pointer-events: none; }
+#hojaPrevia img { display: block; width: 100%; height: auto; max-height: 180px; object-fit: contain; border-radius: 6px; background: #fff; }
+#hojaPrevia .hpVacia { height: 90px; display: flex; align-items: center; justify-content: center; color: var(--mp-ink-2); font-size: 12px; background: var(--mp-sky-2); border-radius: 6px; }
+#hojaPrevia .hpNom { font-size: 12.5px; font-weight: 650; color: var(--mp-ink); padding: 5px 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hojaPrevia .hpNom span { font-weight: 400; color: var(--mp-ink-2); }
+@media print { #hojaPrevia { display: none !important; } }
 #sheetTabs .stab.add { font-weight: 650; padding: 4px 9px; }
 
 /* ===== Layout ===== */
@@ -392,6 +417,19 @@ body.touch .pbody .txtBar input.n { height: 32px !important; width: 50px !import
 
 /* ===== Canvas ===== */
 #canvasWrap { flex: 1; min-width: 0; position: relative; }
+/* N1 (09/12) PANTALLA DIVIDIDA: el visor de al lado, solo para mirar (la leyenda, el
+   schedule, otra hoja) mientras se dibuja o se cuenta en el plano de siempre */
+#visor { flex: none; width: 30%; min-width: 240px; max-width: 60%; display: flex; flex-direction: column; background: #fff; border-left: 2px solid var(--mp-line, #d0d7de); position: relative; }
+#visorHead { display: flex; gap: 4px; align-items: center; padding: 4px 6px; background: var(--mp-sky-2, #EDF6FB); border-bottom: 1px solid var(--mp-line, #d0d7de); }
+#visorHead select { flex: 1; min-width: 0; font: inherit; font-size: 12.5px; padding: 3px 4px; }
+#visorHead button { min-width: 32px; height: 30px; font-size: 16px; line-height: 1; border: 1px solid var(--mp-line, #d0d7de); border-radius: 8px; background: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+#visorHead button svg.ico { width: 15px; height: 15px; }
+#visorCuerpo { flex: 1; min-height: 0; position: relative; overflow: hidden; background: #f5f4ef; cursor: grab; touch-action: none; }
+#visorCuerpo.arrastra { cursor: grabbing; }
+#visorImg { position: absolute; left: 0; top: 0; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; max-width: none; }
+#visorVacio { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; text-align: center; font-size: 13px; color: var(--mp-ink-2, #555); }
+body.touch #visor { min-width: 220px; }
+@media print { #visor { display: none !important; } }
 /* SELECCION DE TEXTO NATIVA: APAGADA EN EL LIENZO (Edgar, 31/08: "cuando toco
    un cuadrado se me seleccionan todas las letras del plano, se me mezclan y
    se me unen, tengo que dar clic afuera"). Reproducido: arrastrar sobre el
@@ -523,7 +561,12 @@ body.touch #pjEntrar { min-height: 40px; padding: 6px 14px; font-size: 14px; }
 #countsBody table { width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
 #countsBody td { padding: 2px 4px; border-bottom: 1px solid var(--mp-line); }
 #countsBody td.n { text-align: right; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
-#countsBody tr.cat td { background: var(--mp-sky-3); font-weight: 600; font-size: 10.5px; text-transform: uppercase; letter-spacing: .11em; color: var(--mp-teal-text); }
+#countsBody tr.cat td { background: var(--mp-sky-3); font-weight: 650; font-size: 12px; letter-spacing: .01em; color: var(--mp-ink); }
+/* D6 (09/12): los avisos y los títulos del conteo en texto normal (antes mayúsculas chicas turquesa,
+   que se leían mal); el dato en negrita y el número más grande */
+#countsBody tr.hojaAviso td { background: var(--mp-sky-2); font-size: 12px; color: var(--mp-ink); padding: 4px 6px; border-left: 3px solid var(--mp-blue); }
+#countsBody tr.hojaAviso td b { font-weight: 700; }
+#countsBody td.n { font-size: 12.5px; }
 
 /* Count (fase 5.5): el conteo manual dentro del panel Materiales */
 .cntCod { display: inline-block; font-size: 9.5px; font-weight: 600; letter-spacing: .03em; color: var(--mp-teal-text, #0b7285); background: var(--mp-sky-3, #DCEEF7); border-radius: 4px; padding: 0 4px; margin-left: 4px; vertical-align: 1px; white-space: nowrap; }
@@ -544,7 +587,7 @@ tr.lucesProy td { font-size: 11.5px; padding: 5px 4px; background: var(--mp-sky-
 /* Rutas de conduit (E5): el takeoff lineal por tipo, dentro de Materiales.
    La subcabecera separa Feeder's Description de Branch Circuits Description,
    que es como vienen las dos hojas del Excel de Edgar. */
-#countsBody tr.subcat td { background: var(--mp-sky-2, #EDF6FB); font-weight: 600; font-size: 10px; text-transform: uppercase; letter-spacing: .09em; color: var(--mp-ink-2); padding-left: 8px; }
+#countsBody tr.subcat td { background: var(--mp-sky-2, #EDF6FB); font-weight: 600; font-size: 11.5px; letter-spacing: .01em; color: var(--mp-ink-2); padding-left: 8px; }
 #countsBody tr.rtFila { cursor: pointer; }
 #countsBody tr.rtFila:hover td { background: var(--mp-sky-2); }
 #toolMenu .tmItem .cntChip { width: 13px; height: 13px; margin-right: 2px; }
@@ -908,6 +951,12 @@ body.touch #sheetTabs .stab .sx { padding: 6px 8px; font-size: 16px; }
   font-size: 23px; line-height: 1; cursor: pointer;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.28), 0 4px 10px rgba(27,60,140,.28);
 }
+/* D5 (09/12): quietas, la burbuja y «Al lado» van medio transparentes para no tapar el cajetín
+   (enteras al pasar el ratón o con «Al lado» abierto); mientras dibujas, casi invisibles y el toque pasa al plano */
+#chatBurbuja, #btnVisor { transition: opacity .18s ease; }
+#chatBurbuja:not(:hover):not(:focus-visible), #btnVisor:not(:hover):not(.active):not(:focus-visible) { opacity: .5; }
+#canvasWrap.trazandoVis #chatBurbuja, #canvasWrap.trazandoVis #btnVisor { opacity: .1; }
+#canvasWrap.trazando #chatBurbuja, #canvasWrap.trazando #btnVisor { pointer-events: none; }
 #chatBurbuja:hover { box-shadow: inset 0 1px 0 rgba(255,255,255,.28), 0 4px 10px rgba(27,60,140,.28), 0 0 12px rgba(34,232,224,.28); }
 #chatBurbuja.oculto, #chatFlot.oculto { display: none; }
 
@@ -1349,6 +1398,36 @@ svg.tool-erase { cursor: cell; }
 .nubeBadge.subiendo, .nubeBadge.espera { color: var(--mp-blue); }
 .nubeBadge.error { color: var(--mp-danger); font-weight: 600; }
 .nubeBadge.sinred { color: #7A6A00; }
+/* D1 (09/12) la nube a la vista: píldora arriba, verde al día, ámbar pendiente o sin
+   señal, rojo cuando no sube (estuvo 3 semanas en «no subió» sin que se notara) */
+#toolbar .tgroup #nubePill {
+  flex-direction: row; align-self: center; height: 30px; padding: 3px 12px; margin-right: 8px;
+  border-radius: 999px; font-size: 12.5px; font-weight: 650; letter-spacing: .01em;
+  /* (revisión 09/12) ancho FIJO: si cambiara con cada estado, la fila se partía y volvía a
+     juntar (la barra crecía 40 px a cada subida). Lo largo se corta con «…» y va en el título */
+  width: 132px; justify-content: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; text-align: center; line-height: 22px;
+}
+#toolbar .tgroup #nubePill.verde { background: rgba(80,200,90,.18); border-color: rgba(110,220,120,.6); color: #BDF5B5; }
+#toolbar .tgroup #nubePill.ambar { background: rgba(255,190,40,.18); border-color: rgba(255,200,60,.65); color: #FFE08A; }
+#toolbar .tgroup #nubePill.rojo { background: rgba(255,80,70,.24); border-color: rgba(255,120,110,.75); color: #FFCAC4; }
+#toolbar .tgroup #nubePill.gris { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.18); color: #C9D6DE; }
+/* en pantallas de hasta 1340 px (tableta, y un PC de 1290) la píldora entera no cabe en la
+   fila: va un cuadrito de color, de 44 px de alto (el dedo), en el sitio del logo; lo que
+   dice, en su título. Medido: a 1290 con la píldora la barra se partía (118 → 158 px) */
+#toolbar #nubePunto { display: none; }
+body.touch #toolbar .tgroup #nubePill { height: 44px; line-height: 36px; }
+@media (max-width: 1340px) {
+  #toolbar .tgroup #nubePill { display: none !important; }
+  #toolbar .brand { display: none; }
+  #toolbar .tbRow1 #nubePunto:not([hidden]) {
+    display: flex; flex-direction: row; align-items: center; justify-content: center;
+    width: 34px; min-width: 34px; height: 44px; padding: 0; border-radius: 10px; font-size: 17px; font-weight: 700;
+  }
+  #toolbar .tbRow1 #nubePunto.verde { background: rgba(80,200,90,.24); border: 1px solid rgba(110,220,120,.7); color: #BDF5B5; }
+  #toolbar .tbRow1 #nubePunto.ambar { background: rgba(255,190,40,.24); border: 1px solid rgba(255,200,60,.75); color: #FFE08A; }
+  #toolbar .tbRow1 #nubePunto.rojo { background: rgba(255,80,70,.32); border: 1px solid rgba(255,120,110,.85); color: #FFCAC4; }
+  #toolbar .tbRow1 #nubePunto.gris { background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2); color: #C9D6DE; }
+}
 table.pmTabla { width: 100%; border-collapse: collapse; font-size: 12px; }
 table.pmTabla th { text-align: left; font-size: 10.5px; letter-spacing: .11em; text-transform: uppercase; color: var(--mp-ink-2); border-bottom: 1px solid var(--mp-line); padding: 4px 6px; }
 table.pmTabla td { border-bottom: 1px solid var(--mp-line); padding: 6px; vertical-align: top; }
@@ -1410,6 +1489,11 @@ td.pmAcc button.danger { color: var(--mp-danger); border-color: rgba(179,56,59,.
   -moz-appearance: textfield; appearance: textfield;
 }
 input.ckNum::-webkit-outer-spin-button, input.ckNum::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+/* F10 (09/12): en el iPad, el menú ▾ le ponía a TODO input 8 px de relleno a cada lado (y el
+   iPad sube la letra a 16 px para no hacer zoom): a la casilla de 3.1em le quedaban 16 px para
+   dos cifras de 16 px (17.8 px en Arial, más en la del iPad) y el número salía cortado.
+   La casilla del circuito conserva su relleno chico también ahí. */
+body.touch #toolMenu .tmForm input.ckNum, body.touch .pbody input.ckNum { padding-left: 2px; padding-right: 2px; }
 .ckNums button { flex: 0 0 auto; }
 
 /* ======= AGREGAR AL TAKEOFF A MANO (v35.H) ======= */
@@ -1517,3 +1601,16 @@ details.rpGrupo > summary .rpRes { font-size: 11px; }
 details.rpGrupo > summary { white-space: nowrap; overflow: hidden; }
 details.rpGrupo > summary .rpRes { flex: 1 1 auto; max-width: none; text-align: right; }
 .nubeBadge.codigo { color: var(--mp-danger); font-weight: 600; }
+
+/* N11 (09/12): la nota de la copia de todo: ámbar si no hay nube y la copia es vieja o no hay */
+#pjCopiaNota { color: var(--mp-ink-2); background: none; border: none; padding: 0 2px 4px; }
+#pjCopiaNota:empty { display: none; }
+#pjCopiaNota.aviso { color: #7A5A00; background: #FFF7E0; border: 1px solid #F0DCA0; padding: 5px 8px; }
+
+/* N7 (09/12): enlaces entre hojas: el número de otra hoja en el PDF, en un recuadro azul claro.
+   Solo con Seleccionar o la mano; con las demás herramientas el toque pasa a la herramienta. */
+#gLinks .hojaLink { fill: rgba(46, 98, 224, .10); stroke: rgba(46, 98, 224, .75); stroke-width: 1.2px; vector-effect: non-scaling-stroke; cursor: pointer; }
+#gLinks .hojaLink:hover { fill: rgba(46, 98, 224, .26); }
+svg.mxp:not(.tool-select):not(.tool-pan) #gLinks { pointer-events: none; }
+svg.mxp:not(.tool-select):not(.tool-pan) #gLinks .hojaLink { fill: rgba(46, 98, 224, .05); stroke-opacity: .35; }
+@media print { #gLinks { display: none !important; } }
