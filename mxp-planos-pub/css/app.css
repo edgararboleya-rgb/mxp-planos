@@ -918,6 +918,30 @@ body.touch #navFijo .sep { height: 26px; }
 body.touch .sw { width: 28px; height: 28px; }
 body.touch #main { position: relative; }
 
+/* D7 (12/12) · letra más grande en el iPad, en el panel derecho (Propiedades, Plano y capas, Proyecto,
+   Materiales). Medido en un iPad Pro 11: títulos de grupo a 11.5 px, subtítulos a 9.5 px, notas y cifras a
+   10–11 px. Ahora el texto principal va a 13–14 px y lo secundario nunca baja de 12 px (con guantes o al
+   sol se lee). Los botones ya medían 40 px o más. */
+body.touch #rightPanel { font-size: 13.5px; }
+body.touch #rightPanel details > summary { font-size: 14px; }
+body.touch #rightPanel .rpSub, body.touch #rightPanel .mbTit { font-size: 12px; }
+body.touch #rightPanel .small, body.touch #rightPanel .muted, body.touch #rightPanel td.muted { font-size: 12px; }
+body.touch #rightPanel .n, body.touch #rightPanel .rpRes { font-size: 12.5px; }
+body.touch #rightPanel .rpNota { font-size: 12.5px; }
+body.touch #rightPanel .nubeBadge { font-size: 13px; }
+body.touch #rightPanel label.lay { font-size: 14px; }
+body.touch #rightPanel .pbody .row label { font-size: 13px; width: 92px; overflow-wrap: anywhere; }   /* (14/12) «Desconectivos» no cabía en 74 px y pisaba su casilla */
+/* (D7, revisión 14/12) la tabla de Materiales —los nombres que más se leen— y su chip de partida tampoco bajan de 12 px */
+body.touch #rightPanel #countsBody table { font-size: 13px; }
+body.touch #rightPanel .cntCod { font-size: 12px; padding: 0 5px; }
+/* (2ª revisión 14/12) las filas que traen su propio tamaño: «Luces del proyecto: SOLO LABOR», los títulos de subgrupo
+   (Lo nuevo, Demolición, Medido en pies, los de Rutas) y el «Rojo» de comparar pisos; y la etiqueta corta («DXF») vuelve a ser corta */
+body.touch #rightPanel tr.lucesProy td, body.touch #rightPanel #countsBody tr.subcat td { font-size: 12.5px; }
+body.touch #rightPanel .sub { font-size: 12px; }
+body.touch #rightPanel .pbody .row label.corto { width: auto; }
+/* D2 (12/12) · el nombre de Bluebeam, en gris, junto al nombre en español (menús y ⋮⋮ Barras) */
+.tBb { color: #8a8f98; font-size: .82em; font-weight: 400; margin-left: 4px; letter-spacing: 0; text-transform: none; }
+
 /* ═══ AUDITORÍA 08/28 · toques con el dedo en el iPad ═══
    Medido en un iPad Pro 11: btnEst y btnCsv salían de 18 px de alto, y el
    selector de tipo de pared y la paleta de 29. Con el dedo eso se falla.

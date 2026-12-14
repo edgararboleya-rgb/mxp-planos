@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v36.G';
+  var APP_VERSION = 'v36.H';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -451,7 +451,14 @@
   // guardado automático en el navegador: nada se pierde si se cierra la ventana
   var autosaveTimer = null;
   var restaurando = false;        // mientras se lee el autosave al arrancar, NO se guarda encima
-  var autosaveAvisado = false;
+  var autosaveAvisado = false, autosaveFallos = 0, autosaveReintento = null;   // (F21) guardados en el aparato que fallaron seguidos
+  var genProyecto = 0;   // (F21, 2ª revisión 14/12) sube cada vez que se abre otro proyecto: un guardado viejo que contesta tarde no toca el nuevo
+  // (F21, 3ª revisión 14/12) un autoguardado en camino: cambiar de proyecto (y la copia de todo) espera a saber cómo salió
+  var autosaveEnVuelo = 0, esperaAutosave = [];   // cuántos autoguardados van en camino (pueden ir dos seguidos)
+  function sueltaEsperaAutosave() {
+    autosaveEnVuelo = Math.max(0, autosaveEnVuelo - 1);
+    if (!autosaveEnVuelo) esperaAutosave.splice(0).forEach(function (f) { try { f(); } catch (e) {} });
+  }
   function scheduleAutosave() { if (restaurando) return; sucio = true; clearTimeout(autosaveTimer); autosaveTimer = setTimeout(doAutosave, 1500); }
   /* FASE 7.0 — EL FONDO VIAJA UNA SOLA VEZ. El .mxp.json y el autosave
      llevaban la imagen del plano de fondo (la parte pesada, megas) DOS veces:
@@ -734,9 +741,16 @@
     if (soloLectura) { if (done) setTimeout(function () { done(false); }, 0); return payload; }
     if (!bump && !opts.forzar && !hayAlgoQueGuardar()) { if (done) setTimeout(function () { done(true); }, 0); return payload; }
     var ficha = fichaDe(pj, state, payload.length);
-    idbSet('proj_' + id, payload, function (ok) {
-      if (ok) { idbSet('ultimo', id); actualizaIndice(ficha); if (bump) encolaSubida(id); }
-      if (done) done(ok);
+    idbSet('proj_' + id, payload, function (ok, motivo) {
+      if (ok) {
+        idbSet('ultimo', id); actualizaIndice(ficha); if (bump) encolaSubida(id);
+        // (F21, revisión 14/12) cualquier guardado bueno (también al cambiar de proyecto) deja el aviso listo otra vez
+        autosaveFallos = 0; autosaveAvisado = false;
+      }
+      // F21 (12/12) · si no se pudo guardar en el aparato (disco lleno), lo que está en pantalla sigue
+      // subiendo a la nube: al recargar, la nube trae la versión buena. Antes no se subía nada.
+      else if (bump) { try { encolaSubida(id); } catch (e) {} }
+      if (done) done(ok, motivo);
     });
     return payload;
   }
@@ -811,6 +825,11 @@
      saber si quedó escrito: si no, no se cambia y se avisa. */
   function cierraPendiente(cb) {
     clearTimeout(autosaveTimer);
+    clearTimeout(autosaveReintento);   // (F21, 2ª revisión) este guardado ya es el reintento: sin un segundo aviso detrás
+    /* (F21, 3ª revisión 14/12) si el autoguardado está escribiendo, se espera a saber cómo salió: si falló
+       (disco lleno), lo pendiente se vuelve a intentar aquí y, si tampoco, no se cambia y se avisa. Antes se
+       cambiaba al momento, y lo último de la obra se perdía sin aviso. */
+    if (autosaveEnVuelo) { setHint('⏳ Terminando de guardar…'); esperaAutosave.push(function () { cierraPendiente(cb); }); return; }
     if (!sucio || restaurando) { cb(); return; }
     guardaEnBiblioteca(true, function (ok) {
       if (ok) { sucio = false; cb(); }
@@ -1376,21 +1395,51 @@
       setHint('⚠ El proyecto pesa ' + pesoTxt(peso) + ': se guarda en este aparato, pero ya no cabe en la nube (tope 50 MB) — no se va a sincronizar con el iPad');
     }
     try {
-      var lsOk = true;
-      var payload = guardaEnBiblioteca(sucio, function (ok) {
+      var lsOk = true, gen = genProyecto, nomGen = (state.project && state.project.name) || '';
+      autosaveEnVuelo++;
+      var payload = guardaEnBiblioteca(sucio, function (ok, motivo) {
         // (L) se evalúa DESPUÉS del espejo de localStorage, aunque IndexedDB
         // haya fallado de forma síncrona
         setTimeout(function () {
+          try { resultadoAutosave(ok, motivo); } finally { sueltaEsperaAutosave(); }
+        }, 0);
+      });
+      function resultadoAutosave(ok, motivo) {
+          /* (F21, 2ª revisión 14/12) si mientras tanto se abrió otro proyecto, este resultado es del de antes:
+             no marca el nuevo como pendiente, no cuenta fallas ni arma el reintento sobre él (antes el reintento
+             guardaba y subía a la nube el proyecto nuevo, vacío o sin cambios). (3ª revisión) Pero si falló, se
+             avisa con el nombre de la obra de antes: callarlo perdía lo último sin que nadie se enterara.
+             (Cambiar con 🆕 o de la lista ya espera a este guardado; esto queda para los otros caminos.) */
+          if (gen !== genProyecto) {
+            if (!ok && !soloLectura) uiAlert('⚠️ No se pudo guardar lo último de «' + (nomGen || 'la obra anterior') + '» en este aparato' +
+              (motivo === 'QuotaExceededError' ? ' (el disco está lleno)' : '') + '.\n\nLibera espacio, ábrela otra vez, revisa lo último que hiciste y usa 💾 Guardar.');
+            return;
+          }
           if (!ok) sucio = true;   // (G) que el próximo autosave / cambio de proyecto lo reintente
+          autosaveFallos = ok ? 0 : autosaveFallos + 1;
+          // (F21, revisión 14/12) el navegador dice «QuotaExceededError»: es el disco lleno, sin duda; se avisa ya
+          var lleno = !ok && motivo === 'QuotaExceededError';
           // (auditoría robustez 03/09) si NI IndexedDB NI localStorage guardan
           // (Safari privado, almacenamiento restringido) el usuario creía que
           // todo se guardaba solo y perdía el plano al recargar
           if (!ok && !lsOk && !autosaveAvisado) { autosaveAvisado = true; uiAlert(soloLectura
             ? '⚠️ En esta sesión NO se está guardando automáticamente (el almacenamiento del aparato no respondió al arrancar).\n\nUsa Guardar para bajar tu trabajo y recarga la página para intentar de nuevo.'
             : '⚠️ Este navegador NO está guardando tu trabajo automáticamente (almacenamiento bloqueado o lleno).\n\nUsa Guardar para bajar el archivo antes de cerrar.'); }
-          if (ok || lsOk) autosaveAvisado = false;
-        }, 0);
-      });
+          /* F21 (12/12) · el espejo de localStorage NO salva el trabajo (al arrancar manda lo guardado en el
+             aparato), así que si el aparato falla DOS veces seguidas (una sola puede ser un iPad ocupado)
+             se avisa aunque el espejo sí se haya escrito. Antes: callado, y se perdía al recargar. */
+          /* (revisión 14/12) en solo lectura no: ahí ya avisó el arranque y el motivo no es el disco. Y «se sigue
+             subiendo a la nube» solo si de verdad está en la cola (con la sesión caída, no). */
+          if (!ok && lsOk && !soloLectura && (autosaveFallos >= 2 || lleno) && !autosaveAvisado) { autosaveAvisado = true; uiAlert(
+            '⚠️ Planos NO pudo guardar tu trabajo en este aparato (' + (lleno ? 'el disco está lleno' : '¿el disco está casi lleno?') + ').\n\nLo que ves sigue aquí abierto' +
+            (nubeActiva() && nube.pendientes[state.project.id] ? ' y se sigue subiendo a la nube' : '') + '. Usa 💾 Guardar para bajar el archivo ahora, y libera espacio en el disco antes de cerrar.'); }
+          if (ok) autosaveAvisado = false;
+          else if (lsOk && autosaveFallos < 2 && !lleno) autosaveAvisado = false;
+          /* (revisión 14/12) una falla sola se vuelve a intentar sola a los 5 s: si Edgar ya no cambiaba nada,
+             la segunda falla —y el aviso— no llegaba nunca, y al recargar se perdía lo último. Una vez. */
+          clearTimeout(autosaveReintento);
+          if (!ok && !soloLectura && autosaveFallos === 1 && !autosaveAvisado) autosaveReintento = setTimeout(function () { if (sucio && gen === genProyecto) doAutosave(); }, 5000);
+      }
       sucio = false;
       // espejo chico en localStorage: respaldo del proyecto ABIERTO si IndexedDB
       // falla (se queda corto ~5MB). (B) > 4 MB: se BORRA el espejo viejo, que si
@@ -1403,6 +1452,9 @@
       // (20/09) ANTES: catch vacío. Si guardar lanzaba —proyecto gigante,
       // almacenamiento lleno— Edgar seguía trabajando creyendo que se guardaba.
       sucio = true;
+      // (F21, 3ª revisión) si guardar lanzó, su respuesta no va a llegar: que no se quede esperando nadie
+      // (el espejo de localStorage de abajo no lanza: va en su propio try)
+      if (!payload) sueltaEsperaAutosave();
       if (pesoAvisado < 2) {
         pesoAvisado = 2;
         try { uiAlert('⚠️ NO se pudo guardar automáticamente: ' + (e && e.message ? e.message : e) + '\n\nUsa 💾 Guardar ahora para bajar tu trabajo antes de cerrar.'); } catch (e4) {}
@@ -1419,19 +1471,37 @@
           var tx = db.transaction('kv', mode);
           cb(tx.objectStore('kv'));
           tx.oncomplete = function () { db.close(); };
+          tx.onabort = function () { db.close(); };   // (F21) disco lleno: la transacción abortada también cierra
         } catch (e) { db.close(); cb(null); }
       };
       rq.onerror = function () { cb(null); };
     } catch (e) { cb(null); }
   }
   function idbSet(k, v, done) {
-    var fin = function (ok) { if (done) { var d = done; done = null; d(ok); } };
+    // (F21, revisión 14/12) con el motivo de la falla: 'QuotaExceededError' es el disco lleno, y eso se avisa ya
+    var fin = function (ok, motivo) { if (done) { var d = done; done = null; d(ok, motivo); } };
+    var nomErr = function (x) { return x && x.error && x.error.name; };
     idbKV('readwrite', function (st) {
       if (!st) return fin(false);
-      try { var rq = st.put(v, k); rq.onsuccess = function () { fin(true); }; rq.onerror = function () { fin(false); }; }
-      catch (e) { fin(false); }
+      try {
+        var rq = st.put(v, k), tx = rq && rq.transaction;
+        /* F21 (12/12) · el «listo» de verdad es cuando la TRANSACCIÓN termina, no la petición: con el
+           disco casi lleno, Chrome contesta onsuccess a la petición y DESPUÉS aborta la transacción por
+           falta de espacio (QuotaExceededError) y no queda nada escrito; Planos se quedaba con el «listo»
+           y el trabajo se perdía sin aviso. (addEventListener: idbKV ya usa tx.oncomplete para cerrar.) */
+        if (tx && tx.addEventListener) {
+          tx.addEventListener('complete', function () { fin(true); });
+          tx.addEventListener('abort', function () { fin(false, nomErr(tx) || nomErr(rq) || 'abort'); });
+          tx.addEventListener('error', function () { fin(false, nomErr(tx) || nomErr(rq) || 'error'); });
+          rq.onerror = function () { fin(false, nomErr(rq) || 'error'); };
+        } else { rq.onsuccess = function () { fin(true); }; rq.onerror = function () { fin(false, nomErr(rq) || 'error'); }; }
+      }
+      catch (e) { fin(false, (e && e.name) || 'error'); }
     });
-    setTimeout(function () { fin(false); }, 8000);
+    // (F21) un archivo grande tarda más en quedar escrito: 8 s + 1 s por MB (hasta 60 s), para no
+    // dar por fallado un PDF de 30 MB que se está escribiendo bien en un iPad lento
+    var mb = ((v && (v.byteLength || v.length)) || 0) / 1048576;
+    setTimeout(function () { fin(false, 'tiempo'); }, Math.min(60000, 8000 + Math.round(mb * 1000)));
   }
   /* PURGA DE PDF CRUDOS (auditoria 31/08): cada PDF importado se guarda entero
      en IndexedDB (pdfbin_*) para el zoom nitido, y nunca se borraba — el
@@ -14747,7 +14817,7 @@
       var col = (c.props && c.props.color) || c.color || '';
       ico = '<span class="cofIco"' + (col ? ' style="color:' + esc(col) + '"' : '') + '>' + ICO.svg(d ? d.ico : 'fav') + '</span>';
     }
-    return '<button class="tool cofreBtn" data-cofre="' + esc(it.id) + '" title="' + esc(it.nom) + ' — herramienta tuya (' + esc(d ? d.nom : it.tool) + '). El ▾ la renombra, la mueve o la quita.">' +
+    return '<button class="tool cofreBtn" data-cofre="' + esc(it.id) + '" title="' + esc(it.nom) + ' — herramienta tuya (' + esc(d ? nomTool(d) : it.tool) + '). El ▾ la renombra, la mueve o la quita.">' +
       ico + '<label>' + esc(it.nom) + '</label><span class="dd" data-cofmenu="' + esc(it.id) + '" title="Renombrar, mover o quitar">▾</span></button>';
   }
 
@@ -19977,6 +20047,7 @@
   // guarda lo pendiente del proyecto abierto; a diferencia de cierraPendiente, SIEMPRE sigue (y dice si pudo)
   function guardaPendiente(cb) {
     clearTimeout(autosaveTimer);
+    if (autosaveEnVuelo) { esperaAutosave.push(function () { guardaPendiente(cb); }); return; }   // (F21, 3ª revisión) como cierraPendiente
     if (!sucio || restaurando) { cb(true); return; }
     // (2ª ronda) un proyecto de más de ~512 MB hace LANZAR al guardado (JSON.stringify): se sigue
     // igual, con lo que sí está guardado, en vez de dejar la copia trabada hasta recargar
@@ -23099,6 +23170,8 @@
        dibujaba encima del fondo del nuevo. Todo eso se limpia aqui. */
     undoStack.length = 0; redoStack.length = 0;
     pdfLive = {};
+    // (F21, revisión 14/12) las fallas de guardado contadas eran del proyecto de antes
+    autosaveFallos = 0; autosaveAvisado = false; clearTimeout(autosaveReintento); genProyecto++;
     sel = null; selGroup = null; drawing = null; G.prev.innerHTML = '';
     ['walls', 'openings', 'symbols', 'texts', 'dims', 'areas', 'wires', 'leaders', 'panels', 'guia', 'huecos', 'inks', 'counts', 'countCats'].forEach(function (k) {
       state[k] = Array.isArray(o.state[k]) ? o.state[k] : [];
@@ -26516,31 +26589,32 @@
      proyecto: cada PC / iPad puede tener su propia disposición).
      ================================================================== */
   var TOOL_DEFS = [
-    { id: 'select', grp: 'nav', ico: 'select', nom: 'Select', key: 'V', tip: 'Seleccionar (V)' },
-    { id: 'pan', grp: 'nav', ico: 'pan', nom: 'Pan', key: 'H', tip: 'Mover vista (H)' },
-    { id: 'wall', grp: 'build', ico: 'wall', nom: 'Wall', key: 'W', tip: 'Dibujar pared (W)', menu: 'wall', menuTip: 'Elegir tipo de pared' },
-    { id: 'door', grp: 'build', ico: 'door', nom: 'Door', key: 'D', tip: 'Colocar puerta (D)', menu: 'door', menuTip: 'Elegir tipo de puerta' },
-    { id: 'window', grp: 'build', ico: 'window', nom: 'Window', key: 'N', tip: 'Colocar ventana (N)', menu: 'window', menuTip: 'Elegir tipo de ventana' },
-    { id: 'area', grp: 'shape', ico: 'area', nom: 'Area', key: 'A', tip: 'Superficie / techo: polígono con patrón (A)', menu: 'area', menuTip: 'Elegir superficie' },
-    { id: 'rect', grp: 'shape', ico: 'rect', nom: 'Rect', tip: 'Rectángulo / polígono (2 clics, SHIFT = regular)', menu: 'rect', menuTip: 'Elegir forma: rectángulo, triángulo, pentágono, hexágono...' },
-    { id: 'ellipse', grp: 'shape', ico: 'ellipse', nom: 'Ellipse', tip: 'Elipse / círculo (2 clics, SHIFT = círculo)' },
-    { id: 'line', grp: 'shape', ico: 'line', nom: 'Line', tip: 'Línea recta: clic en el inicio y clic en el final (SHIFT = 0/45/90°)', menu: 'line', menuTip: 'Elegir tipo de línea y punta' },
-    { id: 'pline', grp: 'shape', ico: 'pline', nom: 'Polyline', tip: 'Polilínea: línea de varios tramos (doble clic o Enter termina)', menu: 'pline', menuTip: 'Elegir tipo de línea' },
-    { id: 'trim', grp: 'shape', ico: 'trim', nom: 'Trim', key: 'G', tip: 'Trim / Extend / Break (G): recorta lo que sobra de una pared, cable o línea contra lo que se cruza · alárgala hasta que toque · pártela en dos. El ▾ elige cuál de las tres.', menu: 'trim', menuTip: 'Recortar, alargar o partir' },
-    { id: 'cloud', grp: 'shape', ico: 'cloud', nom: 'Cloud', tip: 'Nube de revisión (2 clics)', menu: 'cloud', menuTip: 'Tamaño de la vuelta: chica, normal o grande' },
-    { id: 'ruta', grp: 'elec', ico: 'ruta', nom: 'Ruta', key: 'U', tip: 'RUTA DE CONDUIT (U): traza el recorrido sobre el plano YA CALIBRADO y el largo se suma por TIPO de tubo — EMT, PVC, MC, GRS, ENT, Romex…— separando Feeders de Branch Circuits. Es el takeoff lineal que sale a CSV para Excel y al estimador.', menu: 'ruta', menuTip: 'Elegir el tipo de tubo o cable' },
-    { id: 'homerun', grp: 'elec', ico: 'homerun', nom: 'Conduit', tip: 'CORRIDA DE CONDUIT: traza el tramo y dile en qué circuito va. Las siguientes salen con EL MISMO ckt, así que los switch legs y los tramos entre tomas no suman más breakers. Si el tubo lleva 2 circuitos, se ponen los 2 números y son 2 breakers. Ckt derivado o Feeder, y ya.', menu: 'homerun', menuTip: 'Antes de trazar: en qué ckt va, qué tubo, qué calibre, cuántos circuitos — con el llenado y el 80 % del NEC delante' },
-    { id: 'wire', grp: 'elec', ico: 'wire', nom: 'Wire', key: 'X', tip: 'Cableado / línea de circuito curva (X)' },
-    { id: 'dim', grp: 'note', ico: 'dim', nom: 'Dim', key: 'C', tip: 'Cota / dimensión (C)' },
-    { id: 'measure', grp: 'note', ico: 'measure', nom: 'Measure', key: 'M', tip: 'Medir (M)', menu: 'measure', menuTip: 'Tipo de medición: distancia, área o perímetro' },
-    { id: 'match', grp: 'note', ico: 'pincel', nom: 'Match', key: 'F', tip: 'Match Properties / Copiar formato (F): coge el aspecto de una marca — color, grosor, tamaño, tipo — y pásaselo a las demás con un toque cada una. SHIFT+toque cambia el origen.', menu: 'match', menuTip: 'Qué formato está copiado, y coger otro origen' },
+    // (D2, 12/12) «es» = el nombre en español que se ve en la barra; «nom» = el de Bluebeam (sale en gris en los menús)
+    { id: 'select', grp: 'nav', ico: 'select', es: 'Seleccionar', nom: 'Select', key: 'V', tip: 'Seleccionar (V)' },
+    { id: 'pan', grp: 'nav', ico: 'pan', es: 'Mover', nom: 'Pan', key: 'H', tip: 'Mover vista (H)' },
+    { id: 'wall', grp: 'build', ico: 'wall', es: 'Pared', nom: 'Wall', key: 'W', tip: 'Dibujar pared (W)', menu: 'wall', menuTip: 'Elegir tipo de pared' },
+    { id: 'door', grp: 'build', ico: 'door', es: 'Puerta', nom: 'Door', key: 'D', tip: 'Colocar puerta (D)', menu: 'door', menuTip: 'Elegir tipo de puerta' },
+    { id: 'window', grp: 'build', ico: 'window', es: 'Ventana', nom: 'Window', key: 'N', tip: 'Colocar ventana (N)', menu: 'window', menuTip: 'Elegir tipo de ventana' },
+    { id: 'area', grp: 'shape', ico: 'area', es: 'Superficie', nom: 'Area', key: 'A', tip: 'Superficie / techo: polígono con patrón (A)', menu: 'area', menuTip: 'Elegir superficie' },
+    { id: 'rect', grp: 'shape', ico: 'rect', es: 'Rectángulo', nom: 'Rect', tip: 'Rectángulo / polígono (2 clics, SHIFT = regular)', menu: 'rect', menuTip: 'Elegir forma: rectángulo, triángulo, pentágono, hexágono...' },
+    { id: 'ellipse', grp: 'shape', ico: 'ellipse', es: 'Elipse', nom: 'Ellipse', tip: 'Elipse / círculo (2 clics, SHIFT = círculo)' },
+    { id: 'line', grp: 'shape', ico: 'line', es: 'Línea', nom: 'Line', tip: 'Línea recta: clic en el inicio y clic en el final (SHIFT = 0/45/90°)', menu: 'line', menuTip: 'Elegir tipo de línea y punta' },
+    { id: 'pline', grp: 'shape', ico: 'pline', es: 'Polilínea', nom: 'Polyline', tip: 'Polilínea: línea de varios tramos (doble clic o Enter termina)', menu: 'pline', menuTip: 'Elegir tipo de línea' },
+    { id: 'trim', grp: 'shape', ico: 'trim', es: 'Recortar', nom: 'Trim', key: 'G', tip: 'Trim / Extend / Break (G): recorta lo que sobra de una pared, cable o línea contra lo que se cruza · alárgala hasta que toque · pártela en dos. El ▾ elige cuál de las tres.', menu: 'trim', menuTip: 'Recortar, alargar o partir' },
+    { id: 'cloud', grp: 'shape', ico: 'cloud', es: 'Nube', nom: 'Cloud', tip: 'Nube de revisión (2 clics)', menu: 'cloud', menuTip: 'Tamaño de la vuelta: chica, normal o grande' },
+    { id: 'ruta', grp: 'elec', ico: 'ruta', es: 'Ruta', nom: 'Ruta', key: 'U', tip: 'RUTA DE CONDUIT (U): traza el recorrido sobre el plano YA CALIBRADO y el largo se suma por TIPO de tubo — EMT, PVC, MC, GRS, ENT, Romex…— separando Feeders de Branch Circuits. Es el takeoff lineal que sale a CSV para Excel y al estimador.', menu: 'ruta', menuTip: 'Elegir el tipo de tubo o cable' },
+    { id: 'homerun', grp: 'elec', ico: 'homerun', es: 'Corrida', nom: 'Conduit', tip: 'CORRIDA DE CONDUIT: traza el tramo y dile en qué circuito va. Las siguientes salen con EL MISMO ckt, así que los switch legs y los tramos entre tomas no suman más breakers. Si el tubo lleva 2 circuitos, se ponen los 2 números y son 2 breakers. Ckt derivado o Feeder, y ya.', menu: 'homerun', menuTip: 'Antes de trazar: en qué ckt va, qué tubo, qué calibre, cuántos circuitos — con el llenado y el 80 % del NEC delante' },
+    { id: 'wire', grp: 'elec', ico: 'wire', es: 'Cable', nom: 'Wire', key: 'X', tip: 'Cableado / línea de circuito curva (X)' },
+    { id: 'dim', grp: 'note', ico: 'dim', es: 'Cota', nom: 'Dim', key: 'C', tip: 'Cota / dimensión (C)' },
+    { id: 'measure', grp: 'note', ico: 'measure', es: 'Medir', nom: 'Measure', key: 'M', tip: 'Medir (M)', menu: 'measure', menuTip: 'Tipo de medición: distancia, área o perímetro' },
+    { id: 'match', grp: 'note', ico: 'pincel', es: 'Formato', nom: 'Match', key: 'F', tip: 'Match Properties / Copiar formato (F): coge el aspecto de una marca — color, grosor, tamaño, tipo — y pásaselo a las demás con un toque cada una. SHIFT+toque cambia el origen.', menu: 'match', menuTip: 'Qué formato está copiado, y coger otro origen' },
     { id: 'count', grp: 'count', ico: 'count', nom: 'Count', key: 'O', tip: 'Count (O): cuenta lo que YA trae el plano del ingeniero — cada toque marca uno y el total va corriendo por hoja y por set', menu: 'count', menuTip: 'Elegir qué se está contando' },
-    { id: 'text', grp: 'note', ico: 'text', nom: 'Text', key: 'T', tip: 'Texto (T)' },
-    { id: 'leader', grp: 'note', ico: 'callout', nom: 'Callout', key: 'L', tip: 'Nota con flecha (L)' },
-    { id: 'calibrate', grp: 'note', ico: 'calibrate', nom: 'Calibrate', key: 'K', tip: 'Calibrar plano de fondo (K)', menuTip: 'Medir una distancia conocida o aplicar la escala escrita en el plano' },
-    { id: 'pen', grp: 'ink', ico: 'pen', nom: 'Pen', key: 'P', tip: 'Lápiz a mano alzada (P) — Apple Pencil o dedo' },
-    { id: 'hi', grp: 'ink', ico: 'highlight', nom: 'Highlight', tip: 'Resaltador — resalta sin tapar' },
-    { id: 'erase', grp: 'ink', ico: 'eraser', nom: 'Eraser', tip: 'Borrador de tinta: pasa por encima de un trazo' }
+    { id: 'text', grp: 'note', ico: 'text', es: 'Texto', nom: 'Text', key: 'T', tip: 'Texto (T)' },
+    { id: 'leader', grp: 'note', ico: 'callout', es: 'Nota', nom: 'Callout', key: 'L', tip: 'Nota con flecha (L)' },
+    { id: 'calibrate', grp: 'note', ico: 'calibrate', es: 'Calibrar', nom: 'Calibrate', key: 'K', tip: 'Calibrar plano de fondo (K)', menuTip: 'Medir una distancia conocida o aplicar la escala escrita en el plano' },
+    { id: 'pen', grp: 'ink', ico: 'pen', es: 'Lápiz', nom: 'Pen', key: 'P', tip: 'Lápiz a mano alzada (P) — Apple Pencil o dedo' },
+    { id: 'hi', grp: 'ink', ico: 'highlight', es: 'Resaltador', nom: 'Highlight', tip: 'Resaltador — resalta sin tapar' },
+    { id: 'erase', grp: 'ink', ico: 'eraser', es: 'Borrador', nom: 'Eraser', tip: 'Borrador de tinta: pasa por encima de un trazo' }
   ];
   var GRUPOS = [
     { id: 'nav', nom: 'Navegar', largo: 'Navegar' },
@@ -26552,7 +26626,9 @@
     // opciones, y no dentro de Medir». Es la herramienta con la que empieza
     // un takeoff; estaba escondida entre las cotas y el texto.
     { id: 'count', nom: 'Count', largo: 'Count: contar lo que trae el plano' },
-    { id: 'note', nom: 'Medir y anotar', corto: 'Medir', largo: 'Medir y anotar' },
+    // (D3, 12/12) el grupo se llamaba «Medir» (en barra lateral) y la herramienta Measure también: parecían el mismo
+    // botón. Ahora el grupo es «Anotar» y «Medir» es UNA sola herramienta (con su ▾: distancia, área o perímetro)
+    { id: 'note', nom: 'Anotar', corto: 'Anotar', largo: 'Anotar: cotas, medidas, texto y notas' },
     { id: 'ink', nom: 'A mano', largo: 'A mano: lápiz, resaltador, borrador' }
   ];
   var BARRAS = {
@@ -26665,7 +26741,8 @@
     return lista.filter(function (id) { return !toolVisible(id); });
   }
   function nEscondidas() { return escondidasIds().length; }
-  function nomEscondidas() { return escondidasIds().map(function (id) { return (defDe(id) || {}).nom || id; }); }
+  // (D2, revisión 14/12) en español, como el resto de ⋮⋮ Barras («Escondidas ahora: Superficie, Elipse…»)
+  function nomEscondidas() { return escondidasIds().map(function (id) { return nomTool(defDe(id)) || id; }); }
   var TAM_BARRAS = ['chicas', 'normales', 'grandes'];
   var TAM_NOM = { chicas: 'Chicas', normales: 'Normales', grandes: 'Grandes' };
   var PANEL_W_MIN = 200, PANEL_W_MAX = 460;
@@ -26830,10 +26907,14 @@
   function gruposVisibles() { return GRUPOS.filter(function (g) { return g.id !== 'nav' && toolsDe(g.id).length; }); }
 
   /* ---------- pintar ---------- */
+  /* (D2, 12/12) un solo idioma en la barra: el nombre en español; el de Bluebeam va en gris en los menús y
+     en el globito («Count» se queda así: es como Edgar la llama, y muchos avisos dicen «Count ▾»). */
+  function nomTool(d) { return d ? (d.es || d.nom) : ''; }
+  function bbTool(d) { return d && d.es && d.es !== d.nom ? d.nom : ''; }
   function btnTool(id) {
     var d = defDe(id); if (!d) return '';
     var tieneDd = !!d.menu;
-    return '<button class="tool' + (tool === id ? ' active' : '') + '" data-tool="' + id + '" title="' + esc(d.tip) + '">' + ICO.svg(d.ico) + '<label>' + esc(d.nom) + '</label>' +
+    return '<button class="tool' + (tool === id ? ' active' : '') + '" data-tool="' + id + '" title="' + esc(d.tip + (bbTool(d) ? ' · en Bluebeam: ' + bbTool(d) : '')) + '">' + ICO.svg(d.ico) + '<label>' + esc(nomTool(d)) + '</label>' +
       (tieneDd ? '<span class="dd" data-menu="' + d.menu + '" title="' + esc(d.menuTip) + '">▾</span>' : '') + '</button>';
   }
   function btnGrupo(g, vert) {
@@ -26955,7 +27036,7 @@
     var esFav = layout.favs.indexOf(d.id) >= 0;
     var conSub = !!d.menu || (d.id === 'calibrate' && !!state.bg);
     return '<div class="tmItem tmTool' + (tool === d.id ? ' cur' : '') + '" data-tool="' + d.id + '" title="' + esc(d.tip) + '">' +
-      '<span class="tIco">' + ICO.svg(d.ico) + '</span><span class="tNom">' + esc(d.nom) + '</span>' +
+      '<span class="tIco">' + ICO.svg(d.ico) + '</span><span class="tNom">' + esc(nomTool(d)) + (bbTool(d) ? ' <small class="tBb">' + esc(bbTool(d)) + '</small>' : '') + '</span>' +
       (d.key ? '<span class="tKey">' + d.key + '</span>' : '') +
       (conSub ? '<span class="tSub" title="' + esc(d.menuTip || '') + '">▸</span>' : '') +
       '<span class="tPin' + (esFav ? ' on' : '') + '" title="' + (esFav ? 'Quitar de Mis herramientas' : 'Poner en Mis herramientas') + '">' + (esFav ? '★' : '☆') + '</span></div>';
@@ -27013,9 +27094,9 @@
   }
   function togglePin(id) {
     var i = layout.favs.indexOf(id), msg;
-    if (i >= 0) { layout.favs.splice(i, 1); msg = defDe(id).nom + ' quitada de Mis herramientas'; }
+    if (i >= 0) { layout.favs.splice(i, 1); msg = nomTool(defDe(id)) + ' quitada de Mis herramientas'; }
     else {
-      layout.favs.push(id); msg = defDe(id).nom + ' puesta en Mis herramientas';
+      layout.favs.push(id); msg = nomTool(defDe(id)) + ' puesta en Mis herramientas';
       var k = layout.ocultas.indexOf('favs');
       if (k >= 0) { layout.ocultas.splice(k, 1); msg += ' — la barra estaba oculta y se volvió a mostrar'; }
       else if (layout.favs.length > 12) msg += ' · ya son ' + layout.favs.length + ': la barra se hace de dos filas';
@@ -27209,7 +27290,7 @@
     if (!layout.favs.length) html += '<p class="bpNota">Ninguna todavía. Añade abajo, o toca la ☆ de una herramienta dentro de cualquier grupo.</p>';
     layout.favs.forEach(function (id, i) {
       var d = defDe(id);
-      html += '<div class="bpRow" data-fav="' + id + '"><span class="ico">' + ICO.svg(d.ico) + '</span><span class="nm">' + esc(d.nom) + '</span>' +
+      html += '<div class="bpRow" data-fav="' + id + '"><span class="ico">' + ICO.svg(d.ico) + '</span><span class="nm">' + esc(nomTool(d)) + (bbTool(d) ? ' <small class="tBb">' + esc(bbTool(d)) + '</small>' : '') + '</span>' +
         '<button data-bp="fmv" data-n="-1" title="Subir"' + (i === 0 ? ' disabled' : '') + '>' + ICO.svg('flechaArriba') + '</button>' +
         '<button data-bp="fmv" data-n="1" title="Bajar"' + (i === layout.favs.length - 1 ? ' disabled' : '') + '>' + ICO.svg('flechaAbajo') + '</button>' +
         '<button class="quitar" data-bp="fdel" title="Quitar de Mis herramientas">' + ICO.svg('close') + '</button></div>';
@@ -27217,12 +27298,12 @@
     var libres = TOOL_DEFS.filter(function (d) { return layout.favs.indexOf(d.id) < 0; });
     if (libres.length) {
       html += '<div class="bpRow"><select data-bp="fadd" style="flex:1"><option value="">＋ Añadir herramienta…</option>' +
-        libres.map(function (d) { return '<option value="' + d.id + '">' + esc(d.nom) + ' — ' + esc(grupoDef(d.grp).nom) + '</option>'; }).join('') + '</select></div>';
+        libres.map(function (d) { return '<option value="' + d.id + '">' + esc(nomTool(d)) + (bbTool(d) ? ' (' + esc(bbTool(d)) + ')' : '') + ' — ' + esc(grupoDef(d.grp).nom) + '</option>'; }).join('') + '</select></div>';
     }
     var top = masUsadas(8);
     if (top.length >= 5) {
       var iguales = top.every(function (id, i) { return layout.favs[i] === id; });
-      html += '<div class="bpSug">Las que más has usado: <b>' + top.map(function (id) { return esc(defDe(id).nom); }).join(', ') + '</b>' +
+      html += '<div class="bpSug">Las que más has usado: <b>' + top.map(function (id) { return esc(nomTool(defDe(id))); }).join(', ') + '</b>' +
         (iguales ? '<span style="opacity:.6">— ya van primero</span>' : '<button data-bp="usarTop" title="Las más usadas pasan al principio de Mis herramientas; las demás se quedan detrás (hasta ocho en total)">Ponerlas primero</button>') + '</div>';
     }
     html += '<div class="bpBtns"><button data-bp="reset" title="Volver a la disposición de fábrica">Restablecer todo</button><button class="pri" data-bp="cerrar">Listo</button></div>';
