@@ -1664,6 +1664,17 @@ svg.mxp:not(.tool-select):not(.tool-pan) #gLinks .hojaLink { fill: rgba(46, 98, 
 #salCancel { border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); }
 #salOk { border: none; background: var(--mp-deep); color: #fff; font-weight: 700; min-width: 150px; }
 #salidaModal .salBtns button:disabled, #salidaModal .salOps button:disabled { opacity: .5; cursor: default; }
+/* (17/12) el PDF ya listo en el iPad: se esconden las opciones y salen Compartir y Guardar, grandes */
+#salidaModal.listo .salFila, #salidaModal.listo .salNota { display: none; }
+/* «Exportar PDF» se esconde pero GUARDA SU SITIO: si no, «Cerrar» se corría justo debajo del dedo
+   y el segundo toque de un doble toque tiraba el PDF recién armado (revisión 17/12) */
+#salidaModal.listo #salOk { visibility: hidden; }
+.salListo[hidden] { display: none; }
+.salListoTxt { font-size: 14px; font-weight: 600; color: var(--mp-ink); margin: 10px 0 12px; line-height: 1.4; }
+.salListoBtns { display: flex; flex-direction: column; gap: 8px; }
+#salidaModal .salListoBtns button { min-height: 50px; padding: 10px 16px; border-radius: 12px; font: inherit; font-size: 16px; cursor: pointer; }
+#salCompartir { border: none; background: var(--mp-deep); color: #fff; font-weight: 700; }
+#salBajar { border: 1.5px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); font-weight: 600; }
 @media print { #salidaModal { display: none !important; } }
 /* N21 (16/12): con Imprimir y PDF son dos botones donde antes había uno, y la fila 1 no
    puede crecer. Medido con la barra de arriba (tools/prueba-exportar-pdf.js):

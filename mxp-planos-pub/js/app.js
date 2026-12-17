@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v36.I';
+  var APP_VERSION = 'v36.J';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -26087,6 +26087,7 @@
   }
   function abreSalida(modo) {
     if (salida.ocupado) return;
+    quitaListo();
     salida.modo = modo === 'pdf' ? 'pdf' : 'imprimir';
     salida.que = 'hoja';
     var n = state.sheets.length;
@@ -26103,8 +26104,76 @@
   }
   function cierraSalida() {
     if (salida.ocupado) { salida.cancelado = true; return; }   // armando el PDF: Cancelar lo para
+    if (salida.listo && salida.listo.compartiendo) return;      // el menú de compartir está saliendo
+    if (salida.listo) setHint('El PDF no se mandó ni se guardó (cerraste el cuadro). Toca «PDF» otra vez si lo necesitas.');
+    quitaListo();
     $('#salidaModal').hidden = true;
   }
+  /* (17/12) EN EL iPAD, el PDF ya listo se COMPARTE con el menú del iPad (Correo, WhatsApp,
+     Guardar en Archivos, AirDrop…) o se guarda. El menú de compartir tiene que abrirse con un
+     toque de Edgar: Safari no deja abrirlo solo, y el PDF tarda en armarse. Por eso el cuadro
+     se queda abierto con los dos botones. En la PC, como siempre: se baja directo. */
+  function archivoParaCompartir(bytes, nombre) {
+    if (!document.body.classList.contains('touch')) return null;
+    if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') return null;
+    try {
+      var f = new File([bytes], nombre, { type: 'application/pdf' });
+      return navigator.canShare({ files: [f] }) ? f : null;
+    } catch (e) { return null; }
+  }
+  function quitaListo() {
+    salida.listo = null;
+    var m = $('#salidaModal'); if (m) m.classList.remove('listo');
+    var l = $('#salListo'); if (l) l.hidden = true;
+    var c = $('#salCancel'); if (c) c.textContent = 'Cancelar';
+  }
+  function muestraListo(file, bytes, nombre, txt) {
+    salidaOcupada(false, '');
+    salida.listo = { file: file, bytes: bytes, nombre: nombre, txt: txt };
+    $('#salidaModal').classList.add('listo');
+    $('#salListoTxt').textContent = String(txt).replace(/[.\s]+$/, '') + '. ¿Lo mandas o lo guardas?';
+    var ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    $('#salBajar').textContent = '⬇ Guardar en el ' + (ios ? (/iPhone|iPod/.test(navigator.userAgent) ? 'iPhone' : 'iPad') : 'aparato');
+    $('#salListo').hidden = false;
+    $('#salCancel').textContent = 'Cerrar';
+    $('#salidaModal').hidden = false;
+    salida.abiertoEn = Date.now();
+    setTimeout(function () { var b = $('#salCompartir'); if (b && salidaAbierta()) try { b.focus(); } catch (e) {} }, 30);
+  }
+  function terminaListo(L, msg) {
+    if (salida.listo === L) { quitaListo(); $('#salidaModal').hidden = true; }
+    setHint(msg);
+  }
+  $('#salCompartir').addEventListener('click', function () {
+    var L = salida.listo; if (!L || L.compartiendo) return;    // (revisión) un 2º toque mientras sale el menú: nada
+    var es = $('#salEstado'); if (es) { es.hidden = true; es.textContent = ''; }
+    var pr;
+    L.compartiendo = true;
+    // solo el archivo (sin título ni texto: con texto, hay apps como WhatsApp que mandan el texto y no el PDF);
+    // y llamado aquí mismo, en el toque: el iPad solo abre el menú si viene de un toque
+    try { pr = navigator.share({ files: [L.file] }); } catch (e) { pr = Promise.reject(e); }
+    Promise.resolve(pr).then(function () {
+      L.compartiendo = false;
+      terminaListo(L, L.txt + ' · compartido');
+    }, function (err) {
+      L.compartiendo = false;
+      if (salida.listo !== L) return;
+      // cerró el menú sin elegir (AbortError), o ya había uno abierto (InvalidStateError): no se baja nada
+      if (err && (err.name === 'AbortError' || err.name === 'InvalidStateError')) {
+        // cerró el menú sin elegir: el cuadro sigue, para tocar otra vez o guardarlo
+        if (es) { es.hidden = false; es.textContent = 'No se mandó. Toca «Compartir» otra vez, o «Guardar en el iPad».'; }
+        return;
+      }
+      // el iPad no dejó abrir el menú: se baja como en la PC
+      saveFile(L.nombre, L.bytes);
+      terminaListo(L, L.txt + ' · el menú de compartir no abrió: se guardó (Archivos → Descargas)');
+    });
+  });
+  $('#salBajar').addEventListener('click', function () {
+    var L = salida.listo; if (!L || L.compartiendo) return;
+    saveFile(L.nombre, L.bytes);
+    terminaListo(L, L.txt + ' · guardado (en el iPad: Archivos → Descargas)');
+  });
   $('#btnPrint').addEventListener('click', function () { abreSalida('imprimir'); });
   (function () { var bx = $('#btnPdfExp'); if (bx) bx.addEventListener('click', function () { abreSalida('pdf'); }); })();
   $$('#salPapel button').forEach(function (b) {
@@ -26129,7 +26198,7 @@
     cierraSalida();
   });
   $('#salOk').addEventListener('click', function () {
-    if (salida.ocupado) return;
+    if (salida.ocupado || salida.listo) return;
     var todas = salida.que === 'set' && state.sheets.length > 1;
     if (salida.modo === 'pdf') { exportaPdfHojas(todas); return; }
     $('#salidaModal').hidden = true;
@@ -26140,6 +26209,8 @@
     if (!salidaAbierta()) return;
     var am = $('#askModal'); if (am && !am.hidden) return;      // un aviso encima: el teclado es suyo
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cierraSalida(); return; }
+    // con el PDF listo, Enter es del botón que tiene el foco (Compartir, Guardar o Cerrar)
+    if (ev.key === 'Enter' && salida.listo) { ev.stopPropagation(); return; }
     if (ev.key === 'Enter' && document.activeElement !== $('#salCancel')) { ev.preventDefault(); ev.stopPropagation(); $('#salOk').click(); return; }
     if ((ev.ctrlKey || ev.metaKey) && String(ev.key).toLowerCase() === 'p') ev.preventDefault();
     if (ev.key !== 'Tab') ev.stopPropagation();
@@ -27016,10 +27087,14 @@
           if (salida.cancelado) { termina('Exportar PDF cancelado: no se bajó nada.'); return; }
           pdfExpUltimo = bytes.length <= 40e6 ? bytes : null;
           pdfExpInfo = { paginas: pags.length, papel: papel, nombre: nombre, bytes: bytes.length, tamanos: pags.map(function (p) { return [p.W, p.H]; }), avisos: avisos.slice(), faltan: faltan };
-          saveFile(nombre, bytes);
           var txt = 'PDF listo: ' + pags.length + ' página(s), papel ' + papel;
           if (faltan) txt += ' · ojo: ' + faltan + ' imagen(es) de fondo no se pudieron meter';
-          termina((avisos.length || faltan ? '⚠ ' : '✔ ') + txt + (avisos.length ? ' · ' + avisos.join(' · ') : ''));
+          var fin = (avisos.length || faltan ? '⚠ ' : '✔ ') + txt + (avisos.length ? ' · ' + avisos.join(' · ') : '');
+          // (17/12) en el iPad: Compartir o Guardar, con un toque; en la PC se baja directo
+          var fl = archivoParaCompartir(bytes, nombre);
+          if (fl) { setHint(fin); muestraListo(fl, bytes, nombre, fin); return; }
+          saveFile(nombre, bytes);
+          termina(fin);
         }).catch(function (e) { falla(e && e.message || String(e)); });
       }
       siguiente();
