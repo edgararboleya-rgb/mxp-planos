@@ -43,6 +43,8 @@
     projects: '<path d="M8.5 3.5h6l4 4v10.5h-10z"/><path d="M14.5 3.5V7.5h4"/><path d="M5.5 7v13.5h9.5"/>',
     png: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="7.8" cy="9" r="1.7"/><path d="M3.4 18 10.5 11.4a1.9 1.9 0 0 1 2.7 0l4.9 4.9"/>',
     pdf: '<path d="M18 12V7.5l-4-4H6.5v17h6"/><path d="M14 3.5V7.5h4"/><path d="M17.5 14.5v6.2"/><path d="M14.8 18 17.5 20.7l2.7-2.7"/>',
+    /* N21 (16/12): la impresora del botón Imprimir — la hoja que entra arriba, el cuerpo y la que sale */
+    imprimir: '<path d="M7 8.5V3.5h10v5"/><path d="M7 17.5H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M7 13.5h10v7H7z"/><path d="M17.3 11.2h.01"/>',
     panelsch: '<rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M3.5 9.2h17M3.5 15h17M12 9.2v11.3"/>',
     lot: '<path d="M5 6.5h14v11H5z"/><circle cx="5" cy="6.5" r="1.3"/><circle cx="19" cy="6.5" r="1.3"/><circle cx="5" cy="17.5" r="1.3"/><circle cx="19" cy="17.5" r="1.3"/>',
     ortho: '<path d="M4.2 4.3v15.5h15.5z"/><path d="M4.2 16.6h3.2v3.2"/>',

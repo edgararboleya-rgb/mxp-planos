@@ -36,7 +36,9 @@
       <button id="btnSave" title="Guardar el proyecto como archivo" data-ico="save"><label>Guardar</label></button>
       <button id="btnProyectos" title="Todos tus proyectos: los de este aparato y los de la nube. Abrir, duplicar, borrar e importar varios .mxp.json de golpe." data-ico="projects"><label>Proyectos</label></button>
       <button id="btnPng" title="Exportar imagen PNG" data-ico="png"><label>PNG</label></button>
-      <button id="btnPrint" title="Imprimir / Guardar PDF" data-ico="pdf"><label>PDF</label></button>
+      <!-- N21 (16/12): dos botones — Imprimir (el papel de siempre) y Exportar PDF (baja el archivo directo) -->
+      <button id="btnPrint" title="Imprimir: eliges el papel y si va esta hoja o todo el set (Ctrl+P)" data-ico="imprimir"><label>Imprimir</label></button>
+      <button id="btnPdfExp" title="Exportar PDF: baja el archivo con tus marcas" data-ico="pdf"><label>PDF</label></button>
       <button id="btnPanel" title="Panel Schedule &amp; Load Calculation (hoja E-2)" data-ico="panelsch"><label>Panel Sch.</label></button>
       <button id="btnLot" title="Buscar propiedad / lote (Property Appraiser, FEMA, Maps)" data-ico="lot"><label>Lot</label></button>
     </div>
@@ -310,7 +312,7 @@
           <details class="prGrupo rpGrupo" id="rpgSalida" data-k="salida">
             <summary>Imprimir y exportar<span class="n rpRes" id="rpgSalidaRes"></span></summary>
             <div class="prGrupoBody">
-              <div class="rpSub">Lo que sale con el botón PDF</div>
+              <div class="rpSub">Lo que sale al imprimir o exportar el PDF</div>
               <div class="row"><label>Hoja</label>
                 <select id="pjSheet" style="flex:1" title="Qué sale al imprimir o exportar el PDF">
                   <option value="limpia" selected>Solo el plano (hoja limpia)</option>
@@ -330,7 +332,7 @@
               </div>
               <!-- F7 (09/12): el tamaño del papel; la ciudad y los GC piden 11×17 o 24×36 -->
               <div class="row"><label>Papel</label>
-                <select id="pjPapel" style="flex:1" title="Tamaño del papel al imprimir o guardar el PDF. La ciudad y los GC suelen pedir 11×17 o 24×36. En «Guardar como PDF» el PDF sale de este tamaño.">
+                <select id="pjPapel" style="flex:1" title="Tamaño del papel al imprimir o exportar el PDF (también se elige al tocar Imprimir o PDF arriba). La ciudad y los GC suelen pedir 11×17 o 24×36.">
                   <option value="carta" selected>Carta 8.5×11</option>
                   <option value="tabloide">Tabloide 11×17</option>
                   <option value="archC">ARCH C 18×24</option>
@@ -655,6 +657,33 @@
       <button id="askCancel" style="padding:7px 14px;border:1px solid #c9c9c3;background:#fff;border-radius:6px;cursor:pointer">Cancelar</button>
       <button id="askTercero" style="display:none;padding:7px 14px;border:1px solid #1e2530;background:#fff;color:#1e2530;font-weight:600;border-radius:6px;cursor:pointer"></button>
       <button id="askOk" style="padding:7px 18px;border:none;background:#1e2530;color:#fff;font-weight:700;border-radius:6px;cursor:pointer">OK</button>
+    </div>
+  </div>
+</div>
+
+<!-- ======= N21 (16/12): IMPRIMIR / EXPORTAR PDF — el papel y qué hojas ======= -->
+<div id="salidaModal" class="modal" hidden style="z-index:79">
+  <div class="modalBox salBox" role="dialog" aria-modal="true" aria-labelledby="salTitulo">
+    <div class="modalHead"><b id="salTitulo">Imprimir</b></div>
+    <div class="salFila"><span class="salLbl">Papel</span>
+      <div class="salOps" id="salPapel">
+        <button type="button" data-v="carta">Carta</button>
+        <button type="button" data-v="tabloide">11×17</button>
+        <button type="button" data-v="archC">18×24</button>
+        <button type="button" data-v="archD">24×36</button>
+      </div>
+    </div>
+    <div class="salFila"><span class="salLbl">Qué</span>
+      <div class="salOps" id="salQue">
+        <button type="button" data-v="hoja" id="salHoja">Solo esta hoja</button>
+        <button type="button" data-v="set" id="salSet">Todo el set</button>
+      </div>
+    </div>
+    <div class="salNota" id="salNota"></div>
+    <div class="salEstado" id="salEstado" hidden></div>
+    <div class="salBtns">
+      <button type="button" id="salCancel">Cancelar</button>
+      <button type="button" id="salOk">Imprimir</button>
     </div>
   </div>
 </div>

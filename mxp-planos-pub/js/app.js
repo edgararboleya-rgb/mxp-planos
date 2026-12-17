@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v36.H';
+  var APP_VERSION = 'v36.I';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -24572,8 +24572,79 @@
      algo aquí, se arregla en los dos.
      Devuelve por callback piezas { tipo:'poli'|'circ'|'texto', ... }. */
   var DIBUJO_FUERA = { gGridBase: 1, gSel: 1, gPreview: 1, gMeasure: 1, gGuia: 1, gBusca: 1, gVisual: 1, bgHires: 1, gBackground: 1, gLinks: 1 };
-  function recorreDibujo(cb) {
-    var world = G.world;
+  /* N21 (16/12): `raiz` = de dónde se recorre (por defecto el plano vivo; el PDF exportado
+     recorre el CLON de la hoja impresa, que es lo que sale en el papel). Con `op.fiel`:
+     se saltan las <defs> (los patrones del rayado no son dibujo), lo escondido por su CSS
+     y los grupos de pantalla aunque el clon les haya cambiado el nombre (x3_gBackground),
+     y cada pieza trae además lo que hace falta para pintarla igual que la hoja impresa:
+     la escala de su grupo (k), las rayas, la transparencia, y cada renglón de un texto
+     donde de verdad empieza. Sin `op` todo sigue como antes (DXF y PDF encima). */
+  var DEFS_FUERA = { defs: 1, pattern: 1, clippath: 1, mask: 1, marker: 1, symbol: 1, style: 1, lineargradient: 1, radialgradient: 1, filter: 1 };
+  /* (N21) El «d» de un <path>, tal cual, en subtrazos de órdenes absolutas: ['M',x,y],
+     ['L',x,y], ['C',x1,y1,x2,y2,x,y], ['Z']. Las cuadráticas pasan a cúbicas (es la misma
+     curva) y los arcos a cúbicas de ≤90° (error invisible). `P(x,y)` lleva cada punto a
+     donde haga falta: como la transformación es afín, la curva llega exacta. */
+  function trayectoSvg(d, P) {
+    var tk = String(d || '').match(/[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) || [];
+    var subs = [], cur = null, i = 0, cmd = '', x = 0, y = 0, x0 = 0, y0 = 0, cx = null, cy = null, qx = null, qy = null;
+    function num() { var v = parseFloat(tk[i++]); return isFinite(v) ? v : 0; }
+    function hayNum() { return i < tk.length && !/^[A-Za-z]$/.test(tk[i]); }
+    function L(nx, ny) { if (!cur) { cur = []; subs.push(cur); cur.push(['M'].concat(P(x, y))); } cur.push(['L'].concat(P(nx, ny))); x = nx; y = ny; }
+    function C(x1, y1, x2, y2, nx, ny) {
+      if (!cur) { cur = []; subs.push(cur); cur.push(['M'].concat(P(x, y))); }
+      cur.push(['C'].concat(P(x1, y1), P(x2, y2), P(nx, ny))); x = nx; y = ny;
+    }
+    function arco(rx, ry, fi, fa, fs, nx, ny) {
+      // del arco de SVG (por sus puntas) al centro y los ángulos, y de ahí a cúbicas
+      if (!(rx && ry)) { L(nx, ny); return; }
+      if (nx === x && ny === y) return;
+      rx = Math.abs(rx); ry = Math.abs(ry);
+      var ph = fi * Math.PI / 180, cf = Math.cos(ph), sf = Math.sin(ph);
+      var dx = (x - nx) / 2, dy = (y - ny) / 2, x1p = cf * dx + sf * dy, y1p = -sf * dx + cf * dy;
+      var lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+      if (lam > 1) { var sl = Math.sqrt(lam); rx *= sl; ry *= sl; }
+      var num2 = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p, den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+      var co = (fa === fs ? -1 : 1) * Math.sqrt(Math.max(0, num2 / (den || 1)));
+      var cxp = co * rx * y1p / ry, cyp = -co * ry * x1p / rx;
+      var ccx = cf * cxp - sf * cyp + (x + nx) / 2, ccy = sf * cxp + cf * cyp + (y + ny) / 2;
+      function ang(ux, uy, vx, vy) { var a = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy); return a; }
+      var t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry), dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+      if (!fs && dt > 0) dt -= 2 * Math.PI; else if (fs && dt < 0) dt += 2 * Math.PI;
+      var nSeg = Math.max(1, Math.ceil(Math.abs(dt) / (Math.PI / 2))), h = dt / nSeg, k = 4 / 3 * Math.tan(h / 4);
+      function pt(t) { return [ccx + rx * Math.cos(t) * cf - ry * Math.sin(t) * sf, ccy + rx * Math.cos(t) * sf + ry * Math.sin(t) * cf]; }
+      function dpt(t) { return [-rx * Math.sin(t) * cf - ry * Math.cos(t) * sf, -rx * Math.sin(t) * sf + ry * Math.cos(t) * cf]; }
+      for (var s = 0; s < nSeg; s++) {
+        var a0 = t1 + h * s, a1 = a0 + h, p0 = pt(a0), p1 = pt(a1), d0 = dpt(a0), d1 = dpt(a1);
+        C(p0[0] + k * d0[0], p0[1] + k * d0[1], p1[0] - k * d1[0], p1[1] - k * d1[1], s === nSeg - 1 ? nx : p1[0], s === nSeg - 1 ? ny : p1[1]);
+      }
+    }
+    while (i < tk.length) {
+      if (/^[A-Za-z]$/.test(tk[i])) cmd = tk[i++];
+      else if (!cmd) { i++; continue; }
+      var rel = cmd === cmd.toLowerCase() && cmd !== 'z' ? 1 : 0, c = cmd.toUpperCase(), bx = rel ? x : 0, by = rel ? y : 0;
+      if (c === 'Z') { if (cur) { cur.push(['Z']); cur = null; } x = x0; y = y0; cx = cy = qx = qy = null; continue; }
+      if (!hayNum()) continue;
+      if (c === 'M') { var mx = bx + num(), my = by + num(); cur = []; subs.push(cur); cur.push(['M'].concat(P(mx, my))); x = x0 = mx; y = y0 = my; cmd = rel ? 'l' : 'L'; cx = cy = qx = qy = null; continue; }
+      if (c === 'L') { var lx = bx + num(), ly = by + num(); L(lx, ly); cx = cy = qx = qy = null; }
+      else if (c === 'H') { L(bx + num(), y); cx = cy = qx = qy = null; }
+      else if (c === 'V') { L(x, by + num()); cx = cy = qx = qy = null; }
+      else if (c === 'C') { var a1 = bx + num(), b1 = by + num(), a2 = bx + num(), b2 = by + num(), a3 = bx + num(), b3 = by + num(); C(a1, b1, a2, b2, a3, b3); cx = a2; cy = b2; qx = qy = null; }
+      else if (c === 'S') { var r1x = cx == null ? x : 2 * x - cx, r1y = cy == null ? y : 2 * y - cy, s2 = bx + num(), t2 = by + num(), s3 = bx + num(), t3 = by + num(); C(r1x, r1y, s2, t2, s3, t3); cx = s2; cy = t2; qx = qy = null; }
+      else if (c === 'Q' || c === 'T') {
+        var q1x, q1y;
+        if (c === 'Q') { q1x = bx + num(); q1y = by + num(); } else { q1x = qx == null ? x : 2 * x - qx; q1y = qy == null ? y : 2 * y - qy; }
+        var ex = bx + num(), ey = by + num();
+        C(x + 2 / 3 * (q1x - x), y + 2 / 3 * (q1y - y), ex + 2 / 3 * (q1x - ex), ey + 2 / 3 * (q1y - ey), ex, ey);
+        qx = q1x; qy = q1y; cx = cy = null;
+      }
+      else if (c === 'A') { var arx = num(), ary = num(), afi = num(), afa = num() ? 1 : 0, afs = num() ? 1 : 0, ax = bx + num(), ay = by + num(); arco(arx, ary, afi, afa, afs, ax, ay); cx = cy = qx = qy = null; }
+      else i++;
+    }
+    return subs.filter(function (s2) { return s2.length > 1; });
+  }
+  function recorreDibujo(cb, raiz, op) {
+    var world = raiz || G.world;
+    op = op || {};
     var inv = world.getScreenCTM();
     if (!inv) return 0;
     inv = inv.inverse();
@@ -24583,22 +24654,53 @@
     var tmpPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     world.appendChild(tmpPath);
     tmpPath.style.display = 'none';
+    var opCache = typeof Map === 'function' ? new Map() : null;
+    // (N21) lo que pinta de verdad un antepasado: si se ve y cuánta opacidad pone encima
+    function antepasado(n3) {
+      var c = opCache && opCache.get(n3);
+      if (c) return c;
+      var cs3 = getComputedStyle(n3), o3 = parseFloat(cs3.opacity);
+      c = { oculto: cs3.display === 'none', op: isFinite(o3) ? o3 : 1 };
+      if (opCache) opCache.set(n3, c);
+      return c;
+    }
     function estiloDe(el) {
       var cs = getComputedStyle(el);
       var trazo = cs.stroke && cs.stroke !== 'none' ? cs.stroke : null;
       var relleno = cs.fill && cs.fill !== 'none' && cs.fill.indexOf('url(') < 0 ? cs.fill : null;
       var lw = parseFloat(cs.strokeWidth) || 0;
       var op = parseFloat(cs.opacity);
-      return { trazo: trazo, relleno: relleno, lw: lw, op: isFinite(op) ? op : 1, patron: (cs.fill || '').indexOf('url(') === 0 };
+      var e = { trazo: trazo, relleno: relleno, lw: lw, op: isFinite(op) ? op : 1, patron: (cs.fill || '').indexOf('url(') === 0 };
+      if (e.patron) e.rellenoUrl = cs.fill;
+      if (opFiel) {
+        var rayas = String(cs.strokeDasharray || 'none');
+        e.rayas = rayas === 'none' ? null : rayas.split(/[\s,]+/).map(parseFloat).filter(function (v) { return isFinite(v) && v >= 0; });
+        if (e.rayas && !e.rayas.some(function (v) { return v > 0; })) e.rayas = null;
+        e.rayasIni = parseFloat(cs.strokeDashoffset) || 0;
+        e.punta = cs.strokeLinecap; e.union = cs.strokeLinejoin;
+        var fo = parseFloat(cs.fillOpacity), so = parseFloat(cs.strokeOpacity);
+        e.opR = isFinite(fo) ? fo : 1; e.opT = isFinite(so) ? so : 1;
+        e.parImpar = cs.fillRule === 'evenodd';
+        e.mezcla = cs.mixBlendMode && cs.mixBlendMode !== 'normal' ? cs.mixBlendMode : null;   // el resaltador «multiplica»
+        e.oculto = cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse';
+      }
+      return e;
     }
+    var opFiel = !!op.fiel;
     var todos = world.querySelectorAll('line, polyline, polygon, rect, circle, ellipse, path, text');
     for (var i = 0; i < todos.length; i++) {
       var el = todos[i];
       if (el === tmpPath) continue;
-      var salta = false, n2 = el;
+      var salta = false, n2 = el, opAcum = 1;
       while (n2 && n2 !== world) {
         if (n2.id && DIBUJO_FUERA[n2.id]) { salta = true; break; }
         if (n2.style && n2.style.display === 'none') { salta = true; break; }
+        if (opFiel) {
+          if (DEFS_FUERA[String(n2.tagName || '').toLowerCase()]) { salta = true; break; }
+          if (n2.id && DIBUJO_FUERA[String(n2.id).replace(/^x\d+_/, '')]) { salta = true; break; }
+          if (op.saltar && op.saltar(n2)) { salta = true; break; }
+          if (n2 !== el) { var an = antepasado(n2); if (an.oculto) { salta = true; break; } opAcum *= an.op; }
+        }
         n2 = n2.parentNode;
       }
       if (salta) continue;
@@ -24607,6 +24709,12 @@
       m = inv.multiply(m);
       var capa = dxfCapaDe(el, world);
       var est = estiloDe(el);
+      if (opFiel) {
+        if (est.oculto) continue;
+        est.opG = opAcum * est.op;                                   // la opacidad que de verdad lleva
+        est.k = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) || 1;      // de sus unidades a las de la raíz
+        if (est.patron) { est.el = el; est.m = m; }                   // para pasar su patrón a un patrón de PDF
+      }
       var tag = el.tagName.toLowerCase();
       if (tag === 'line') {
         cb({ tipo: 'poli', capa: capa, est: est, cerrado: false, pts: [aMundo(m, +el.getAttribute('x1') || 0, +el.getAttribute('y1') || 0), aMundo(m, +el.getAttribute('x2') || 0, +el.getAttribute('y2') || 0)] }); n++;
@@ -24614,6 +24722,26 @@
         var rx = +el.getAttribute('x') || 0, ry = +el.getAttribute('y') || 0;
         var rw = +el.getAttribute('width') || 0, rh = +el.getAttribute('height') || 0;
         if (rw > 6000 && rh > 6000) continue;      // el rectángulo blanco del fondo, no es dibujo
+        var rrx = 0, rry = 0;
+        if (opFiel) {
+          // (N21, revisión) las esquinas redondas (la burbuja de nota, el fondito del rótulo LED): como trayecto
+          var arx = el.getAttribute('rx'), ary = el.getAttribute('ry'), csRc = getComputedStyle(el);
+          if (arx == null && csRc.rx && csRc.rx !== 'auto') arx = csRc.rx;
+          if (ary == null && csRc.ry && csRc.ry !== 'auto') ary = csRc.ry;
+          rrx = parseFloat(arx); rry = parseFloat(ary);
+          if (!(rrx > 0)) rrx = rry > 0 ? rry : 0;
+          if (!(rry > 0)) rry = rrx;
+          rrx = Math.min(rrx, rw / 2); rry = Math.min(rry, rh / 2);
+        }
+        if (rrx > 0 && rry > 0 && rw > 0 && rh > 0) {
+          var arc = 'A' + rrx + ' ' + rry + ' 0 0 1 ';
+          var dRc = 'M' + (rx + rrx) + ' ' + ry + 'H' + (rx + rw - rrx) + arc + (rx + rw) + ' ' + (ry + rry) +
+            'V' + (ry + rh - rry) + arc + (rx + rw - rrx) + ' ' + (ry + rh) + 'H' + (rx + rrx) + arc + rx + ' ' + (ry + rh - rry) +
+            'V' + (ry + rry) + arc + (rx + rrx) + ' ' + ry + 'Z';
+          var trRc = trayectoSvg(dRc, function (x, y) { return aMundo(m, x, y); });
+          if (trRc.length) { cb({ tipo: 'trayecto', capa: capa, est: est, subs: trRc }); n++; }
+          continue;
+        }
         cb({ tipo: 'poli', capa: capa, est: est, cerrado: true, pts: [[rx, ry], [rx + rw, ry], [rx + rw, ry + rh], [rx, ry + rh]].map(function (q) { return aMundo(m, q[0], q[1]); }) }); n++;
       } else if (tag === 'polyline' || tag === 'polygon') {
         var ps = (el.getAttribute('points') || '').trim().split(/[\s,]+/).map(Number), arr = [];
@@ -24632,6 +24760,11 @@
           for (var a2 = 0; a2 <= 40; a2++) { var th = a2 / 40 * Math.PI * 2; el2.push(aMundo(m, cx + r1 * Math.cos(th), cy + r2 * Math.sin(th))); }
           cb({ tipo: 'poli', capa: capa, est: est, cerrado: true, pts: el2 }); n++;
         }
+      } else if (tag === 'path' && opFiel) {
+        // (N21) el trazado EXACTO: las rectas con sus esquinas (el muestreo parejo de abajo se
+        // las comía: el final de una pared salía achaflanado) y las curvas como bézier de verdad
+        var tr = trayectoSvg(el.getAttribute('d') || '', function (x, y) { return aMundo(m, x, y); });
+        if (tr.length) { cb({ tipo: 'trayecto', capa: capa, est: est, subs: tr }); n++; }
       } else if (tag === 'path') {
         var d = el.getAttribute('d'); if (!d) continue;
         dxfSubtrazos(d).forEach(function (sd) {
@@ -24651,7 +24784,26 @@
         var alto = Math.hypot(pw2[0] - pw[0], pw2[1] - pw[1]) || fs;
         var ang = Math.atan2(pw2[0] - pw[0], -(pw2[1] - pw[1])) * 180 / Math.PI;
         var anc = getComputedStyle(el).textAnchor || el.getAttribute('text-anchor') || 'start';
-        cb({ tipo: 'texto', capa: capa, est: est, p: pw, alto: alto, rot: ang, txt: el.textContent, anchor: anc, ancho: (el.getComputedTextLength ? el.getComputedTextLength() : 0) });
+        var pzT = { tipo: 'texto', capa: capa, est: est, p: pw, alto: alto, rot: ang, txt: el.textContent, anchor: anc, ancho: (el.getComputedTextLength ? el.getComputedTextLength() : 0) };
+        if (opFiel) {
+          // (N21) la letra y cada renglón (<tspan>) donde empieza de verdad, ya alineado
+          var csT = getComputedStyle(el), ffT = String(csT.fontFamily || '');
+          pzT.negrita = csT.fontWeight === 'bold' || (parseInt(csT.fontWeight, 10) || 400) >= 600;
+          pzT.cursiva = csT.fontStyle === 'italic' || csT.fontStyle === 'oblique';
+          pzT.familia = /courier|mono/i.test(ffT) ? 'C' : (/times|georgia/i.test(ffT) || /(^|,)\s*serif\s*(,|$)/i.test(ffT)) ? 'T' : 'H';
+          pzT.renglones = [];
+          var tsp = el.querySelectorAll('tspan');
+          (tsp.length ? Array.prototype.slice.call(tsp) : [el]).forEach(function (tn) {
+            var tt = String(tn.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!tt) return;
+            try {
+              if (!(tn.getNumberOfChars() > 0)) return;
+              var sp = tn.getStartPositionOfChar(0);
+              pzT.renglones.push({ txt: tt, p: aMundo(m, sp.x, sp.y), largo: (tn.getComputedTextLength() || 0) * est.k });
+            } catch (eT) { }
+          });
+        }
+        cb(pzT);
         n++;
       }
     }
@@ -25860,41 +26012,1019 @@
     frame.querySelector('.drawArea').appendChild(clone);
     container.appendChild(frame);
   }
-  $('#btnPrint').addEventListener('click', function () {
-    var ps = $('#printSheet');
-    function go(all) {
-      ps.innerHTML = '';
-      if (all) {
-        // set completo: se carga cada hoja, se arma su página, y se vuelve a la actual
-        syncSheet();
-        // (auditoria 31/08) cargar cada hoja vacia las pilas de deshacer: se
-        // guardan y se devuelven al terminar — imprimir no es editar
-        var undoG = undoStack.slice(), redoG = redoStack.slice();
-        var orig = state.curSheet;
-        state.sheets.forEach(function (sh, i) {
-          state.curSheet = i;
-          state.project.sheetNo = sh.no; state.project.sheetTitle = sh.title;
-          loadSheetData(sh.data);
-          buildPrintFrame(ps);
-        });
-        state.curSheet = orig;
-        var so = state.sheets[orig];
-        state.project.sheetNo = so.no; state.project.sheetTitle = so.title;
-        syncProjectInputs();
-        loadSheetData(so.data);
-        undoStack.length = 0; redoStack.length = 0;
-        undoG.forEach(function (x) { undoStack.push(x); }); redoG.forEach(function (x) { redoStack.push(x); });
-      } else {
-        buildPrintFrame(ps);
-      }
-      ps.hidden = false;
-      window.print();
-      setTimeout(function () { ps.hidden = true; }, 500);
+  /* ==================================================================
+     N21 (16/12) · IMPRIMIR Y EXPORTAR PDF
+     Edgar: «que me haga la opción de exportar en PDF y también que me dé
+     opción de imprimir». Había UN botón «PDF» que armaba la hoja y abría el
+     imprimir del navegador; el archivo salía con «Guardar como PDF» de ese
+     diálogo, que en el iPad es un enredo. Ahora son dos botones:
+       · Imprimir: el camino de siempre (la misma hoja, el mismo papel).
+       · Exportar PDF: el archivo se arma AQUÍ y se baja directo.
+     Los dos pasan por un diálogo chico: el papel y si va esta hoja o el set.
+     ================================================================== */
+  /* El set completo: se carga cada hoja, se hace lo suyo, y se vuelve a la
+     actual TAL CUAL. (auditoria 31/08) cargar cada hoja vacía las pilas de
+     deshacer: se guardan y se devuelven al terminar — imprimir no es editar.
+     (N21) lo usan la impresión y el PDF; el `finally` deja la hoja de Edgar
+     en su sitio aunque una hoja falle a medio camino. */
+  function recorreSet(porHoja) {
+    syncSheet();
+    var undoG = undoStack.slice(), redoG = redoStack.slice();
+    var orig = state.curSheet;
+    try {
+      state.sheets.forEach(function (sh, i) {
+        state.curSheet = i;
+        state.project.sheetNo = sh.no; state.project.sheetTitle = sh.title;
+        loadSheetData(sh.data);
+        porHoja(i, sh);
+      });
+    } finally {
+      state.curSheet = orig;
+      var so = state.sheets[orig];
+      state.project.sheetNo = so.no; state.project.sheetTitle = so.title;
+      syncProjectInputs();
+      loadSheetData(so.data);
+      undoStack.length = 0; redoStack.length = 0;
+      undoG.forEach(function (x) { undoStack.push(x); }); redoG.forEach(function (x) { redoStack.push(x); });
     }
-    if (state.sheets.length > 1) {
-      uiConfirm('El proyecto tiene ' + state.sheets.length + ' hojas. ¿Imprimir el SET completo?\n(Cancelar = solo la hoja actual)', function (ok) { go(!!ok); });
-    } else go(false);
+  }
+  // IMPRIMIR: lo de siempre (la hoja armada en #printSheet y el imprimir del navegador)
+  function imprimeHojas(todas) {
+    var ps = $('#printSheet');
+    ps.innerHTML = '';
+    if (todas && state.sheets.length > 1) recorreSet(function () { buildPrintFrame(ps); });
+    else buildPrintFrame(ps);
+    ps.hidden = false;
+    window.print();
+    setTimeout(function () { ps.hidden = true; }, 500);
+  }
+
+  /* ---- el diálogo (N21): papel, qué hojas, cómo sale, y el botón ---- */
+  var salida = { modo: 'imprimir', que: 'hoja', ocupado: false, cancelado: false };
+  function salidaAbierta() { var m = $('#salidaModal'); return !!(m && !m.hidden); }
+  function notaSalida() {
+    var hs = $('#pjSheet'), sc = $('#pjScale'), sl = $('#pjSello');
+    var hoja = hs ? hs.value : 'limpia';
+    var hojaTxt = { limpia: 'Solo el plano', marco: 'Solo el plano, con marco', full: 'Con carátula y leyenda' }[hoja] || hoja;
+    var escTxt = (!sc || sc.value === 'fit') ? 'ajustado a la hoja' : 'escala ' + (PRINT_SCALES[sc.value] || sc.value);
+    var selloTxt = hoja === 'limpia' ? '' : ' · ' + (sl && sl.value ? 'sello ' + sl.value : 'sin sello');
+    var nota = 'Sale: ' + hojaTxt + ' · ' + escTxt + selloTxt + '. Eso se cambia en Proyecto → Imprimir y exportar.';
+    // el plano del ingeniero entra como imagen: si se quiere nítido y buscable, está el otro botón
+    if (salida.modo === 'pdf' && state.bg && state.bg.pdfId) nota += ' El plano del ingeniero va como imagen; para dejarlo nítido, «PDF encima del original» (mismo sitio).';
+    return nota;
+  }
+  function marcaSalida() {
+    var pap = papelActual();
+    $$('#salPapel button').forEach(function (b) { var on = b.dataset.v === pap; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    $$('#salQue button').forEach(function (b) { var on = b.dataset.v === salida.que; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    var nt = $('#salNota'); if (nt) nt.textContent = notaSalida();
+  }
+  function salidaOcupada(si, txt) {
+    salida.ocupado = !!si;
+    $$('#salPapel button, #salQue button').forEach(function (b) { b.disabled = !!si; });
+    var okB = $('#salOk'); if (okB) okB.disabled = !!si;
+    var es = $('#salEstado'); if (es) { es.hidden = !txt; es.textContent = txt || ''; }
+  }
+  function abreSalida(modo) {
+    if (salida.ocupado) return;
+    salida.modo = modo === 'pdf' ? 'pdf' : 'imprimir';
+    salida.que = 'hoja';
+    var n = state.sheets.length;
+    var noH = state.project.sheetNo || (state.sheets[state.curSheet] || {}).no || ('H' + (state.curSheet + 1));
+    $('#salTitulo').textContent = salida.modo === 'pdf' ? 'Exportar PDF' : 'Imprimir';
+    $('#salOk').textContent = salida.modo === 'pdf' ? '⬇ Exportar PDF' : '🖨 Imprimir';
+    $('#salHoja').textContent = 'Solo esta hoja (' + noH + ')';
+    var bs = $('#salSet'); bs.hidden = n < 2; bs.textContent = 'Todo el set (' + n + ' hojas)';
+    salidaOcupada(false, '');
+    marcaSalida();
+    $('#salidaModal').hidden = false;
+    salida.abiertoEn = Date.now();
+    setTimeout(function () { var ok = $('#salOk'); if (ok && salidaAbierta()) try { ok.focus(); } catch (e) {} }, 30);
+  }
+  function cierraSalida() {
+    if (salida.ocupado) { salida.cancelado = true; return; }   // armando el PDF: Cancelar lo para
+    $('#salidaModal').hidden = true;
+  }
+  $('#btnPrint').addEventListener('click', function () { abreSalida('imprimir'); });
+  (function () { var bx = $('#btnPdfExp'); if (bx) bx.addEventListener('click', function () { abreSalida('pdf'); }); })();
+  $$('#salPapel button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (salida.ocupado) return;
+      // el papel es el del proyecto: se cambia en el panel igual que si se tocara allí
+      var pp = $('#pjPapel');
+      if (pp && PAPELES[b.dataset.v] && pp.value !== b.dataset.v) { pp.value = b.dataset.v; pp.dispatchEvent(new Event('change')); }
+      marcaSalida();
+    });
   });
+  $$('#salQue button').forEach(function (b) {
+    b.addEventListener('click', function () { if (salida.ocupado) return; salida.que = b.dataset.v === 'set' ? 'set' : 'hoja'; marcaSalida(); });
+  });
+  $('#salCancel').addEventListener('click', cierraSalida);
+  // tocar el fondo lo cierra, como los otros diálogos, PERO (N21, revisión): no en el primer medio
+  // segundo (con un doble toque en el botón, el segundo caía en el fondo y lo cerraba), y nunca
+  // mientras se arma el PDF (un toque fuera no lo cancela; Cancelar y Esc, sí)
+  $('#salidaModal').addEventListener('click', function (ev) {
+    if (ev.target !== this || salida.ocupado) return;
+    if (Date.now() - (salida.abiertoEn || 0) < 500) return;
+    cierraSalida();
+  });
+  $('#salOk').addEventListener('click', function () {
+    if (salida.ocupado) return;
+    var todas = salida.que === 'set' && state.sheets.length > 1;
+    if (salida.modo === 'pdf') { exportaPdfHojas(todas); return; }
+    $('#salidaModal').hidden = true;
+    imprimeHojas(todas);       // sin el «¿el set completo?» de antes: ya lo dijo el diálogo
+  });
+  // con el diálogo abierto, el teclado es suyo: Esc cierra, Enter acepta, y nada llega al plano
+  window.addEventListener('keydown', function (ev) {
+    if (!salidaAbierta()) return;
+    var am = $('#askModal'); if (am && !am.hidden) return;      // un aviso encima: el teclado es suyo
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cierraSalida(); return; }
+    if (ev.key === 'Enter' && document.activeElement !== $('#salCancel')) { ev.preventDefault(); ev.stopPropagation(); $('#salOk').click(); return; }
+    if ((ev.ctrlKey || ev.metaKey) && String(ev.key).toLowerCase() === 'p') ev.preventDefault();
+    if (ev.key !== 'Tab') ev.stopPropagation();
+  }, true);
+
+  /* ==================================================================
+     N21 · EXPORTAR PDF: el archivo de verdad, escrito aquí
+     Lo mismo que sale impreso, porque se arma con la MISMA hoja: buildPrintFrame
+     la monta fuera de la pantalla, del ancho del papel elegido, y de ahí se
+     mide todo (márgenes, marco, área de dibujo, carátula, leyenda, sello).
+       · el plano de fondo va como imagen JPEG (hasta ~300 ppp, sin pasarse en
+         el iPad), y en esa misma imagen los rellenos con patrón (el rayado del
+         bloque, el granito), que en PDF no tienen un equivalente sencillo;
+       · TODAS nuestras marcas van en vector, con recorreDibujo, como el PDF
+         encima del original;
+       · la carátula, la leyenda y el sello, en vector con texto de verdad
+         (Helvetica, WinAnsi: los acentos, la ñ, ½, °, ×, — y las comillas);
+       · a escala fija, 1 pie de obra mide en el papel lo que dice la escala.
+     Sin bibliotecas: los objetos, el xref y el trailer se escriben a mano. Y
+     como siempre: antes de bajarlo se vuelve a abrir con pdf.js; si no abre,
+     NO se baja nada y se dice.
+     ================================================================== */
+  var PDF_MARGEN = 8 / 25.4 * 72;      // el @page margin:8mm de la impresión, en puntos
+  var PDF_PATRON = '%MXP-PATRON';      // dónde va la imagen de los patrones (comentario de PDF si no hay imagen)
+  // WinAnsi: los que no son Latin-1 tienen su byte propio (0x80–0x9F); lo que no está, '?'
+  var WIN_ANSI = { 0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87, 0x02C6: 0x88, 0x2030: 0x89, 0x0160: 0x8A,
+    0x2039: 0x8B, 0x0152: 0x8C, 0x017D: 0x8E, 0x2018: 0x91, 0x2019: 0x92, 0x201C: 0x93, 0x201D: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97, 0x02DC: 0x98,
+    0x2122: 0x99, 0x0161: 0x9A, 0x203A: 0x9B, 0x0153: 0x9C, 0x017E: 0x9E, 0x0178: 0x9F,
+    // parecidos que sí tienen sitio: el guion largo de Unicode, el menos, y la prima de pies/pulgadas
+    0x2010: 0x2D, 0x2011: 0x2D, 0x2212: 0x2D, 0x2032: 0x27, 0x2033: 0x22, 0x00A0: 0x20 };
+  // (N21, revisión) signos con sentido que no están en WinAnsi: se escriben con lo que sí hay
+  var WIN_ANSI_TXT = { 0x2265: '>=', 0x2264: '<=', 0x2192: '->', 0x2190: '<-', 0x2194: '<->', 0x2260: '!=', 0x2248: '~', 0x2300: '\u00D8', 0x2205: '\u00D8' };
+  function winAnsiBytes(s) {
+    s = String(s == null ? '' : s);
+    try { s = s.normalize('NFC'); } catch (e) { }
+    var out = [];
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c >= 0xD800 && c <= 0xDBFF) { i++; out.push(63); continue; }      // fuera del plano básico (emoji): '?'
+      if (WIN_ANSI_TXT[c]) { for (var j = 0; j < WIN_ANSI_TXT[c].length; j++) out.push(WIN_ANSI_TXT[c].charCodeAt(j)); continue; }
+      out.push((c >= 32 && c < 127) || (c >= 161 && c <= 255) ? c : (WIN_ANSI[c] || (c === 9 ? 32 : 63)));
+    }
+    return out;
+  }
+  // la cadena (…) de PDF, con sus bytes WinAnsi y \ ( ) escapados
+  function pdfTexto(s) {
+    var b = winAnsiBytes(s), out = '';
+    for (var i = 0; i < b.length; i++) out += (b[i] === 40 || b[i] === 41 || b[i] === 92 ? '\\' : '') + String.fromCharCode(b[i]);
+    return '(' + out + ')';
+  }
+  /* Anchos de Helvetica y Helvetica-Bold (AFM de Adobe, en milésimas), del 32 al 126.
+     Sirven para que el texto ocupe en el papel lo mismo que en la hoja (Tz) cuando la
+     letra de la pantalla es otra (la «Estrecha»). */
+  var HELV_W = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,
+    1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,
+    333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+  var HELVB_W = [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,
+    975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,
+    333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584];
+  var HELV_EXTRA = { 0x80: 556, 0x85: 1000, 0x91: 222, 0x92: 222, 0x93: 333, 0x94: 333, 0x95: 350, 0x96: 556, 0x97: 1000, 0x99: 1000, 0xA1: 333, 0xA9: 737, 0xAE: 737,
+    0xB0: 400, 0xB1: 584, 0xB2: 333, 0xB3: 333, 0xB5: 556, 0xB7: 278, 0xB9: 333, 0xBC: 834, 0xBD: 834, 0xBE: 834, 0xBF: 611, 0xC6: 1000, 0xD7: 584, 0xDF: 611, 0xE6: 889, 0xF7: 584 };
+  function anchoHelv(s, negrita) {
+    var b = winAnsiBytes(s), t = 0, T = negrita ? HELVB_W : HELV_W;
+    for (var i = 0; i < b.length; i++) {
+      var c = b[i], w;
+      if (c >= 32 && c <= 126) w = T[c - 32];
+      else if (HELV_EXTRA[c]) w = (negrita && (c === 0x91 || c === 0x92)) ? 278 : (negrita && (c === 0x93 || c === 0x94)) ? 500 : HELV_EXTRA[c];
+      else {
+        // las letras con acento miden lo que su letra base (á = a, Ñ = N)
+        var base = '';
+        try { base = String.fromCharCode(c).normalize('NFD').charAt(0); } catch (e) { }
+        var bc = base.charCodeAt(0);
+        w = bc >= 32 && bc <= 126 ? T[bc - 32] : 556;
+      }
+      t += w;
+    }
+    return t;
+  }
+  // las 12 letras de siempre de PDF (no hace falta meterlas en el archivo): normal, negrita, cursiva, las dos
+  var PDF_FUENTES = { H: ['Helvetica', 'Helvetica-Bold', 'Helvetica-Oblique', 'Helvetica-BoldOblique'], T: ['Times-Roman', 'Times-Bold', 'Times-Italic', 'Times-BoldItalic'],
+    C: ['Courier', 'Courier-Bold', 'Courier-Oblique', 'Courier-BoldOblique'] };
+  // los recursos de una página: qué letras usa y qué transparencias (ExtGState)
+  function recursosPdf() {
+    var R = { fuentes: {}, gs: {}, nGs: 0 };
+    R.fuente = function (fam, negrita, cursiva) {
+      var base = (PDF_FUENTES[fam] || PDF_FUENTES.H)[(negrita ? 1 : 0) + (cursiva ? 2 : 0)];
+      var nom = 'F' + base.replace(/[^A-Za-z]/g, '');
+      R.fuentes[nom] = base;
+      return '/' + nom;
+    };
+    var MEZCLAS = { multiply: 'Multiply', screen: 'Screen', darken: 'Darken', lighten: 'Lighten', overlay: 'Overlay' };
+    R.alfa = function (ca, CA, mezcla) {
+      ca = Math.round(Math.max(0, Math.min(1, ca == null ? 1 : ca)) * 100) / 100;
+      CA = Math.round(Math.max(0, Math.min(1, CA == null ? 1 : CA)) * 100) / 100;
+      var bm = MEZCLAS[mezcla] || 'Normal';
+      var k = ca + '|' + CA + '|' + bm;
+      if (!R.gs[k]) R.gs[k] = { nom: 'GS' + (R.nGs++), ca: ca, CA: CA, bm: bm };
+      return '/' + R.gs[k].nom + ' gs';
+    };
+    // (N21, revisión) los patrones de mosaico de la página: uno por dibujo y matriz
+    R.patrones = {}; R.nPat = 0;
+    R.patron = function (clave, hazlo) {
+      if (!R.patrones[clave]) { var p = hazlo(); p.nom = 'P' + (R.nPat++); R.patrones[clave] = p; }
+      return '/' + R.patrones[clave].nom;
+    };
+    return R;
+  }
+  function colorAlfa(c) {
+    var m = String(c || '').match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?/);
+    if (!m) return null;
+    var a = m[4] == null ? 1 : /%$/.test(m[4]) ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+    return { r: (+m[1]) / 255, g: (+m[2]) / 255, b: (+m[3]) / 255, a: isFinite(a) ? a : 1 };
+  }
+  function colorOps(c, relleno) { return pdfNum(c.r) + ' ' + pdfNum(c.g) + ' ' + pdfNum(c.b) + (relleno ? ' rg' : ' RG'); }
+  // el círculo con cuatro bézier (como en contenidoEncima), ya en puntos del papel
+  function circuloPdf(cx, cy, r) {
+    var k = 0.5523, s = pdfNum(cx + r) + ' ' + pdfNum(cy) + ' m\n';
+    s += pdfNum(cx + r) + ' ' + pdfNum(cy + r * k) + ' ' + pdfNum(cx + r * k) + ' ' + pdfNum(cy + r) + ' ' + pdfNum(cx) + ' ' + pdfNum(cy + r) + ' c\n';
+    s += pdfNum(cx - r * k) + ' ' + pdfNum(cy + r) + ' ' + pdfNum(cx - r) + ' ' + pdfNum(cy + r * k) + ' ' + pdfNum(cx - r) + ' ' + pdfNum(cy) + ' c\n';
+    s += pdfNum(cx - r) + ' ' + pdfNum(cy - r * k) + ' ' + pdfNum(cx - r * k) + ' ' + pdfNum(cy - r) + ' ' + pdfNum(cx) + ' ' + pdfNum(cy - r) + ' c\n';
+    s += pdfNum(cx + r * k) + ' ' + pdfNum(cy - r) + ' ' + pdfNum(cx + r) + ' ' + pdfNum(cy - r * k) + ' ' + pdfNum(cx + r) + ' ' + pdfNum(cy) + ' c\n';
+    return s;
+  }
+  // un rectángulo (con las esquinas redondas si las tiene), en puntos
+  function rectPdf(x, y, w, h, rad) {
+    rad = Math.max(0, Math.min(rad || 0, w / 2, h / 2));
+    if (rad < 0.3) return pdfNum(x) + ' ' + pdfNum(y) + ' ' + pdfNum(w) + ' ' + pdfNum(h) + ' re\n';
+    var k = 0.5523 * rad, x1 = x + w, y1 = y + h;
+    return pdfNum(x + rad) + ' ' + pdfNum(y) + ' m\n' + pdfNum(x1 - rad) + ' ' + pdfNum(y) + ' l\n' +
+      pdfNum(x1 - rad + k) + ' ' + pdfNum(y) + ' ' + pdfNum(x1) + ' ' + pdfNum(y + rad - k) + ' ' + pdfNum(x1) + ' ' + pdfNum(y + rad) + ' c\n' +
+      pdfNum(x1) + ' ' + pdfNum(y1 - rad) + ' l\n' +
+      pdfNum(x1) + ' ' + pdfNum(y1 - rad + k) + ' ' + pdfNum(x1 - rad + k) + ' ' + pdfNum(y1) + ' ' + pdfNum(x1 - rad) + ' ' + pdfNum(y1) + ' c\n' +
+      pdfNum(x + rad) + ' ' + pdfNum(y1) + ' l\n' +
+      pdfNum(x + rad - k) + ' ' + pdfNum(y1) + ' ' + pdfNum(x) + ' ' + pdfNum(y1 - rad + k) + ' ' + pdfNum(x) + ' ' + pdfNum(y1 - rad) + ' c\n' +
+      pdfNum(x) + ' ' + pdfNum(y + rad) + ' l\n' +
+      pdfNum(x) + ' ' + pdfNum(y + rad - k) + ' ' + pdfNum(x + rad - k) + ' ' + pdfNum(y) + ' ' + pdfNum(x + rad) + ' ' + pdfNum(y) + ' c\nh\n';
+  }
+
+  /* (N21, revisión) LOS RELLENOS CON PATRÓN, EN VECTOR: el <pattern> de SVG (el rayado del
+     bloque, el granito, el agua de la piscina, las losas…) pasa a un patrón de mosaico de PDF
+     (PatternType 1) con su mismo dibujo, y se pinta en SU turno: lo de abajo se ve por lo
+     transparente del patrón, y lo de encima lo tapa, igual que en la hoja impresa. Si un patrón
+     trae algo que aquí no se sabe pasar (otro tipo de unidades, un grupo, transparencias), ese
+     va como antes: en la imagen de abajo, recortada a su forma. */
+  function pdfNum5(v) { var s = (Math.round(v * 1e5) / 1e5).toFixed(5).replace(/0+$/, '').replace(/\.$/, ''); return s === '-0' ? '0' : s; }
+  function elPatronDe(el, url) {
+    var mm = String(url || '').match(/url\(\s*["']?[^#"')]*#([^"')]+)["']?\s*\)/);
+    if (!mm) return null;
+    var id = mm[1], raiz = el, pe = null;
+    while (raiz && raiz.ownerSVGElement) raiz = raiz.ownerSVGElement;     // el <svg> de afuera (el clon tiene sus propios id)
+    try { pe = raiz && raiz.querySelector ? raiz.querySelector('#' + (window.CSS && CSS.escape ? CSS.escape(id) : id)) : null; } catch (e) { pe = null; }
+    if (!pe) pe = document.getElementById(id);
+    return pe && String(pe.tagName).toLowerCase() === 'pattern' ? pe : null;
+  }
+  var tileCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function tileDePatron(pe) {
+    if (tileCache && tileCache.has(pe)) return tileCache.get(pe);
+    var t = tileDePatron0(pe);
+    if (tileCache) tileCache.set(pe, t);
+    return t;
+  }
+  function tileDePatron0(pe) {
+    if (pe.getAttribute('patternUnits') !== 'userSpaceOnUse') return null;          // el de serie es objectBoundingBox
+    var pcu = pe.getAttribute('patternContentUnits');
+    if (pcu && pcu !== 'userSpaceOnUse') return null;
+    if (pe.getAttribute('viewBox') || pe.getAttribute('href') || pe.getAttribute('xlink:href')) return null;
+    var w = parseFloat(pe.getAttribute('width')), h = parseFloat(pe.getAttribute('height'));
+    if (!(w > 0 && h > 0)) return null;
+    var ops = [];
+    for (var c = pe.firstElementChild; c; c = c.nextElementSibling) {
+      var tg = String(c.tagName).toLowerCase();
+      if (c.getAttribute('transform')) return null;
+      var cs = getComputedStyle(c);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      if (String(cs.fill).indexOf('url(') === 0 || String(cs.stroke).indexOf('url(') === 0) return null;
+      var fc = cs.fill && cs.fill !== 'none' ? colorAlfa(cs.fill) : null, sc = cs.stroke && cs.stroke !== 'none' ? colorAlfa(cs.stroke) : null;
+      var op = parseFloat(cs.opacity), fo = parseFloat(cs.fillOpacity), so = parseFloat(cs.strokeOpacity), lw = parseFloat(cs.strokeWidth) || 0;
+      if ((isFinite(op) && op < 1) || (fc && (fc.a < 1 || (isFinite(fo) && fo < 1))) || (sc && (sc.a < 1 || (isFinite(so) && so < 1)))) return null;
+      if (!(lw > 0)) sc = null;
+      var A = function (n) { return +(c.getAttribute(n) || 0); }, d = '';
+      if (tg === 'path') {
+        trayectoSvg(c.getAttribute('d') || '', function (x, y) { return [x, y]; }).forEach(function (sub) {
+          sub.forEach(function (q) {
+            if (q[0] === 'M') d += pdfNum(q[1]) + ' ' + pdfNum(q[2]) + ' m\n';
+            else if (q[0] === 'L') d += pdfNum(q[1]) + ' ' + pdfNum(q[2]) + ' l\n';
+            else if (q[0] === 'C') d += pdfNum(q[1]) + ' ' + pdfNum(q[2]) + ' ' + pdfNum(q[3]) + ' ' + pdfNum(q[4]) + ' ' + pdfNum(q[5]) + ' ' + pdfNum(q[6]) + ' c\n';
+            else d += 'h\n';
+          });
+        });
+      } else if (tg === 'line') { fc = null; d = pdfNum(A('x1')) + ' ' + pdfNum(A('y1')) + ' m ' + pdfNum(A('x2')) + ' ' + pdfNum(A('y2')) + ' l\n'; }
+      else if (tg === 'circle') { if (!(A('r') > 0)) continue; d = circuloPdf(A('cx'), A('cy'), A('r')); }
+      else if (tg === 'rect') {
+        if (A('rx') || A('ry')) return null;
+        if (!(A('width') > 0 && A('height') > 0)) continue;
+        d = pdfNum(A('x')) + ' ' + pdfNum(A('y')) + ' ' + pdfNum(A('width')) + ' ' + pdfNum(A('height')) + ' re\n';
+      } else if (tg === 'polyline' || tg === 'polygon') {
+        var ps = (c.getAttribute('points') || '').trim().split(/[\s,]+/).map(Number);
+        for (var k = 0; k + 1 < ps.length; k += 2) d += pdfNum(ps[k]) + ' ' + pdfNum(ps[k + 1]) + (k ? ' l\n' : ' m\n');
+        if (tg === 'polygon' && d) d += 'h\n'; else fc = null;
+      } else return null;                                   // un grupo, un texto, una imagen: no se sabe aquí
+      if (!d || (!fc && !sc)) continue;
+      var s = '';
+      if (fc) s += colorOps(fc, true) + '\n';
+      if (sc) {
+        var ry = String(cs.strokeDasharray || 'none'), ra = ry === 'none' ? [] : ry.split(/[\s,]+/).map(parseFloat).filter(function (v) { return isFinite(v) && v >= 0; });
+        if (ra.length % 2) ra = ra.concat(ra);
+        s += colorOps(sc, false) + '\n' + pdfNum5(lw) + ' w\n' + ({ butt: 0, round: 1, square: 2 }[cs.strokeLinecap] || 0) + ' J ' +
+          ({ miter: 0, round: 1, bevel: 2 }[cs.strokeLinejoin] || 0) + ' j\n' +
+          (ra.some(function (v) { return v > 0; }) ? '[' + ra.map(pdfNum5).join(' ') + '] ' + pdfNum5(parseFloat(cs.strokeDashoffset) || 0) + ' d\n' : '[] 0 d\n');
+      }
+      ops.push(s + d + (fc && sc ? (cs.fillRule === 'evenodd' ? 'B*' : 'B') : fc ? (cs.fillRule === 'evenodd' ? 'f*' : 'f') : 'S'));
+    }
+    return { w: w, h: h, x: parseFloat(pe.getAttribute('x')) || 0, y: parseFloat(pe.getAttribute('y')) || 0, cont: ops.join('\n') };
+  }
+  function patronVectorial(el, url) { var pe = elPatronDe(el, url); return !!(pe && tileDePatron(pe)); }
+  /* El patrón de PDF de una pieza: su matriz va del espacio del patrón a la página (el
+     patternTransform, el sitio de la pieza en la raíz, y de la raíz al papel con PX/PY). */
+  function patronPdf(e, R, PX, PY) {
+    var pe = e.el && elPatronDe(e.el, e.rellenoUrl), tile = pe && tileDePatron(pe);
+    if (!tile || !e.m) return null;
+    var PT = null;
+    try { var bl = pe.patternTransform && pe.patternTransform.baseVal, cons = bl && bl.numberOfItems ? bl.consolidate() : null; PT = cons ? cons.matrix : null; } catch (er) { return null; }
+    var m = e.m;
+    function f(x, y) {
+      x += tile.x; y += tile.y;
+      var px = PT ? PT.a * x + PT.c * y + PT.e : x, py = PT ? PT.b * x + PT.d * y + PT.f : y;
+      var wx = m.a * px + m.c * py + m.e, wy = m.b * px + m.d * py + m.f;
+      return [PX(wx, wy), PY(wx, wy)];
+    }
+    var o = f(0, 0), ux = f(1, 0), uy = f(0, 1);
+    var mat = [ux[0] - o[0], ux[1] - o[1], uy[0] - o[0], uy[1] - o[1], o[0], o[1]];
+    if (!mat.every(isFinite) || Math.abs(mat[0] * mat[3] - mat[1] * mat[2]) < 1e-9) return null;
+    return R.patron(tile.w + 'x' + tile.h + '|' + mat.map(pdfNum5).join(' ') + '|' + tile.cont, function () {
+      return { w: tile.w, h: tile.h, mat: mat, cont: tile.cont };
+    });
+  }
+
+  /* EL DIBUJO EN VECTOR: recorreDibujo sobre `raiz` (el clon de la hoja, la escala
+     gráfica o una muestra de la leyenda) y cada pieza a operadores PDF. Es la cuenta de
+     contenidoEncima con lo que la hoja impresa sí lleva: el grosor y las rayas a la escala
+     de su grupo, la transparencia (el resaltador no tapa lo de abajo), la negrita, y
+     cada renglón donde empieza. X/Y pasan de px de pantalla a puntos del papel. */
+  /* De las unidades de `raiz` a px de pantalla. Para una muestra de la leyenda (un <svg>
+     dentro de la carátula que crece con zoom) se comprueba contra su caja: Chrome mete el
+     zoom en getScreenCTM, pero si un navegador no lo hiciera, la muestra saldría chiquita
+     y corrida; entonces manda la caja (viewBox centrado, como «xMidYMid meet»). */
+  function ctmDe(raiz) {
+    var mc = raiz && raiz.getScreenCTM && raiz.getScreenCTM();
+    if (!mc || String(raiz.tagName).toLowerCase() !== 'svg') return mc;
+    var r = raiz.getBoundingClientRect(), vb = raiz.viewBox && raiz.viewBox.baseVal;
+    if (!(r.width > 0 && r.height > 0)) return mc;
+    var s, e, f;
+    if (vb && vb.width > 0 && vb.height > 0) {
+      s = Math.min(r.width / vb.width, r.height / vb.height);
+      e = r.left + (r.width - vb.width * s) / 2 - vb.x * s; f = r.top + (r.height - vb.height * s) / 2 - vb.y * s;
+    } else {
+      // sin viewBox, una unidad es un px de CSS: solo cuenta el zoom (caja con zoom / ancho de CSS sin él)
+      var cw = parseFloat(getComputedStyle(raiz).width);
+      s = cw > 0 ? r.width / cw : 1; e = r.left; f = r.top;
+    }
+    if (Math.abs(Math.sqrt(Math.abs(mc.a * mc.d - mc.b * mc.c)) / s - 1) < 0.02) return mc;
+    return { a: s, b: 0, c: 0, d: s, e: e, f: f };
+  }
+  function opsDeDibujo(raiz, X, Y, R, zr) {
+    var mc = ctmDe(raiz);
+    if (!mc) return { txt: '', n: 0 };
+    // (N21, revisión) con el modelo viejo de zoom (Safari) lo medido viene dividido por el zoom: se multiplica
+    if (zr > 0 && zr !== 1) mc = { a: mc.a * zr, b: mc.b * zr, c: mc.c * zr, d: mc.d * zr, e: mc.e * zr, f: mc.f * zr };
+    var esc = 0.75 * Math.sqrt(Math.abs(mc.a * mc.d - mc.b * mc.c));     // puntos por unidad de la raíz
+    function PX(x, y) { return X(mc.a * x + mc.c * y + mc.e); }
+    function PY(x, y) { return Y(mc.b * x + mc.d * y + mc.f); }
+    var out = ['4 M'], st = {}, n = 0;
+    function pon(clave, valor) { if (st[clave] !== valor) { st[clave] = valor; out.push(valor); } }
+    recorreDibujo(function (o) {
+      var e = o.est;
+      if (o.tipo === 'poli' || o.tipo === 'circ' || o.tipo === 'trayecto') {
+        var rel = e.relleno && e.opR > 0 ? colorAlfa(e.relleno) : null;
+        var tra = e.trazo && e.opT > 0 && e.lw > 0 ? colorAlfa(e.trazo) : null;
+        if (rel && rel.a <= 0) rel = null;
+        if (tra && tra.a <= 0) tra = null;
+        var pat = !!e.patron;                    // relleno con patrón (piscina, granito, bloque…)
+        if (!rel && !tra && !pat) return;
+        var d = '';
+        if (o.tipo === 'poli') {
+          if (o.pts.length < 2) return;
+          d = pdfNum(PX(o.pts[0][0], o.pts[0][1])) + ' ' + pdfNum(PY(o.pts[0][0], o.pts[0][1])) + ' m\n';
+          for (var i = 1; i < o.pts.length; i++) d += pdfNum(PX(o.pts[i][0], o.pts[i][1])) + ' ' + pdfNum(PY(o.pts[i][0], o.pts[i][1])) + ' l\n';
+          if (o.cerrado) d += 'h\n';
+        } else if (o.tipo === 'trayecto') {
+          var P2 = function (q, j) { return pdfNum(PX(q[j], q[j + 1])) + ' ' + pdfNum(PY(q[j], q[j + 1])); };
+          o.subs.forEach(function (sub) {
+            sub.forEach(function (q) {
+              if (q[0] === 'M') d += P2(q, 1) + ' m\n';
+              else if (q[0] === 'L') d += P2(q, 1) + ' l\n';
+              else if (q[0] === 'C') d += P2(q, 1) + ' ' + P2(q, 3) + ' ' + P2(q, 5) + ' c\n';
+              else d += 'h\n';
+            });
+          });
+          if (!d) return;
+        } else {
+          if (!(o.r > 0)) return;
+          d = circuloPdf(PX(o.c[0], o.c[1]), PY(o.c[0], o.c[1]), o.r * esc);
+        }
+        if (pat) {
+          // (N21, revisión) el patrón va EN SU TURNO, no todo al fondo: si no, lo que en el plano va
+          // debajo y es opaco (el borde blanco de la piscina, un gris sólido bajo el granito) lo tapaba.
+          var pn = patronPdf(e, R, PX, PY);
+          if (pn) {
+            pon('gs', R.alfa(e.opG * e.opR, 1, e.mezcla));
+            out.push('/Pattern cs ' + pn + ' scn\n' + d + (e.parImpar ? 'f*' : 'f'));
+            st.fc = null;                              // el color de relleno ya no es el de antes
+          } else {
+            // el que no se sabe pasar: se recorta a su forma y ahí se vuelve a pintar la imagen de abajo
+            // (que lo lleva). La marca es un comentario de PDF: exportaPdfHojas la cambia por la imagen.
+            pon('gs', R.alfa(1, 1, null));
+            out.push('q\n' + d + (e.parImpar ? 'W*' : 'W') + ' n\n' + PDF_PATRON + '\nQ');
+          }
+          n++;
+          if (!rel && !tra) return;
+        }
+        pon('gs', R.alfa(rel ? e.opG * e.opR * rel.a : 1, tra ? e.opG * e.opT * tra.a : 1, e.mezcla));
+        if (rel) pon('fc', colorOps(rel, true));
+        if (tra) {
+          var kk = (e.k || 1) * esc;
+          pon('sc', colorOps(tra, false));
+          pon('lw', pdfNum(Math.max(e.lw * kk, 0.1)) + ' w');
+          pon('cap', ({ butt: 0, round: 1, square: 2 }[e.punta] || 0) + ' J');
+          pon('join', ({ miter: 0, round: 1, bevel: 2 }[e.union] || 0) + ' j');
+          pon('dash', e.rayas && e.rayas.length
+            ? '[' + (e.rayas.length % 2 ? e.rayas.concat(e.rayas) : e.rayas).map(function (v) { return pdfNum(v * kk); }).join(' ') + '] ' + pdfNum((e.rayasIni || 0) * kk) + ' d'
+            : '[] 0 d');
+        }
+        out.push(d + (rel && tra ? (e.parImpar ? 'B*' : 'B') : rel ? (e.parImpar ? 'f*' : 'f') : 'S'));
+        n++;
+      } else if (o.tipo === 'texto') {
+        var col = colorAlfa(e.relleno);
+        if (!col || col.a <= 0 || !(e.opR > 0)) return;          // texto sin relleno: no se ve
+        var rs = (o.renglones && o.renglones.length) ? o.renglones : [{ txt: String(o.txt || '').replace(/\s+/g, ' ').trim(), p: o.p, largo: 0 }];
+        var h = o.alto * esc;
+        if (!(h > 0.2)) return;
+        var rad = (o.rot || 0) * Math.PI / 180, ca = Math.cos(rad), sa = Math.sin(rad);
+        var f = R.fuente(o.familia || 'H', !!o.negrita, !!o.cursiva);
+        pon('gs', R.alfa(e.opG * e.opR * col.a, 1));
+        rs.forEach(function (r) {
+          if (!r.txt) return;
+          var px = PX(r.p[0], r.p[1]), py = PY(r.p[0], r.p[1]);
+          // que ocupe lo que ocupa en la hoja (la «Estrecha», o una letra que no es Helvetica)
+          var tz = 100;
+          if (r.largo > 0 && (o.familia || 'H') === 'H') {
+            var esp = anchoHelv(r.txt, !!o.negrita) / 1000 * o.alto;
+            if (esp > 0) { tz = 100 * r.largo / esp; if (Math.abs(tz - 100) < 3 || r.txt.length < 3) tz = 100; tz = Math.max(50, Math.min(200, tz)); }
+          }
+          out.push('BT\n' + colorOps(col, true) + '\n' + f + ' ' + pdfNum(h) + ' Tf\n0 Tc\n' + pdfNum(tz) + ' Tz\n' +
+            pdfNum(ca) + ' ' + pdfNum(-sa) + ' ' + pdfNum(sa) + ' ' + pdfNum(ca) + ' ' + pdfNum(px) + ' ' + pdfNum(py) + ' Tm\n' + pdfTexto(r.txt) + ' Tj\nET');
+          st.fc = null;     // el texto cambió el color de relleno
+          n++;
+        });
+      }
+    }, raiz, { fiel: true });
+    return { txt: out.join('\n'), n: n };
+  }
+
+  /* LO QUE ES HTML EN LA HOJA (el marco, la carátula, la leyenda, el sello): sus cajas
+     (fondo y bordes), sus textos renglón por renglón, y las muestras de la leyenda (SVG).
+     `z` = el zoom con que crece la carátula en papel grande: getComputedStyle da los px
+     SIN el zoom (Chrome y Safari) y getBoundingClientRect CON él. */
+  function lineasDeTexto(nodo) {
+    var t = nodo.nodeValue || '', rg = document.createRange(), out = [], cur = null;
+    rg.selectNodeContents(nodo);
+    var todo = rg.getClientRects();
+    if (todo.length === 1 && /^\S/.test(t)) {
+      var r1 = todo[0];
+      return r1.width > 0 ? [{ txt: t.replace(/\s+/g, ' ').trim(), x: r1.left, der: r1.right, top: r1.top, bottom: r1.bottom, n: t.replace(/\s+/g, ' ').trim().length }] : [];
+    }
+    for (var i = 0; i < t.length; i++) {
+      rg.setStart(nodo, i); rg.setEnd(nodo, i + 1);
+      var rs = rg.getClientRects();
+      if (!rs.length) continue;
+      var r = rs[0], ch = t.charAt(i), blanco = /\s/.test(ch);
+      if (!(r.height > 0) || (blanco && !(r.width > 0))) continue;
+      if (!cur || Math.abs(r.top - cur.top) > r.height * 0.5) {
+        if (blanco) continue;                   // un renglón no empieza con un espacio
+        cur = { txt: '', x: r.left, der: r.right, top: r.top, bottom: r.bottom };
+        out.push(cur);
+      }
+      cur.txt += blanco ? ' ' : ch;
+      cur.der = Math.max(cur.der, r.right);
+    }
+    out.forEach(function (l) { l.txt = l.txt.replace(/\s+/g, ' ').replace(/\s+$/, ''); l.n = l.txt.length; });
+    return out.filter(function (l) { return l.txt; });
+  }
+  /* (N21, revisión) ¿Este navegador mide con el modelo VIEJO de CSS zoom? En él (Safari; Chrome
+     antes de la 128) getBoundingClientRect y los renglones de un Range, dentro de algo con zoom,
+     vienen DIVIDIDOS por el zoom, también la posición. Con la hoja a -60000 px, la carátula de un
+     24×36 caía a 27 700 pt de la página y el PDF salía sin ella. Se prueba una vez con una cajita. */
+  var zoomViejo = null;
+  function zoomModeloViejo() {
+    if (zoomViejo != null) return zoomViejo;
+    zoomViejo = false;
+    try {
+      var a = document.createElement('div'), b = document.createElement('div');
+      a.style.cssText = 'position:fixed;left:0;top:0;width:200px;height:20px;zoom:2;visibility:hidden;pointer-events:none';
+      b.style.cssText = 'width:50px;height:10px';
+      a.appendChild(b); document.body.appendChild(a);
+      var w = b.getBoundingClientRect().width, zc = parseFloat(getComputedStyle(a).zoom);
+      document.body.removeChild(a);
+      // el modelo de hoy da 100 (50 × 2); el viejo, 50. Si el navegador no sabe de zoom, también 50, pero ahí zoom no es 2
+      zoomViejo = zc === 2 && w > 0 && Math.abs(w - 50) < Math.abs(w - 100);
+    } catch (e) { }
+    return zoomViejo;
+  }
+  window.__pdfExpDbg_zoomViejo = function (v) { if (v != null) zoomViejo = !!v; return zoomModeloViejo(); };
+  /* (N21, revisión) los DIBUJITOS del principio del renglón (el 🏊, ▨, ⬛ o ♨ de la leyenda) se
+     quitan: un «?» suelto parece un error. Solo los dibujitos: un signo con sentido (≥, →, Δ) no
+     se toca aquí; o tiene su equivalente en WinAnsi (WIN_ANSI_TXT) o sale «?», para que se note. */
+  function esDibujito(c) {
+    return (c >= 0xD800 && c <= 0xDFFF) || (c >= 0x2600 && c <= 0x27BF) || (c >= 0x2B00 && c <= 0x2BFF) ||
+      (c >= 0x25A0 && c <= 0x25FF) || c === 0xFE0F || c === 0xFE0E || c === 0x200D || c === 0x20E3;
+  }
+  function sinSignosIni(s) {
+    s = String(s || '');
+    var i = 0;
+    while (i < s.length && esDibujito(s.charCodeAt(i))) i++;
+    return i ? s.slice(i).replace(/^\s+/, '') : s;
+  }
+  function opsDeHtml(raizEl, X, Y, R, op) {
+    op = op || {};
+    var out = [], imgs = [], zCache = typeof Map === 'function' ? new Map() : null, viejo = zoomModeloViejo(), fuera = 0;
+    function zoomDe(el) {
+      var c = el.closest ? el.closest('.titleBlock, .legend') : null;
+      if (!c) return 1;
+      var z = zCache && zCache.get(c);
+      if (z == null) {
+        // en el modelo viejo la caja ya viene dividida (el cociente daría 1): manda el zoom del CSS
+        z = viejo ? parseFloat(getComputedStyle(c).zoom) : (c.offsetWidth > 0 ? c.getBoundingClientRect().width / c.offsetWidth : 1);
+        if (!(z > 0)) z = 1;
+        if (zCache) zCache.set(c, z);
+      }
+      return z;
+    }
+    // por cuánto multiplicar lo medido: 1, salvo con el modelo viejo de zoom
+    function zCaja(el) { return viejo ? zoomDe(el) : 1; }
+    function cajaDe(el) {
+      var r = el.getBoundingClientRect(), k = zCaja(el);
+      return k === 1 ? r : { left: r.left * k, top: r.top * k, right: r.right * k, bottom: r.bottom * k, width: r.width * k, height: r.height * k };
+    }
+    // lo que cae muy lejos de la página (más de media página fuera) es que se midió mal: no se entrega así
+    function mira(x, y) { if (op.W > 0 && (x < -op.W / 2 || x > op.W * 1.5 || y < -op.H / 2 || y > op.H * 1.5)) fuera++; }
+    function opacidadDe(el) {
+      var o = 1, n = el;
+      while (n && n.nodeType === 1) { var v = parseFloat(getComputedStyle(n).opacity); if (isFinite(v)) o *= v; if (n === raizEl) break; n = n.parentNode; }
+      return o;
+    }
+    function caja(el, cs, z) {
+      var r = cajaDe(el);
+      if (!(r.width > 0 && r.height > 0)) return;
+      var x = X(r.left), y = Y(r.bottom), w = r.width * 0.75, h = r.height * 0.75;
+      mira(x, y); mira(x + w, y + h);
+      var rad = (parseFloat(cs.borderTopLeftRadius) || 0) * z * 0.75;
+      var fondo = colorAlfa(cs.backgroundColor), opa = opacidadDe(el);
+      if (fondo && fondo.a > 0) out.push(R.alfa(fondo.a * opa, 1) + '\n' + colorOps(fondo, true) + '\n' + rectPdf(x, y, w, h, rad) + 'f');
+      var L = ['Top', 'Right', 'Bottom', 'Left'].map(function (k) {
+        return { w: (parseFloat(cs['border' + k + 'Width']) || 0) * z * 0.75, c: colorAlfa(cs['border' + k + 'Color']), s: cs['border' + k + 'Style'] };
+      });
+      var hay = L.filter(function (b) { return b.w > 0 && b.s !== 'none' && b.s !== 'hidden' && b.c && b.c.a > 0; });
+      if (!hay.length) return;
+      var igual = hay.length === 4 && L.every(function (b) { return Math.abs(b.w - L[0].w) < 0.01 && b.c && L[0].c && b.c.r === L[0].c.r && b.c.g === L[0].c.g && b.c.b === L[0].c.b; });
+      if (igual) {
+        var bw = L[0].w;
+        out.push(R.alfa(1, L[0].c.a * opa) + '\n[] 0 d 0 J 0 j\n' + colorOps(L[0].c, false) + '\n' + pdfNum(bw) + ' w\n' + rectPdf(x + bw / 2, y + bw / 2, w - bw, h - bw, Math.max(0, rad - bw / 2)) + 'S');
+        return;
+      }
+      // lado por lado (la carátula no lleva borde arriba; las celdas, solo a la derecha)
+      var esq = [[x, y + h, x + w, y + h], [x + w, y + h, x + w, y], [x + w, y, x, y], [x, y, x, y + h]];
+      L.forEach(function (b, i) {
+        if (!(b.w > 0) || b.s === 'none' || b.s === 'hidden' || !b.c || b.c.a <= 0) return;
+        var q = esq[i], dx = [0, -1, 0, 1][i] * b.w / 2, dy = [-1, 0, 1, 0][i] * b.w / 2;
+        out.push(R.alfa(1, b.c.a * opa) + '\n[] 0 d 2 J 0 j\n' + colorOps(b.c, false) + '\n' + pdfNum(b.w) + ' w\n' +
+          pdfNum(q[0] + dx) + ' ' + pdfNum(q[1] + dy) + ' m ' + pdfNum(q[2] + dx) + ' ' + pdfNum(q[3] + dy) + ' l S');
+      });
+    }
+    function texto(nodo) {
+      var el = nodo.parentNode, cs = getComputedStyle(el), z = zoomDe(el);
+      var col = colorAlfa(cs.color); if (!col || col.a <= 0) return;
+      var fs = (parseFloat(cs.fontSize) || 10) * z;                       // px de verdad en la hoja
+      var ls = cs.letterSpacing === 'normal' ? 0 : (parseFloat(cs.letterSpacing) || 0) * z;
+      var neg = cs.fontWeight === 'bold' || (parseInt(cs.fontWeight, 10) || 400) >= 600;
+      var ff = String(cs.fontFamily || ''), fam = /courier|mono/i.test(ff) ? 'C' : (/times|georgia/i.test(ff) || /(^|,)\s*serif\s*(,|$)/i.test(ff)) ? 'T' : 'H';
+      var may = cs.textTransform === 'uppercase', opa = opacidadDe(el), cur = cs.fontStyle === 'italic' || cs.fontStyle === 'oblique';
+      var k = zCaja(el);
+      lineasDeTexto(nodo).forEach(function (l) {
+        if (k !== 1) { l.x *= k; l.der *= k; l.top *= k; l.bottom *= k; }
+        var t0 = may ? l.txt.toUpperCase() : l.txt, t = sinSignosIni(t0);
+        if (!t) return;
+        // la línea base: el cuadro del texto mide subida + bajada de Arial (0.905 + 0.212)
+        var base = l.bottom - (l.bottom - l.top) * (0.212 / 1.117);
+        var tz = 100, x0 = l.x;
+        if (t !== t0) {
+          // sin el signo del principio: el texto acaba donde acababa (el signo ocupaba su sitio delante)
+          if (fam === 'H') x0 = Math.max(l.x, l.der - anchoHelv(t, neg) / 1000 * fs - ls * t.length);
+        } else if (fam === 'H' && t.length >= 3) {
+          var esp = anchoHelv(t, neg) / 1000 * fs;
+          var med = (l.der - l.x) - ls * l.n;
+          if (esp > 0 && med > 0) { tz = 100 * med / esp; if (Math.abs(tz - 100) < 3) tz = 100; tz = Math.max(50, Math.min(200, tz)); }
+        }
+        mira(X(x0), Y(base));
+        out.push(R.alfa(col.a * opa, 1) + '\nBT\n' + colorOps(col, true) + '\n' + R.fuente(fam, neg, cur) + ' ' + pdfNum(fs * 0.75) + ' Tf\n' +
+          pdfNum(ls * 0.75) + ' Tc\n' + pdfNum(tz) + ' Tz\n1 0 0 1 ' + pdfNum(X(x0)) + ' ' + pdfNum(Y(base)) + ' Tm\n' + pdfTexto(t) + ' Tj\nET');
+      });
+    }
+    function muestra(sv) {
+      // una muestra de la leyenda: en vector; si lleva un patrón (rayado, granito), como imagen chiquita
+      var r = cajaDe(sv);
+      if (!(r.width > 0 && r.height > 0)) return;
+      mira(X(r.left), Y(r.bottom));
+      var conPatron = Array.prototype.some.call(sv.querySelectorAll('rect, path, polygon, polyline, circle, ellipse'), function (s) {
+        var fl = String(getComputedStyle(s).fill || '');
+        return fl.indexOf('url(') === 0 && !patronVectorial(s, fl);     // (N21, revisión) si va en vector, la muestra también
+      });
+      if (conPatron) {
+        var cp = sv.cloneNode(true);
+        cp.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        cp.setAttribute('width', r.width); cp.setAttribute('height', r.height);
+        if (!cp.getAttribute('viewBox')) cp.setAttribute('viewBox', '0 0 ' + (parseFloat(sv.getAttribute('width')) || r.width) + ' ' + (parseFloat(sv.getAttribute('height')) || r.height));
+        cp.setAttribute('style', 'background:transparent');
+        imgs.push({ tipo: 'svg', svg: new XMLSerializer().serializeToString(cp), x: X(r.left), y: Y(r.bottom), w: r.width * 0.75, h: r.height * 0.75, wpx: r.width, hpx: r.height });
+        return;
+      }
+      var v = opsDeDibujo(sv, X, Y, R, zCaja(sv));
+      // recortada a su caja, como la recorta el navegador (el <svg> no deja salir el dibujo)
+      if (v.txt) out.push('q\n' + pdfNum(X(r.left)) + ' ' + pdfNum(Y(r.bottom)) + ' ' + pdfNum(r.width * 0.75) + ' ' + pdfNum(r.height * 0.75) + ' re W n\n' + v.txt + '\nQ');
+    }
+    (function anda(el) {
+      if (op.saltar && op.saltar(el)) return;
+      var cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return;
+      if (String(el.tagName).toLowerCase() === 'svg') { muestra(el); return; }
+      caja(el, cs, zoomDe(el));
+      for (var c = el.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 1) anda(c);
+        else if (c.nodeType === 3 && /\S/.test(c.nodeValue || '')) texto(c);
+      }
+    })(raizEl);
+    return { txt: out.join('\n'), imgs: imgs, fuera: fuera };
+  }
+
+  /* LA IMAGEN DE ABAJO del área de dibujo: el plano del ingeniero (con su opacidad, sobre
+     papel blanco, como sale impreso) y los rellenos con patrón del clon. Aquí solo se
+     toma la RECETA (dónde va cada cosa); se pinta después, ya con la hoja de Edgar en su
+     sitio, para no tener en memoria los fondos de todas las hojas a la vez. */
+  var PDF_FORMAS = { path: 1, rect: 1, polygon: 1, polyline: 1, circle: 1, ellipse: 1, line: 1 };
+  function recetaRaster(clon, ai, iHoja) {
+    var fondos = [];
+    var urlBg = state.bg ? urlFondoSegura(state.bg.url) : null, urlBg2 = state.bg2 ? urlFondoSegura(state.bg2.url) : null;
+    Array.prototype.forEach.call(clon.querySelectorAll('image'), function (im) {
+      var n = im, op = 1, oculto = false;
+      while (n && n !== clon.parentNode) {
+        var cs = getComputedStyle(n);
+        if (cs.display === 'none' || cs.visibility === 'hidden') { oculto = true; break; }
+        var o = parseFloat(cs.opacity); if (isFinite(o)) op *= o;
+        n = n.parentNode;
+      }
+      if (oculto || !(op > 0)) return;
+      var href = im.getAttribute('href') || im.getAttribute('xlink:href') || '';
+      var cual = href && href === urlBg ? 'bg' : href && href === urlBg2 ? 'bg2' : null;
+      if (!cual) return;
+      var r = im.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) return;
+      fondos.push({ cual: cual, op: op, x: r.left - ai.l, y: r.top - ai.t, w: r.width, h: r.height });
+    });
+    // los rellenos con patrón: una copia del clon con SOLO ellos (sin trazo), para pintarla encima del fondo
+    var lista = clon.querySelectorAll('*'), hay = false, marca = [];
+    for (var i = 0; i < lista.length; i++) {
+      var el = lista[i], tg = String(el.tagName).toLowerCase();
+      if (!PDF_FORMAS[tg]) { marca.push(tg === 'text' || tg === 'image' ? 'fuera' : 'deja'); continue; }
+      var dentroDefs = false;
+      for (var a = el.parentNode; a && a !== clon; a = a.parentNode) if (DEFS_FUERA[String(a.tagName).toLowerCase()]) { dentroDefs = true; break; }
+      if (dentroDefs) { marca.push('deja'); continue; }
+      var f = String(getComputedStyle(el).fill || '');
+      // solo el #id: hay navegadores que lo devuelven con la dirección entera de la página
+      // (N21, revisión) el que va en vector (patrón de PDF) ya no entra en la imagen
+      if (f.indexOf('url(') === 0 && !patronVectorial(el, f)) { marca.push(f.replace(/url\(\s*["']?[^#"')]*#([^"')]+)["']?\s*\)/, 'url(#$1)')); hay = true; } else marca.push('fuera');
+    }
+    var svgTxt = null, rs = null;
+    if (hay) {
+      var cp = clon.cloneNode(true), lista2 = cp.querySelectorAll('*');
+      for (var j = lista2.length - 1; j >= 0; j--) {
+        var mj = marca[j], e2 = lista2[j];
+        if (mj === 'deja') continue;
+        if (mj === 'fuera') { if (e2.parentNode) e2.parentNode.removeChild(e2); continue; }
+        e2.setAttribute('fill', mj);
+        e2.style.fill = mj;
+        e2.style.stroke = 'none';
+      }
+      rs = clon.getBoundingClientRect();
+      cp.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      // transparente: si no, el «.mxp {background:beige}» de su hoja de estilo tapa el plano de fondo
+      cp.setAttribute('style', 'background:transparent');
+      cp.setAttribute('width', rs.width); cp.setAttribute('height', rs.height);
+      svgTxt = new XMLSerializer().serializeToString(cp);
+    }
+    if (!fondos.length && !svgTxt) return null;
+    return { tipo: 'area', hoja: iHoja, fondos: fondos, svg: svgTxt, svgRect: rs ? { x: rs.left - ai.l, y: rs.top - ai.t, w: rs.width, h: rs.height } : null, wpx: ai.r - ai.l, hpx: ai.b - ai.t };
+  }
+
+  /* LA RECETA DE UNA PÁGINA: con la hoja ya armada por buildPrintFrame dentro de
+     #printSheet (fuera de la pantalla), del ancho del papel menos los márgenes. */
+  function recetaDeHoja(ps, iHoja) {
+    var P = PAPELES[papelActual()], vert = ps.classList.contains('vert');
+    var Win = vert ? P.S : P.L, Hin = vert ? P.L : P.S, W = Win * 72, H = Hin * 72;
+    ps.style.width = (Win * 96 - 2 * 8 / 25.4 * 96).toFixed(3) + 'px';
+    var r0 = ps.getBoundingClientRect();
+    function X(px) { return PDF_MARGEN + (px - r0.left) * 0.75; }
+    function Y(py) { return H - PDF_MARGEN - (py - r0.top) * 0.75; }
+    var R = recursosPdf(), ops = [], imgs = [];
+    var frame = ps.querySelector('.sheetFrame'), area = frame && frame.querySelector('.drawArea'), clon = area && area.querySelector('svg');
+    if (!clon) throw new Error('la hoja no se armó');
+    // el área de dibujo por dentro de su borde: lo que la impresión recorta (overflow:hidden)
+    var ra = area.getBoundingClientRect(), csA = getComputedStyle(area);
+    var ai = { l: ra.left + (parseFloat(csA.borderLeftWidth) || 0), t: ra.top + (parseFloat(csA.borderTopWidth) || 0),
+      r: ra.right - (parseFloat(csA.borderRightWidth) || 0), b: ra.bottom - (parseFloat(csA.borderBottomWidth) || 0) };
+    var clip = pdfNum(X(ai.l)) + ' ' + pdfNum(Y(ai.b)) + ' ' + pdfNum((ai.r - ai.l) * 0.75) + ' ' + pdfNum((ai.b - ai.t) * 0.75) + ' re W n';
+    // 1) abajo: el fondo y los patrones, en una imagen (se pinta después)
+    var ras = recetaRaster(clon, ai, iHoja);
+    if (ras) { ras.x = X(ai.l); ras.y = Y(ai.b); ras.w = (ai.r - ai.l) * 0.75; ras.h = (ai.b - ai.t) * 0.75; ras.clip = clip; imgs.push(ras); }
+    // 2) el dibujo en vector, recortado al área como en la hoja; y la escala gráfica
+    var world = null;
+    for (var c = clon.firstElementChild; c; c = c.nextElementSibling) if (/(^|_)world$/.test(c.id || '')) { world = c; break; }
+    var vec = world ? opsDeDibujo(world, X, Y, R) : { txt: '', n: 0 };
+    var eg = clon.querySelector('#escalaGraf'), veg = eg ? opsDeDibujo(eg, X, Y, R) : { txt: '' };
+    ops.push('q\n' + clip + '\n' + vec.txt + '\n' + veg.txt + '\nQ');
+    // 3) lo que es HTML: el sello (encima del dibujo), los bordes, la leyenda y la carátula
+    var html = opsDeHtml(frame, X, Y, R, { saltar: function (el) { return el === clon; }, W: W, H: H });
+    // (N21, revisión) si la carátula o la leyenda cayeron fuera de la página, el navegador midió distinto: NO se entrega así
+    if (html.fuera) throw new Error('la carátula o la leyenda quedaban fuera de la página (' + html.fuera + ' piezas): este navegador mide distinto el tamaño grande');
+    ops.push('q\n' + html.txt + '\nQ');
+    html.imgs.forEach(function (im) { imgs.push(im); });
+    return { W: W, H: H, vert: vert, papel: papelActual(), ops: ops.join('\n'), R: R, imgs: imgs, marcas: vec.n, hoja: iHoja };
+  }
+
+  // las recetas de todas las páginas, con la hoja de Edgar devuelta a su sitio al terminar
+  function recetasPdf(todas, avisos) {
+    var ps = $('#printSheet'), pags = [];
+    var css0 = ps.style.cssText, hint = $('#hint');
+    ps.innerHTML = ''; ps.hidden = false;
+    // fuera de la pantalla pero con su tamaño (si estuviera escondida no se podría medir)
+    ps.style.cssText = 'position:fixed;left:-60000px;top:0;pointer-events:none;';
+    function una(i) {
+      ps.innerHTML = '';
+      var h0 = hint ? hint.textContent : '';
+      buildPrintFrame(ps);
+      // el aviso de buildPrintFrame («a 1/4" no cabe: sale a 1/8"») no se pierde
+      if (hint && hint.textContent !== h0 && hint.className === 'aviso' && avisos.indexOf(hint.textContent) < 0) avisos.push(hint.textContent);
+      pags.push(recetaDeHoja(ps, i));
+    }
+    try {
+      if (todas && state.sheets.length > 1) recorreSet(function (i) { una(i); });
+      else una(state.curSheet);
+    } finally {
+      ps.innerHTML = ''; ps.style.cssText = css0; ps.hidden = true;
+    }
+    return pags;
+  }
+
+  /* De dónde sale la imagen del fondo de una hoja. La hoja abierta, del estado; las otras,
+     de sus datos guardados (se leen una a una y se sueltan: un set de 30 hojas con su
+     plano de 5 MB cada una no cabe entero en la memoria del iPad). */
+  function urlFondoDeHoja(iHoja, cual) {
+    if (iHoja === state.curSheet) return state[cual] ? urlFondoSegura(state[cual].url) : null;
+    try { var o = JSON.parse((state.sheets[iHoja] || {}).data || 'null'); return o && o[cual] ? urlFondoSegura(o[cual].url) : null; } catch (e) { return null; }
+  }
+  function cargaImagen(src) {
+    return new Promise(function (ok, mal) {
+      if (!src) { mal(new Error('sin imagen')); return; }
+      var im = new Image();
+      im.onload = function () { ok(im); };
+      im.onerror = function () { mal(new Error('la imagen no cargó')); };
+      im.src = src;
+    });
+  }
+  function lienzoAJpeg(cv, cal) {
+    return new Promise(function (ok, mal) {
+      try {
+        cv.toBlob(function (bl) {
+          if (!bl) { mal(new Error('el lienzo no se pudo pasar a JPEG')); return; }
+          var fr = new FileReader();
+          fr.onload = function () { ok(new Uint8Array(fr.result)); };
+          fr.onerror = function () { mal(new Error('no se pudo leer el JPEG')); };
+          fr.readAsArrayBuffer(bl);
+        }, 'image/jpeg', cal || 0.85);
+      } catch (e) { mal(e); }
+    });
+  }
+  /* Pinta una imagen de la receta. `tope` = píxeles como mucho (el iPad no aguanta un
+     lienzo de 24×36 a 300 ppp: serían 77 millones). Devuelve {bytes, w, h, falta}. */
+  function pintaRaster(job, tope) {
+    var inW = job.wpx / 96, inH = job.hpx / 96, ims = [], falta = 0;
+    var pasos = (job.fondos || []).map(function (f) {
+      return cargaImagen(urlFondoDeHoja(job.hoja, f.cual)).then(function (im) { ims.push({ f: f, im: im }); }, function () { falta++; });
+    });
+    return Promise.all(pasos).then(function () {
+      var dpi = job.tipo === 'svg' ? 300 : 200;
+      if (ims.length) {
+        // con plano de fondo: hasta 300 ppp, pero no más de lo que trae la imagen (subirla no le da detalle)
+        var nat = 0;
+        ims.forEach(function (x) { nat = Math.max(nat, x.im.naturalWidth / (x.f.w / 96)); });
+        dpi = Math.min(300, Math.max(150, nat || 150));
+      }
+      var px = inW * dpi * inH * dpi;
+      if (px > tope) dpi *= Math.sqrt(tope / px);
+      var cw = Math.max(1, Math.round(inW * dpi)), ch = Math.max(1, Math.round(inH * dpi)), s = dpi / 96;
+      var cv = document.createElement('canvas');
+      cv.width = cw; cv.height = ch;
+      var ctx = cv.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cw, ch);
+      try { ctx.imageSmoothingQuality = 'high'; } catch (e) { }
+      ims.forEach(function (x) {
+        ctx.globalAlpha = Math.max(0, Math.min(1, x.f.op));
+        ctx.drawImage(x.im, x.f.x * s, x.f.y * s, x.f.w * s, x.f.h * s);
+        x.im.src = '';
+      });
+      ctx.globalAlpha = 1;
+      var svgTxt = job.svg, rr = job.tipo === 'svg' ? { x: 0, y: 0, w: job.wpx, h: job.hpx } : job.svgRect;
+      var capa = svgTxt ? cargaImagen('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgTxt)).then(function (im) {
+        ctx.drawImage(im, rr.x * s, rr.y * s, rr.w * s, rr.h * s);
+      }, function () { falta++; }) : Promise.resolve();
+      return capa.then(function () { return lienzoAJpeg(cv, 0.85); }).then(function (bytes) {
+        cv.width = 1; cv.height = 1;
+        return { bytes: bytes, w: cw, h: ch, falta: falta };
+      });
+    });
+  }
+  // FlateDecode con lo que trae el navegador (Chrome, Edge, Safari 16.4+); si no hay, sin comprimir
+  function pdfComprime(u8) {
+    if (typeof CompressionStream !== 'function') return Promise.resolve(null);
+    try {
+      return new Response(new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()
+        .then(function (ab) { return new Uint8Array(ab); }, function () { return null; });
+    } catch (e) { return Promise.resolve(null); }
+  }
+  /* EL ARCHIVO: objetos, xref con los desplazamientos de verdad, y trailer. */
+  function escribePdf(pags, titulo) {
+    var partes = [], pos = 0, offs = [], nObj = 3;
+    function mete(x) { var u = typeof x === 'string' ? pdfBytesDe(x) : x; partes.push(u); pos += u.length; }
+    function obj(num, dic, flujo) {
+      offs[num] = pos;
+      mete(num + ' 0 obj\n' + dic);
+      if (flujo) { mete('\nstream\n'); mete(flujo); mete('\nendstream'); }
+      mete('\nendobj\n');
+    }
+    // las letras, una vez para todo el archivo
+    var fuentes = {};
+    pags.forEach(function (p) { Object.keys(p.R.fuentes).forEach(function (k) { if (!fuentes[k]) fuentes[k] = { base: p.R.fuentes[k], num: ++nObj }; }); });
+    pags.forEach(function (p) {
+      p.numPag = ++nObj; p.numCont = ++nObj;
+      p.listas.forEach(function (im) { im.num = ++nObj; });
+      Object.keys(p.R.patrones || {}).forEach(function (k) { p.R.patrones[k].num = ++nObj; });
+    });
+    mete('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+    obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+    obj(2, '<< /Type /Pages /Kids [' + pags.map(function (p) { return p.numPag + ' 0 R'; }).join(' ') + '] /Count ' + pags.length + ' >>');
+    var d = new Date(), dd = function (v) { return (v < 10 ? '0' : '') + v; };
+    var fecha = 'D:' + d.getFullYear() + dd(d.getMonth() + 1) + dd(d.getDate()) + dd(d.getHours()) + dd(d.getMinutes()) + dd(d.getSeconds());
+    obj(3, '<< /Title ' + pdfTexto(titulo) + ' /Producer (MXP Planos) /Creator (MXP Planos - Max Power) /CreationDate (' + fecha + ') >>');
+    Object.keys(fuentes).forEach(function (k) {
+      obj(fuentes[k].num, '<< /Type /Font /Subtype /Type1 /BaseFont /' + fuentes[k].base + ' /Encoding /WinAnsiEncoding >>');
+    });
+    pags.forEach(function (p) {
+      var fz = Object.keys(p.R.fuentes).map(function (k) { return '/' + k + ' ' + fuentes[k].num + ' 0 R'; }).join(' ');
+      var gs = Object.keys(p.R.gs).map(function (k) { var g = p.R.gs[k]; return '/' + g.nom + ' << /Type /ExtGState /ca ' + g.ca + ' /CA ' + g.CA + ' /BM /' + g.bm + ' >>'; }).join(' ');
+      var xo = p.listas.map(function (im) { return '/' + im.nom + ' ' + im.num + ' 0 R'; }).join(' ');
+      var pats = p.R.patrones || {};
+      var pt = Object.keys(pats).map(function (k) { return '/' + pats[k].nom + ' ' + pats[k].num + ' 0 R'; }).join(' ');
+      obj(p.numPag, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pdfNum(p.W) + ' ' + pdfNum(p.H) + '] /Resources << /ProcSet [/PDF /Text /ImageC]' +
+        (fz ? ' /Font << ' + fz + ' >>' : '') + (gs ? ' /ExtGState << ' + gs + ' >>' : '') + (xo ? ' /XObject << ' + xo + ' >>' : '') +
+        (pt ? ' /Pattern << ' + pt + ' >>' : '') + ' >> /Contents ' + p.numCont + ' 0 R >>');
+      obj(p.numCont, '<< /Length ' + p.cont.length + (p.contFlate ? ' /Filter /FlateDecode' : '') + ' >>', p.cont);
+      p.listas.forEach(function (im) {
+        obj(im.num, '<< /Type /XObject /Subtype /Image /Width ' + im.pw + ' /Height ' + im.ph + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + im.bytes.length + ' >>', im.bytes);
+      });
+      // (N21, revisión) los patrones de mosaico: el dibujo de una baldosa, y cómo se repite en la página
+      Object.keys(pats).forEach(function (k) {
+        var q = pats[k], u = pdfBytesDe(q.cont);
+        obj(q.num, '<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 ' + pdfNum5(q.w) + ' ' + pdfNum5(q.h) + '] /XStep ' + pdfNum5(q.w) +
+          ' /YStep ' + pdfNum5(q.h) + ' /Matrix [' + q.mat.map(pdfNum5).join(' ') + '] /Resources << >> /Length ' + u.length + ' >>', u);
+      });
+    });
+    var xref = pos, n = nObj + 1, s = 'xref\n0 ' + n + '\n0000000000 65535 f \n';
+    for (var i = 1; i < n; i++) { var o = String(offs[i] || 0); while (o.length < 10) o = '0' + o; s += o + ' 00000 n \n'; }
+    var id = '';
+    for (var k = 0; k < 16; k++) id += ('0' + Math.floor(Math.random() * 256).toString(16)).slice(-2);
+    mete(s + 'trailer\n<< /Size ' + n + ' /Root 1 0 R /Info 3 0 R /ID [<' + id + '> <' + id + '>] >>\nstartxref\n' + xref + '\n%%EOF\n');
+    var todo = new Uint8Array(pos), at = 0;
+    partes.forEach(function (u) { todo.set(u, at); at += u.length; });
+    return todo;
+  }
+  /* El nombre del archivo, saneado: sin / \ : * ? " < > |, y sin acentos ni ñ («Casa Peña» →
+     «Casa Pena»): hay portales de permisos que rechazan esos nombres, y Chrome cambiaba el
+     nombre por «download» con la ñ (medido en la prueba). Lo de dentro del PDF sí lleva acentos. */
+  function nombrePdf(todas) {
+    var limpia = function (s) {
+      s = String(s || '');
+      try { s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { }
+      return s.replace(/[\x00-\x1f\/\\:*?"<>|]+/g, '').replace(/[^\x20-\x7e]+/g, '-').replace(/\s+/g, ' ').trim();
+    };
+    var pj = limpia(state.project.name) || 'plano';
+    var hoja = limpia(state.project.sheetNo || (state.sheets[state.curSheet] || {}).no) || ('H' + (state.curSheet + 1));
+    return pj + '_' + (todas ? 'set' : hoja) + '.pdf';
+  }
+  var pdfExpUltimo = null, pdfExpInfo = null;
+  // gancho de prueba: los bytes del último PDF armado (y lo que se sabe de él)
+  window.__pdfExpDbg = function () { return pdfExpUltimo; };
+  window.__pdfExpDbg.info = function () { return pdfExpInfo; };
+
+  function exportaPdfHojas(todas) {
+    salida.cancelado = false;
+    salidaOcupada(true, '⏳ Armando el PDF…');
+    setHint('⏳ Armando el PDF…');
+    var avisos = [], pags = null, nombre = nombrePdf(todas), papel = PAPELES[papelActual()].nom;
+    function termina(msg) { salidaOcupada(false, ''); $('#salidaModal').hidden = true; if (msg != null) setHint(msg); }
+    function falla(detalle) {
+      termina('');
+      uiDialog('No pude armar el PDF bien, así que NO se bajó nada.\n\nDetalle: ' + detalle +
+        '\n\n¿Lo imprimes en su lugar? (en el imprimir también se puede «Guardar como PDF»)', { okTxt: 'Imprimir', cancelTxt: 'Cerrar' },
+        function (ok) { if (ok) imprimeHojas(todas); });
+    }
+    // un respiro para que se pinte el aviso antes del trabajo pesado
+    setTimeout(function () {
+      try { pags = recetasPdf(todas, avisos); }
+      catch (e) { falla(e && e.message || String(e)); return; }
+      var touch = document.body.classList.contains('touch');
+      // la memoria: por página hasta 9 M de píxeles en el iPad (16 M en la PC), y el set entero con tope
+      var tope = Math.max(3e6, Math.min(touch ? 9e6 : 16e6, (touch ? 120e6 : 400e6) / Math.max(1, pags.length)));
+      var faltan = 0, iPag = 0;
+      function siguiente() {
+        if (salida.cancelado) { termina('Exportar PDF cancelado: no se bajó nada.'); return; }
+        if (iPag >= pags.length) { cierra(); return; }
+        var p = pags[iPag];
+        var es = $('#salEstado'); if (es && pags.length > 1) es.textContent = '⏳ Armando el PDF… página ' + (iPag + 1) + ' de ' + pags.length;
+        p.listas = [];
+        var cabeza = [], dibPat = '';
+        var cadena = Promise.resolve();
+        p.imgs.forEach(function (job, k) {
+          cadena = cadena.then(function () { return pintaRaster(job, job.tipo === 'svg' ? 4e5 : tope); }).then(function (r) {
+            faltan += r.falta || 0;
+            var nom = 'Im' + k;
+            p.listas.push({ nom: nom, bytes: r.bytes, pw: r.w, ph: r.h });
+            var pone = pdfNum(job.w) + ' 0 0 ' + pdfNum(job.h) + ' ' + pdfNum(job.x) + ' ' + pdfNum(job.y) + ' cm\n/' + nom + ' Do';
+            if (job.tipo === 'area') dibPat = pone;        // la misma imagen, otra vez, en el turno de cada patrón
+            var dib = 'q\n' + pone + '\nQ';
+            cabeza.push(job.clip ? 'q\n' + job.clip + '\n' + dib + '\nQ' : dib);
+          }, function () { faltan++; });
+        });
+        cadena.then(function () {
+          // el fondo, debajo de todo; encima, el dibujo (con cada patrón en su turno) y lo demás
+          var u8 = pdfBytesDe(cabeza.join('\n') + '\n' + p.ops.split(PDF_PATRON).join(dibPat) + '\n');
+          return pdfComprime(u8).then(function (z) { p.cont = z || u8; p.contFlate = !!z; });
+        }).then(function () { iPag++; setTimeout(siguiente, 0); }, function (e) { falla(e && e.message || String(e)); });
+      }
+      function cierra() {
+        var bytes;
+        try { bytes = escribePdf(pags, nombre.replace(/\.pdf$/, '')); }
+        catch (e) { falla(e && e.message || String(e)); return; }
+        pags.forEach(function (p) { p.listas = null; p.cont = null; });
+        if (typeof pdfjsLib === 'undefined') { falla('no está pdf.js para comprobar el archivo'); return; }
+        // NO se entrega sin comprobarlo: se vuelve a abrir y se cuentan las páginas
+        pdfjsLib.getDocument({ data: bytes.slice(0), isEvalSupported: false }).promise.then(function (doc) {
+          var nP = doc.numPages;
+          return doc.getPage(nP).then(function () {
+            try { doc.destroy(); } catch (e) { }
+            if (nP !== pags.length) throw new Error('salieron ' + nP + ' páginas y tenían que ser ' + pags.length);
+          });
+        }).then(function () {
+          if (salida.cancelado) { termina('Exportar PDF cancelado: no se bajó nada.'); return; }
+          pdfExpUltimo = bytes.length <= 40e6 ? bytes : null;
+          pdfExpInfo = { paginas: pags.length, papel: papel, nombre: nombre, bytes: bytes.length, tamanos: pags.map(function (p) { return [p.W, p.H]; }), avisos: avisos.slice(), faltan: faltan };
+          saveFile(nombre, bytes);
+          var txt = 'PDF listo: ' + pags.length + ' página(s), papel ' + papel;
+          if (faltan) txt += ' · ojo: ' + faltan + ' imagen(es) de fondo no se pudieron meter';
+          termina((avisos.length || faltan ? '⚠ ' : '✔ ') + txt + (avisos.length ? ' · ' + avisos.join(' · ') : ''));
+        }).catch(function (e) { falla(e && e.message || String(e)); });
+      }
+      siguiente();
+    }, 40);
+  }
 
   function titleBlockHtml(sheetNo, sheetTitle, scaleText) {
     scaleText = scaleText || 'Graphic / N.T.S.';
@@ -26062,7 +27192,7 @@
   $('#psClose').addEventListener('click', psCerrar);
   // tocar el fondo oscuro también cierra (clave en iPad, sin tecla Escape)
   $$('.modal').forEach(function (m) {
-    if (m.id === 'askModal') return;
+    if (m.id === 'askModal' || m.id === 'salidaModal') return;     // el de Imprimir/Exportar lleva el suyo (N21)
     m.addEventListener('click', function (ev) {
       if (ev.target !== m) return;
       if (m.id === 'panelModal') psCerrar(); else m.hidden = true;

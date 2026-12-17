@@ -744,6 +744,10 @@ body.sumandoSel #btnSumar { background: rgba(140,240,106,.18); color: var(--mp-l
 #printSheet .tb .cap { font-size: 7px; text-transform: uppercase; color: #555; }
 #printSheet .tb .val { font-weight: 700; font-size: 11px; min-height: 13px; }
 #printSheet .tb.brand { background: #1e2a45; color: #fff; }
+/* N21 (16/12): la regla .brand del logo de la barra (flex, nowrap) también le caía a esta
+   celda: «ELECTRICAL SOLUTIONS», la licencia y el teléfono salían en la MISMA fila que
+   MAX POWER y se perdían fuera de la celda, en el papel y en el PDF. Va en bloque. */
+#printSheet .tb.brand { display: block; white-space: normal; gap: 0; }
 #printSheet .tb.brand .bn { font-weight: 800; font-size: 14px; letter-spacing: 1px; color: #f5b82e; }
 #printSheet .tb.brand .bs { font-size: 8px; letter-spacing: .8px; }
 #printSheet .tb.brand .bl { font-size: 6.5px; margin-top: 3px; line-height: 1.4; opacity: .9; }
@@ -1638,3 +1642,42 @@ details.rpGrupo > summary .rpRes { flex: 1 1 auto; max-width: none; text-align: 
 svg.mxp:not(.tool-select):not(.tool-pan) #gLinks { pointer-events: none; }
 svg.mxp:not(.tool-select):not(.tool-pan) #gLinks .hojaLink { fill: rgba(46, 98, 224, .05); stroke-opacity: .35; }
 @media print { #gLinks { display: none !important; } }
+
+/* ===== N21 (16/12): el diálogo de Imprimir / Exportar PDF =====
+   Chico y de dedo (44 px en todo lo que se toca): el papel, qué hojas, cómo sale y el botón.
+   Con #salidaModal delante: «body.touch button» (36 px) le ganaba a «.salOps button». */
+.salBox { width: min(440px, 94vw); }
+.salFila { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; }
+.salLbl { width: 50px; flex: none; font-size: 12.5px; font-weight: 650; color: var(--mp-ink-2); padding-top: 13px; }
+.salOps { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
+#salidaModal .salOps button {
+  min-height: 44px; padding: 8px 12px; flex: 1 1 auto; cursor: pointer;
+  border: 1.5px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink);
+  border-radius: 10px; font: inherit; font-size: 14px; white-space: nowrap;
+}
+#salidaModal .salOps button.on { border-color: var(--mp-blue); background: var(--mp-sky-2); font-weight: 650; box-shadow: inset 0 0 0 1px var(--mp-blue); }
+#salidaModal .salOps button[hidden] { display: none; }
+.salNota { font-size: 12px; color: var(--mp-ink-2); line-height: 1.45; margin: 10px 0 2px; }
+.salEstado { font-size: 13px; font-weight: 600; color: var(--mp-ink); margin-top: 8px; }
+.salBtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+#salidaModal .salBtns button { min-height: 44px; padding: 8px 16px; border-radius: 10px; font: inherit; font-size: 14px; cursor: pointer; }
+#salCancel { border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); }
+#salOk { border: none; background: var(--mp-deep); color: #fff; font-weight: 700; min-width: 150px; }
+#salidaModal .salBtns button:disabled, #salidaModal .salOps button:disabled { opacity: .5; cursor: default; }
+@media print { #salidaModal { display: none !important; } }
+/* N21 (16/12): con Imprimir y PDF son dos botones donde antes había uno, y la fila 1 no
+   puede crecer. Medido con la barra de arriba (tools/prueba-exportar-pdf.js):
+   · iPad de 1024–1120 (táctil): las cajitas de archivo de nombre corto bajan de 45 a 40 px
+     de ancho (siguen de 46 de alto), el nombre sin espaciado y a 8 px, y «Símbolos» con
+     menos relleno. Sin esto la fila se partía en dos (133 → 182 px).
+   · PC de 1341–1420 (sale el logo con la píldora de la nube): se esconde «PLANOS» del logo,
+     como ya pasa por debajo de 1200. Sin esto, a 1366 la barra pasaba de 118 a 158 px. */
+@media (max-width: 1120px) {
+  body.touch #grpArchivo button { min-width: 40px; }
+  body.touch #grpArchivo button label { font-size: 8px; letter-spacing: .1px; }
+  body.touch #btnPal { padding-left: 5px; padding-right: 5px; }
+  body.touch #toolbar #btnPal label { font-size: 9px; }
+}
+@media (min-width: 1341px) and (max-width: 1420px) {
+  .brand span { display: none; }
+}
