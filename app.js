@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v36.J';
+  var APP_VERSION = 'v36.L';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -277,6 +277,7 @@
     areas: [],     // {id,pts:[[x,y]…],pattern,rot}
     guia: [],      // {x1,y1,x2,y2} — contorno del survey: guía visual e imán, NO cuenta en nada
     huecos: [],    // {x,y} — donde Edgar BORRÓ pared a propósito: la soldadura no rellena ahí
+    escaneos: [],  // (F36) la capa 📷 de cada escaneo importado: gris, con candado, NO cuenta en nada (ver «F36 · EL SOBRE»)
     wires: [],     // {id,x1,y1,x2,y2,style,side,bulge}
     leaders: [],   // {id,tx,ty,x,y,text,size}
     inks: [],      // {id,pts:[[x,y]…],modo:'pen'|'hi',color,lw,op} — tinta del Apple Pencil (fase 5.4)
@@ -419,19 +420,31 @@
 
   /* ---------------- deshacer / rehacer ---------------- */
   var undoStack = [], redoStack = [];
-  function snapshot() {
+  // precImp = [antes, después]: solo lo lleva el paso de una importación que cambió la precisión (precDeSnap)
+  function snapshot(precImp) {
     return JSON.stringify({
       walls: state.walls, openings: state.openings, symbols: state.symbols,
       texts: state.texts, dims: state.dims, areas: state.areas,
       wires: state.wires, leaders: state.leaders, panels: state.panels,
       guia: state.guia,
       huecos: state.huecos,
+      escaneos: state.escaneos,       // (F36) la capa 📷 se deshace con su cuarto
       inks: state.inks,
       counts: state.counts, countCats: state.countCats,
       linMano: (state.project && state.project.linMano) || [],
       bgMeta: state.bg ? { x: state.bg.x, y: state.bg.y, w: state.bg.w, h: state.bg.h, opacity: state.bg.opacity } : null,
-      bg2Meta: state.bg2 ? { x: state.bg2.x, y: state.bg2.y, w: state.bg2.w, h: state.bg2.h, opacity: state.bg2.opacity } : null
+      bg2Meta: state.bg2 ? { x: state.bg2.x, y: state.bg2.y, w: state.bg2.w, h: state.bg2.h, opacity: state.bg2.opacity } : null,
+      precImp: precImp || undefined      // siempre el último (precDeSnap lo lee del final)
     });
+  }
+  /* (G11 · S9 · E7, 22/12/2026) importar un escaneo pasa la obra de 1/4" a 1/8" (f37Precision) y Ctrl+Z quitaba las
+     paredes, pero la dejaba en 1/8". El paso de ESA importación lleva [antes, después]: deshacer lo devuelve y rehacer
+     lo vuelve a poner. Si Edgar escogió otra precisión en medio, no se toca; los demás pasos no la llevan. */
+  function precDeSnap(s) { var m = /"precImp":\[(\d+),(\d+)\]\}$/.exec(String(s).slice(-40)); return m ? [+m[1], +m[2]] : null; }
+  function precSalta(de, a) {
+    if ((state.precision || 4) !== de) return;
+    state.precision = a;
+    var s = $('#pjPrec'); if (s) s.value = String(a);
   }
   var ultimoPushT = 0;   // cuando se metio la ultima entrada (para el Supr de "quita lo que acabo de dibujar")
   function pushUndo(snap) {
@@ -542,7 +555,7 @@
   window.__abreDbg = function (txt) { try { restoreProject(JSON.parse(txt)); return 1; } catch (e) { return 'EXC ' + e.message; } };
   /* FASE 7.1 — BIBLIOTECA LOCAL DE PROYECTOS. Hasta aquí había UNA ranura
      ('autosave') por navegador: abrir otro plano pisaba el anterior, y para
-     volver a Caroline había que ir a buscar el .mxp.json a Downloads. Ahora:
+     volver a la casa A había que ir a buscar el .mxp.json a Downloads. Ahora:
        · cada proyecto tiene IDENTIDAD: project.id (fijo de por vida, viaja en
          el .mxp.json), project.rev (sube en cada guardado con cambios) y
          project.updatedAt — lo que la nube (7.3–7.5) necesita para saber cuál
@@ -561,9 +574,19 @@
   var persistido = null;
   var soloLectura = false;    // (B) el almacenamiento no contestó al arrancar: no se escribe nada encima
   var abriendoTok = 0;        // (M) un cambio de proyecto en curso invalida al anterior
+  /* (CAMBIO-1, 17/12) la elección que está en curso: { tok, id } (id = la obra elegida en la lista, 'nube:<id>' si se
+     baja de la nube, o null para 🆕 y un archivo). Vale mientras tok === abriendoTok. La lista Proyectos la marca a
+     ella (no a la abierta) mientras se abre: así volver a elegir la abierta SÍ es un cambio del <select> y la otra
+     ya no se abre. Y solo con una elección pendiente de verdad, volver a la abierta (o 🆕 en una obra vacía) sube
+     abriendoTok (CAMBIO-2): si no, cancelaba sin motivo la bajada automática de la versión nueva de la misma obra. */
+  var eligiendo = null;
+  function eligiendoAhora() { return !!(eligiendo && eligiendo.tok === abriendoTok); }
+  function eleccionHecha(tok) { if (eligiendo && (tok == null || eligiendo.tok === tok)) eligiendo = null; }
+  // (F24, 17/12 · ronda 3, L3) la opción «⏳ Abriendo…» de la lista (deshabilitada; el «change» la ignora)
+  var LISTA_ABRIENDO = '__abriendo';
   function nuevoIdProyecto() { return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
   /* Un .mxp.json viejo no trae id. Si tiene nombre/cliente/job, el id sale de
-     ahí (djb2): abrir dos veces el mismo archivo de Caroline da el MISMO
+     ahí (djb2): abrir dos veces el mismo archivo de la casa A da el MISMO
      proyecto, no dos. Sin datos, id nuevo al azar. Si dos archivos distintos
      colisionan, el diálogo de "ya está guardado y es distinto" (abrirArchivo-
      Proyecto) evita que uno pise al otro. */
@@ -774,28 +797,41 @@
   function pintaLista() {
     var sel = $('#pjLista'); if (!sel) return;
     var cur = state.project && state.project.id, html = '', hayCur = false;
+    var enLocal = {}; libIndex.forEach(function (m) { enLocal[m.id] = 1; });
+    var deNube = (nubeLista.filas || []).filter(function (r) { return !enLocal[r.id] && r.id !== cur; });
+    /* (CAMBIO-1, 17/12) mientras otra obra se abre (o se baja de la nube), la lista la marca a ELLA, no a la
+       abierta: antes la escritura del cierre volvía a pintar la abierta, y elegirla otra vez no era un cambio
+       del <select> (no saltaba «change»), así que la otra se abría igual. */
+    var marca = eligiendoAhora() && eligiendo.id ? String(eligiendo.id) : null;
+    if (marca && !(marca.indexOf('nube:') === 0
+      ? deNube.some(function (r) { return 'nube:' + r.id === marca; })
+      : enLocal[marca])) marca = null;   // si ya no está en la lista, no se marca (ver «⏳ Abriendo…» abajo)
+    /* (F24, 17/12 · ronda 3, L3) con algo pendiente que no está en la lista (🆕, un archivo) tampoco se marca la
+       abierta: se marca «⏳ Abriendo…» (una opción que no se puede elegir). Así elegir la abierta SÍ es un cambio del
+       <select> y cancela lo pendiente (antes marcaba la abierta, elegirla no saltaba «change» y 🆕 seguía). */
+    var abriendo = eligiendoAhora() && !marca;
+    var elegida = marca || (abriendo ? null : cur);
     libIndex.forEach(function (m) {
       var f = m.updatedAt ? new Date(m.updatedAt) : null;
       // (P) fecha y hora del último guardado; el rev es interno y no le dice nada a Edgar
       var fecha = f && !isNaN(f) ? (f.getMonth() + 1) + '/' + f.getDate() + ' ' + ('0' + f.getHours()).slice(-2) + ':' + ('0' + f.getMinutes()).slice(-2) : '';
       var nom = m.nombre || m.job || m.cliente || '(sin nombre)';
       if (m.id === cur) hayCur = true;
-      html += '<option value="' + esc(m.id) + '"' + (m.id === cur ? ' selected' : '') + '>' + esc(nom) +
+      html += '<option value="' + esc(m.id) + '"' + (m.id === elegida ? ' selected' : '') + '>' + esc(nom) +
         (m.nombre && m.cliente ? ' — ' + esc(m.cliente) : '') + (fecha ? ' · ' + fecha : '') + '</option>';
     });
-    if (!hayCur) html = '<option value="" selected>' + (libIndex.length ? '(este proyecto aún no se ha guardado)' : '(sin proyectos guardados todavía)') + '</option>' + html;
+    if (!hayCur) html = '<option value=""' + (!marca && !abriendo ? ' selected' : '') + '>' + (libIndex.length ? '(este proyecto aún no se ha guardado)' : '(sin proyectos guardados todavía)') + '</option>' + html;
+    if (abriendo) html = '<option value="' + LISTA_ABRIENDO + '" disabled selected>⏳ Abriendo…</option>' + html;
     /* (v35.P, Edgar 27/09: «quiero abrir el proyecto y no me deja, ¿cómo
        accedo a la nube?») La lista del panel solo enseñaba lo de ESTE aparato;
        en una PC nueva Peninsula no salía por ningún lado. Ahora también lista
        lo que está solo en la nube: se elige y se baja. */
-    var enLocal = {}; libIndex.forEach(function (m) { enLocal[m.id] = 1; });
-    var deNube = (nubeLista.filas || []).filter(function (r) { return !enLocal[r.id] && r.id !== cur; });
     if (deNube.length) {
       html += '<optgroup label="☁ En la nube (no están en este aparato)">';
       deNube.forEach(function (r) {
         var f = r.updated_at ? new Date(r.updated_at) : null;
         var fecha = f && !isNaN(f) ? (f.getMonth() + 1) + '/' + f.getDate() + ' ' + ('0' + f.getHours()).slice(-2) + ':' + ('0' + f.getMinutes()).slice(-2) : '';
-        html += '<option value="nube:' + esc(r.id) + '">☁ ' + esc(r.nombre || r.job || r.cliente || '(sin nombre)') + (r.nombre && r.cliente ? ' — ' + esc(r.cliente) : '') + (fecha ? ' · ' + fecha : '') + (r.aparato ? ' · ' + esc(r.aparato) : '') + '</option>';
+        html += '<option value="nube:' + esc(r.id) + '"' + (marca === 'nube:' + r.id ? ' selected' : '') + '>☁ ' + esc(r.nombre || r.job || r.cliente || '(sin nombre)') + (r.nombre && r.cliente ? ' — ' + esc(r.cliente) : '') + (fecha ? ' · ' + fecha : '') + (r.aparato ? ' · ' + esc(r.aparato) : '') + '</option>';
       });
       html += '</optgroup>';
     } else if (nubeActiva() && !nubeLista.cuando) {
@@ -822,62 +858,126 @@
     } };
   }
   /* (G) Lo pendiente se guarda ANTES de cambiar de proyecto, y se espera a
-     saber si quedó escrito: si no, no se cambia y se avisa. */
-  function cierraPendiente(cb) {
+     saber si quedó escrito: si no, no se cambia y se avisa.
+     (F24, 17/12) `tok` es la elección que pide el cambio (abriendoTok). Si mientras se guarda eliges otra
+     cosa —otra obra, 🆕, o vuelves a elegir la que ya estaba abierta—, esta ya no sigue: gana lo último que
+     elegiste. Antes se abría la primera (eliges B, te arrepientes, y al final se abría B).
+     (F25, 17/12) Si mientras se guardaba seguiste dibujando, eso también se guarda antes de cambiar: se da
+     otra vuelta (hasta 4 guardados seguidos; si sigues y sigues, no se cambia de obra y se avisa). Antes
+     se cambiaba con lo guardado y lo de esa fracción de segundo se perdía sin aviso. */
+  var CIERRE_VUELTAS = 4;
+  function cierraPendiente(cb, tok, vuelta) {
     clearTimeout(autosaveTimer);
     clearTimeout(autosaveReintento);   // (F21, 2ª revisión) este guardado ya es el reintento: sin un segundo aviso detrás
+    // (F24) ya elegiste otra cosa: este cambio no sigue (y no guarda; lo pendiente lo guarda el autoguardado, como siempre)
+    if (tok != null && tok !== abriendoTok) { if (sucio && !restaurando) autosaveTimer = setTimeout(doAutosave, 1500); return; }
     /* (F21, 3ª revisión 14/12) si el autoguardado está escribiendo, se espera a saber cómo salió: si falló
        (disco lleno), lo pendiente se vuelve a intentar aquí y, si tampoco, no se cambia y se avisa. Antes se
-       cambiaba al momento, y lo último de la obra se perdía sin aviso. */
-    if (autosaveEnVuelo) { setHint('⏳ Terminando de guardar…'); esperaAutosave.push(function () { cierraPendiente(cb); }); return; }
+       cambiaba al momento, y lo último de la obra se perdía sin aviso.
+       (F24) También se espera a otro cierre que esté escribiendo (cuenta como un guardado en camino). */
+    if (autosaveEnVuelo) { setHint('⏳ Terminando de guardar…'); esperaAutosave.push(function () { cierraPendiente(cb, tok, vuelta); }); return; }
     if (!sucio || restaurando) { cb(); return; }
-    guardaEnBiblioteca(true, function (ok) {
-      if (ok) { sucio = false; cb(); }
-      else { uiAlert('No se pudo guardar lo pendiente en este aparato.\n\nUsa Guardar para bajar el archivo antes de cambiar de proyecto.'); setHint(''); pintaLista(); }
-    });
+    vuelta = (vuelta || 0) + 1;
+    if (vuelta > CIERRE_VUELTAS) {
+      // (F25) seguiste cambiando en cada guardado: no se cambia de obra (nada se pierde: sigue aquí y se guarda solo)
+      eleccionHecha(tok);   // (CAMBIO-1, 17/12) la elección termina aquí: la lista vuelve a marcar la abierta
+      autosaveTimer = setTimeout(doAutosave, 1500);
+      setHint('⚠ Seguiste haciendo cambios mientras se guardaba: no se cambió de obra (lo tuyo sigue aquí y se guarda solo). Vuelve a elegirla cuando termines.');
+      pintaLista();
+      return;
+    }
+    // (F25) como el autoguardado: «sucio» se baja ANTES de escribir; si al terminar vuelve a estar arriba, hubo cambios en medio
+    sucio = false; autosaveEnVuelo++;
+    var dado = false;
+    function falla() {
+      sucio = true;
+      ++abriendoTok;   // (F24) no se cambia a nada: lo que estuviera esperando tampoco sigue (un solo aviso)
+      eligiendo = null;   // (CAMBIO-1, 17/12) la lista vuelve a marcar la abierta
+      uiAlert('No se pudo guardar lo pendiente en este aparato.\n\nUsa Guardar para bajar el archivo antes de cambiar de proyecto.'); setHint(''); pintaLista();
+    }
+    try {
+      guardaEnBiblioteca(true, function (ok) {
+        if (dado) return; dado = true;
+        try {
+          if (!ok) { falla(); return; }
+          // (F25) cambios durante la escritura, u otro guardado que todavía va en camino: otra vuelta (espera y guarda lo nuevo)
+          if (sucio || autosaveEnVuelo > 1) { cierraPendiente(cb, tok, vuelta); return; }
+          if (tok != null && tok !== abriendoTok) return;   // (F24) mientras se escribía elegiste otra cosa
+          cb();
+        } finally { sueltaEsperaAutosave(); }
+      });
+    } catch (e) { if (!dado) { dado = true; sueltaEsperaAutosave(); falla(); } }
+  }
+  /* (F24, 17/12) volver a elegir la obra abierta mientras otra estaba por abrirse también cuenta: la otra ya no se abre */
+  function sigueAbierta() {
+    /* (CAMBIO-2, 17/12) solo si había otra elección esperando: subir abriendoTok sin nada pendiente tiraba la
+       bajada automática de la versión nueva de ESTA obra (revisaNube) con un aviso falso de «cambios aquí» */
+    if (eligiendoAhora()) ++abriendoTok;
+    eligiendo = null;
+    setHint('📂 Sigue abierta «' + (state.project.name || 'esta obra') + '»');
+    pintaLista();
   }
   function nuevoProyecto() {
+    var tok = ++abriendoTok;   // (F24) 🆕 también es una elección: invalida la apertura que estuviera pendiente
+    eligiendo = { tok: tok, id: null };   // (CAMBIO-1, 17/12) pendiente, sin nada que marcar en la lista
+    pintaLista();   // (F24, 17/12 · ronda 3, L2/L3) en el acto: la lista dice «⏳ Abriendo…» y elegir la abierta sí cuenta
     cierraPendiente(function () {
+      eleccionHecha(tok);
       restoreProject(estadoVacio());
       renderSheetTabs();
       setHint('🆕 Proyecto nuevo — el anterior quedó guardado en este aparato (lista Proyectos)');
-    });
+    }, tok);
   }
   function abrirDeBiblioteca(id) {
-    if (!idValido(id) || id === state.project.id) { pintaLista(); return; }
+    if (!idValido(id)) { pintaLista(); return; }
+    if (id === state.project.id) { sigueAbierta(); return; }
     var tok = ++abriendoTok;
+    eligiendo = { tok: tok, id: id };   // (CAMBIO-1, 17/12) la lista la marca mientras se abre
+    pintaLista();
     cierraPendiente(function () {
-      if (tok !== abriendoTok) return;
       setHint('⏳ Abriendo…');
       idbGet('proj_' + id, function (pl, to) {
         if (tok !== abriendoTok) return;   // (M) hubo otro cambio después: este resultado ya no vale
-        if (to) { uiAlert('El almacenamiento del aparato tardó demasiado en responder. Inténtalo otra vez.'); setHint(''); pintaLista(); return; }
+        if (to) { eleccionHecha(tok); uiAlert('El almacenamiento del aparato tardó demasiado en responder. Inténtalo otra vez.'); setHint(''); pintaLista(); return; }
         var o = null; try { o = pl ? JSON.parse(pl) : null; } catch (e) {}
-        if (!o || o.app !== 'mxp-planos' || validaProyecto(o)) { uiAlert('Ese proyecto no se pudo leer de este aparato (dañado o incompleto).'); setHint(''); pintaLista(); return; }
-        try { restoreProject(o); } catch (e) { uiAlert('No se pudo abrir: ' + (e && e.message || 'error')); setHint(''); pintaLista(); return; }
-        renderSheetTabs();
-        setHint('📂 ' + (state.project.name || 'Proyecto') + ' abierto');
+        if (!o || o.app !== 'mxp-planos' || validaProyecto(o)) { eleccionHecha(tok); uiAlert('Ese proyecto no se pudo leer de este aparato (dañado o incompleto).'); setHint(''); pintaLista(); return; }
+        // (F25) lo que dibujaste mientras se leía la otra obra también se guarda antes de cambiar (si no hay nada, abre ya)
+        cierraPendiente(function () {
+          eleccionHecha(tok);
+          try { restoreProject(o); } catch (e) { uiAlert('No se pudo abrir: ' + (e && e.message || 'error')); setHint(''); pintaLista(); return; }
+          renderSheetTabs();
+          setHint('📂 ' + (state.project.name || 'Proyecto') + ' abierto');
+        }, tok);
       });
-    });
+    }, tok);
   }
   /* (A) Abrir un .mxp.json cuando en este aparato YA hay una copia de ese
      proyecto (mismo id, o id determinista coincidente) y es DISTINTA: no se
      pisa. Edgar decide: lo del aparato, o el archivo como proyecto aparte. */
   function abrirArchivoProyecto(o, nombreArchivo) {
+    var tok = ++abriendoTok;   // (F24) abrir un archivo también es una elección
+    eligiendo = { tok: tok, id: null };   // (CAMBIO-1, 17/12) pendiente, sin nada que marcar en la lista
+    pintaLista();   // (F24, 17/12 · ronda 3, L2/L3) en el acto: la lista dice «⏳ Abriendo…» y elegir la abierta sí cuenta
     cierraPendiente(function () {
       var pjA = o.state.project || {};
       var idA = idValido(pjA.id) ? pjA.id : idDeterminista(pjA);
       function seguir() {
-        var previo = null;
-        try { syncSheet(); previo = JSON.parse(payloadProyecto()); } catch (eP) {}
-        try { restoreProject(o); }
-        catch (eR) {
-          if (previo) { try { restoreProject(previo); } catch (e4) {} }
-          uiAlert('No se pudo abrir ese proyecto (' + (eR && eR.message || 'error') + ').\n\nEl proyecto anterior se dejó como estaba.');
-          return;
-        }
-        renderSheetTabs();
-        setHint('Proyecto abierto: ' + (state.project.name || nombreArchivo));
+        if (tok !== abriendoTok) return;
+        // (F25) lo dibujado mientras se miraba el aparato también se guarda antes de cambiar
+        cierraPendiente(function () {
+          eleccionHecha(tok);
+          var previo = null;
+          try { syncSheet(); previo = JSON.parse(payloadProyecto()); } catch (eP) {}
+          try { restoreProject(o); }
+          catch (eR) {
+            if (previo) { try { restoreProject(previo); } catch (e4) {} }
+            uiAlert('No se pudo abrir ese proyecto (' + (eR && eR.message || 'error') + ').\n\nEl proyecto anterior se dejó como estaba.');
+            pintaLista();   // (F24, 17/12 · ronda 3, L3) quita el «⏳ Abriendo…»
+            return;
+          }
+          renderSheetTabs();
+          setHint('Proyecto abierto: ' + (state.project.name || nombreArchivo));
+        }, tok);
       }
       function comoCopia() {
         o.state.project = o.state.project || {};
@@ -886,6 +986,7 @@
       }
       if (!idA) return seguir();
       idbGet('proj_' + idA, function (pl, to) {
+        if (tok !== abriendoTok) return;
         if (to) return comoCopia();                       // no se sabe qué hay: mejor no pisar
         var g = null; try { g = pl ? JSON.parse(pl) : null; } catch (e) {}
         if (!g || !g.state) return seguir();
@@ -894,13 +995,14 @@
         var pjG = g.state.project || {}, f = pjG.updatedAt ? new Date(pjG.updatedAt) : null;
         var cuando = f && !isNaN(f) ? (f.getMonth() + 1) + '/' + f.getDate() + ' ' + ('0' + f.getHours()).slice(-2) + ':' + ('0' + f.getMinutes()).slice(-2) : '';
         uiConfirm('En este aparato ya está guardado «' + (pjG.name || pjA.name || 'este proyecto') + '»' + (cuando ? ' (guardado el ' + cuando + ')' : '') + ' y es DISTINTO del archivo que abres.\n\nOK = quedarme con lo guardado en el aparato (el archivo no se toca)\nCancelar = abrir el archivo como un proyecto aparte (copia nueva)', function (ok) {
+          if (tok !== abriendoTok) return;
           if (ok) {
-            if (idA === state.project.id) setHint('Se mantiene lo guardado en este aparato');
+            if (idA === state.project.id) { eleccionHecha(tok); setHint('Se mantiene lo guardado en este aparato'); pintaLista(); }   // (F24, 17/12 · ronda 3, L3) quita el «⏳ Abriendo…»
             else abrirDeBiblioteca(idA);
           } else comoCopia();
         });
       });
-    });
+    }, tok);
   }
   /* ================= FASE 7.3 — ☁ COLA DE SUBIDA =================
      El proyecto que ya vive en este aparato (7.1) sube solo a Supabase: el
@@ -909,7 +1011,7 @@
      planos_proyectos. Nada bloquea el dibujo: se encola, se sube en segundo
      plano y el badge ☁ dice en qué anda. Sin sesión del estimador no hace
      nada; sin red, espera a que vuelva. */
-  var nube = { estado: 'off', msg: '', intentos: 0, timer: null, subiendo: false, desde: 0, pendientes: {}, ultimoOk: '', conflictoAbierto: false, pospuestos: {} };
+  var nube = { estado: 'off', msg: '', intentos: 0, timer: null, subiendo: false, desde: 0, pendientes: {}, ultimoOk: '', conflictoAbierto: false, pospuestos: {}, filaConf: {} };
   var NUBE_COLGADA = 90000;   // una subida que pasa de esto se da por colgada y se reintenta
   var NUBE_ESPERA = 6000, NUBE_REINTENTO = [8000, 25000, 60000];
   function nubeUid() { var s = sbAuth(); return s && s.uid ? s.uid : null; }
@@ -938,13 +1040,17 @@
     if (est === 'ok' && nPend > 0) est = 'espera';
     // (revisión 09/12) con la sesión buena pero sin haber mirado todavía (se abrió sin señal): no es «sin nube»
     if (est === 'off' && nubeActiva()) est = navigator.onLine === false ? 'sinred' : (nPend ? 'espera' : 'ok');
+    /* (17/12, NUBE-1) con un conflicto sabido y sin resolver en ESTA obra la pastilla dice «⚠ Conflicto»
+       aunque se siga dibujando (cada cambio la pasaba a «Pendiente» y el toque volvía a «Subiendo ahora…») */
+    var confSabido = !falta && nubeActiva() && !nube.conflictoAbierto && !!nube.filaConf[state.project.id];
+    if (confSabido && (est === 'espera' || est === 'ok')) est = 'conflicto';
     var txt = { off: '☁ sin conexión al panel', espera: '☁ pendiente de subir', subiendo: '☁ subiendo…', ok: '☁ al día', error: '⚠ no subió', sinred: '☁ sin internet', conflicto: '⚠ conflicto con otro aparato', nuevo: '☁ hay una versión más nueva', codigo: '⚠ falta el código del teléfono' }[est] || '';
     n.textContent = txt + (est === 'ok' && nube.ultimoOk ? ' · ' + nube.ultimoOk : '') + (nPend > 1 ? ' (' + nPend + ')' : '');
     n.title = est === 'codigo'
       ? 'Tu cuenta tiene activado el código del teléfono y esta sesión no lo pasó. Toca aquí (o «Código») y escribe los 6 dígitos: lo pendiente sube solo.' + (nPend ? '\nEn cola: ' + nPend + '.' : '')
-      : (nube.msg ? nube.msg + '\n\n' : '') +
+      : (nube.msg ? nube.msg + '\n\n' : (confSabido && est === 'conflicto' ? 'La nube tiene otra versión de esta obra.\n\n' : '')) +
         (est === 'off' ? 'Entra con tu usuario del panel (botón Entrar, aquí al lado) para que los planos suban solos.'
-          : 'Toca aquí para subir ahora mismo.' + (nPend ? '\nEn cola: ' + nPend + '.' : ''));
+          : (est === 'conflicto' && nube.filaConf[state.project.id] ? 'Toca aquí para elegir cuál versión se queda.' : 'Toca aquí para subir ahora mismo.') + (nPend ? '\nEn cola: ' + nPend + '.' : ''));
     n.className = 'nubeBadge ' + est + (est === 'off' ? '' : ' clic');
     // el botón Entrar solo hace falta mientras no hay sesión; si solo falta el código, dice «Código»
     var be = $('#pjEntrar');
@@ -1054,13 +1160,13 @@
     if (!nubeActiva()) { nubeSet('off'); return; }
     if (navigator.onLine === false) { nubeSet('sinred', 'Sin internet: se sube en cuanto vuelva.'); return; }
     var libres = ids.filter(function (x) { return !pospuesto(x); });
-    if (!libres.length) { nubeSet('conflicto', 'Hay un conflicto sin decidir; lo demás está al día.'); return; }
+    if (!libres.length) { nubeSet('conflicto', nube.filaConf[state.project.id] ? 'La nube tiene otra versión de esta obra: toca la nube para elegir cuál se queda.' : 'Hay un conflicto sin decidir; lo demás está al día.'); return; }
     var id = libres[0];
     nube.subiendo = true; nube.desde = Date.now(); nubeSet('subiendo');
     subeProyecto(id, function (ok, msg) {
       nube.subiendo = false;
       if (ok) {
-        delete nube.pendientes[id];
+        delete nube.pendientes[id]; delete nube.filaConf[id];
         nube.intentos = 0;
         var d = new Date();
         nube.ultimoOk = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
@@ -1210,16 +1316,33 @@
   /* El diálogo del choque. Las dos salidas conservan TODO. */
   /* Tres salidas, las dos fuertes conservan TODO; y la suave (Cancelar/Escape)
      no decide nada: pospone. Antes Escape equivalía a "subir la mía". */
-  function dialogoConflicto(fila) {
+  function dialogoConflicto(fila, reabierto) {
     var pj = state.project, id = pj.id;
     var aqui = nombreAparato(), alla = fila.aparato || 'otro aparato', cuando = cuandoFila(fila);
-    nubeSet('conflicto', 'La nube tiene otra versión de este proyecto.');
-    uiDialog('⚠ Este proyecto también se cambió en OTRO aparato.\n\nEn la nube: «' + (fila.nombre || pj.name || 'Proyecto') + '» guardado desde ' + alla + (cuando ? ' el ' + cuando : '') + '.\nAquí (' + aqui + '): cambios que todavía no se han subido.\n\n• Quedarme con la de la nube: lo de aquí se guarda aparte como «' + (pj.name || 'Proyecto') + ' (' + aqui + ')».\n• Subir la de aquí: la de la nube queda guardada como revisión anterior.\n• Decidir luego: no se toca nada; se vuelve a preguntar en unos minutos o al reabrir.',
+    nube.filaConf[id] = fila;   // (17/12) la pastilla lo vuelve a abrir al momento, sin ir a la red
+    nubeSet('conflicto', 'La nube tiene otra versión de esta obra: toca la nube para elegir cuál se queda.');
+    uiDialog('⚠ La nube tiene otra versión de esta obra: elige cuál se queda.\n\nEste proyecto también se cambió en OTRO aparato.\nEn la nube: «' + (fila.nombre || pj.name || 'Proyecto') + '» guardado desde ' + alla + (cuando ? ' el ' + cuando : '') + '.\nAquí (' + aqui + '): cambios que todavía no se han subido.\n\n• Quedarme con la de la nube: lo de aquí se guarda aparte como «' + (pj.name || 'Proyecto') + ' (' + aqui + ')».\n• Subir la de aquí: la de la nube queda guardada como revisión anterior.\n• Decidir luego: no se toca nada; la nube se queda en «⚠ Conflicto» y al tocarla vuelve este cuadro.',
       { okTxt: '☁ Quedarme con la de la nube', tercero: '⬆ Subir la de aquí', cancelTxt: 'Decidir luego' },
       function (r) {
-        if (r === true) resuelveTomarNube(fila);
-        else if (r === 'tercero') resuelveSubirMia(fila);
-        else posponeConflicto(id, 'Decidiste luego: se vuelve a preguntar en unos minutos o al reabrir el proyecto.');
+        if (r !== true && r !== 'tercero') { posponeConflicto(id, 'Decidiste luego: toca la nube para elegir cuál versión se queda.'); return; }
+        var sigue = function (f) { if (r === true) resuelveTomarNube(f); else resuelveSubirMia(f); };
+        if (!reabierto) return sigue(fila);
+        /* Cuadro reabierto desde la pastilla con la ficha que se vio antes: pudo pasar un
+           rato. Antes de tocar nada se mira la nube de verdad: si otro aparato ya lo
+           resolvió (ya no hay otra versión), se sigue como siempre: se sube la de aquí;
+           si la nube avanzó, se resuelve contra la ficha de ahora. Si no se pudo mirar,
+           se sigue con la que se tenía (cada salida ya cuida sus fallos). */
+        setHint('☁ Mirando la nube…');
+        filaNube(id, function (f2, err) {
+          if (state.project.id !== id) { posponeConflicto(id, 'Cambiaste de proyecto; el conflicto sigue sin decidir.'); return; }
+          if (err) return sigue(fila);
+          var base = pjRevNube(state.project);
+          if (f2 && !f2.borrado && (base === null || f2.rev !== base)) { nube.filaConf[id] = f2; return sigue(f2); }
+          nube.conflictoAbierto = false; delete nube.pospuestos[id]; delete nube.filaConf[id];
+          nube.pendientes[id] = 1; nube.intentos = 0;
+          setHint('☁ La nube ya no tiene otra versión de esta obra (se resolvió desde otro aparato): se sube la de aquí.');
+          clearTimeout(nube.timer); subeCola();
+        });
       });
   }
   function posponeConflicto(id, msg) {
@@ -1248,7 +1371,7 @@
       nube.subiendo = true; nube.desde = Date.now(); nubeSet('subiendo');
       subeProyecto(id, function (ok, msg) {
         nube.subiendo = false; nube.conflictoAbierto = false;
-        if (ok) { delete nube.pendientes[id]; delete nube.pospuestos[id]; nubeSet('ok'); setHint('☁ Subida la versión de este aparato; la anterior quedó como revisión en la nube'); }
+        if (ok) { delete nube.pendientes[id]; delete nube.pospuestos[id]; delete nube.filaConf[id]; nubeSet('ok'); setHint('☁ Subida la versión de este aparato; la anterior quedó como revisión en la nube'); }
         else { nubeFallo(msg); setHint('⚠ No se pudo subir: ' + (msg || '')); }
         clearTimeout(nube.timer); nube.timer = setTimeout(subeCola, 400);
       }, { forzar: true });
@@ -1258,9 +1381,12 @@
   function hayTrabajo() { return hayAlgoQueGuardar() || (state.panels || []).length > 0 || (state.huecos || []).length > 0; }
   function resuelveTomarNube(fila) {
     var id = state.project.id, aqui = nombreAparato(), tok = ++abriendoTok;
+    /* (F24, 17/12 · ronda 3, L1) traer la de la nube cancela la obra que estuviera por abrirse: la lista deja de
+       marcarla ya (antes seguía marcándola, y volver a elegirla no era un cambio del <select>: no hacía nada) */
+    eligiendo = null; pintaLista();
     setHint('☁ Bajando la versión de la nube…');
     bajaProyecto(fila, function (o, err) {
-      if (!o || validaProyecto(o)) { nube.conflictoAbierto = false; nubeFallo(err || 'La versión de la nube llegó dañada'); uiAlert('No se pudo bajar la versión de la nube (' + (err || 'dañada') + '). Lo de aquí sigue intacto.'); return; }
+      if (!o || validaProyecto(o)) { nube.conflictoAbierto = false; nubeFallo(err || 'La versión de la nube llegó dañada'); uiAlert('No se pudo bajar la versión de la nube (' + (err || 'dañada') + '). Lo de aquí sigue intacto.'); pintaLista(); return; }
       // mientras bajaba pudo pasar de todo: si ya no es este proyecto o hay
       // otro cambio de proyecto en curso, no se toca nada
       if (state.project.id !== id || tok !== abriendoTok) { posponeConflicto(id, 'Cambiaste de proyecto mientras bajaba; se vuelve a preguntar.'); return; }
@@ -1269,13 +1395,14 @@
       try { mia = JSON.parse(payloadProyecto()); } catch (e) {}
       function seguir() {
         // 2) …y solo entonces la de la nube pasa a ser este proyecto
-        delete nube.pendientes[id]; delete nube.pospuestos[id];
-        try { restoreProject(o); } catch (e2) { nube.conflictoAbierto = false; uiAlert('No se pudo abrir la versión de la nube: ' + (e2 && e2.message || 'error') + '. Lo de aquí sigue intacto.'); return; }
+        delete nube.pendientes[id]; delete nube.pospuestos[id]; delete nube.filaConf[id];
+        var capas = reponeCapas(o);   // (NUBE-L1, 22/12)
+        try { restoreProject(o); } catch (e2) { nube.conflictoAbierto = false; uiAlert('No se pudo abrir la versión de la nube: ' + (e2 && e2.message || 'error') + '. Lo de aquí sigue intacto.'); pintaLista(); return; }
         state.project.revNube = fila.rev;
         try { guardaEnBiblioteca(false, null, { forzar: true }); } catch (e3) {}
         renderSheetTabs();
         nube.conflictoAbierto = false; nubeSet('ok');
-        setHint('☁ Se trajo la versión de la nube (' + (fila.aparato || 'otro aparato') + ')' + (mia ? '; lo de aquí quedó como «' + mia.state.project.name + '»' : ''));
+        setHint('☁ Se trajo la versión de la nube (' + (fila.aparato || 'otro aparato') + ')' + (mia ? '; lo de aquí quedó como «' + mia.state.project.name + '»' : '') + capas);
         clearTimeout(nube.timer); nube.timer = setTimeout(subeCola, 400);
       }
       if (!(mia && mia.state && hayTrabajo())) { mia = null; seguir(); return; }
@@ -1287,12 +1414,58 @@
           // la copia NO se pudo escribir: la de la nube NO se trae. Nada se pierde.
           nube.conflictoAbierto = false; nubeSet('error', 'No se pudo guardar tu versión aparte en este aparato.');
           uiAlert('No se pudo guardar tu versión aparte en este aparato, así que la de la nube NO se trajo. Lo de aquí sigue intacto.\n\nUsa Guardar para bajar tu archivo y vuelve a intentar.');
+          pintaLista();   // (F24, 17/12 · ronda 3, L1)
           return;
         }
         encolaSubida(mia.state.project.id);
         seguir();
       });
     });
+  }
+  /* (NUBE-L1, 22/12) LA CAPA 📷 QUE UN PLANOS VIEJO DEJA CAER. Una v36.J no conoce la capa: con solo
+     cambiar de hoja y volver guarda la hoja sin ella, y esa copia sube. Antes de poner aquí la versión de
+     la nube, cada capa que este aparato tiene y la que llega no, vuelve a su hoja si su cuarto sigue ahí
+     (alguna de sus paredes). No vuelve la que se quitó a propósito (✕ de la lista: project.escFuera).
+     Toca `o` antes de restoreProject. No la sube sola (pisaría al aparato que esté dibujando): sube con el
+     próximo cambio de aquí. Devuelve la frase para el aviso ('' si no faltaba nada). */
+  function reponeCapas(o) {
+    try {
+      var st = o.state, aqui = [], vuelven = [], noVuelven = [], hojas = Array.isArray(st.sheets) ? st.sheets : [], cur = st.curSheet || 0;
+      var lista = function (x) { return Array.isArray(x) ? x : []; };
+      var agrega = function (L, i) { lista(L).forEach(function (e) { if (e && e.id) aqui.push({ i: i, e: e }); }); };
+      (state.sheets || [null]).forEach(function (sh, i) {
+        if (i === state.curSheet || !sh) { if (i === state.curSheet) agrega(state.escaneos, i); return; }
+        if (typeof sh.data !== 'string' || sh.data.indexOf('"escaneos"') < 0) return;
+        try { agrega(JSON.parse(sh.data).escaneos, i); } catch (e) {}
+      });
+      if (!aqui.length) return '';
+      // la hoja abierta de la que llega vive en st; las demás, dentro de su texto
+      var leidas = {}, tocadas = {};
+      var hoja = function (i) {
+        if (i === cur) return st;
+        if (!(i in leidas)) { leidas[i] = null; try { if (hojas[i] && typeof hojas[i].data === 'string') leidas[i] = JSON.parse(hojas[i].data); } catch (e) {} }
+        return leidas[i];
+      };
+      var tiene = function (h, id) { return !!h && lista(h.escaneos).some(function (x) { return x && x.id === id; }); };
+      var fueraAlla = lista(st.project && st.project.escFuera), fueraAqui = lista(state.project.escFuera);
+      aqui.forEach(function (a) {
+        var e = a.e, ids = {}, destino = -1;
+        if (tiene(hoja(a.i), e.id)) return;
+        if (fueraAlla.indexOf(e.id) >= 0 && fueraAqui.indexOf(e.id) < 0) return;   // se quitó a propósito en otro aparato
+        lista(e.ids).forEach(function (id) { if (id) ids[id] = 1; });
+        var suya = function (i) { var h = hoja(i); return !!h && lista(h.walls).some(function (w) { return w && ids[w.id]; }); };
+        if (suya(a.i)) destino = a.i;
+        else for (var j = 0; j < Math.max(hojas.length, 1) && destino < 0; j++) if (suya(j)) destino = j;   // se movió de lugar la hoja
+        if (destino < 0) { noVuelven.push(e.nombre || 'un cuarto'); return; }
+        var h = hoja(destino);
+        if (tiene(h, e.id)) return;
+        h.escaneos = lista(h.escaneos).concat([JSON.parse(JSON.stringify(e))]);
+        tocadas[destino] = 1; vuelven.push(e.nombre || 'un cuarto');
+      });
+      Object.keys(tocadas).forEach(function (i) { if (+i !== cur) hojas[i].data = JSON.stringify(leidas[i]); });
+      return (vuelven.length ? ' · 📷 venía sin la capa del escaneo (' + vuelven.join(', ') + '): se quedó la de aquí. Actualiza MXP Planos en el otro aparato' : '') +
+        (noVuelven.length ? ' · ⚠ venía sin la capa 📷 de ' + noVuelven.join(', ') + ' y sin sus paredes: no se pudo reponer' : '');
+    } catch (e) { return ''; }
   }
   /* Al abrir / volver a la pestaña: ¿la nube tiene algo más nuevo de ESTE proyecto? */
   var revisando = false;
@@ -1314,7 +1487,10 @@
       if (base === null && !hayTrabajo()) sinCambiosAqui = true;         // aquí no hay nada: la nube manda
       if (!sinCambiosAqui) { nube.conflictoAbierto = true; dialogoConflicto(fila); return; }
       if (drawing || drag) { nubeSet('nuevo', 'Hay una versión más nueva en la nube; se trae cuando termines.'); return; }
-      var tok = ++abriendoTok, revAntes = pj.rev;
+      /* (F24, 17/12) traer la versión de la nube NO es una elección tuya: ya no sube abriendoTok (antes, si
+         acababas de elegir otra obra, esta revisión automática la cancelaba y te quedabas en la de antes).
+         Sigue mirándolo: si eliges otra cosa mientras baja, no se pisa nada. */
+      var tok = abriendoTok, revAntes = pj.rev;
       setHint('☁ Trayendo la versión más nueva (' + (fila.aparato || 'otro aparato') + ')…');
       bajaProyecto(fila, function (o, err) {
         if (!o || validaProyecto(o)) { nubeFallo(err || 'La versión de la nube llegó dañada'); return; }
@@ -1322,11 +1498,12 @@
         if (state.project.id !== id || tok !== abriendoTok || sucio || drawing || drag || state.project.rev !== revAntes || undoStack.length) {
           nubeSet('nuevo', 'Hay una versión más nueva en la nube; hubo cambios aquí mientras bajaba.'); return;
         }
+        var capas = reponeCapas(o);   // (NUBE-L1, 22/12)
         try { restoreProject(o); } catch (e) { nubeSet('error', e && e.message); return; }
         state.project.revNube = fila.rev;
         try { guardaEnBiblioteca(false, null, { forzar: true }); } catch (e2) {}
         renderSheetTabs(); nubeSet('ok');
-        setHint('☁ Se trajo la versión más nueva de «' + (state.project.name || 'Proyecto') + '» (' + (fila.aparato || 'otro aparato') + (cuandoFila(fila) ? ', ' + cuandoFila(fila) : '') + ')');
+        setHint('☁ Se trajo la versión más nueva de «' + (state.project.name || 'Proyecto') + '» (' + (fila.aparato || 'otro aparato') + (cuandoFila(fila) ? ', ' + cuandoFila(fila) : '') + ')' + capas);
       });
     });
   }
@@ -1523,6 +1700,12 @@
     ids.__fiable = fiable;
     return ids;
   }
+  /* (R1, 17/12) PDF crudos EN CAMINO: importPdfBackground ya los guardó en el aparato (idbSet) pero todavía
+     no están en ninguna hoja (se está dibujando la vista). Se apuntan aquí y se quitan cuando una hoja toma el
+     PDF o cuando se abandona (falla, cambiaste de obra u hoja). La purga no los toca.
+     (F23, 17/12 · ronda 3, RP2) También los de un set cerrado con ✕ a media importación: cierraSet los apunta y
+     finSet los quita cuando sus hojas ya entraron (o se descartaron). */
+  var pdfEnCamino = {};
   function purgaPdfBin(done) {
     // (7.1-D) los PDF crudos de los OTROS proyectos guardados también están en
     // uso: el índice lleva sus pdfIds. Sin índice fiable no se borra nada.
@@ -1542,6 +1725,26 @@
       try {
         var rq = st.getAllKeys();
         rq.onsuccess = function () {
+          /* (R1, 17/12) también están en uso los que van en camino, mirados AHORA (la lista de claves ya se
+             leyó; cada apertura del aparato es aparte, así que lo apuntado después de llamar a la purga cuenta):
+             los PDF del set que está a la vista (ya guardados en el aparato, todavía sin hoja) y los de un plano
+             que se está abriendo. Antes, abrir otra obra (o la misma, traída de la nube) o tocar Guardar con el
+             índice del set abierto borraba sus PDF: las hojas entraban sin su PDF (borrosas, sin Buscar). */
+          if (setPdf) (setPdf.archivos || []).forEach(function (a) { if (a && a.pdfKey) enUso[a.pdfKey] = 1; });
+          Object.keys(pdfEnCamino).forEach(function (k) { enUso[k] = 1; });
+          /* (F23, 17/12 · ronda 3, RP1) lo que usan las hojas y las fichas también se mira AHORA, no solo al llamar:
+             entre las dos cosas un plano pudo terminar de entrar (state.bg.pdfId = su PDF y deja de ir en camino) y
+             antes se borraba (con el aparato lento escribiendo el PDF, la purga iba en cola detrás). */
+          var ahora = pdfIdsEnUso();
+          if (ahora.__fiable === false || !libListo) { if (done) done(0); return; }
+          delete ahora.__fiable;
+          Object.keys(ahora).forEach(function (k) { enUso[k] = 1; });
+          var fiableYa = true;
+          libIndex.forEach(function (m) {
+            if (m && m.pdfsParcial) fiableYa = false;
+            ((m && m.pdfs) || []).forEach(function (id) { enUso[id] = 1; });
+          });
+          if (!fiableYa) { if (done) done(0); return; }
           (rq.result || []).forEach(function (k) {
             if (typeof k === 'string' && k.indexOf('pdfbin_') === 0 && !enUso[k]) { try { st.delete(k); st.delete('pdfnube_' + k); borrados++; } catch (e) {} }
           });
@@ -1600,6 +1803,7 @@
     state.panels = o.panels || [];
     state.guia = o.guia || [];
     state.huecos = o.huecos || [];
+    state.escaneos = o.escaneos || [];
     if (state.bg && o.bgMeta) { state.bg.x = o.bgMeta.x; state.bg.y = o.bgMeta.y; state.bg.w = o.bgMeta.w; state.bg.h = o.bgMeta.h; state.bg.opacity = o.bgMeta.opacity; }
     if (state.bg2 && o.bg2Meta) { state.bg2.x = o.bg2Meta.x; state.bg2.y = o.bg2Meta.y; state.bg2.w = o.bg2Meta.w; state.bg2.h = o.bg2Meta.h; state.bg2.opacity = o.bg2Meta.opacity; }
     limpiaHuerfanas();      // aberturas cuya pared ya no existe
@@ -1611,8 +1815,20 @@
     refresh();
     scheduleAutosave();            // (auditoria 31/08) deshacer tambien es un cambio que hay que guardar
   }
-  function undo() { if (!undoStack.length) return; redoStack.push(snapshot()); applySnap(undoStack.pop()); setHint('Deshecho'); }
-  function redo() { if (!redoStack.length) return; undoStack.push(snapshot()); applySnap(redoStack.pop()); }
+  function undo() {
+    if (!undoStack.length) return;
+    var s = undoStack.pop(), pr = precDeSnap(s);
+    redoStack.push(snapshot(pr));
+    if (pr) precSalta(pr[1], pr[0]);
+    applySnap(s); setHint('Deshecho');
+  }
+  function redo() {
+    if (!redoStack.length) return;
+    var s = redoStack.pop(), pr = precDeSnap(s);
+    undoStack.push(snapshot(pr));
+    if (pr) precSalta(pr[0], pr[1]);
+    applySnap(s);
+  }
 
   /* ---------------- geometría ---------------- */
   function wallGeom(w) {
@@ -1702,6 +1918,16 @@
       cand(w.x1, w.y1, 'end'); cand(w.x2, w.y2, 'end');
       cand((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2, 'mid');
     });
+    /* (revisión 20/12/2026, C1) y las ESQUINAS DE LAS CARAS (las puntas del relleno de cada pared, del último
+       dibujo): una medida de esquina a esquina de un cuarto sale de cara a cara, como la cinta, y no 4½"
+       más larga por la línea del centro.
+       (decisión 4 de Edgar, 22/12/2026) SOLO con Medir, Cota y Calibrar: con un tubo, una línea, Mover o Copiar
+       el imán es el de siempre, las puntas del centro (el tubo salía hasta 1 pie distinto). */
+    if (HERR_MIDE[tool] && ultJuntas && ultJuntas.walls === state.walls && ultJuntas.n === state.walls.length) state.walls.forEach(function (w) {
+      var J = ultJuntas.j[w.id];
+      if (!J) return;
+      [J.s, J.e].forEach(function (q) { if (q && q.p && q.m) { cand(q.p[0], q.p[1], 'end'); cand(q.m[0], q.m[1], 'end'); } });
+    });
     /* LA TUBERÍA ENTRE PANELES (Edgar, 31/08: "dime cómo hago las tuberías
        entre los paneles"). Un conduit no sale del CENTRO de un panel: sale
        del tope, del fondo o del costado del cajón. Antes el único punto
@@ -1724,6 +1950,7 @@
     state.dims.forEach(function (d) { cand(d.x1, d.y1, 'end'); cand(d.x2, d.y2, 'end'); });
     return best;
   }
+  var HERR_MIDE = { measure: 1, dim: 1, calibrate: 1 };      // las que sacan una medida
   var SNAP_TOOLS = { measure: 1, dim: 1, calibrate: 1, wire: 1, leader: 1, pline: 1, line: 1, homerun: 1, ruta: 1, area: 1, rect: 1, ellipse: 1, cloud: 1 };
   function osnapMarker(sn) {
     if (!sn) return '';
@@ -1734,6 +1961,16 @@
     }
     if (sn.kind === 'center') return '<circle class="osnap" cx="' + sn.x + '" cy="' + sn.y + '" r="' + r + '"/>';
     return '<rect class="osnap" x="' + (sn.x - r) + '" y="' + (sn.y - r) + '" width="' + (r * 2) + '" height="' + (r * 2) + '"/>';
+  }
+  /* (22/12/2026) ¿El toque cayó ENCIMA de la marca verde? La marca mide unos 5 px de cada lado; se acepta
+     hasta 7 px con el ratón y hasta 12 px con el dedo (todo el radio en que se ve). Devuelve el punto exacto
+     o null. Con los imanes apagados nunca pega (la marca se ve, pero no tira). */
+  function puntoVerdeTocado(p, ev) {
+    if (!imanesOn) return null;
+    var sn = osnapPt(p);
+    if (!sn) return null;
+    var lim = ((ev && ev.pointerType === 'touch') ? 12 : 7) / view.z;
+    return sn.d <= lim ? [sn.x, sn.y] : null;
   }
   function applyOsnap(p) {
     // el snap no aplica al segundo clic del callout (posición del texto libre)
@@ -1751,7 +1988,7 @@
   // FILLET al dibujar: la punta que se pasa del cruce se RECORTA y la que
   // se queda a una rendija se EXTIENDE — exacto al cruce de EJES con la
   // pared vecina. Solo se toca la pared NUEVA, nunca las existentes.
-  // (De la foto de Edgar calcando el bano de Caroline: puntas asomadas
+  // (De la foto de Edgar calcando el bano de la casa A: puntas asomadas
   // dentro del bloque y rendijas en la esquina.)
   // Dibujar drywall ENCIMA de un bloque no crea una pared duplicada — en la
   // obra eso es UNA pared: bloque con drywall por dentro (furring). El bloque
@@ -2277,19 +2514,8 @@
   function marcoMin() {
     return (document.body.classList.contains('touch') ? 10 : 5) / (view.z || 1);
   }
-  // corre lo seleccionado sin tocar nada más (el calce lo usa al soltar)
-  function moveRefs(refs, dx, dy) {
-    dx = Math.round(dx); dy = Math.round(dy);
-    if (!dx && !dy) return;
-    refs.forEach(function (r) {
-      var e = entityOf(r);
-      if (!e) return;
-      if (e.pts) e.pts = e.pts.map(function (q) { return [q[0] + dx, q[1] + dy]; });
-      else if (e.x1 != null) { e.x1 += dx; e.y1 += dy; e.x2 += dx; e.y2 += dy; }
-      else if (e.x != null) { e.x += dx; e.y += dy; if (e.tx != null) { e.tx += dx; e.ty += dy; } }
-    });
-  }
-  // deja lo seleccionado calzado contra las piezas ya puestas
+  // deja lo seleccionado calzado contra las piezas ya puestas (moveRefs: el de las flechas, más abajo. Aquí había otro
+  // con el mismo nombre que nunca corría: el de abajo lo tapaba)
   function aplicarCalce(refs, c) {
     if (!c) return;
     if (Math.abs(c.deg) > 0.01) rotateRefs(refs, c.deg, c.cx, c.cy);
@@ -3624,9 +3850,12 @@
     return ' opacity="' + Math.max(0.03, o / 100) + '"';
   }
 
+  // (revisión 20/12/2026, C1) las juntas del último dibujo: el imán de Medir/Cota y «Cara a cara» las usan
+  var ultJuntas = null;
   function renderWalls() {
     invalidaOps();   // las aberturas pudieron cambiar de pared desde el último render
     var jc = computeJoins();
+    ultJuntas = { walls: state.walls, n: state.walls.length, j: jc.joins };
     var out = '';
     // RAYADO DE MAMPOSTERÍA QUE SIGUE A LA PARED (Edgar, 08/30: "el dibujo
     // siempre va en la misma diagonal y cuando la pared va en esa misma
@@ -5143,12 +5372,138 @@
   }
 
   /* ---------------- render: anotaciones ---------------- */
-  function dimMarkup(x1, y1, x2, y2, off, cls, label) {
+  /* (N23, 22/12/2026) EL FORMATO DE LAS COTAS Y LAS MEDIDAS. Edgar: «cuando yo marque una medida la pueda
+     editar el color la fuente el tamaño de las letras o números o el grosor de las líneas». Cada una puede
+     llevar color, lw, font, size, bold e italic, con los mismos nombres que los textos y las notas. La que no
+     lleva ninguno se dibuja igual que siempre: ni un atributo de más. */
+  var COTA_FMT = ['color', 'lw', 'font', 'size', 'bold', 'italic'];
+  var COTA_SIZE_MIN = 1, COTA_SIZE_MAX = 200, COTA_LW_MIN = 0.05, COTA_LW_MAX = 20;
+  /* (revisión N23) ¿es un color de verdad, de los que se ven? colorSeguro solo mira que no se cuele código: dejaba
+     pasar «none» o «transparent» (la cota quedaba invisible) y palabras que no son colores. */
+  var coloresVistos = Object.create(null);
+  function esColorVisible(c) {
+    if (/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(c)) return true;
+    if (/^(#|transparent$|currentcolor$|inherit$|initial$|unset$|revert)/i.test(c)) return false;
+    if (!(c in coloresVistos)) coloresVistos[c] = !!(window.CSS && CSS.supports && CSS.supports('color', c));
+    return coloresVistos[c];
+  }
+  // lo que venga de un archivo o del aparato: un color que no es color, un tamaño o un grosor imposible, fuera
+  function saneaFmtCota(o) {
+    if (o.color != null) { var c = colorSeguro(o.color, '-'); if (c === '-' || !esColorVisible(c)) delete o.color; else o.color = c; }
+    if (o.font != null && !Object.prototype.hasOwnProperty.call(TEXT_FONTS, o.font)) delete o.font;
+    [['lw', COTA_LW_MIN, COTA_LW_MAX], ['size', COTA_SIZE_MIN, COTA_SIZE_MAX]].forEach(function (q) {
+      if (o[q[0]] == null) return;
+      var v = numSeguro(o[q[0]], 0);
+      if (v > 0) o[q[0]] = Math.max(q[1], Math.min(q[2], v)); else delete o[q[0]];
+    });
+    ['bold', 'italic'].forEach(function (k) {
+      if (o[k] == null) return;
+      var v = numSeguro(o[k], null);
+      if (v == null) delete o[k]; else o[k] = v ? 1 : 0;
+    });
+    return o;
+  }
+  // solo los campos de formato, limpios; null si no lleva ninguno
+  function fmtCota(o) {
+    var f = {}, hay = false;
+    if (o) COTA_FMT.forEach(function (k) { if (o[k] != null) f[k] = o[k]; });
+    saneaFmtCota(f);
+    for (var k in f) hay = true;
+    return hay ? f : null;
+  }
+  // de fábrica: la medida (Medir) azul y en negrita; la cota, rojo oscuro. Lo que dicen .meas y .dim en index.html
+  function cotaFabrica(meas) { return meas ? { color: '#1c5fa8', lw: 0.8, bold: 1 } : { color: '#8a2f2f', lw: 0.6, bold: 0 }; }
+  // tamaño del número de una medida sin tamaño propio: chico, y si la medida es corta se achica más
+  function tamMedida(len, chars) { return Math.max(2.2, Math.min(4.5, (len * 0.7) / (chars * 0.62))); }
+  // el giro del número de una cota: a lo largo de la raya, sin quedar de cabeza
+  function angCota(dx, dy) { var g = Math.atan2(dy, dx) * 180 / Math.PI; return (g > 90 || g <= -90) ? g + 180 : g; }
+  /* Cuánto se separa de la raya el número de una cota: lo que haga falta para que la raya no tache las letras. Si
+     suben hacia la raya, tienen que caber enteras de su lado.
+     F41 (22/12/2026): la cota de fábrica llevaba siempre 3.5, y dibujada de izquierda a derecha o de arriba abajo
+     la raya le pasaba por el medio al número (ya en la v36.J). Ahora, en ese sentido, se aparta como la que lleva
+     formato; en el otro sentido, donde salía limpia, se queda en su 3.5 de siempre. */
+  function sepCota(f, ang, nx, ny) {
+    var r = ang * Math.PI / 180, haciaLaRaya = Math.sin(r) * nx - Math.cos(r) * ny < 0;
+    if (!f.size && !f.lw && !haciaLaRaya) return 3.5;
+    var size = f.size || 7, aire = 1.6 + (f.lw || 0.6) / 2;
+    return haciaLaRaya ? size * 0.74 + aire : aire + size * 0.1;
+  }
+  /* Dónde va el número de una MEDIDA y cuánto sube y baja su cajita blanca (x, y = la línea base). (Revisión N23) Con un
+     tamaño puesto a mano, si la cajita fuera a tapar más del 70 % de la raya, el número se sale a un lado y la raya queda
+     entera; y con una raya gruesa la cajita crece lo que haga falta para taparla. Sin formato, null: como siempre. */
+  function sitioNumMedida(f, fs, tw, mx, my, ux, uy, len, o) {
+    if (!f.size && !f.lw) return null;
+    var medio = (f.lw || 0.8) / 2 + 0.3, tapa = Math.min(tw / Math.abs(ux), fs * 1.55 / Math.abs(uy));
+    if (f.size && tapa > len * 0.7) {
+      var lado = o >= 0 ? 1 : -1, d = Math.abs(uy) * tw / 2 + Math.abs(ux) * fs * 0.775 + 2.5 + medio;   // 2.5: lo que sobran las puntas
+      return { x: mx - uy * lado * d, y: my + ux * lado * d + fs * 0.425, sube: fs * 1.2, baja: fs * 0.35 };
+    }
+    return { x: mx, y: my, sube: Math.max(fs * 1.2, medio), baja: Math.max(fs * 0.35, medio) };
+  }
+  // la caja del número de una cota o medida con tamaño PROPIO: centro, medio ancho, medio alto y giro (null si no lleva)
+  function cajaNumCota(d) {
+    var f = d.size == null ? null : fmtCota(d); if (!f || !f.size) return null;
+    var dx = d.x2 - d.x1, dy = d.y2 - d.y1, len = Math.hypot(dx, dy) || 1e-6, nx = -dy / len, ny = dx / len;
+    var o = d.off == null ? 14 : d.off, sz = f.size, w = String(fmtFtIn(len)).length * sz * 0.62 + sz * 0.7;
+    var mx = (d.x1 + d.x2) / 2 + nx * o, my = (d.y1 + d.y2) / 2 + ny * o;
+    if (d.meas) {
+      var sm = sitioNumMedida(f, sz, w, mx, my, dx / len, dy / len, len, o);
+      return { x: sm.x, y: sm.y + (sm.baja - sm.sube) / 2, hw: w / 2, hh: (sm.baja + sm.sube) / 2, ang: 0 };
+    }
+    var ang = angCota(dx, dy), r = ang * Math.PI / 180, sep = sepCota(f, ang, nx, ny);
+    return { x: mx + nx * sep + Math.sin(r) * sz * 0.36, y: my + ny * sep - Math.cos(r) * sz * 0.36, hw: w / 2, hh: sz * 0.5, ang: ang };
+  }
+  /* «Usar en las próximas»: el formato con que nacen las cotas y las medidas nuevas, cada clase el suyo. Vive en
+     el aparato, como Mi cofre: es la mano de Edgar, no de una obra. */
+  var fmtProx = cargaFmtProx();     // { dim: {…} | null, meas: {…} | null }
+  function cargaFmtProx() {
+    var g = null;
+    try { g = JSON.parse(localStorage.getItem('mxp_cotas') || 'null'); } catch (e) { g = null; }
+    g = g && typeof g === 'object' ? g : {};
+    var de = function (o) { return o && typeof o === 'object' ? fmtCota(o) : null; };
+    return { dim: de(g.dim), meas: de(g.meas) };
+  }
+  function ponFmtProx(meas, f) {
+    fmtProx[meas ? 'meas' : 'dim'] = f || null;
+    try {
+      if (fmtProx.dim || fmtProx.meas) localStorage.setItem('mxp_cotas', JSON.stringify({ v: 1, dim: fmtProx.dim || undefined, meas: fmtProx.meas || undefined }));
+      else localStorage.removeItem('mxp_cotas');
+    } catch (e) {}
+  }
+  // con qué formato sale la que se dibuje ahora: el de la herramienta de Mi cofre si viene de ahí, y si no, el de las próximas
+  function fmtCotaNueva(meas) {
+    if (cofrePend && cofrePend.kind === 'dim') return fmtCota(cofrePend.props);
+    return fmtProx[meas ? 'meas' : 'dim'];
+  }
+  /* (revisión N23) con una cota de Mi cofre en la mano mandaba su formato y «Usar en las próximas» parecía no hacer
+     nada: al tocarlo se suelta la del cofre y se sigue con la misma herramienta. Devuelve lo que hay que añadir al aviso. */
+  function sueltaCofreCota(meas) {
+    if (!cofrePend || cofrePend.kind !== 'dim' || tool !== (meas ? 'measure' : 'dim')) return '';
+    cofrePend = null;
+    $$('.dock .cofreBtn.active').forEach(function (b) { b.classList.remove('active'); });
+    return ' · soltaste la herramienta de Mi cofre';
+  }
+  function estrenaCota(d) {
+    var f = fmtCotaNueva(d.meas);
+    if (f) COTA_FMT.forEach(function (k) { if (f[k] != null) d[k] = f[k]; });
+    estampaCofre('dim', d);
+    saneaFmtCota(d);
+  }
+  // `est`: de dónde sale el formato (la misma cota, o el de las próximas en la vista previa); sin él, como siempre
+  function dimMarkup(x1, y1, x2, y2, off, cls, label, est) {
+    var F = fmtCota(est) || {}, stG = '', stT = '';
+    if (F.color) { stG += 'stroke:' + F.color + ';'; stT += 'fill:' + F.color + ';'; }
+    if (F.lw) stG += 'stroke-width:' + F.lw + ';';
+    if (F.font) stT += 'font-family:' + TEXT_FONTS[F.font].ff + ';';
+    if (F.bold != null) stT += 'font-weight:' + (F.bold ? 700 : 400) + ';';
+    if (F.italic) stT += 'font-style:italic;';
+    if (stG) stG = ' style="' + stG + '"';
+    if (stT) stT = ' style="' + stT + '"';
     var dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1e-6;
     var ux = dx / len, uy = dy / len, nx = -dy / len, ny = dx / len;
     var o = off == null ? 14 : off;
     var a = [x1 + nx * o, y1 + ny * o], b = [x2 + nx * o, y2 + ny * o];
-    var s = '<g class="' + cls + '">';
+    var s = '<g class="' + cls + '"' + stG + '>';
     var ov = o >= 0 ? 2.5 : -2.5;
     s += '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + (a[0] + nx * ov) + '" y2="' + (a[1] + ny * ov) + '"/>';
     s += '<line x1="' + x2 + '" y1="' + y2 + '" x2="' + (b[0] + nx * ov) + '" y2="' + (b[1] + ny * ov) + '"/>';
@@ -5166,15 +5521,16 @@
       // número discreto: chico, y si la medida es corta se achica más para no
       // llevarse toda la línea
       var chars = String(txt).length;
-      var fs = Math.max(2.2, Math.min(4.5, (len * 0.7) / (chars * 0.62)));
+      var fs = F.size || tamMedida(len, chars);
       var tw = chars * fs * 0.62 + fs * 0.7;
-      s += '<rect x="' + (lmx - tw / 2) + '" y="' + (lmy - fs * 1.2) + '" width="' + tw + '" height="' + (fs * 1.55) + '" rx="' + (fs * 0.3) + '" fill="#ffffff" fill-opacity="0.88" stroke="none"/>';
-      s += '<text x="' + lmx + '" y="' + lmy + '" font-size="' + fs + '" text-anchor="middle">' + esc(txt) + '</text>';
+      var sitio = sitioNumMedida(F, fs, tw, lmx, lmy, ux, uy, len, o);
+      if (sitio) { lmx = sitio.x; lmy = sitio.y; }
+      s += '<rect x="' + (lmx - tw / 2) + '" y="' + (lmy - (sitio ? sitio.sube : fs * 1.2)) + '" width="' + tw + '" height="' + (sitio ? sitio.sube + sitio.baja : fs * 1.55) + '" rx="' + (fs * 0.3) + '" fill="#ffffff" fill-opacity="0.88" stroke="none"/>';
+      s += '<text x="' + lmx + '" y="' + lmy + '" font-size="' + fs + '" text-anchor="middle"' + stT + '>' + esc(txt) + '</text>';
     } else {
-      var mid = [(a[0] + b[0]) / 2 + nx * 3.5, (a[1] + b[1]) / 2 + ny * 3.5];
-      var ang = Math.atan2(dy, dx) * 180 / Math.PI;
-      if (ang > 90 || ang <= -90) ang += 180;
-      s += '<text x="0" y="0" font-size="7" text-anchor="middle" transform="translate(' + mid[0] + ' ' + mid[1] + ') rotate(' + ang + ')">' +
+      var ang = angCota(dx, dy), sep = sepCota(F, ang, nx, ny);
+      var mid = [(a[0] + b[0]) / 2 + nx * sep, (a[1] + b[1]) / 2 + ny * sep];
+      s += '<text x="0" y="0" font-size="' + (F.size || 7) + '" text-anchor="middle" transform="translate(' + mid[0] + ' ' + mid[1] + ') rotate(' + ang + ')"' + stT + '>' +
         esc(txt) + '</text>';
     }
     return s + '</g>';
@@ -5277,7 +5633,7 @@
     // la tinta va debajo de las cotas y los textos (resalta sin taparlos)
     state.inks.forEach(function (k) { s += inkMarkup(k); });
     state.dims.forEach(function (d) {
-      var mk = dimMarkup(d.x1, d.y1, d.x2, d.y2, d.off, d.meas ? 'dim meas' : 'dim');
+      var mk = dimMarkup(d.x1, d.y1, d.x2, d.y2, d.off, d.meas ? 'dim meas' : 'dim', null, d);
       var oD = opAttr(d);
       s += oD ? '<g' + oD + '>' + mk + '</g>' : mk;
     });
@@ -5472,6 +5828,80 @@
         if (Math.abs(elegido[0].x - it.x) <= h && /^\s*[A-Z]{1,3}[-.]?\d/i.test(elegido[0].txt)) return '';
         return elegido.map(function (p) { return p.txt; }).join(' ');
       }
+      /* (afinado 17/12) LO QUE VA EN OTRO TEXTO, AL LADO O ENCIMA. En el PDF de AutoCAD o Revit la
+         referencia y el número de la hoja van muchas veces en textos separados:
+           · «SEE» y, en el texto de al lado, «E-501»: se lee lo que hay a la IZQUIERDA en el mismo
+             renglón (textos seguidos, sin un hueco grande) como si fuera el principio del renglón;
+           · el globo de detalle: «3» arriba y «E-501» abajo, cada uno su texto, centrados uno sobre
+             el otro. Es una llamada «3/E-501» aunque la hoja se repita muchas veces en la página.
+         x y w son fracciones del ANCHO de la hoja y h del ALTO: hx es el alto de la letra medido
+         como ancho, para comparar huecos de lado. */
+      var aspecto = (bg.w > 0 && bg.h > 0) ? bg.h / bg.w : 1;
+      function aLaIzquierda(it) {
+        if ((it.dir || 'h+') !== 'h+' || !(it.h > 0)) return '';
+        var h = it.h, hx = h * aspecto;
+        var fila = (items || []).filter(function (p) {
+          if (p === it || (p.dir || 'h+') !== 'h+' || !(p.h > h * 0.6) || p.h > h * 1.7) return false;
+          return Math.abs((p.y + p.h / 2) - (it.y + h / 2)) <= h * 0.4 && p.x < it.x;
+        }).sort(function (a, b) { return b.x - a.x; });
+        var trozos = [], borde = it.x;
+        for (var q = 0; q < fila.length; q++) {
+          var hueco = borde - (fila[q].x + fila[q].w);
+          if (hueco < -hx * 0.5 || hueco > hx * 1.5) break;
+          trozos.unshift(fila[q].txt); borde = fila[q].x;
+        }
+        return trozos.join(' ');
+      }
+      // el texto que va justo encima y centrado, si parece el número de un detalle («3», «12», «A», «A1», «3A»)
+      function encimaDe(it) {
+        if ((it.dir || 'h+') !== 'h+' || !(it.h > 0)) return null;
+        var h = it.h, cx = it.x + it.w / 2, r = null;
+        (items || []).some(function (p) {
+          if (p === it || (p.dir || 'h+') !== 'h+' || !(p.h > h * 0.6) || p.h > h * 3) return false;
+          if (!/^\s*(?:\d{1,2}[A-Z]?|[A-Z]\d{0,2})\s*$/i.test(p.txt)) return false;
+          var hueco = it.y - (p.y + p.h);
+          if (hueco < -h * 0.35 || hueco > h * 1.5) return false;
+          if (Math.abs((p.x + p.w / 2) - cx) > Math.max(it.w, p.w) * 0.3) return false;
+          r = p; return true;
+        });
+        return r;
+      }
+      /* (17/12, ronda 2 · N7-2) una letra o un número encima NO basta: la etiqueta de una luminaria lleva el
+         tipo arriba («B», «F2») y el circuito abajo («A-1»), y una tabla, «C1» sobre «E-2». Del PDF solo llega
+         el texto (no se sabe si hay un círculo alrededor), así que el globo vale si:
+           · el número de arriba va en letra MAYOR (15 % o más) o la hoja de abajo trae 3 cifras (E-501), y
+           · el mismo par (arriba, abajo) no se repite alineado en columna (eso es una tabla).
+         Además, un nombre corto (A-1, E-2) que sale más de 3 veces no se salva por el globo (se mira al final,
+         con la cuenta de la página hecha). */
+      function globoDeDetalle(it, n) {
+        var p = encimaDe(it); if (!p) return false;
+        if (!(p.h >= it.h * 1.15) && !/\d{3}/.test(n)) return false;
+        var arriba = p.txt.trim().toUpperCase(), abajo = it.txt.trim().toUpperCase(), hx = it.h * aspecto;
+        var enColumna = (items || []).some(function (q) {
+          if (q === it || q.txt.trim().toUpperCase() !== abajo || Math.abs(q.x - it.x) > hx * 0.5) return false;
+          var pq = encimaDe(q);
+          return !!pq && pq.txt.trim().toUpperCase() === arriba;
+        });
+        return !enColumna;
+      }
+      /* (afinado 17/12) una ETIQUETA con guion no es una hoja aunque se llame igual: «PANEL A-1»,
+         «TYPE A-1», «CKT A-1», «FED FROM A-1» nombran un tablero, una luminaria o un circuito, y
+         «A-1,3,5» son los circuitos 1, 3 y 5 del tablero A. Solo cuenta sin referencia delante
+         («SEE PANEL SCHEDULE ON A-1» sigue siendo enlace). */
+      /* (17/12, ronda 2 · N7-1) la regla quitaba enlaces buenos («SEE ENLARGED ELECTRICAL ROOM E-401», «LIGHTING
+         FIXTURES: E-601», «SEE MECHANICAL DWGS FOR RTU M-201»). Ahora NO es etiqueta si:
+           · antes, en el renglón (o en el texto de la izquierda), va una palabra de referencia (SEE, REFER,
+             SHEET, DWG, DRAWING, DETAIL, ENLARGED, PLAN), o el número va justo después de dos puntos;
+           · la palabra es de las FLOJAS (ROOM, UNIT, RTU, AHU, FEEDER, FIXTURE: también salen en los títulos
+             de las hojas) y el número no es corto: cuentan con «A-1» o «E-12», nunca con «E-401».
+         Y «TYPE B E-2» (el tipo y luego el circuito) también es etiqueta. */
+      var ETIQUETA = /(?:\b(?:TYPE(?:\s+[A-Z]\d?)?|LUMINAIRES?|PANEL(?:BOARD)?S?|PNL\.?|CKTS?\.?|CIRCUITS?|TAG|MARK|XFMR\.?|TRANSFORMER|MCC|SWBD\.?|SWITCHBOARD|FED\s+FROM|FEEDS|SERVES|HOME\s*RUNS?\s+TO|H\.?R\.?\s+TO)\s*(?:NO\.?|#|=)?\s*["'“(]?\s*)$/i;
+      var ETIQUETA_FLOJA = /(?:\b(?:FIXTURES?|FIXT\.?|FEEDERS?|UNITS?|RTU|AHU|ROOMS?|RM\.?)\s*(?:NO\.?|#|=)?\s*["'“(]?\s*)$/i;
+      var PALABRA_REF = /\b(?:SEE|REFER(?:RED)?|REF|SHEETS?|SHT|DWGS?|DRAWINGS?|DETAILS?|DET|ENLARGED|PLANS?)\b/i;
+      function esEtiqueta(pre, n) {
+        if (!pre || PALABRA_REF.test(pre)) return false;
+        return ETIQUETA.test(pre) || (/^[A-Z]-\d{1,2}$/.test(n) && ETIQUETA_FLOJA.test(pre));
+      }
       var cands = [], cuenta = {}, indiceHojas = {};
       (items || []).forEach(function (it) {
         var t = it.txt, len = t.length || 1, m, re = /[A-Za-z0-9][A-Za-z0-9.\-‐-―]*[A-Za-z0-9]/g;
@@ -5481,14 +5911,67 @@
           if (i == null) continue;
           cuenta[n] = (cuenta[n] || 0) + 1;
           // ¿renglón de índice? empieza con el número de la hoja y sigue con palabras («E2 PANEL SCHEDULES», «E2 - PANEL…»)
-          var resto = t.slice(m[0].length), inicio = m.index === 0 && /^\s*[-–:.]?\s+[A-Za-z]{2,}/.test(resto);
+          // (ronda 3 · N7-R2) «resto» es lo que sigue AL NÚMERO, no al principio del texto: en «TO A-1,3,5» es «,3,5»
+          var resto = t.slice(m.index + m[0].length), inicio = m.index === 0 && /^\s*[-–:.]?\s+[A-Za-z]{2,}/.test(resto);
           // (3ª ronda) un renglón que trae el TÍTULO guardado de esa hoja es índice aunque no haya más
           var tituloH = String((hojas[i] || {}).title || '').trim().toUpperCase();
           var conTitulo = inicio && tituloH.length >= 4 && resto.toUpperCase().indexOf(tituloH) >= 0;
           if (inicio) indiceHojas[i] = 1;
           var ctx = conContexto(t.slice(0, m.index)) || conTitulo;
-          if (!ctx && m.index === 0) { var arriba = renglonDeArriba(it); ctx = !!arriba && conContexto(arriba.replace(/\s+$/, '') + ' '); }
-          cands.push({ it: it, n: n, i: i, idx: m.index, l: m[0].length, len: len, exacto: exacto, inicio: inicio, ctx: ctx });
+          // (afinado 17/12) lo que va antes del número: en su texto o, si lo empieza, en el texto de al lado
+          var antes = t.slice(0, m.index), izq = m.index === 0 ? aLaIzquierda(it) : '';
+          if (!ctx && izq) ctx = conContexto(izq.replace(/\s+$/, '') + ' ');
+          /* (17/12, ronda 3 · N7-R1) LA NOTA PARTIDA TAMBIÉN CUENTA PARA LA ETIQUETA. Dos clases de etiqueta:
+               · por PALABRA («PANEL A-1», «ROOM M-2», «FEEDERS E-7»), y
+               · por CIRCUITOS («A-1,3,5»); con una palabra de referencia delante en el renglón («SEE ELECTRICAL
+                 PLANS E-2, 3 AND 4») es una lista de hojas, no de circuitos.
+             Antes de darla por etiqueta se lee el renglón de ARRIBA, como si la nota fuera de un solo renglón:
+               · el número EMPIEZA el renglón («…REFER TO SHEETS» / «E-2, 3 AND 4 FOR DETAILS.»): si el de arriba
+                 termina en referencia, es enlace aunque siga «, 3»;
+               · el número va tras la palabra al principio del renglón, con hasta 4 palabras y sin punto ni dos
+                 puntos antes («SEE ENLARGED PLAN OF MECHANICAL» / «ROOM M-2 FOR EXACT LOCATIONS.», «…REFER TO
+                 ONE-LINE AND» / «FEEDERS E-7 FOR SIZES.»): si el de arriba trae una palabra de referencia, la
+                 palabra no lo vuelve etiqueta. Con circuitos detrás («PANEL A-1,3,5») sigue siendo etiqueta. */
+          var pre = m.index === 0 ? (izq ? izq.replace(/\s+$/, '') + ' ' : '') : antes;
+          var etiqPal = !ctx && esEtiqueta(pre, n);
+          var circuitos = !ctx && !PALABRA_REF.test(pre) && /^\s*,\s*\d{1,2}(?![A-Za-z0-9.\-])/.test(resto);
+          /* (ronda 3 · N7-R2) con algo delante en el mismo texto («TO A-1,3,5») la regla es más corta, para no
+             quitar listas de hojas escritas en una frase: solo un nombre corto («A-1», «LP-12»; «AS SHOWN ON
+             E-201, 2 REQUIRED» no), que no vaya tras dos puntos («MECHANICAL: M-1, 2») y cuya lista no acabe
+             en AND / OR / & («COORDINATE WITH M-1, 2 AND 3»). Al principio del texto queda como estaba. */
+          if (circuitos && m.index > 0 && (!/^[A-Z]{1,3}-?\d{1,2}$/.test(n) || /:\s*$/.test(antes))) circuitos = false;
+          /* (17/12, ronda 4) una lista que ACABA EN AND / OR / & nunca es de circuitos (los circuitos van solo con
+             comas: «A-1,3,5»), TAMBIÉN cuando el número empieza el texto: «SEE ELECTRICAL PLANS» / «G-2, 3 AND 4
+             FOR DETAILS.», «…AS SHOWN ON» / «M-1, 2 AND 3.» y el texto suelto «P-1, 2 AND 3» o «P-1, 2 & 3». Ahí
+             solo se perdonaba si el renglón de arriba terminaba en referencia (retroceso contra e5843e0). */
+          if (circuitos && /^(?:\s*,\s*\d{1,2})+\s*,?\s*(?:AND|OR|&)\s*\d/i.test(resto)) circuitos = false;
+          /* (ronda 4) con una palabra FLOJA (ROOM, UNITS, FIXTURES…) el rescate por el renglón de arriba no se corta
+             a 4 palabras: «SEE MECHANICAL DRAWINGS FOR EXACT LOCATION OF» / «ALL ROOFTOP AND AIR HANDLING UNITS H-2.»
+             Con palabra fuerte (PANEL, TYPE, CKT…) el tope sigue. */
+          var floja = etiqPal && !ETIQUETA.test(pre);
+          var arriba;
+          /* (18/12 · N7-1) lo que CORTA la nota antes del número es un punto y coma, dos puntos, o un punto de
+             fin de frase: el que va tras una palabra de 5 letras o más. El punto de una abreviatura («ELEC. ROOM
+             M-2», «QTY. OF UNITS T-2», «MAIN SWBD. AND FEEDERS C-5»), de una sigla («A.H. UNITS M-2») o de un
+             número («NOTE 4.», «M-3.») no corta. Con cualquier punto, esas notas partidas en dos renglones
+             dejaban de ser enlace (retroceso contra e5843e0). */
+          /* (18/12) …menos las abreviaturas largas de los planos («ELECT. ROOM», «EQUIP. ROOM», «TRANSF. ROOM»,
+             «APPROX. LOCATION»): su punto no es fin de frase (como en e5843e0) */
+          var cortaFrase = function (s) {
+            var t = String(s).replace(/\b(ELECT|ELECTR|EQUIP|APPROX|TRANSF|EXIST|CONTR|RECEPT|DISCON|SCHED|STRUCT|ARCHIT|PLUMB|COORD|MAINT|EMERG|TELEC|LIGHT|MECHAN)\./gi, '$1');
+            return /[;:]|[A-Za-z]{5,}\./.test(t);
+          };
+          if (!ctx && !etiqPal && m.index === 0) {
+            arriba = renglonDeArriba(it); ctx = !!arriba && conContexto(arriba.replace(/\s+$/, '') + ' ');
+            if (ctx) circuitos = false;
+          } else if (etiqPal && !circuitos && m.index > 0 && !cortaFrase(antes) && (floja || antes.trim().split(/\s+/).length <= 4) && !aLaIzquierda(it)) {
+            arriba = renglonDeArriba(it).replace(/\s+$/, '');
+            if (arriba && (PALABRA_REF.test(arriba) || conContexto(arriba + ' '))) { etiqPal = false; ctx = conContexto(arriba + ' ' + antes); }
+          }
+          var etiqueta = etiqPal || circuitos, soloFloja = etiqPal && floja && !circuitos;
+          // (afinado 17/12) el globo de detalle: el texto es SOLO el número de la hoja y encima va el del detalle
+          var globo = !ctx && !etiqueta && exacto && m.index === 0 && !resto.trim() && globoDeDetalle(it, n);
+          cands.push({ it: it, n: n, i: i, idx: m.index, l: m[0].length, len: len, exacto: exacto, inicio: inicio, ctx: ctx, etiqueta: etiqueta, soloFloja: soloFloja, globo: globo });
         }
       });
       /* (3ª ronda) 3 renglones que empiezan con hojas no bastan: la tabla de luminarias de una hoja
@@ -5500,11 +5983,26 @@
       cands.forEach(function (c) {
         // «E1», «T1» sin guion: así se escriben las etiquetas de luminaria; «E-2» con guion es casi siempre una hoja
         var conSep = /[-.]/.test(c.n), corto = !conSep && c.n.length <= 2;
+        // (ronda 2 · N7-2) el globo cuenta como referencia, salvo un nombre corto («A-1») repetido más de 3 veces
+        if (c.globo && !(/^[A-Z]-\d$/.test(c.n) && cuenta[c.n] > 3)) c.ctx = true;
         var vale = c.ctx || (esIndice && c.inicio && c.exacto) || (c.exacto && !corto && cuenta[c.n] <= (conSep ? 3 : 2));
         // un renglón que EMPIEZA con el número y sigue con palabras, en una página sin título de índice,
         // es una fila de tabla («E-2 WALL SCONCE LED» en la de luminarias), no una referencia
         if (c.inicio && !hayTituloIndice && !c.ctx) vale = false;
-        if (!vale) return;
+        c.valeSinEtq = vale;
+        if (c.etiqueta && !c.ctx) vale = false;   // (afinado 17/12) «PANEL A-1», «TYPE A-1», «A-1,3,5»: etiqueta, no hoja
+        c.vale = vale;
+      });
+      /* (17/12, ronda 4) «FIXTURES E-6 AND E-7»: E-7 era enlace y E-6 no (la palabra floja lo volvía etiqueta).
+         En una misma lista (hojas seguidas en el mismo texto, unidas por coma, AND, OR o &), si la siguiente es
+         enlace, la que solo falló por la palabra floja también. Con palabra fuerte («PANEL A-1 AND E-7») no. */
+      var UNE = /^\s*(?:,\s*(?:AND|OR|&)?|AND|OR|&)\s*$/i;
+      for (var qc = cands.length - 2; qc >= 0; qc--) {
+        var ca = cands[qc], cb = cands[qc + 1];
+        if (ca.soloFloja && !ca.vale && ca.valeSinEtq && cb.vale && ca.it === cb.it && UNE.test(ca.it.txt.slice(ca.idx + ca.l, cb.idx))) ca.vale = true;
+      }
+      cands.forEach(function (c) {
+        if (!c.vale) return;
         // el trozo de la línea donde va ese número (la letra del PDF es casi siempre pareja),
         // siguiendo hacia dónde corre el texto (de lado, de arriba abajo o al revés)
         var it = c.it, f0 = c.idx / c.len, f1 = (c.idx + c.l) / c.len, d = it.dir || 'h+';
@@ -5587,6 +6085,40 @@
      vino de un PDF (vectorial) y sigue abierta en la sesión, al parar el
      zoom se re-dibuja SOLO el pedazo visible a resolución de pantalla. */
   var pdfLive = {};   // índice de hoja → { doc, page } — solo vive en la sesión
+  /* (F23, 17/12) LOS PDF QUE YA NO SIRVEN SE CIERRAN. Cada documento de pdf.js trae su propio worker con el
+     PDF entero dentro, y no se va de la memoria hasta que alguien lo destruye (doc.destroy()). Nadie lo
+     hacía: al abrir otra obra, los PDF de la anterior se quedaban abiertos hasta recargar (la 6ª revisión
+     midió ~650 MB → ~1.4 GB yendo y viniendo entre obras de 14 PDF, y el iPad recarga la pestaña solo).
+     Vivos = los que usa alguna hoja (pdfLive), el overlay (ovPdf) o el set que se está metiendo (setPdf).
+     sueltaPdfs(antes) cierra los de `antes` que ya no están vivos, y suelta lo que los esperaba. */
+  var pdfsCerrados = 0;   // (pruebas) cuántos documentos se han cerrado en la sesión
+  function docsVivos() {
+    var vivos = [];
+    function mete(d) { if (d && vivos.indexOf(d) < 0) vivos.push(d); }
+    Object.keys(pdfLive).forEach(function (k) { if (pdfLive[k]) mete(pdfLive[k].doc); });
+    if (ovPdf) mete(ovPdf.doc);
+    if (setPdf) (setPdf.archivos || []).forEach(function (a) { if (a) mete(a.doc); });
+    return vivos;
+  }
+  function sueltaPdfs(antes) {
+    var vivos = docsVivos(), n = 0;
+    (antes || []).forEach(function (d) {
+      if (!d || d.__mxpCerrado || vivos.indexOf(d) >= 0) return;
+      d.__mxpCerrado = true; n++; pdfsCerrados++;
+      // quien todavía lo tenga a mano (una búsqueda o un recorte a medias) recibe un error normal, no una excepción
+      try { d.getPage = function () { return Promise.reject(new Error('PDF cerrado')); }; } catch (e) {}
+      // lo que esperaba el texto de este documento (Buscar, la leyenda, los enlaces) recibe «nada» y sigue
+      Object.keys(buscaEnCurso || {}).forEach(function (k) {
+        var ws = buscaEnCurso[k];
+        if (!ws || ws.doc !== d) return;
+        delete buscaEnCurso[k];
+        ws.forEach(function (w) { if (!w.hecho) { w.hecho = true; try { w.f(null); } catch (e) {} } });
+      });
+      try { var pr = d.destroy(); if (pr && pr.then) pr.then(null, function () {}); } catch (e) {}
+    });
+    return n;
+  }
+  window.__pdfDocsDbg = function () { return { vivos: docsVivos().length, cerrados: pdfsCerrados, hojas: Object.keys(pdfLive).length, textos: Object.keys(buscaCache).length }; };
   var hiresTimer = null, hiresTok = 0, hiresTask = null;
   function scheduleHires() { clearTimeout(hiresTimer); hiresTimer = setTimeout(updateHires, 400); }
   function hiresClear() { var el = document.getElementById('bgHires'); if (el && el.parentNode) el.parentNode.removeChild(el); }
@@ -5666,7 +6198,7 @@
   /* (7ª ronda) pdfFalloRed[key] = { t: cuándo, por: 'aparato' | 'red' | 'nube' | 'sesion' }: el porqué
      sirve para decir la verdad en los avisos y en la nota de Buscar («sin señal» solo si fue la señal), y
      para no frenar la nube cuando lo que tardó fue el aparato. */
-  var pdfBinLoading = {}, pdfBinCbs = {}, pdfSinNube = {}, pdfFalloRed = {}, pdfFalloAparato = {};
+  var pdfBinLoading = {}, pdfBinCbs = {}, pdfSinNube = {}, pdfFalloRed = {}, pdfFalloAparato = {}, pdfBajando = {};     // pdfBajando[key] = desde cuándo baja de la nube
   // (8ª ronda) los errores del APARATO no se olvidan aquí (no son de la red): si no, «Buscar otra vez» nunca llegaba al
   // «segundo error seguido» que manda el PDF a la nube; se borran solos cuando el aparato vuelve a leer ese PDF
   function olvidaFallosPdf() { var av = pdfSinNube.__avisado; pdfSinNube = {}; if (av) pdfSinNube.__avisado = av; pdfFalloRed = {}; }
@@ -5693,13 +6225,24 @@
     function abre(bytes) {
       try { pdfjsLib.GlobalWorkerOptions.workerSrc = window.MXP_PDF_WORKER_URL || 'js/vendor/pdf.worker.min.js'; } catch (e) {}
       pdfjsLib.getDocument({ data: bytes.slice(0), isEvalSupported: false }).promise.then(function (doc) {
+        doc.__mxpId = key;     // (revisión F40) para cerrar el que abrió una impresión (cierraPdfsDeSalida)
         // el mismo archivo sirve a todas las hojas que salieron de él
+        /* (F23, 17/12) si alguna hoja ya tiene abierto este mismo PDF, las demás usan ese (el recién abierto
+           sobra); y si llegó tarde (mientras abría cambiaste a una obra que no lo usa), se cierra en vez de
+           quedarse en memoria sin nadie. Antes se quedaban los dos, o el huérfano, hasta recargar. */
+        var hojasK = [], yaAbierto = null;
         state.sheets.forEach(function (sh, i) {
           var o;
           if (i === state.curSheet) o = { bg: state.bg };
           else { try { o = JSON.parse(sh.data || '{}'); } catch (e) { o = {}; } }
-          if (o.bg && o.bg.pdfId === key) pdfLive[i] = { doc: doc, page: o.bg.pdfPage || 1 };
+          if (o.bg && o.bg.pdfId === key) {
+            hojasK.push([i, o.bg.pdfPage || 1]);
+            var r = pdfLive[i]; if (!yaAbierto && r && r.doc && !r.doc.__mxpCerrado) yaAbierto = r.doc;
+          }
         });
+        hojasK.forEach(function (h) { pdfLive[h[0]] = { doc: yaAbierto || doc, page: h[1] }; });
+        sueltaPdfs([doc]);   // solo si nadie lo tomó
+        if (!hojasK.length) { fin(false); return; }
         scheduleHires();
         pintaLinksHojas();   // N7: con el PDF ya abierto, sus números de hoja son enlaces
         try { buscaLlegoPdf(key); } catch (e) {}   // (chequeo final) Buscar esperaba este PDF
@@ -5720,7 +6263,9 @@
       var fr = pdfFalloRed[key];
       // sin señal (o la nube no contestó) hace un momento: se espera un poco. Si lo que falló fue el aparato, no se frena la nube
       if (fr && fr.por !== 'aparato' && Date.now() - fr.t < 60000) { fin(false); return; }
+      pdfBajando[key] = Date.now();     // (revisión F40) Imprimir y Exportar lo miran: con señal floja no se quedan esperando sin decirlo
       bajaPdfNube(key, function (buf, err2, sinRed) {
+        delete pdfBajando[key];
         if (buf) { delete pdfFalloRed[key]; abre(buf); return; }
         // solo si la nube dice que NO ESTÁ se deja de pedir; si fue la señal, la sesión o un error de la nube, se reintenta luego
         var por = porQueNoBajo(err2, sinRed);
@@ -5980,6 +6525,7 @@
   }
   function refresh() {
     renderWalls(); renderAreas(); renderSymbols(); renderAnnot(); renderConteo(); renderBg(); renderGuia(); renderSel();
+    try { renderEscaneo(); } catch (eF36) { }   // (F36) la capa 📷 sigue a su cuarto (se calcula de las paredes vivas)
     if (typeof pintaMarcasBusca === 'function') pintaMarcasBusca();
     if (typeof pintaVisual === 'function') pintaVisual();
     refreshCounts(); showProps();
@@ -5988,7 +6534,7 @@
   }
 
   /* ---------------- hit testing ---------------- */
-  var layerVisible = { background: true, architecture: true, areas: true, furniture: true, electrical: true, annotation: true, count: true, grid: true };
+  var layerVisible = { background: true, architecture: true, areas: true, furniture: true, electrical: true, annotation: true, count: true, grid: true, escaneo: true };
 
   function hitTest(p) {
     /* QUÉ AGARRA EL CLIC (Edgar, 08/30: "paso mucho trabajo para seleccionar
@@ -6005,7 +6551,7 @@
           Ahora se juntan todos los candidatos y gana el MÁS CERCANO; la capa
           solo desempata cuando dos están a la misma distancia (ahí manda lo
           eléctrico, que es lo que se dibuja encima). */
-    var i, e, def, cand = [];
+    var i, e, def, cand = [], enNumero = [];
     // en pantalla táctil el dedo no es un cursor: tolerancia doble para atinar
     var TF = document.body.classList.contains('touch') ? 2.4 : 1;
     var Z = view.z || 1;
@@ -6101,7 +6647,17 @@
         // de la pared que mide, y si compitiera de tu a tu, tocar la pared
         // seleccionaba la cota (auditoria 31/08, reproducido)
         var rd2 = distToSeg(p[0], p[1], e.x1, e.y1, e.x2, e.y2);
-        var dd2 = Math.min(rd.d, rd2.d + PX(4));
+        // (revisión N23) una raya con grosor propio se agarra en todo su grosor, como las paredes y la tinta
+        var gN = e.lw > 0 ? Math.min(COTA_LW_MAX, +e.lw) / 2 : 0;
+        var dd2 = Math.min(Math.max(0, rd.d - gN), rd2.d + PX(4));
+        // (N23) un número grande, puesto por Edgar, queda lejos de la raya: tocarlo también la agarra. La primera cuenta es
+        // solo por rapidez: un toque lejos de la cota no puede caer en su número
+        var cN = e.size != null && dd2 > PX(4) &&
+          Math.hypot(p[0] - (e.x1 + e.x2) / 2 - nx * off, p[1] - (e.y1 + e.y2) / 2 - ny * off) < 14 * Math.min(COTA_SIZE_MAX, +e.size || 0) + 2 * gN + 8 ? cajaNumCota(e) : null;
+        if (cN) {
+          var rN = cN.ang * Math.PI / 180, qx = p[0] - cN.x, qy = p[1] - cN.y;
+          if (Math.abs(qx * Math.cos(rN) + qy * Math.sin(rN)) <= cN.hw && Math.abs(qy * Math.cos(rN) - qx * Math.sin(rN)) <= cN.hh) { dd2 = PX(4); enNumero.push(e.id); }
+        }
         if (dd2 <= PX(5)) pon('dim', e.id, dd2, 5);
       }
       for (i = 0; i < state.leaders.length; i++) {
@@ -6191,13 +6747,16 @@
     if (!cand.length) return null;
     // gana el más cercano; a igual distancia, el de más arriba en el dibujo.
     // El "casi igual" es medio píxel de pantalla, no una medida del plano.
-    var eps = PX(0.5);
-    cand.sort(function (a, b) {
-      if (Math.abs(a.d - b.d) > eps) return a.d - b.d;
-      return b.prio - a.prio;
-    });
+    // (comprobación N23) primero la distancia más corta y, de las que están a menos de eso de ella, la de más arriba. Antes
+    // se ordenaba la lista entera con «casi igual», y una pieza más en la lista podía cambiar la que ganaba.
+    var eps = PX(0.5), dMin = Infinity, gana = null;
+    cand.forEach(function (c) { if (c.d < dMin) dMin = c.d; });
+    cand.forEach(function (c) { if (c.d - dMin <= eps && (!gana || c.prio > gana.prio)) gana = c; });
+    /* (revisión N23) el relleno de una superficie (prio 1 o menos) no le gana al NÚMERO de una cota puesto encima: antes
+       se escogía el piso. Una pared, un símbolo o el borde de la superficie sí le siguen ganando. */
+    if (enNumero.length && gana.prio <= 1) gana = cand.filter(function (c) { return c.kind === 'dim' && enNumero.indexOf(c.id) >= 0; })[0] || gana;
     // d y prio: para saber si solo se cayó DENTRO de un área (el enlace entre hojas lo necesita)
-    return { kind: cand[0].kind, id: cand[0].id, d: cand[0].d, prio: cand[0].prio };
+    return { kind: gana.kind, id: gana.id, d: gana.d, prio: gana.prio };
   }
 
   function nearestWall(p, maxDist) {
@@ -6226,7 +6785,7 @@
     leader: 'NOTA: clic donde apunta la flecha · clic donde va el texto · escribe la nota (ej: GFI, Fridge Outlet)',
     door: 'Toca una pared para colocar la puerta · luego ajusta ancho y abatimiento en Propiedades',
     window: 'Toca una pared para colocar la ventana',
-    measure: 'Clic en dos puntos para medir (azul, no se imprime) · mantén SHIFT para línea recta',
+    measure: 'Clic en dos puntos para medir · la medida queda en el plano y SALE al imprimir (bórrala si no la quieres) · SHIFT = línea recta',
     dim: 'Clic en dos puntos para colocar una cota · SHIFT = línea recta · doble clic en la cota edita la medida · arrástrala para separarla',
     trim: 'RECORTAR: toca el pedazo de pared, cable o línea que SOBRA y se va (tiene que cruzarlo algo) · el ▾ cambia a Alargar o Partir · Esc para salir',
     match: 'COPIAR FORMATO: toca la marca cuyo aspecto quieres copiar y después las que quieras dejar iguales · SHIFT+toque cambia el origen · Esc para salir',
@@ -6267,11 +6826,18 @@
     if (typeof sumandoSel !== 'undefined' && sumandoSel && t !== 'select') ponSumando(false);
     // por aquí pasan TODAS: barras, desplegables, atajos de teclado, Mi cofre
     if (typeof marcaTocada === 'function') marcaTocada(t);
+    /* (comprobación N23) la cota o la medida recién dibujada queda escogida: al pasar a otra herramienta de dibujar se
+       suelta, para que salga el panel de esa (la lista de materiales de Cable). Con Seleccionar, Mover, el pincel, o
+       entre Cota y Medir, sigue escogida. */
+    if (HERR_COTA[tool] && !HERR_COTA[t] && t !== 'select' && t !== 'pan' && t !== 'match' && sel && sel.kind === 'dim') { sel = null; renderSel(); }
+    if (!HERR_COTA[t]) cotasNuevas = [];
+    cotaTocada = null;
     tool = t;
     if (t !== 'place') placingKey = null;
     pendingAreaLabel = false;
     drawing = null; G.prev.innerHTML = '';
     marcaBarras(t);
+    pintaOpciones(t);   // (D4) la fila 1 enseña solo los ajustes que sirven a esta herramienta
     $$('.symBtn').forEach(function (b) { b.classList.toggle('active', t === 'place' && b.dataset.key === placingKey); });
     svg.className.baseVal = 'mxp tool-' + t + (eqNameOff ? ' sinEqName' : '');
     if (!sel && !selGroup) showProps();   // Cable muestra su lista de materiales
@@ -6297,7 +6863,11 @@
         setHint('Pincel cargado con el formato de ' + formatoClip.nom + ' — toca las que quieras dejar iguales · SHIFT+toque cambia el origen');
       }
     }
+    if (typeof pintaFlot === 'function') pintaFlot();   // con Cota o Medir no sale; al volver a Seleccionar, sí
   }
+  var HERR_COTA = { dim: 1, measure: 1 };
+  var cotasNuevas = [];    // las dibujadas desde que se puso Cota o Medir, en orden: Supr las va quitando de la última a la primera
+  var cotaTocada = null;   // la medida que Edgar tocó con Medir puesto: esa sí lleva su barra flotante
 
   /* ---------------- interacción de puntero ---------------- */
   var ptrs = new Map();
@@ -6348,6 +6918,8 @@
         lastTap = null;
         if (tool === 'select' || tool === 'measure' || tool === 'dim') {
           var th = hitTest(p);
+          // el primer toque pudo empezar un trazo: con el cuadro abierto ya no vale (si no, el toque siguiente lo acababa)
+          if (th && (th.kind === 'dim' || th.kind === 'text')) { drawing = null; G.prev.innerHTML = ''; }
           if (th && th.kind === 'dim') {
             drag = null;
             editDimValue(state.dims.find(function (x) { return x.id === th.id; }));
@@ -6505,6 +7077,13 @@
     } else if (drawing && drawing.mode === 'twopoint') {
       p = autoStraight(p, ev);
     }
+    /* EL PUNTO VERDE MANDA AL MEDIR (Edgar, 22/12/2026: «cuando toco el punto verde porque quiero sacar una
+       medida que parta de ahí… lo que me selecciona es la medida anterior en vez de empezar a medir»). Con
+       Medir, Cota y Calibrar, tocar ENCIMA de la marca verde (la punta de una medida, una esquina, un centro)
+       arranca o termina la medida EXACTA en ese punto. Antes el imán solo se pegaba a 4 px y, en Medir, tocar
+       la punta de una medida vieja la seleccionaba. Con los imanes apagados todo sigue como antes. */
+    var pVerde = HERR_MIDE[tool] ? puntoVerdeTocado(rawP, ev) : null;
+    if (pVerde) p = pVerde;
     if (drawing && drawing.mode === 'mover') return moverDown(rawP);
     if (buscaCogiendo) return buscaCogeDelPlano(rawP);   // «Coger del plano»: el toque es para la búsqueda
     if (tool === 'pen' || tool === 'hi') return inkDown(rawP, tool, ev);
@@ -6526,12 +7105,16 @@
         // se usa el toque SIN imán — el OSNAP saltaba al extremo de la medida
         // vieja y arrancaba otra medida en vez de seleccionarla
         if (!drawing) {
-          var hm = hitTest(rawP);
-          if (hm && hm.kind === 'dim') return selectDown(rawP, ev);
-          if (sel) { sel = null; renderSel(); showProps(); }
+          // (22/12) salvo si el toque cae ENCIMA del punto verde: entonces se mide desde ahí
+          var hm = pVerde ? null : hitTest(rawP);
+          if (hm && hm.kind === 'dim') { cotaTocada = hm.id; return selectDown(rawP, ev); }
+          if (sel || selGroup) { sel = null; selGroup = null; renderSel(); showProps(); }
         }
         return twoPointDown(p, 'measure');
-      case 'dim': return twoPointDown(p, 'dim');
+      case 'dim':
+        // (revisión N23) al empezar otra cota se suelta lo que estaba escogido, como en Medir: su panel ya no es el de esta
+        if (!drawing && (sel || selGroup)) { sel = null; selGroup = null; renderSel(); showProps(); }
+        return twoPointDown(p, 'dim');
       case 'calibrate': return twoPointDown(p, 'calibrate');
       case 'wire': return twoPointDown(p, 'wire');
       case 'leader': return twoPointDown(p, 'leader');
@@ -6656,7 +7239,8 @@
           '<text x="' + p[0] + '" y="' + (p[1] - 6) + '" font-size="7" fill="#1c5fa8" text-anchor="middle">' +
           fmtFtIn(Math.hypot(p[0] - drawing.a[0], p[1] - drawing.a[1])) + '</text></g>';
       } else {
-        G.prev.innerHTML = '<g class="preview">' + dimMarkup(drawing.a[0], drawing.a[1], p[0], p[1], 14, drawing.kind === 'dim' ? 'dim' : 'meas') + '</g>';
+        G.prev.innerHTML = '<g class="preview">' + dimMarkup(drawing.a[0], drawing.a[1], p[0], p[1], 14, drawing.kind === 'dim' ? 'dim' : 'meas', null,
+          drawing.kind === 'calibrate' ? null : fmtCotaNueva(drawing.kind !== 'dim')) + '</g>';
       }
     } else if (tool === 'place' && placingKey) {
       var def = SYMBOLS[placingKey];
@@ -7153,6 +7737,7 @@
         }
       }
       renderWalls(); renderAreas(); renderSymbols(); renderAnnot(); renderConteo(); renderSel();
+      try { renderEscaneo(true); } catch (eF36) { }   // (F36) la capa 📷 se va con su cuarto mientras arrastras
       return;
     }
     if (drag.mode === 'rotate') {
@@ -7178,6 +7763,7 @@
         restoreItems(drag.items);
         rotateRefs(drag.refs, deg, drag.cx, drag.cy);
         renderWalls(); renderAreas(); renderSymbols(); renderAnnot(); renderSel();
+        try { renderEscaneo(true); } catch (eF36) { }
         setHint('🐢 ' + deg.toFixed(2) + '° — giro fino (Alt): suelta Alt para el giro normal con imán a recto');
         return;
       }
@@ -7192,6 +7778,7 @@
       restoreItems(drag.items);
       rotateRefs(drag.refs, deg, drag.cx, drag.cy);
       renderWalls(); renderAreas(); renderSymbols(); renderAnnot(); renderSel();
+      try { renderEscaneo(true); } catch (eF36) { }
       setHint('↻ ' + deg.toFixed(1) + '°' + (recto ? ' — recto ✓ (se cuadró sola)' : ' — suéltalo cerca de recto y se cuadra'));
       return;
     }
@@ -7402,8 +7989,14 @@
         e.x = Math.round(o.x + dx); e.y = Math.round(o.y + dy);
         renderConteo(); renderSel();
       } else if (drag.kind === 'wall') {
-        e.x1 = Math.round(o.x1 + dx); e.y1 = Math.round(o.y1 + dy);
-        e.x2 = Math.round(o.x2 + dx); e.y2 = Math.round(o.y2 + dy);
+        if (f38EsEscaneo(e)) {
+          // (RM4, 22/12/2026) una de un escaneo va a 1/16": se redondea lo que se corre, no cada punta (cambiaba de largo sola)
+          var wdx = Math.round(dx), wdy = Math.round(dy);
+          e.x1 = o.x1 + wdx; e.y1 = o.y1 + wdy; e.x2 = o.x2 + wdx; e.y2 = o.y2 + wdy;
+        } else {
+          e.x1 = Math.round(o.x1 + dx); e.y1 = Math.round(o.y1 + dy);
+          e.x2 = Math.round(o.x2 + dx); e.y2 = Math.round(o.y2 + dy);
+        }
         renderWalls(); renderSel();
       } else if (drag.kind === 'opening') {
         var w = state.walls.find(function (x) { return x.id === e.wallId; });
@@ -7773,7 +8366,9 @@
       // la medida queda como objeto real: seleccionable, movible y guardada
       pushUndo();
       var dm = { id: uid(), x1: a[0], y1: a[1], x2: p[0], y2: p[1], off: 14, meas: true };
+      estrenaCota(dm);
       state.dims.push(dm);
+      cotasNuevas.push(dm.id);
       sel = { kind: 'dim', id: dm.id };
       refresh();
       setHint('Distancia: ' + fmtFtIn(len) + ' — quedó en el plano · clic para medir otra vez · Delete la borra');
@@ -7817,9 +8412,11 @@
     } else if (kind === 'dim') {
       pushUndo();
       var dmC = { id: uid(), x1: a[0], y1: a[1], x2: p[0], y2: p[1], off: 14 };
-      estampaCofre('dim', dmC);
+      estrenaCota(dmC);
       state.dims.push(dmC);
-      renderAnnot();
+      cotasNuevas.push(dmC.id);
+      sel = { kind: 'dim', id: dmC.id };   // (revisión N23) queda escogida, como la medida: su formato sale enseguida
+      refresh();
     } else if (kind === 'calibrate') {
       uiPrompt('Distancia REAL entre los dos puntos:\n(ejemplos:  4\' 6"   ·   12\'   ·   54")', '', function (input) {
         if (input === null) return;
@@ -7981,6 +8578,10 @@
       if (r.kind === 'opening') return;
       items.push({ kind: r.kind, data: JSON.parse(JSON.stringify(e)) });
       if (r.kind === 'wall') {
+        /* (S10, 22/12/2026) el dato del grueso va por el id de la pared (e.f38 de su capa), y la copia lleva otro id:
+           se le pone a la copia en la pared misma, para que la IA mida su cuarto como el original, también en otra hoja */
+        var dG = f38DatoDe(e) || (f38EsEscaneo(e) ? [0, 0, 0] : null);
+        if (dG) items[items.length - 1].data.f38 = dG.slice();
         wallIds[e.id] = true;
         xs.push(e.x1, e.x2); ys.push(e.y1, e.y2);
       } else if (e.pts) {
@@ -8126,15 +8727,36 @@
     if (!sinS && !cosS) return 0;
     return Math.atan2(sinS, cosS) / 4 * 180 / Math.PI;   // grados, −45..45
   }
+  // ¿lo que se gira va más fino que la pulgada? Mandan las paredes; sin paredes, lo demás que tenga puntas
+  function giroFino(refs) {
+    var W = [], otros = [], fr = function (v) { return Math.abs(v - Math.round(v)) > 1e-6; };
+    refs.forEach(function (r) { var e = entityOf(r); if (e) (r.kind === 'wall' ? W : otros).push(e); });
+    if (W.length) return W.some(function (w) { return fr(w.x1) || fr(w.y1) || fr(w.x2) || fr(w.y2) || f38EsEscaneo(w); });
+    return otros.some(function (e) {
+      return e.pts ? e.pts.some(function (q) { return fr(q[0]) || fr(q[1]); }) : e.x1 != null && (fr(e.x1) || fr(e.y1) || fr(e.x2) || fr(e.y2));
+    });
+  }
   function rotateRefs(refs, deg, cx0, cy0) {
     var rad = deg * Math.PI / 180, cr = Math.cos(rad), sr = Math.sin(rad);
     var bb = refsBBox(refs);
     if (!bb) return;
     var cx = cx0 == null ? bb.cx : cx0;
     var cy = cy0 == null ? bb.cy : cy0;
+    /* (S1, 22/12/2026) GIRAR NO CAMBIA LAS MEDIDAS. Cada punta se redondeaba a la pulgada, y un cuarto escaneado
+       (sus paredes van a 1/16") perdía hasta 15/16" al girarlo 90°. Si las paredes son de un escaneo o traen
+       fracción (giroFino):
+       · 90°, 180° y 270°: x e y solo cambian de sitio (y de signo) y todo se corre parejo una cantidad entera;
+       · en otro ángulo, con 6 decimales, como guarda la importación sus diagonales (RM5: a 1/16" una cara
+         cambiaba 1/16" y al girar de vuelta no regresaba).
+       Lo dibujado a mano a la pulgada (y un símbolo o texto suelto) se gira con la cuenta de siempre. */
+    var fino = giroFino(refs), cuarto = Math.round(deg / 90), recto = fino && Math.abs(deg - cuarto * 90) < 1e-4;
+    if (recto) { cuarto = ((cuarto % 4) + 4) % 4; cr = [1, 0, -1, 0][cuarto]; sr = [0, 1, 0, -1][cuarto]; }
+    var kx = Math.round(cx - cx * cr + cy * sr), ky = Math.round(cy - cx * sr - cy * cr);
+    var paso = fino ? 1e6 : 1;
     function rot(x, y) {
+      if (recto) return [kx + (x * cr - y * sr), ky + (x * sr + y * cr)];
       var ox = x - cx, oy = y - cy;
-      return [Math.round(cx + ox * cr - oy * sr), Math.round(cy + ox * sr + oy * cr)];
+      return [Math.round((cx + ox * cr - oy * sr) * paso) / paso, Math.round((cy + ox * sr + oy * cr) * paso) / paso];
     }
     refs.forEach(function (r) {
       var e = entityOf(r);
@@ -8248,19 +8870,37 @@
     if (sel && sel.kind !== 'opening') return [sel];
     return [];
   }
+  var escEspejoOk = false;
   function espejoRefs(refs, vertical) {
     // vertical = true: eje VERTICAL por el centro (izquierda <-> derecha)
     var bb = refsBBox(refs); if (!bb) return;
     var cx = bb.cx, cy = bb.cy;
     function mx(x) { return vertical ? +(2 * cx - x).toFixed(2) : x; }
     function my(y) { return vertical ? y : +(2 * cy - y).toFixed(2); }
+    /* (F36 · G9/U12) un cuarto escaneado (con capa 📷): se avisa antes, y si se voltea, la capa se voltea con él */
+    var escV = [];
+    try { escV = escDelEspejo(refs); } catch (eF36) { escV = []; }
+    if (escV.length && !escEspejoOk) {
+      uiConfirm('⇋ ' + escV.map(function (x) { return x.e.nombre; }).join(', ') + (escV.length === 1 ? ' es un cuarto escaneado' : ' son cuartos escaneados') +
+        ' (con su capa 📷): si lo volteas con el espejo, ya no es como se escaneó.\n\nLa capa se voltea con él para seguir encima, y el 📋 Recibo y la lista lo dirán. Ctrl+Z lo deshace.\n\nOK = voltearlo igual · Cancelar = no voltear',
+        function (ok) { if (!ok) return; escEspejoOk = true; try { espejoRefs(refs, vertical); } finally { escEspejoOk = false; } });
+      return;
+    }
     pushUndo();
+    /* (RM8, 22/12/2026) el «lado» de una pared escaneada cambia si su cuarto se voltea con ella. Si se voltea una sola
+       (o una parte), el cuarto sigue donde estaba: solo cambia si la pared quedó recorrida al revés. */
+    var paredes = refs.filter(function (r) { return r.kind === 'wall'; }).length;
+    function volteaCuarto(id) {
+      if (escV.some(function (x) { return (x.e.ids || []).indexOf(id) >= 0; })) return true;
+      return paredes > 1 && !(state.escaneos || []).some(function (q) { return (q.ids || []).indexOf(id) >= 0; });
+    }
     refs.forEach(function (r) {
       var e = entityOf(r); if (!e) return;
       if (r.kind === 'wall' || r.kind === 'dim' || r.kind === 'wire') {
-        var ax = mx(e.x1), ay = my(e.y1), bx = mx(e.x2), by = my(e.y2);
+        var ax = mx(e.x1), ay = my(e.y1), bx = mx(e.x2), by = my(e.y2), alReves = (e.x2 - e.x1) * (bx - ax) + (e.y2 - e.y1) * (by - ay) < 0;
         e.x1 = ax; e.y1 = ay; e.x2 = bx; e.y2 = by;
         if (r.kind === 'wire' && e.side) e.side = -e.side;       // la curva se refleja
+        if (r.kind === 'wall' && (alReves || volteaCuarto(e.id))) f38CambiaLado(e, false);         // (S2) y el lado hacia donde creció una pared escaneada
         // las aberturas viajan con su pared: pos se mide desde x1, que tambien
         // se reflejo, asi que quedan en su sitio espejo solas
       } else if (r.kind === 'symbol') {
@@ -8283,8 +8923,10 @@
         if (e.bul) e.bul = e.bul.map(function (b) { return b ? -b : b; });   // el pandeo cambia de lado
       }
     });
+    try { escVoltea(escV, vertical, cx, cy); } catch (eF36) { }
     refresh();
-    setHint('⇋ Espejo ' + (vertical ? 'izquierda ↔ derecha' : 'arriba ↕ abajo') + ' de ' + refs.length + ' elemento(s) · Ctrl+Z si no era');
+    setHint('⇋ Espejo ' + (vertical ? 'izquierda ↔ derecha' : 'arriba ↕ abajo') + ' de ' + refs.length + ' elemento(s) · Ctrl+Z si no era' +
+      (escV.length ? ' · 📷 ' + escV.map(function (x) { return x.e.nombre; }).join(', ') + ': volteado con su capa, ya no es como se escaneó' : ''));
   }
   function repetirRefs(refs, n, dx, dy) {
     if (!refs.length || !(n >= 1)) return;
@@ -8464,7 +9106,7 @@
   /* ══════════ CALCE: armar el rompecabezas pieza por pieza ══════════
      Cada cuarto se escanea suelto, así que llegan 13 piezas sueltas y hay
      que armarlas. Lo que estaba DISEÑADO para armarlas solas no funciona,
-     y está medido con los 13 escaneos de Caroline (28/08):
+     y está medido con los 13 escaneos de la casa A (28/08):
 
        · BRÚJULA — se captura un rumbo por cuarto. Si sirviera, girando cada
          pieza por su rumbo todas apuntarían al mismo norte. Medido:
@@ -8856,7 +9498,7 @@
     refresh(); renderSel();
     /* El residuo del encaje es un CONTROL DE CALIDAD gratis: si la pieza no
        logra pegarse al contorno del plano del cliente, casi siempre es que
-       ese escaneo salió torcido (medido 08/29: el bedroom de Caroline llega
+       ese escaneo salió torcido (medido 08/29: el bedroom de la casa A llega
        como trapecio donde el plano dice rectángulo). Vale la pena decirlo. */
     var giro = Math.abs(deg) > 0.5 ? ' (la giré ' + Math.round(((deg % 360) + 360) % 360) + '°)' : '';
     if (r.sc <= 4) {
@@ -8934,6 +9576,107 @@
       'title="Coge de una vez todos los de la misma clase que hay en esta hoja (todos los Duplex, todas las paredes de drywall 4½\", todo el EMT…)">' +
       ICO.svg('varita') + ' Los parecidos de esta hoja</button>';
   }
+  /* (N23) EL FORMATO DE UNA COTA O UNA MEDIDA en Propiedades: color, grosor, letra y tamaño del número. Lo que
+     no se ha tocado enseña lo de fábrica. Van con ids propios (prDim…): los de los textos parten de otros
+     tamaños y otra negrita. */
+  function cotaVista(e) {
+    var f = fmtCota(e) || {}, fab = cotaFabrica(e.meas), len = Math.hypot(e.x2 - e.x1, e.y2 - e.y1) || 1e-6;
+    return {
+      color: f.color || fab.color, lw: f.lw || null, font: f.font || 'arch',
+      size: f.size || (e.meas ? tamMedida(len, String(fmtFtIn(len)).length) : 7),
+      bold: f.bold != null ? !!f.bold : !!fab.bold, italic: !!f.italic
+    };
+  }
+  function bloqueFmtCota(e) {
+    var v = cotaVista(e), que = e.meas ? 'medida' : 'cota', ques = que + 's';
+    var esHex = /^#[0-9a-fA-F]{6}$/.test(v.color), dePreset = COLOR_PRESETS.some(function (c) { return c[0] === v.color; });
+    var opsLw = LW_OPTS.map(function (o) { return [o[0], o[1].replace(/ \(.*$/, '')]; });
+    if (v.lw && !opsLw.some(function (o) { return o[0] === v.lw; })) opsLw.push([v.lw, 'Otro']);
+    return '<div class="cotaFmt">' +
+      '<div class="row"><label>Color</label><div class="swRow" id="prDimColores">' +
+        COLOR_PRESETS.map(function (c) {
+          return '<span class="sw' + (v.color === c[0] ? ' cur' : '') + '" data-c="' + c[0] + '" title="' + c[1] + '" style="background:' + c[0] + '"></span>';
+        }).join('') +
+        '<input id="prDimColorOtro" type="color" class="' + (dePreset || !e.color ? '' : 'cur') + '" value="' + (esHex ? v.color : cotaFabrica(e.meas).color) + '" title="Otro color, el que quieras">' +
+      '</div></div>' +
+      '<div class="row"><label>Grosor</label><select id="prDimLw" title="El grosor de las rayas de la ' + que + '">' +
+        '<option value=""' + (v.lw ? '' : ' selected') + '>De fábrica</option>' +
+        opsLw.map(function (o) { return '<option value="' + o[0] + '"' + (v.lw === o[0] ? ' selected' : '') + '>' + o[1] + ' (' + o[0] + ')</option>'; }).join('') +
+      '</select></div>' +
+      '<div class="row"><label>Fuente</label><select id="prDimFont" title="La letra del número">' +
+        Object.keys(TEXT_FONTS).map(function (fk) {
+          return '<option value="' + fk + '"' + (v.font === fk ? ' selected' : '') + '>' + esc(TEXT_FONTS[fk].corto) + '</option>';
+        }).join('') + '</select></div>' +
+      '<div class="row"><label>Número</label><div class="cotaNum">' +
+        '<button id="prDimMenos" title="Número más chico">A−</button>' +
+        '<input id="prDimSize" type="number" inputmode="decimal" min="' + COTA_SIZE_MIN + '" max="' + COTA_SIZE_MAX + '" step="0.5" value="' + (+v.size.toFixed(1)) + '" title="Tamaño del número">' +
+        '<button id="prDimMas" title="Número más grande">A+</button>' +
+        '<button id="prDimBold" class="' + (v.bold ? 'on' : '') + '" style="font-weight:800" title="Negrita">B</button>' +
+        '<button id="prDimItal" class="' + (v.italic ? 'on' : '') + '" style="font-style:italic" title="Cursiva">I</button>' +
+      '</div></div>' +
+      '<button id="prDimQuitar"' + (fmtCota(e) ? '' : ' style="display:none"') + ' title="Esta ' + que + ' vuelve a verse como sale de fábrica">Quitar formato</button>' +
+      '<button id="prDimProx" title="Las ' + ques + ' que dibujes desde ahora salen con el formato de esta. Se guarda en este aparato. ' + (e.meas ? 'Las cotas' : 'Las medidas') + ' llevan el suyo aparte.">Usar en las próximas ' + ques + '</button>' +
+      (fmtProx[e.meas ? 'meas' : 'dim'] ? '<div class="muted small">Las ' + ques + ' nuevas ya salen con el formato que guardaste.</div>' +
+        '<button id="prDimFab" title="Las ' + ques + ' nuevas vuelven a salir como siempre. Las que ya están en el plano no cambian.">Próximas ' + ques + ': volver a lo de fábrica</button>' : '') +
+      '</div>';
+  }
+  function enganchaFmtCota() {
+    // cada cambio es UN paso de Ctrl+Z; el que no cambia nada no deja paso
+    function pon(k, v) {
+      var et = findSel(); if (!et) return;
+      if ((et[k] == null ? null : et[k]) === v) { showProps(); return; }
+      pushUndo();
+      if (v == null) delete et[k]; else et[k] = v;
+      refresh();
+    }
+    function en(id, ev, fn) { var n = $('#' + id); if (n) n.addEventListener(ev, function () { fn(n); }); }
+    $$('#prDimColores .sw').forEach(function (sw) { sw.addEventListener('click', function () { pon('color', sw.dataset.c); }); });
+    enganchaOtroColor('#prDimColorOtro', '#prDimColores', '#prDimQuitar', function () { var et = findSel(); return et ? [et] : []; });
+    en('prDimLw', 'change', function (n) { pon('lw', n.value === '' ? null : parseFloat(n.value) || null); });
+    en('prDimFont', 'change', function (n) { pon('font', n.value); });
+    function tam(v) { pon('size', Math.max(COTA_SIZE_MIN, Math.min(COTA_SIZE_MAX, Math.round(v * 2) / 2))); }
+    function paso(d) { var et = findSel(); if (!et) return; var z = cotaVista(et).size; tam(z + d * (z + d < 8 ? 0.5 : 1)); }
+    en('prDimMenos', 'click', function () { paso(-1); });
+    en('prDimMas', 'click', function () { paso(1); });
+    en('prDimSize', 'change', function (n) { var v = parseFloat(n.value); if (!isFinite(v)) { showProps(); return; } tam(v); });
+    en('prDimBold', 'click', function () { var et = findSel(); if (et) pon('bold', cotaVista(et).bold ? 0 : 1); });
+    en('prDimItal', 'click', function () { var et = findSel(); if (et) pon('italic', cotaVista(et).italic ? 0 : 1); });
+    en('prDimQuitar', 'click', function () {
+      var et = findSel(); if (!et || !fmtCota(et)) return;
+      pushUndo(); quitaFmtCota(et); refresh();
+      setHint('Sin formato: se ve como sale de fábrica — Ctrl+Z lo devuelve');
+    });
+    en('prDimProx', 'click', function () {
+      var et = findSel(); if (!et) return;
+      var f = fmtCota(et), ques = et.meas ? 'medidas' : 'cotas';
+      ponFmtProx(et.meas, f); showProps();
+      setHint((f ? '✔ Las próximas ' + ques + ' salen con este formato' : 'Esta no lleva formato: las próximas ' + ques + ' salen como de fábrica') + sueltaCofreCota(et.meas));
+    });
+    en('prDimFab', 'click', function () {
+      var et = findSel(); if (!et) return;
+      ponFmtProx(et.meas, null); showProps();
+      setHint('Las próximas ' + (et.meas ? 'medidas' : 'cotas') + ' vuelven a salir como de fábrica' + sueltaCofreCota(et.meas));
+    });
+  }
+  /* «Otro color», para una cota o para varias a la vez. El selector de color avisa muchas veces mientras se mueve, y en
+     el iPad cada aviso viene también como «ya está»: se ve en vivo, es UN solo paso de deshacer por cada vez que se abre,
+     y el panel no se vuelve a pintar (si no, el selector se cerraba al primer toque). */
+  function enganchaOtroColor(cual, fila, quitar, piezas) {
+    var n = $(cual), snap = null; if (!n) return;
+    function pinta() {
+      var c = colorSeguro(n.value), L = piezas().filter(function (e) { return e && e.color !== c; });
+      if (!L.length) return;
+      if (snap == null || undoStack[undoStack.length - 1] !== snap) { snap = snapshot(); pushUndo(snap); }
+      L.forEach(function (e) { e.color = c; });
+      renderAnnot(); scheduleAutosave();
+      $$(fila + ' .cur').forEach(function (x) { x.classList.remove('cur'); }); n.classList.add('cur');
+      var bq = $(quitar); if (bq) bq.style.display = '';
+    }
+    n.addEventListener('click', function () { snap = null; });
+    n.addEventListener('input', pinta);
+    n.addEventListener('change', pinta);
+  }
+  function quitaFmtCota(e) { COTA_FMT.forEach(function (k) { delete e[k]; }); }
   function enganchaParecidos() {
     var b = $('#prParecidos');
     if (b) b.addEventListener('click', seleccionaParecidos);
@@ -9041,6 +9784,16 @@
       });
       html += '</select></div>';
       html += '<div class="row"><label>Largo</label><input id="prWallLen" value="' + fmtFtIn(g.len) + '"></div>';
+      /* (revisión 20/12/2026, C1) «Largo» es por la línea del centro; la cinta mide de cara a cara. Si las caras
+         miden otra cosa (una esquina, una T), se ve también lo de cada cara, y cuál da al cuarto. */
+      try {
+        var cz = carasDePared(e, ultJuntas && ultJuntas.walls === state.walls ? ultJuntas.j : null, !!drag);   // arrastrando: sin buscar cuartos
+        if (Math.abs(cz.p - g.len) > 1 / 32 || Math.abs(cz.m - g.len) > 1 / 32) {
+          var czTxt = cz.dentro ? 'adentro ' + fmtFtIn(cz.dentro === 'p' ? cz.p : cz.m) + ' · afuera ' + fmtFtIn(cz.dentro === 'p' ? cz.m : cz.p)
+            : Math.abs(cz.p - cz.m) <= 1 / 32 ? fmtFtIn(cz.p) : fmtFtIn(Math.min(cz.p, cz.m)) + ' · ' + fmtFtIn(Math.max(cz.p, cz.m));
+          html += '<div class="row" title="Lo que da la cinta: de esquina a esquina de cada cara de la pared. «Largo» es por la línea del centro."><label>Cara a cara</label><span id="prWallCaras" class="small">' + czTxt + '</span></div>';
+        }
+      } catch (eCz) {}
       // ángulo exacto (para cuadrar sin pelear con el mouse; en el iPad es
       // la forma más precisa: escribes 0 y la pared queda recta)
       var wAng = Math.atan2(e.y2 - e.y1, e.x2 - e.x1) * 180 / Math.PI;
@@ -9160,6 +9913,7 @@
       html += '<div class="row"><label>Length</label><input id="prDimLen" value="' + fmtFtIn(Math.hypot(e.x2 - e.x1, e.y2 - e.y1)) + '"></div>';
       html += '<div class="muted small">Doble clic en la cota también edita la medida · arrástrala para separarla</div>';
       html += '<button id="prFlipDim">↕ Cambiar lado</button>';
+      html += bloqueFmtCota(e);
       html += '<button class="danger" id="prDelete">' + ICO.svg('papelera') + ' Borrar</button>';
     } else if (sel.kind === 'wire') {
       html += '<div><b>Longitud: ' + fmtFtIn(wireLen(e)) + '</b></div>';
@@ -9177,7 +9931,7 @@
         }).join('') + '</select></div>';
       html += filasPuntas(e, 'prWireCap');
       if (esCurvo) html += '<button id="prWireFlip">↕ Cambiar lado del arco</button>';
-      html += '<button id="prWireToWall">' + ICO.svg('wall') + ' Convertir en pared</button>';
+      html += '<button id="prWireToWall" title="Sale con el tipo de pared que dice el paréntesis: se cambia encendiendo Pared (W)">' + ICO.svg('wall') + ' Convertir en pared (' + esc(nomParedBarra()) + ')</button>';
       html += '<button class="danger" id="prDelete">' + ICO.svg('papelera') + ' Borrar</button>';
     } else if (sel.kind === 'ink') {
       html += '<div><b>' + (e.modo === 'hi' ? '🖍 Resaltado' : '✒️ Trazo a mano') + '</b> · ' + fmtFtIn(polyPerim(e.pts, true)) + ' · ' + e.pts.length + ' puntos</div>';
@@ -9391,7 +10145,7 @@
         // Edgar, 08/30: "hice un dibujo de un counter, que permita convertir
         // en poligono, para poner una isla o peninsula como un counter"
         html += '<button id="prToPoly">' + ICO.svg('area') + ' Convertir en polígono (isla / counter)</button>';
-        html += '<button id="prToWall">' + ICO.svg('wall') + ' Convertir en paredes</button>';
+        html += '<button id="prToWall" title="Salen con el tipo de pared que dice el paréntesis: se cambia encendiendo Pared (W)">' + ICO.svg('wall') + ' Convertir en paredes (' + esc(nomParedBarra()) + ')</button>';
       } else {
         html += '<button id="prToLine">' + ICO.svg('line') + ' Convertir en línea (abrir el contorno)</button>';
       }
@@ -9634,6 +10388,7 @@
     });
     on('prTextStyle', 'change', function (n) { pushUndo(); e.style = n.value; refresh(); });
     on('prFlipDim', 'click', function () { pushUndo(); e.off = -(e.off == null ? 14 : e.off); refresh(); });
+    if (sel.kind === 'dim') enganchaFmtCota();
     on('prDimLen', 'change', function (n) {
       var nv = parseDist(n.value);
       if (!nv || nv <= 0) return;
@@ -14319,7 +15074,7 @@
     symbol:  ['scale', 'sx', 'sy', 'raya', 'bg', 'op'],
     text:    ['size', 'font', 'color', 'align', 'bold', 'italic', 'style', 'op'],
     leader:  ['size', 'font', 'color', 'align', 'bold', 'italic', 'op'],
-    dim:     ['op'],
+    dim:     ['color', 'lw', 'font', 'size', 'bold', 'italic', 'op'],
     wire:    ['style', 'lw', 'capS', 'capE', 'op'],
     area:    ['pattern', 'lineStyle', 'lw', 'color', 'relleno', 'rellenoOp', 'arco', 'op'],
     ink:     ['modo', 'color', 'lw', 'op'],
@@ -14335,6 +15090,7 @@
      se la vuelva a cambiar). */
   var FORMATO_TRAS = {
     wall: function (e, k) { if (k === 'type' && WALL_TYPES[e.type]) { e.t = WALL_TYPES[e.type].t; e.manual = 1; } },
+    dim: function (e) { saneaFmtCota(e); },   // (N23) tamaño y grosor dentro de lo que se puede dibujar
     opening: function (e, k) { if (k === 'type' && OPEN_DEFAULT[e.type] && e.w == null) e.w = OPEN_DEFAULT[e.type]; },
     /* En una RUTA el color y el trazo NO son adorno: son su tipo de tubo. Si
        el pincel le pega el formato de otra línea, se vería EMT azul y contaría
@@ -14372,6 +15128,9 @@
       if (!(k in fmt)) return;
       if (!mismo && FORMATO_SOLO_IGUAL[k]) return;
       var v = fmt[k];
+      /* (N23) entre una cota y otra clase, lo que el origen NO lleva puesto no viaja: «sin tamaño» en una cota es su
+         número automático, y en un texto son 9. Si no, una cota de fábrica le borraba el color y el tamaño al texto. */
+      if (!mismo && v === null && k !== 'op' && (ref.kind === 'dim' || kindOrigen === 'dim')) return;
       var antes = (e[k] === undefined) ? null : e[k];
       if (antes === v) return;
       if (v === null || v === undefined) delete e[k]; else e[k] = v;
@@ -14386,7 +15145,7 @@
     if (ref.kind === 'symbol') return (SYMBOLS[e.key] || {}).name || 'símbolo';
     if (ref.kind === 'text') return 'texto';
     if (ref.kind === 'leader') return 'nota';
-    if (ref.kind === 'dim') return 'cota';
+    if (ref.kind === 'dim') return e.meas ? 'medida' : 'cota';
     if (ref.kind === 'wire') return WIRE_STYLE_NAMES[e.style || 'dashed'] || 'cable';
     if (ref.kind === 'area') return e.open ? 'línea' : ((AREA_PATTERNS[e.pattern] || {}).name || 'superficie');
     if (ref.kind === 'ink') return e.modo === 'hi' ? 'resaltado' : 'trazo a mano';
@@ -14403,6 +15162,7 @@
     if (!f) { setHint('⚠ De eso no se puede copiar formato'); return false; }
     formatoClip = { kind: r.kind, nom: nombreDe(r), props: f };
     pincelPuestos = 0;
+    pintaOpciones(tool);   // (D4) el botón de la barra dice de qué marca es el formato
     return true;
   }
   function pegarFormatoEn(refs) {
@@ -14418,7 +15178,12 @@
     });
     if (!cambiadas) {
       if (undoStack[undoStack.length - 1] === antes) undoStack.pop();
-      setHint(tocadas === 1
+      // (revisión N23) entre un texto o una nota y una cota sí hay cosas en común; si el origen no lleva ninguna puesta, se dice
+      var vacio = refs.every(function (r) {
+        return r.kind !== formatoClip.kind && (r.kind === 'dim' || formatoClip.kind === 'dim') && (FORMATO_CAMPOS[r.kind] || []).some(function (k) { return k !== 'op' && !FORMATO_SOLO_IGUAL[k] && k in formatoClip.props; }) &&
+          (FORMATO_CAMPOS[r.kind] || []).every(function (k) { return k === 'op' || FORMATO_SOLO_IGUAL[k] || formatoClip.props[k] == null; });
+      });
+      setHint(vacio ? 'Nada que copiar: el formato en memoria (' + formatoClip.nom + ') es el de fábrica, sin color ni tamaño puestos' : tocadas === 1
         ? 'Nada que pasarle: el formato de ' + formatoClip.nom + ' no le aplica a eso'
         : '⚠ De las ' + tocadas + ', ninguna comparte formato con ' + formatoClip.nom);
       return 0;
@@ -14460,6 +15225,7 @@
      se pinta. Un campo solo sale si TODAS las piezas seleccionadas lo tienen
      — así nunca se le cambia algo a la mitad del grupo sin querer. */
   function opsColor() { return COLOR_PRESETS.map(function (c) { return [c[0], c[1]]; }); }
+  function opsSiNo() { return [['', 'De fábrica'], ['1', 'Sí'], ['0', 'No']]; }
   var CAMPOS_MASIVOS = [
     // (v35.M, Edgar 26/09: marcó demo de luces con «Receptacles» activa) pasar varias marcas a otra categoría de una vez
     { k: 'cat', nom: 'Cuenta como', tipo: 'ops', kinds: ['count'],
@@ -14469,17 +15235,19 @@
     { k: 'type', nom: 'Tipo de pared', tipo: 'ops', kinds: ['wall'],
       ops: function () { return Object.keys(WALL_TYPES).map(function (k) { return [k, WALL_TYPES[k].name]; }); } },
     { k: 'style', nom: 'Material', tipo: 'ops', def: 'dashed', kinds: ['wire'], ops: function () { return WIRE_OPTS.slice(); } },
-    { k: 'lw', nom: 'Grosor', tipo: 'num', min: 0.1, step: 0.1, kinds: ['wire', 'area', 'ink'] },
+    { k: 'lw', nom: 'Grosor', tipo: 'num', min: 0.1, step: 0.1, kinds: ['wire', 'area', 'ink', 'dim'] },
     { k: 'pattern', nom: 'Patrón', tipo: 'ops', kinds: ['area'],
       ops: function () { return Object.keys(AREA_PATTERNS).map(function (k) { return [k, AREA_PATTERNS[k].name]; }); } },
     { k: 'lineStyle', nom: 'Tipo de línea', tipo: 'ops', def: 'solid', kinds: ['area'],
       ops: function () { return Object.keys(LINE_STYLES).map(function (k) { return [k, LINE_STYLES[k].name.replace(/^[^A-Za-zÁ-ú0-9]+/, '')]; }); } },
-    { k: 'size', nom: 'Tamaño', tipo: 'num', min: 3, step: 0.5, def: 9, kinds: ['text', 'leader'] },
-    { k: 'font', nom: 'Fuente', tipo: 'ops', def: 'arch', kinds: ['text', 'leader'],
+    { k: 'size', nom: 'Tamaño', tipo: 'num', min: 3, step: 0.5, def: 9, kinds: ['text', 'leader', 'dim'] },
+    { k: 'font', nom: 'Fuente', tipo: 'ops', def: 'arch', kinds: ['text', 'leader', 'dim'],
       ops: function () { return Object.keys(TEXT_FONTS).map(function (k) { return [k, TEXT_FONTS[k].corto]; }); } },
+    { k: 'bold', nom: 'Negrita', tipo: 'ops', def: '', num: true, kinds: ['dim'], ops: opsSiNo },
+    { k: 'italic', nom: 'Cursiva', tipo: 'ops', def: '', num: true, kinds: ['dim'], ops: opsSiNo },
     { k: 'align', nom: 'Alineación', tipo: 'ops', def: 'left', kinds: ['text', 'leader'],
       ops: function () { return [['left', 'Izquierda'], ['center', 'Centro'], ['right', 'Derecha']]; } },
-    { k: 'color', nom: 'Color', tipo: 'swatch', kinds: ['text', 'leader', 'area', 'ink'], ops: opsColor },
+    { k: 'color', nom: 'Color', tipo: 'swatch', kinds: ['text', 'leader', 'area', 'ink', 'dim'], ops: opsColor },
     { k: 'scale', nom: 'Escala', tipo: 'num', min: 0.1, step: 0.1, def: 1, kinds: ['symbol'] },
     { k: 'raya', nom: 'Contorno', tipo: 'ops', def: '', kinds: ['symbol'],
       ops: function () { return [['', 'Continuo'], ['fut', 'Discontinuo (futuro / N.I.C.)'], ['ex', 'Punteado (existente)']]; } },
@@ -14511,7 +15279,8 @@
     for (var i = 0; i < refs.length; i++) {
       var e = entityOf(refs[i]); if (!e) continue;
       var q = leeCampo(e, campo.k);
-      if (q === null && campo.def !== undefined) q = campo.def;
+      // (N23) una cota sin tamaño no mide 9 como un texto: su número va solo, y el cuadro sale vacío
+      if (q === null && campo.def !== undefined && !(campo.k === 'size' && refs[i].kind === 'dim')) q = campo.def;
       if (primero) { v = q; primero = false; }
       else if (q !== v) return { varios: true, v: null };
     }
@@ -14529,6 +15298,7 @@
       return '<div class="muted small" style="margin-top:8px">Este grupo mezcla clases que no comparten nada que cambiar de una vez. ' +
         'Con "Los parecidos" coges solo los de una clase y ahí sí se editan todos juntos.</div>';
     }
+    var soloCotas = refs.every(function (r) { return r.kind === 'dim'; });
     var h = '<div class="muted small" style="margin-top:10px"><b>Cambiar en las ' + refs.length + ' a la vez</b></div>';
     campos.forEach(function (c) {
       var vc = valorComun(refs, c);
@@ -14548,7 +15318,13 @@
         h += '<div class="row"><label>' + c.nom + '</label><div class="swRow" id="' + id + '">' +
           c.ops().map(function (o) {
             return '<span class="sw' + (!vc.varios && vc.v === o[0] ? ' cur' : '') + '" data-c="' + o[0] + '" title="' + esc(o[1]) + '" style="background:' + o[0] + '"></span>';
-          }).join('') + '</div></div>';
+          }).join('');
+        // (revisión N23) solo cotas y medidas: también «otro color», igual que con una sola
+        if (soloCotas) {
+          var otro = !vc.varios && vc.v && !c.ops().some(function (o) { return o[0] === vc.v; });
+          h += '<input id="prMasColorOtro" type="color" class="' + (otro ? 'cur' : '') + '" value="' + (/^#[0-9a-fA-F]{6}$/.test(vc.v || '') ? vc.v : '#1c5fa8') + '" title="Otro color, el que quieras">';
+        }
+        h += '</div></div>';
       } else if (c.tipo === 'num') {
         h += '<div class="row"><label>' + c.nom + '</label><input id="' + id + '" type="number" step="' + c.step + '" min="' + c.min + '"' +
           (vc.varios ? ' placeholder="(varios)"' : ' value="' + (vc.v == null ? '' : vc.v) + '"') + '></div>';
@@ -14558,6 +15334,10 @@
           (c.ph && !vc.varios ? ' placeholder="' + esc(c.ph) + '"' : '') + '></div>';
       }
     });
+    // (N23) solo cotas y medidas, y alguna con formato: todas a lo de fábrica de un toque
+    if (soloCotas) {
+      h += '<button id="prMasQuitaFmt"' + (refs.some(function (r) { return fmtCota(entityOf(r)); }) ? '' : ' style="display:none"') + ' title="Las cotas y medidas escogidas vuelven a verse como salen de fábrica">Quitar formato a las ' + refs.length + '</button>';
+    }
     h += '<div class="muted small">Lo que escribas aquí se le pone a las ' + refs.length + '. Ctrl+Z lo devuelve todo de una vez.</div>';
     return h;
   }
@@ -14572,6 +15352,14 @@
     setHint('✔ ' + campo.nom + ' cambiado en las ' + refs.length + ' — Ctrl+Z lo devuelve');
   }
   function enganchaMasivo(refs) {
+    var bQ = $('#prMasQuitaFmt');
+    if (bQ) bQ.addEventListener('click', function () {
+      pushUndo();
+      refs.forEach(function (r) { var e = entityOf(r); if (e && r.kind === 'dim') quitaFmtCota(e); });
+      refresh();
+      setHint('Las ' + refs.length + ' se ven como salen de fábrica — Ctrl+Z lo devuelve');
+    });
+    enganchaOtroColor('#prMasColorOtro', '#prMas_color', '#prMasQuitaFmt', function () { return refs.map(function (r) { return entityOf(r); }); });
     camposDe(refs).forEach(function (c) {
       var id = 'prMas_' + c.k.replace('.', '_'), n = $('#' + id);
       if (!n) return;
@@ -14585,7 +15373,7 @@
       } else if (c.tipo === 'ops') {
         n.addEventListener('change', function () {
           if (n.value === '__varios') return;
-          aplicaMasivo(refs, c, n.value === '' ? null : n.value);
+          aplicaMasivo(refs, c, n.value === '' ? null : c.num ? +n.value : n.value);
         });
       } else if (c.tipo === 'swatch') {
         $$('#' + id + ' .sw').forEach(function (sw) {
@@ -14596,7 +15384,9 @@
           var v = parseFloat(n.value);
           if (n.value === '') return;
           if (!isFinite(v)) { setHint('⚠ Eso no es un número'); return; }
-          if (c.min != null) v = Math.max(c.min, v);
+          // (N23) el número de una medida corta sale solo a 2.2: ahí el mínimo de los textos (3) lo agrandaría
+          var mn = c.k === 'size' && refs.every(function (r) { return r.kind === 'dim'; }) ? COTA_SIZE_MIN : c.min;
+          if (mn != null) v = Math.max(mn, v);
           aplicaMasivo(refs, c, v);
         });
       } else {
@@ -14753,7 +15543,7 @@
     var it = cofreDe(id); if (!it) return;
     var c = it.cfg || {}, t = it.tool;
     if (t === 'place') { if (!SYMBOLS[c.key]) { setHint('⚠ Ese símbolo ya no existe en el catálogo'); return; } placingKey = c.key; placingRot = c.rot || 0; }
-    else if (t === 'wall') { var wt = $('#wallType'); if (wt && WALL_TYPES[c.type]) wt.value = c.type; }
+    else if (t === 'wall') { var wt = $('#wallType'); if (wt && WALL_TYPES[c.type]) { wt.value = c.type; paredCambiada(); } }
     else if (t === 'door') { curDoorType = c.type || 'door'; curDoorW = c.w || 0; var ds = $('#doorSize'); if (ds) ds.value = (c.type === 'door') ? String(curDoorW || 0) : '0'; }
     else if (t === 'window') { curWinType = c.type || 'window'; }
     else if (t === 'area') { curAreaPattern = c.pattern || 'none'; if (c.lineStyle) curLineStyle = c.lineStyle; }
@@ -14916,7 +15706,10 @@
     if (!isTouch) return;
     var el = creaFlot(); if (!el) return;
     var refs = selRefs();
-    if (!refs.length || drawing || drag) { el.hidden = true; return; }
+    /* (comprobación N23) Con Cota o Medir puesto, la barra caía justo donde va la próxima (filas hacia arriba): el dedo
+       daba en la papelera y se borraban las cotas. Ahí solo sale si Edgar tocó una medida para escogerla. */
+    var midiendo = HERR_COTA[tool] && !(sel && sel.kind === 'dim' && sel.id === cotaTocada);
+    if (!refs.length || drawing || drag || midiendo) { el.hidden = true; return; }
     var acts = accionesFlot();
     if (!acts.length) { el.hidden = true; return; }
     var firma = acts.map(function (a) { return a.id; }).join(',');
@@ -15186,6 +15979,7 @@
       scheduleAutosave();
       setHint('📋 ' + n + ' circuito(s) llevados al Panel Schedule — ábrelo con el botón de arriba para ver la tabla y las cargas');
     });
+    pintaOpciones(tool);   // (D4) el botón de la barra dice la categoría / el tubo activos: renombrar, borrar o cambiar de obra pasan por aquí
   }
 
   /* ================= LISTA DE MARCAS — el Markups List de Bluebeam =================
@@ -16239,6 +17033,137 @@
     return { grave: grave, texto: texto, pAnt: pAnt, pNue: pNue, caidos: caidos, nuevos: nuevos, cambiados: cambiados };
   }
   window.__takeoffCmp = diferenciasTakeoff;
+  /* (P1, 17/12) ANTES DE «AL ESTIMADOR»: LO DEL CEREBRO QUE NADIE MIRÓ.
+     Las marcas que el cerebro puso con poca confianza (ia < CUENTA_DUDA, el
+     anillo punteado) entran al takeoff como si las hubiera puesto Edgar; las
+     rutas propuestas (propuesta:true, en fucsia) NO entran hasta aceptarlas.
+     Si en lo que se va a mandar (esta hoja o todo el set) queda alguna, se
+     avisa antes: «Revisar» lleva a la primera; «Mandar igual» sigue como
+     siempre. Solo avisa, no bloquea (preguntas §9.6 ✔).
+     «Sin revisar» = lo que se ve igual que lo dejó el cerebro: la marca sigue
+     punteada (darla por buena le pone ia = 100; quitarla la borra) y la ruta
+     sigue propuesta (aceptarla le quita `propuesta`). Una marca de una
+     categoría que ya no existe, o de un panel (⚡, no va al takeoff), no cuenta. */
+  function pendientesCerebro(soloHoja) {
+    var p = { marcas: 0, rutas: 0, hojasM: [], hojasR: [], primeraM: null, primeraR: null };
+    var hojas = (state.sheets || []).map(function (sh, i) { return i; });
+    if (soloHoja) hojas = [state.curSheet];
+    // la hoja abierta primero: «Revisar» no cambia de hoja si no hace falta (P1, 17/12)
+    else hojas.sort(function (a, b) { return (a === state.curSheet ? -1 : 0) - (b === state.curSheet ? -1 : 0) || a - b; });
+    hojas.forEach(function (i) {
+      var sh = state.sheets[i], d = null;
+      if (i === state.curSheet) d = { counts: state.counts, areas: state.areas };
+      else if (sh && typeof sh.data === 'string') { try { d = JSON.parse(sh.data); } catch (e) { d = null; } }
+      if (!d || typeof d !== 'object') return;
+      var nom = (sh && sh.no) || ('H' + (i + 1)), nM = 0, nR = 0, peor = null;
+      (Array.isArray(d.counts) ? d.counts : []).forEach(function (q, k) {
+        if (!q || q.ia == null || !(+q.ia < CUENTA_DUDA)) return;
+        var c = catCount(q.cat); if (!c || c.tablero) return;
+        nM++;
+        if (!peor || +q.ia < peor.ia) peor = { tipo: 'marca', hoja: i, id: q.id, k: k, ia: +q.ia };   // la menos segura, como la lista del panel
+      });
+      (Array.isArray(d.areas) ? d.areas : []).forEach(function (a) {
+        if (!a || !a.propuesta || !a.circ) return;
+        nR++;
+        if (!p.primeraR) p.primeraR = { tipo: 'ruta', hoja: i, id: a.id };
+      });
+      if (nM) { p.marcas += nM; p.hojasM.push(nom); if (!p.primeraM) p.primeraM = peor; }
+      if (nR) { p.rutas += nR; p.hojasR.push(nom); }
+    });
+    p.primera = p.primeraM || p.primeraR;
+    return p;
+  }
+  function textoPendientesCerebro(p) {
+    var lista = function (h) { return h.slice(0, 6).join(', ') + (h.length > 6 ? ' y ' + (h.length - 6) + ' más' : ''); };
+    var partes = [];
+    if (p.marcas) partes.push(p.marcas + (p.marcas === 1 ? ' marca dudosa' : ' marcas dudosas') + ' sin revisar en ' + lista(p.hojasM));
+    if (p.rutas) partes.push(p.rutas + (p.rutas === 1 ? ' ruta propuesta' : ' rutas propuestas') + ' sin aceptar en ' + lista(p.hojasR));
+    return partes.join(' · ') + ': ¿Revisar o Mandar igual?';
+  }
+  /* «Revisar»: a la hoja de la primera y, si se puede, centrada y seleccionada,
+     con su panel abierto (Cerebro: quitarlas o darlas por buenas · Rutas: ✓ o ✗). */
+  function irAPendienteCerebro(pr) {
+    if (!pr) return;
+    if (pr.hoja !== state.curSheet && state.sheets[pr.hoja]) {
+      /* (P1, 17/12 · arreglo P16-pasada-en-vuelo) con una pasada del cerebro en
+         marcha en la hoja abierta, cambiar de hoja la tira (lo que encuentre ya
+         no se pone): no se cambia, se dice. */
+      var aqui = pasadasEnVuelo(true);
+      if (aqui.length) { setHint('El cerebro todavía está ' + aqui.join(' y ') + ': si cambias de hoja ahora se pierde lo que encuentre. Cuando termine, revisa ' + notasHojaNom(pr.hoja)); return; }
+      switchSheet(pr.hoja);
+    }
+    if (pr.tipo === 'marca') {
+      var q = null;
+      state.counts.forEach(function (m) { if (!q && pr.id != null && m && m.id === pr.id) q = m; });
+      if (!q && state.counts[pr.k] && state.counts[pr.k].ia != null) q = state.counts[pr.k];
+      if (q) { centraEn(q.x, q.y); if (q.id != null) { sel = { kind: 'count', id: q.id }; selGroup = null; renderSel(); } }
+      /* (P1, 17/12 · arreglo P16-revisar-sin-botones) El panel del cerebro solo
+         ofrece «Quitar las dudosas / Darlas por buenas» para las marcas de la
+         pasada que enseña (cuenta.nuevas), y «Quedan N dudosa(s) en esta hoja»
+         solo sale sin pasada. Si la que enseña ya terminó y NO trae esta marca
+         (otra pasada sin dudosas, o una de otra hoja), se vuelve a la vista de
+         inicio, que tiene los botones para todas las dudosas de la hoja. Sin
+         setTool: no se arma la herramienta de encerrar zona. Una pasada en
+         marcha no se toca.
+         (17/12, ronda 4 · R2-3) También se suelta si la hoja tiene dudosas que
+         esa pasada NO trae (de una pasada de antes): sus botones actúan sobre
+         TODAS las dudosas de la hoja (cuentaDudosas) pero su lista solo enseña
+         las suyas. Así sale «Quedan N dudosa(s)» con el total de verdad. */
+      if (cuenta && !cuenta.enVuelo && (otroPlano(cuenta) || !q || !Array.isArray(cuenta.nuevas) || cuenta.nuevas.indexOf(q.id) < 0 ||
+          !cuentaDudosas().every(function (m) { return cuenta.nuevas.indexOf(m.id) >= 0; }))) cuenta = null;
+      if (!cuenta || !cuenta.enVuelo) { abreCuenta(); pintaCuenta(); }
+      setHint('Marca dudosa del cerebro (' + (q ? q.ia : pr.ia) + ' %): las punteadas se dan por buenas o se quitan en el panel del cerebro (Count ▾ → Cuéntame los devices)');
+      return;
+    }
+    var a = (state.areas || []).filter(function (x) { return x && x.id === pr.id; })[0];
+    if (a && Array.isArray(a.pts) && a.pts.length) {
+      var m = a.pts[Math.floor(a.pts.length / 2)];
+      if (Array.isArray(m)) centraEn(m[0], m[1]); else if (m) centraEn(m.x, m.y);
+      sel = { kind: 'area', id: a.id }; selGroup = null; renderSel(); showProps();
+    }
+    abreRutas(); if (!(rutasProp && rutasProp.enVuelo)) pintaRutas();
+    setHint('Ruta propuesta por el cerebro: acéptala (✓) o quítala (✗) en el panel Rutas. Sin aceptar no va al estimador');
+  }
+  /* (P1, 17/12 · arreglo P16-pasada-en-vuelo) Una pasada del cerebro (conteo o
+     rutas) que todavía mira lo que se va a mandar: lo que encuentre llega
+     DESPUÉS del envío y no va en este estimado. Cuenta la de este proyecto y,
+     con «solo esta hoja», solo la de la hoja abierta. */
+  function pasadasEnVuelo(soloHoja) {
+    var v = [];
+    [[cuenta, 'contando'], [rutasProp, 'buscando rutas']].forEach(function (x) {
+      var P = x[0];
+      if (!P || !P.enVuelo || !state.sheets[P.hoja]) return;
+      if (P.proj != null && P.proj !== idProyecto()) return;
+      if (soloHoja && P.hoja !== state.curSheet) return;
+      v.push(x[1] + ' en ' + notasHojaNom(P.hoja));
+    });
+    return v;
+  }
+  /* Antes de mandar: primero la pasada en marcha («Esperar» no manda; «Mandar
+     igual» sigue), luego lo del cerebro sin revisar. */
+  function avisaCerebroAntes(soloHoja, sigue) {
+    var vuela = pasadasEnVuelo(soloHoja);
+    if (!vuela.length) { avisaPendientesCerebro(soloHoja, sigue); return; }
+    uiDialog('⚠ El cerebro todavía está ' + vuela.join(' y ') + ': lo que encuentre no irá en este estimado.' +
+      '\n\nEspera a que termine (su panel dice cuánto le falta), mira lo que puso y vuelve a tocar «Al estimador».',
+      { okTxt: 'Esperar', tercero: 'Mandar igual', alert: true }, function (r) {
+        if (r === 'tercero') { avisaPendientesCerebro(soloHoja, sigue); return; }
+        setHint('Takeoff NO enviado: el cerebro todavía está ' + vuela.join(' y ') + '.');
+      });
+  }
+  function avisaPendientesCerebro(soloHoja, sigue) {
+    var p = pendientesCerebro(soloHoja);
+    if (!p.marcas && !p.rutas) { sigue(); return; }
+    uiDialog('⚠ ' + textoPendientesCerebro(p) +
+      '\n\n' + (p.marcas ? 'Las punteadas las puso el cerebro con menos de ' + CUENTA_DUDA + ' % de confianza y van al estimador como si fueran tuyas. ' : '') +
+      (p.rutas ? 'Las rutas propuestas no van al estimador hasta que las aceptes.' : ''),
+      { okTxt: 'Revisar', tercero: 'Mandar igual', cancelTxt: 'Cancelar' }, function (r) {
+        if (r === 'tercero') { sigue(); return; }
+        if (r === true) { irAPendienteCerebro(p.primera); return; }
+        setHint('Takeoff NO enviado.');
+      });
+  }
+  window.__cerebroPendDbg = { cuenta: pendientesCerebro, enVuelo: pasadasEnVuelo, texto: function (soloHoja) { return textoPendientesCerebro(pendientesCerebro(soloHoja !== false)); } };
   if ($('#btnEst')) $('#btnEst').addEventListener('click', function () {
     if (!SB || typeof fetch === 'undefined') { uiAlert('La conexión al estimador no está configurada.'); return; }
     var entries = null, corridas = null;   // (PL-F2) las corridas del MISMO takeoff que se manda
@@ -16250,7 +17175,7 @@
       uiConfirm('¿Qué se manda al estimador?\n\nOK = SOLO ESTA HOJA (lo mismo que ve Materiales)\nCancelar = TODO EL SET (' + state.sheets.length + ' hojas; ojo: una planta repetida en dos hojas se cuenta dos veces)', function (soloHoja) {
         entries = buildTakeoffEntries(!!soloHoja); corridas = entries.corridas || null;
         if (!entries.length) { uiAlert('No hay nada que contar en ' + (soloHoja ? 'esta hoja' : 'el set') + '.'); return; }
-        go();
+        avisaCerebroAntes(!!soloHoja, go);   // (P1, 17/12) marcas dudosas y rutas propuestas de lo que se manda
       });
       return;
     }
@@ -16566,7 +17491,8 @@
         setHint('');
       }
     }
-    if (!sbAuth()) askLogin(go); else go();
+    // (P1, 17/12) antes de nada, el aviso de lo del cerebro sin revisar (si no hay, sigue igual que siempre)
+    avisaCerebroAntes(true, function () { if (!sbAuth()) askLogin(go); else go(); });
   });
 
   /* ==================================================================
@@ -17320,7 +18246,7 @@
     filas: function () { return docC && docC.filas ? JSON.parse(JSON.stringify(docC.filas)) : null; }, crea: docCrea };
 
   /* ---------------- capas ---------------- */
-  var LAYER_GROUPS = { background: ['gBackground', 'gLinks'], architecture: ['gWalls'], areas: ['gAreas'], furniture: ['gFurniture'], electrical: ['gElectrical'], annotation: ['gAnnot'], count: ['gCount'], grid: ['gGridBase'] };
+  var LAYER_GROUPS = { background: ['gBackground', 'gLinks'], architecture: ['gWalls'], areas: ['gAreas'], furniture: ['gFurniture'], electrical: ['gElectrical'], annotation: ['gAnnot'], count: ['gCount'], grid: ['gGridBase'], escaneo: ['gEscaneo'] };
   /* NOMBRES DEL EQUIPO DEL RISER (Edgar, 31/08). Es una casilla, no una
      decisión mía: el que arma el riser decide si quiere el nombre impreso
      dentro de cada caja o la caja limpia. Se guarda con el proyecto. */
@@ -17370,7 +18296,9 @@
       function (ok) {
         if (!ok) return;              // uiConfirm llama SIEMPRE: sin esto, Cancelar tambien borraba
         state.bg = null; state.bg2 = null;
-        pdfLive = {}; scheduleAutosave();   // (auditoria 31/08) sin esto el fondo volvia al recargar
+        var pdfsAntes = docsVivos();
+        pdfLive = {}; ovPdf = null; scheduleAutosave();   // (auditoria 31/08) sin esto el fondo volvia al recargar
+        sueltaPdfs(pdfsAntes);   // (F23, 17/12) y el PDF que ya nadie usa se cierra (se volvía a abrir al pasar por las otras hojas)
         var cb = document.querySelector('#layersBody input[data-layer="background"]');
         if (cb) { cb.checked = true; layerVisible.background = true; G.bg.style.display = ''; }
         updateBgLinesBtn();
@@ -17431,7 +18359,7 @@
      Corre en cada renderBg: solo toca .hidden, .value y textos, y no pelea con
      un deslizador que se está arrastrando. */
   function pintaPanelDer() {
-    var CAPA_NOM = { count: 'Count', electrical: 'Eléctrico', background: 'Fondo', architecture: 'Paredes', annotation: 'Cotas', areas: 'Áreas', furniture: 'Muebles', grid: 'Cuadrícula' };
+    var CAPA_NOM = { count: 'Count', electrical: 'Eléctrico', background: 'Fondo', architecture: 'Paredes', annotation: 'Cotas', areas: 'Áreas', furniture: 'Muebles', grid: 'Cuadrícula', escaneo: 'Escaneo' };
     try {
       var g = function (id) { return document.getElementById(id); };
       var bg = state && state.bg, pc = function (o) { return Math.round((o == null ? 0.7 : o) * 100); };
@@ -17440,7 +18368,8 @@
       var o2 = g('ov2Op'); if (state.bg2 && o2 && document.activeElement !== o2) o2.value = String(pc(state.bg2.opacity));
       var fr = g('rpgFondoRes'); if (fr) fr.textContent = bg ? 'opacidad ' + pc(bg.opacity) + ' %' + (bg.origUrl ? ' · solo líneas' : '') : '';
       var gd = g('btnGuiaDel'); if (gd) gd.hidden = !(state.guia && state.guia.length);
-      var rc = g('btnRecibo'); if (rc) rc.hidden = !ultimoRecibo;
+      var rc = g('btnRecibo'); if (rc) rc.hidden = !(state.escaneos && state.escaneos.length) && !escReciboVivo();  // (F36) después de recargar, el Recibo de cada cuarto
+      try { pintaEscLista(); } catch (eF36) { }
       var pv = g('btnPdfVec'); if (pv) pv.hidden = !(bg && bg.pdfId);
       // capas: cuáles están apagadas, en ámbar
       var off = [];
@@ -17472,6 +18401,14 @@
     try { d.scrollIntoView({ block: 'nearest' }); } catch (e) {}
   }
   // vuelve transparente lo claro y pinta la tinta del color dado (para comparar azul vs rojo)
+  // (F40) la cuenta, aparte: también tiñe el plano nítido que va al papel
+  function tineTinta(px, r, g, bl) {
+    for (var i = 0; i < px.length; i += 4) {
+      var lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+      if (px[i + 3] < 10 || lum > 185) { px[i + 3] = 0; }
+      else { px[i] = r; px[i + 1] = g; px[i + 2] = bl; px[i + 3] = Math.min(255, (255 - lum) * 1.6); }
+    }
+  }
   function tintTo(url, r, g, bl, cb) {
     var img = new Image();
     img.onload = function () {
@@ -17479,20 +18416,18 @@
       cv.width = img.width; cv.height = img.height;
       var ctx = cv.getContext('2d');
       ctx.drawImage(img, 0, 0);
-      var d = ctx.getImageData(0, 0, cv.width, cv.height), px = d.data;
-      for (var i = 0; i < px.length; i += 4) {
-        var lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
-        if (px[i + 3] < 10 || lum > 185) { px[i + 3] = 0; }
-        else { px[i] = r; px[i + 1] = g; px[i + 2] = bl; px[i + 3] = Math.min(255, (255 - lum) * 1.6); }
-      }
+      var d = ctx.getImageData(0, 0, cv.width, cv.height);
+      tineTinta(d.data, r, g, bl);
       ctx.putImageData(d, 0, 0);
       cb(cv.toDataURL('image/png'));
     };
     img.src = url;
   }
   function setBg2(url, pxW, pxH, paperW, paperH, pdf, hoja) {
-    var base = state.bg;
+    var base = state.bg, pdfsAntes = docsVivos();
     ovPdf = pdf && pdf.doc ? pdf : null;   // (26/09) para alinear por los ejes
+    if (ovPdf) ovPdf.hojaObj = state.sheets && state.sheets[state.curSheet];   // (R5, 17/12) de qué hoja es: al borrarla, se cierra
+    sueltaPdfs(pdfsAntes);   // (F23, 17/12) el PDF del overlay anterior se cierra (si no es el de una hoja)
     var w = base ? base.w : 600;
     // si el base ya tiene escala y el overlay sabe su tamaño de papel, entran a la MISMA escala
     if (paperW && base && base.scaleFactor) w = paperW * base.scaleFactor;
@@ -17585,12 +18520,12 @@
      múltiplo de 45° más cercano, y CADA PARED CONSERVA SU LARGO EXACTO.
      Es lo mismo que hace un topógrafo al cerrar una poligonal: se fía de
      las distancias y corrige los ángulos.
-     Medido en los escaneos de Caroline: bedroom_2 −18.5° → queda a
+     Medido en los escaneos de la casa A: bedroom_2 −18.5° → queda a
      escuadra; Master Bedroom −2° y su corte real de 45° SE RESPETA;
      bedroom_1 (que estaba bien) no se toca. Largos: 0.00" de cambio. */
   /* ⚠️ CORRECCIÓN IMPORTANTE (08/28, tras medirlo en los 13 escaneos):
      los ángulos de 19-21° que se estaban marcando como DERIVA del sensor son
-     ESQUINAS REALES de la casa de Caroline. La prueba: en bedroom_2,
+     ESQUINAS REALES de la casa A. La prueba: en bedroom_2,
      living/dining y Kitchen, las paredes de ese segundo grupo son
      perpendiculares ENTRE SÍ y se tocan formando esquina. La deriva es un
      giro que se acumula: reparte las paredes de cualquier manera y NUNCA
@@ -17606,6 +18541,7 @@
     var gr = [];
     W.slice().sort(function (a, b) { return largo(b) - largo(a); }).forEach(function (w) {
       if (largo(w) < 10) return;
+      if (esInc(w)) return;             // (I6) al importar: el pedazo inclinado amarrado no entra en ninguna familia (no se endereza)
       var t = ((Math.atan2(w.y2 - w.y1, w.x2 - w.x1) * 180 / Math.PI % 90) + 90) % 90;
       var g = null;
       for (var i = 0; i < gr.length; i++) if (dist90(gr[i].a, t) < 8) { g = gr[i]; break; }
@@ -17644,11 +18580,18 @@
      cierre. Ese error se reparte entre todos los vértices en proporción a lo
      que llevas andado (regla de Bowditch, la de toda la vida en topografía).
      El cuarto sale cerrado, a escuadra, y con los largos del sensor. */
-  function rectificarYcerrar(W) {
+  /* opts (F28, 18/12/2026; solo lo usa la limpieza al importar):
+       min  = desde cuánto ruido se limpia (por defecto 0.6°)
+       ejes = la familia que ya quedó a <1° de los ejes al girar el cuarto se
+              pone EXACTA a 0/90 (si no, sale a 0.03° y al redondear deja
+              escalones de 1/16") */
+  function rectificarYcerrar(W, opts) {
+    opts = opts || {};
     var L0 = {};
     W.forEach(function (w) { if (!w.id) w.id = uid(); L0[w.id] = largo(w); });
     var gr = gruposDir(W);
     if (!gr.length) return null;
+    if (opts.ejes) gr.forEach(function (g) { if (dist90(g.a, 0) < 1) g.a = 0; });
     var info = gr.map(function (g) {
       return { a: g.a, ft: g.L / 12, n: g.ws.length, real: grupoCoherente(g),
                sep: dist90(g.a, gr[0].a) };
@@ -17661,10 +18604,10 @@
         maxRuido = Math.max(maxRuido, dist90(t, g.a));
       });
     });
-    if (maxRuido < 0.6) return { grupos: info, girada: 0, maxG: 0, yaEstaba: true, maxDL: 0, bucles: 0 };
+    if (maxRuido < (opts.min != null ? opts.min : 0.6)) return { grupos: info, girada: 0, maxG: 0, yaEstaba: true, maxDL: 0, bucles: 0 };
     // cada pared al ángulo exacto de su grupo (giros de 1-4°, nada violento)
     var dest = gr.map(function (g) { return { origen: g.a, corr: 0, exacto: g.a }; });
-    var tocadas = 0, maxG = 0;
+    var tocadas = 0, maxG = 0, MINC = scanFino ? 0.001 : 0.05;
     gr.forEach(function (g) {
       g.ws.forEach(function (w) {
         var a = Math.atan2(w.y2 - w.y1, w.x2 - w.x1) * 180 / Math.PI;
@@ -17672,7 +18615,7 @@
         var d = g.a - t;
         while (d > 45) d -= 90;
         while (d < -45) d += 90;
-        if (Math.abs(d) < 0.05 || Math.abs(d) > 8) return;
+        if (Math.abs(d) < MINC || Math.abs(d) > 8) return;
         w._corr = d; tocadas++; maxG = Math.max(maxG, Math.abs(d));
       });
     });
@@ -17686,18 +18629,62 @@
       var giro = w._corr * Math.PI / 180;
       var a0 = Math.atan2(w.y2 - w.y1, w.x2 - w.x1) + giro;
       var l = largo(w) / 2, mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2;
-      w.x1 = Math.round(mx - Math.cos(a0) * l); w.y1 = Math.round(my - Math.sin(a0) * l);
-      w.x2 = Math.round(mx + Math.cos(a0) * l); w.y2 = Math.round(my + Math.sin(a0) * l);
+      w.x1 = rIn(mx - Math.cos(a0) * l); w.y1 = rIn(my - Math.sin(a0) * l);
+      w.x2 = rIn(mx + Math.cos(a0) * l); w.y2 = rIn(my + Math.sin(a0) * l);
     });
+    /* (rep. F28, 19/12/2026) al importar: girar cada pedazo sobre SU medio
+       separa los pedazos de una pared que venía fuera de escuadra (o que el
+       Depurador del teléfono ya había juntado en una sola recta ladeada):
+       quedaba un quiebre de 1/4"–1/3". Ya derechos, se llevan a su eje común
+       antes de soldar (alineaPedazos; solo los corridos menos de ESC_MIN). */
+    if (scanFino) { alineaPedazos(W); ajustaEscalones(W); }
     snapTJunctions(W); weldCorners(W, 10); unbendTees(W, 3.5);
+    /* (revisión 19/12/2026, R6) al importar: las esquinas en L que la soldadura
+       dejó cerradas se apuntan, porque devolver el largo medido (abajo) mueve
+       las dos puntas de cada pared y las vuelve a abrir. Hasta 4.5" las cerraba
+       después la microSolda (al cruce de los ejes: lo mismo que aquí); con un
+       escalón conservado o con ruido de 1–3° en paredes largas el hueco quedaba
+       en 4.56"–4.75" y la esquina se quedaba ABIERTA (HEAD la cerraba). Solo
+       se cierran las que estaban cerradas, al cruce de sus dos ejes (ninguna
+       pared se ladea), y hasta los 10" de la soldadura. Fuera de la
+       importación (Rectificar) no cambia nada. */
+    var esqL = [];
+    if (scanFino) {
+      var cuenta = {};
+      for (var i1 = 0; i1 < W.length; i1++) for (var j1 = i1 + 1; j1 < W.length; j1++) ['1', '2'].forEach(function (ea) {
+        ['1', '2'].forEach(function (eb) {
+          var a = W[i1], b = W[j1];
+          if (Math.hypot(a['x' + ea] - b['x' + eb], a['y' + ea] - b['y' + eb]) > 1e-6) return;
+          var g = Math.abs(Math.atan2(a.y2 - a.y1, a.x2 - a.x1) - Math.atan2(b.y2 - b.y1, b.x2 - b.x1)) * 180 / Math.PI % 180;
+          if (Math.min(g, 180 - g) < 30) return;
+          esqL.push([a, ea, b, eb]);
+          cuenta[a.id + ea] = (cuenta[a.id + ea] || 0) + 1; cuenta[b.id + eb] = (cuenta[b.id + eb] || 0) + 1;
+        });
+      });
+      // solo las esquinas de DOS puntas (un nudo de tres no se toca aquí)
+      esqL = esqL.filter(function (c) { return cuenta[c[0].id + c[1]] === 1 && cuenta[c[2].id + c[3]] === 1; });
+    }
     // el largo medido manda: se le devuelve a cada pared el suyo
     W.forEach(function (w) {
       var l0 = L0[w.id], l = largo(w);
       delete w._corr;
       if (!l0 || !l || Math.abs(l - l0) < 0.6) return;
       var mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2, k = l0 / l;
-      w.x1 = Math.round(mx + (w.x1 - mx) * k); w.y1 = Math.round(my + (w.y1 - my) * k);
-      w.x2 = Math.round(mx + (w.x2 - mx) * k); w.y2 = Math.round(my + (w.y2 - my) * k);
+      w.x1 = rIn(mx + (w.x1 - mx) * k); w.y1 = rIn(my + (w.y1 - my) * k);
+      w.x2 = rIn(mx + (w.x2 - mx) * k); w.y2 = rIn(my + (w.y2 - my) * k);
+    });
+    esqL.forEach(function (c) {
+      var a = c[0], ea = c[1], b = c[2], eb = c[3];
+      var ax = a['x' + ea], ay = a['y' + ea], bx = b['x' + eb], by = b['y' + eb];
+      var d = Math.hypot(ax - bx, ay - by);
+      if (d < 1e-6 || d > 10) return;
+      var oa = ea === '1' ? '2' : '1', ob = eb === '1' ? '2' : '1';
+      var ux = ax - a['x' + oa], uy = ay - a['y' + oa], vx = bx - b['x' + ob], vy = by - b['y' + ob];
+      var den = ux * vy - uy * vx;
+      if (Math.abs(den) < 1e-9) return;
+      var t = ((bx - ax) * vy - (by - ay) * vx) / den, ix = ax + ux * t, iy = ay + uy * t;
+      if (Math.hypot(ix - ax, iy - ay) > 10 || Math.hypot(ix - bx, iy - by) > 10) return;
+      a['x' + ea] = ix; a['y' + ea] = iy; b['x' + eb] = ix; b['y' + eb] = iy;
     });
     var maxDL = 0;
     W.forEach(function (w) { if (L0[w.id]) maxDL = Math.max(maxDL, Math.abs(largo(w) - L0[w.id])); });
@@ -17819,7 +18806,7 @@
     });
     // ——— 3. direcciones de la casa: cuáles son reales y cuáles ruido ———
     // (esto se corrigió el 08/28: los ángulos de 19-21° de la casa de
-    //  Caroline NO son deriva del sensor, son esquinas de verdad. Se
+    //  la casa A NO son deriva del sensor, son esquinas de verdad. Se
     //  distinguen porque sus paredes son perpendiculares entre sí y se
     //  tocan. Ver gruposDir/grupoCoherente.)
     var gr = gruposDir(W);
@@ -17899,7 +18886,8 @@
       });
     }
     // ——— 5. cuartos sin nombre: qué son ———
-    var rooms = roomsPre;
+    // (G5) los sq ft por la raya de las paredes de un escaneo (como el rótulo); un plano a mano, igual que siempre
+    var Wr = paredesPorRaya(W), rooms = Wr === W ? roomsPre : detectRoomPolys(Wr);
     var conNombre = state.texts.filter(function (t) { return !/SQ FT/i.test(t.text); });
     var anon = rooms.filter(function (r) {
       return !conNombre.some(function (t) { return ptInPoly(t.x, t.y, r.poly); });
@@ -17966,7 +18954,7 @@
   }
 
   /* EL ASISTENTE YA NO TOCA EL PLANO (Edgar, 30/08, después de que le
-     destrozara la casa de Caroline: "supuestamente había paredes que no
+     destrozara la casa A: "supuestamente había paredes que no
      estaban rectas y lo que hizo fue joroba rlas, porque sí estaban rectas").
      Tenía razón y el fallo era de raíz, el MISMO que ya me había cazado con
      el SHIFT: el chequeo medía cada pared contra los ejes DEL PAPEL. Su casa
@@ -18079,7 +19067,8 @@
         L.push(' w' + iw + ' ' + o.type + ' ' + Math.round(o.w) + '"');
       });
     }
-    var rooms = detectRoomPolys(state.walls);
+    // (G5 · C10) por la raya de las paredes de un escaneo: los mismos SQ FT que el rótulo (no por el centro)
+    var rooms = detectRoomPolys(paredesPorRaya(state.walls));
     if (rooms.length) {
       L.push('CUARTOS CERRADOS:');
       rooms.forEach(function (r) {
@@ -18983,14 +19972,82 @@
     applyView();
   }
   // 📏 la medida real manda: se corrige la pared Y se arrastra lo pegado
+  /* (revisión 20/12/2026, C1) LO QUE MIDE UNA PARED DE CARA A CARA, que es lo que da la cinta (nadie mide por
+     el centro de una pared). «Largo» y 📏 medían por la línea del centro: en una pared del contorno que
+     creció hacia afuera (F38) eso son 4½" de más, y al meter la cinta de Edgar en 📏 el cuarto quedaba 4½"
+     chico. Cada cara se mide de punta a punta de su relleno (computeJoins: p del lado +n, m del lado −n), y
+     se ve de qué lado hay un cuarto cerrado para saber cuál es la de adentro. Los cuartos se recuerdan
+     mientras las paredes no cambien. */
+  var carasMemo = { k: null, rooms: [] };
+  function carasDePared(w, juntas, sinCuartos) {
+    var J = juntas ? juntas[w.id] : null;
+    if (!J) { try { J = computeJoins().joins[w.id]; } catch (eJ) { J = null; } }
+    var g = wallGeom(w), t = w.t / 2;
+    var S = J && J.s && J.s.p ? J.s : { p: [w.x1 + g.nx * t, w.y1 + g.ny * t], m: [w.x1 - g.nx * t, w.y1 - g.ny * t] };
+    var E = J && J.e && J.e.p ? J.e : { p: [w.x2 + g.nx * t, w.y2 + g.ny * t], m: [w.x2 - g.nx * t, w.y2 - g.ny * t] };
+    var lp = (E.p[0] - S.p[0]) * g.ux + (E.p[1] - S.p[1]) * g.uy, lm = (E.m[0] - S.m[0]) * g.ux + (E.m[1] - S.m[1]) * g.uy;
+    if (sinCuartos) return { p: lp, m: lm, centro: g.len, dentro: null, dos: false };
+    var k = state.walls.length + ':' + state.walls.reduce(function (s, q) { return s + q.x1 + 3 * q.y1 + 7 * q.x2 + 11 * q.y2 + 13 * q.t; }, 0);
+    if (carasMemo.k !== k || carasMemo.arr !== state.walls) {
+      var rooms = [];
+      try { rooms = state.walls.length <= 1500 ? detectRoomPolys(state.walls) : []; } catch (eR) { rooms = []; }
+      carasMemo = { k: k, arr: state.walls, rooms: rooms };
+    }
+    var mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2, d = t + 6;
+    var enP = carasMemo.rooms.some(function (r) { return ptInPoly(mx + g.nx * d, my + g.ny * d, r.poly); });
+    var enM = carasMemo.rooms.some(function (r) { return ptInPoly(mx - g.nx * d, my - g.ny * d, r.poly); });
+    return { p: lp, m: lm, centro: g.len, dentro: enP && !enM ? 'p' : enM && !enP ? 'm' : null, dos: enP && enM };
+  }
+  /* (G9, 22/12/2026) las cotas del escaneo que miden una cara de estas paredes. Al corregir una con 📏, su cota
+     seguía diciendo el número de antes. Devuelve lo que las lleva a donde queden esas caras. */
+  function cotasDeParedes(ws) {
+    var esq = function (w, J, k) { return J && J.s && J.s.p && J.e && J.e.p ? [J.s[k], J.e[k]] : null; };
+    var J0 = computeJoins().joins, L = [], ya = [];
+    ws.forEach(function (w) {
+      var g = wallGeom(w);
+      ['p', 'm'].forEach(function (k) {
+        var C = esq(w, J0[w.id], k); if (!C) return;
+        var toca = function (x, y, q) { var dx = x - q[0], dy = y - q[1]; return Math.abs(dx * g.ux + dy * g.uy) <= 1 / 8 && Math.abs(dx * g.nx + dy * g.ny) <= w.t / 2 + 1 / 8; };
+        (state.dims || []).forEach(function (d) {
+          if (d.meas || ya.indexOf(d) >= 0) return;
+          var al = toca(d.x1, d.y1, C[0]) && toca(d.x2, d.y2, C[1]) ? 0 : toca(d.x1, d.y1, C[1]) && toca(d.x2, d.y2, C[0]) ? 1 : -1;
+          if (al < 0) return;
+          ya.push(d); L.push({ d: d, w: w, k: k, a: C[al], b: C[1 - al], al: al, o: [d.x1, d.y1, d.x2, d.y2] });
+        });
+      });
+    });
+    return function () {
+      if (!L.length) return 0;
+      var J1 = computeJoins().joins, n = 0;
+      L.forEach(function (q) {
+        var C = esq(q.w, J1[q.w.id], q.k); if (!C) return;
+        var a = C[q.al], b = C[1 - q.al], d = q.d;
+        d.x1 = f38Num(q.o[0] + a[0] - q.a[0]); d.y1 = f38Num(q.o[1] + a[1] - q.a[1]);
+        d.x2 = f38Num(q.o[2] + b[0] - q.b[0]); d.y2 = f38Num(q.o[3] + b[1] - q.b[1]);
+        if (Math.abs(Math.hypot(d.x2 - d.x1, d.y2 - d.y1) - Math.hypot(q.o[2] - q.o[0], q.o[3] - q.o[1])) > 1 / 32) n++;
+      });
+      return n;
+    };
+  }
   function corregirMedida() {
     var msg = $('#aiMedMsg');
     var e = sel && sel.kind === 'wall' ? findSel() : null;
     if (!e) { msg.textContent = '⚠️ Primero selecciona en el plano la pared que mediste (cierra esto, tócala, y vuelve a abrir el asistente).'; return; }
     var v = parseDist($('#aiMed').value);
-    if (!v || v < 2) { msg.textContent = '⚠️ Escribe la medida, por ejemplo 12\' 4 1/2" o 148.5'; return; }
+    if (!v || v < 2) { msg.textContent = '⚠️ Escribe la medida, por ejemplo 12\' 4 1/2" o 148.5"'; return; }      // (E8) con comillas: un número pelado son PIES
     var L0 = largo(e);
-    pushUndo();
+    /* (decisión 3 de Edgar, 22/12/2026) por la cara de adentro SOLO en las paredes de un escaneo con el dato del
+       grueso; en las demás (dibujadas a mano, escaneos de antes), por el centro y a la pulgada, como la v36.J.
+       (C1) la cinta mide una CARA: la de adentro si la pared tiene cuarto de un solo lado; si no se sabe y las
+       dos caras miden distinto, la más corta (y se dice). El centro se alarga o se acorta lo que falte. */
+    var deEsc = f38EsEscaneo(e), cz = deEsc ? carasDePared(e) : null;
+    var lado = !cz ? null : cz.dentro || (Math.abs(cz.p - cz.m) <= 1 / 32 ? 'p' : cz.p <= cz.m ? 'p' : 'm');
+    var F0 = cz ? cz[lado] : L0;
+    var queCara = !cz ? '' : cz.dentro ? 'por la cara de adentro (la del cuarto)' : Math.abs(cz.p - cz.m) <= 1 / 32 ? 'de cara a cara' : 'por la cara más corta (no se sabe de qué lado está el cuarto: revisa)';
+    // (RM9) en un escaneo, a 1/16": con la precisión de la obra (1/8") una corrección de 1/16" salía «X → X»
+    function fm(x) { return cz ? f38Pies(x).replace("' ", "'-").replace(/'-(\d+\/)/, "'-0 $1") : fmtFtIn(x); }
+    function mideAhora() { return cz ? carasDePared(e, null, true)[lado] : largo(e); }
+    var antes = snapshot();                      // el paso de Ctrl+Z: solo se guarda si la medida quedó
     // ¿qué extremo está más "suelto"? ese es el que se mueve
     function pegados(px, py) {
       var n = 0;
@@ -19004,24 +20061,94 @@
     var n1 = pegados(e.x1, e.y1), n2 = pegados(e.x2, e.y2);
     var mueve2 = n2 <= n1;                       // se mueve el extremo con menos pegado
     var ux = (e.x2 - e.x1) / L0, uy = (e.y2 - e.y1) / L0;
-    var d = v - L0;
-    var ax, ay, bx, by;
-    if (mueve2) { ax = e.x2; ay = e.y2; bx = Math.round(e.x2 + ux * d); by = Math.round(e.y2 + uy * d); e.x2 = bx; e.y2 = by; }
-    else { ax = e.x1; ay = e.y1; bx = Math.round(e.x1 - ux * d); by = Math.round(e.y1 - uy * d); e.x1 = bx; e.y1 = by; }
-    // arrastrar lo que estaba pegado a ese extremo (la esquina no se abre)
-    var movidas = 0;
-    state.walls.forEach(function (o) {
-      if (o === e) return;
-      ['1', '2'].forEach(function (k) {
-        if (Math.hypot(o['x' + k] - ax, o['y' + k] - ay) < 6) {
-          o['x' + k] = bx; o['y' + k] = by; movidas++;
-        }
+    /* (E2, 22/12/2026) UNA PUNTA QUE MUERE EN T no se empuja a través de la pared donde llega: juntaba los dos
+       cuartos en uno. t = esa pared; pasa = cuánto se puede alargar hasta su centro. Si la otra punta no llega en
+       T, se mueve la otra; si no, no se mueve nada y se dice. */
+    function enT(k) {
+      var px = e['x' + k], py = e['y' + k], sg = k === 2 ? 1 : -1, r = null;
+      state.walls.forEach(function (o) {
+        if (o === e) return;
+        var g = wallGeom(o), cr = ux * g.nx + uy * g.ny, s = distToSeg(px, py, o.x1, o.y1, o.x2, o.y2);
+        // en su cuerpo, no en su punta (a menos de 6" es una esquina: se arrastra con ella)
+        if (Math.abs(cr) < 0.05 || s.d > o.t / 2 + 0.75 || s.t * g.len < 6 || (1 - s.t) * g.len < 6) return;
+        var pasa = ((o.x1 - px) * g.nx + (o.y1 - py) * g.ny) / (cr * sg);
+        if (!r || pasa < r.pasa) r = { t: o, pasa: pasa };
       });
-    });
+      return r;
+    }
+    /* (RM6, 22/12/2026) la regla de la T, solo en paredes de un escaneo: a mano, como en la v36.J (decisión 3).
+       (RM2) y sin holgura: con 1/16" de más la punta entraba en la pared de enfrente y daba ✅ sin cambiar la cara. */
+    var T = cz ? enT(mueve2 ? 2 : 1) : null, falta = v - F0, otraPunta = false;
+    if (T && falta > T.pasa + 1e-6) {
+      if (enT(mueve2 ? 1 : 2)) { noSePudo('las dos puntas llegan en T a otras paredes'); return; }
+      mueve2 = !mueve2; otraPunta = true; T = null;
+    }
+    function noSePudo(porque) {
+      msg.textContent = '❌ No se pudo: ' + porque + ', así que no puede quedar en ' + fm(v) + ' (mide ' + fm(F0) + (cz ? ' ' + queCara : '') + '). No se movió nada. Corrige o mueve la pared donde llega y vuelve a probar.';
+      setHint('📏 No se pudo dejar la pared en ' + fm(v) + ': no se movió nada');
+    }
+    // (C1) a lo largo de la pared; en las de un escaneo a 1/16" (a la pulgada la pared quedaba torcida 1/8")
+    var movidas = 0, pegadas = null, orig = [e.x1, e.y1, e.x2, e.y2], origP = [], cotas = null, red = cz ? r16 : Math.round;
+    function mueve(d) {
+      var ax, ay, bx, by;
+      if (mueve2) { ax = e.x2; ay = e.y2; bx = red(e.x2 + ux * d); by = red(e.y2 + uy * d); }
+      else { ax = e.x1; ay = e.y1; bx = red(e.x1 - ux * d); by = red(e.y1 - uy * d); }
+      // arrastrar lo que estaba pegado a ese extremo (la esquina no se abre); las mismas puntas en cada vuelta
+      if (!pegadas) {
+        pegadas = [];
+        state.walls.forEach(function (o) {
+          if (o === e) return;
+          ['1', '2'].forEach(function (k) { if (Math.hypot(o['x' + k] - ax, o['y' + k] - ay) < 6) pegadas.push([o, k]); });
+        });
+        /* (RM3, 22/12/2026) en un escaneo, si la esquina está cerrada, solo lo que llega a ELLA (a 1/2"): con 6" se iban
+           también las dos puntas del costado de una pilastra de 4" (largo 0) y la pared de más allá, ladeada. */
+        var just = cz ? pegadas.filter(function (q) { return Math.hypot(q[0]['x' + q[1]] - ax, q[0]['y' + q[1]] - ay) <= 0.5; }) : [];
+        if (just.length) pegadas = just;
+        movidas = pegadas.length;
+        origP = pegadas.map(function (q) { return [q[0]['x' + q[1]], q[0]['y' + q[1]]]; });
+        if (cz) cotas = cotasDeParedes(pegadas.map(function (q) { return q[0]; }).concat([e]));      // (G9) antes de mover nada
+      }
+      if (mueve2) { e.x2 = bx; e.y2 = by; } else { e.x1 = bx; e.y1 = by; }
+      pegadas.forEach(function (q) { q[0]['x' + q[1]] = bx; q[0]['y' + q[1]] = by; });
+    }
+    var corrido = falta;
+    mueve(falta);
+    /* la esquina pudo cambiar un poco (la pared arrastrada se ladea): se vuelve a medir la cara, hasta 1/32". Una
+       punta en T no cambia la cara hasta que sale del grueso de la otra: por eso las vueltas de más */
+    for (var it = 0; cz && it < 40; it++) {
+      var F1 = mideAhora();
+      if (Math.abs(v - F1) <= 1 / 32) break;
+      corrido += v - F1;
+      if (T && corrido > T.pasa + 1e-6) break;      // (RM2) ni en las vueltas se pasa de la pared donde llega
+      mueve(v - F1);
+    }
+    /* (E2) nunca ✅ sin comprobar: si no quedó en lo tecleado (a 1/16"; por el centro, a la pulgada, como siempre),
+       todo vuelve a donde estaba y se dice. (RM2) Tampoco si la cara quedó igual que al empezar (el 1/16" de margen lo
+       daba por bueno), ni (RM3) si una de las que se arrastraron quedó sin largo. */
+    var F2 = mideAhora(), quieta = cz && Math.abs(falta) > 1 / 32 && Math.abs(F2 - F0) <= 1 / 64;
+    var sinLargo = cz && pegadas.some(function (q) { return largo(q[0]) < 0.5; });
+    if (quieta || sinLargo || !(Math.abs(F2 - v) <= (cz ? 1 / 16 + 1e-6 : 0.75))) {
+      e.x1 = orig[0]; e.y1 = orig[1]; e.x2 = orig[2]; e.y2 = orig[3];
+      pegadas.forEach(function (q, i) { q[0]['x' + q[1]] = origP[i][0]; q[0]['y' + q[1]] = origP[i][1]; });
+      noSePudo(T ? 'esa punta llega en T a otra pared' : 'las paredes que tocan esa esquina no la dejan');
+      return;
+    }
+    pushUndo(antes);
+    var nCotas = cotas ? cotas() : 0;
     refresh(); renderSel();
-    msg.textContent = '✅ Corregida: ' + fmtFtIn(L0) + ' → ' + fmtFtIn(v) +
-      (movidas ? ' · se arrastraron ' + movidas + ' extremo(s) pegado(s) para no abrir la esquina' : '') + ' · Ctrl+Z lo deshace';
-    setHint('📏 Pared corregida a ' + fmtFtIn(v) + ' — la medida de la obra manda sobre el escáner');
+    var arrastra = (movidas ? ' · se arrastraron ' + movidas + ' extremo(s) pegado(s) para no abrir la esquina' : '') +
+      (otraPunta ? ' · se movió la otra punta, porque ésta llega en T a otra pared' : '');
+    if (!cz) {
+      msg.textContent = '✅ Corregida: ' + fmtFtIn(L0) + ' → ' + fmtFtIn(v) + arrastra + ' · Ctrl+Z lo deshace';
+      setHint('📏 Pared corregida a ' + fmtFtIn(v) + ' — la medida de la obra manda sobre el escáner');
+      return;
+    }
+    var solto = T && !enT(mueve2 ? 2 : 1);
+    msg.textContent = '✅ Corregida ' + queCara + ': ' + fm(F0) + ' → ' + fm(v) + ' (por el centro: ' + fm(L0) + ' → ' + fm(largo(e)) + ')' + arrastra +
+      (solto ? ' · ⚠️ quedó despegada de la pared donde llegaba en T: revísala' : '') +
+      (nCotas ? ' · ' + nCotas + (nCotas === 1 ? ' cota siguió' : ' cotas siguieron') + ' a su pared' : '') +
+      (state.texts.some(function (t) { return /SQ FT/i.test(t.text || ''); }) ? ' · los SQ FT del rótulo siguen siendo los del escaneo' : '') + ' · Ctrl+Z lo deshace';
+    setHint('📏 Pared corregida a ' + fm(v) + ' de cara a cara — la medida de la obra manda sobre el escáner');
   }
   var dsz = $('#doorSize');
   if (dsz) dsz.addEventListener('change', function () {
@@ -19055,11 +20182,14 @@
     return Object.keys(raiz).length;
   }
   $('#btnRecibo').addEventListener('click', function () {
-    if (!ultimoRecibo) {
+    /* (F36) sin un escaneo de esta sesión (p. ej. después de recargar), el Recibo de cada cuarto de la hoja, que se guarda con su capa.
+       (U4/U5) el del último escaneo se vuelve a armar al abrirlo (cómo está cada cuarto ahora), y si sus capas ya no están, el de la hoja */
+    var txtRec = escTextoRecibo();
+    if (!txtRec) {
       uiAlert('Todavía no has importado ningún escaneo en esta sesión.\n\nAbre un JSON de MXP Scan y aquí te queda el recibo: lo que trae el archivo contra lo que se dibujó, línea por línea.');
       return;
     }
-    uiAlert(ultimoRecibo);
+    uiAlert(txtRec);
   });
   $('#btnWeld').addEventListener('click', function () {
     if (!state.walls.length) { uiAlert('No hay paredes en esta hoja.'); return; }
@@ -19101,6 +20231,8 @@
       }
     }
     var universo = soloSel || state.walls;
+    // (F36 · G1/G2) dónde está la capa 📷 de cada escaneo antes de soldar: soldar no la mueve
+    var escA = null; try { escA = escAntesDeSoldar(); } catch (eF36) { escA = null; }
     // FOTO de cómo estaba cada pared antes de tocarla (para el candado)
     var foto = {};
     universo.forEach(function (w) {
@@ -19309,6 +20441,8 @@
     });
     limpiaHuerfanas();
     orientaDrySide();          // el forro del bloque, siempre para adentro
+    // (F36 · G1/G2) cada capa se vuelve a anclar, en su mismo sitio, a las paredes que ahora son de su cuarto
+    try { escDespuesDeSoldar(escA); } catch (eF36) { }
     refresh(); refreshCounts();
     setHint('🧲 ' + (soloSel ? 'Soldadas solo las paredes seleccionadas' : 'Armado soldado') + ': ' +
       antes + '→' + state.walls.length + ' paredes' + (soloSel ? '' : ', ' + rooms.length + ' cuarto(s) cerrados') +
@@ -19351,6 +20485,7 @@
   });
   $('#btnOvOff').addEventListener('click', function () {
     state.bg2 = null;
+    var pdfsAntes = docsVivos(); ovPdf = null; sueltaPdfs(pdfsAntes);   // (F23, 17/12) su PDF se cierra (si no es el de una hoja)
     if (state.bg && state.bg.origUrl) { state.bg.url = state.bg.origUrl; delete state.bg.origUrl; }
     renderBg(); updateOvUI(); updateBgLinesBtn(); scheduleAutosave();
     setHint('Overlay quitado — el plano base volvió a su color original.');
@@ -19652,7 +20787,7 @@
   /* ================= FASE 7.4 — ☁ PROYECTOS =================
      Una sola pantalla con TODO: lo que está en este aparato, lo que está en la
      nube y lo que está en los dos. Abrir, duplicar, borrar, y meter de golpe
-     varios .mxp.json (los 13 de Caroline, por ejemplo). */
+     varios .mxp.json (los 13 de la casa A, por ejemplo). */
   var pmFilas = [];
   function pmAbrir() {
     $('#projModal').hidden = false;
@@ -19705,17 +20840,23 @@
   function abrirDeNube(f) {
     if (!f) return;
     var tam = f.tam || f.tamano ? ' (' + Math.max(1, Math.round((+f.tam || +f.tamano || 0) / 1048576)) + ' MB)' : '';
+    // (F24, 17/12) bajar de la nube también es una elección: si mientras baja eliges otra cosa, gana esa
+    var tok = ++abriendoTok;
+    eligiendo = { tok: tok, id: 'nube:' + f.id };   // (CAMBIO-1, 17/12) la lista marca la de la nube mientras baja
+    pintaLista();   // (F24, 17/12 · ronda 3, L2) en el acto, también desde Proyectos → Abrir (antes seguía marcando la abierta)
     setHint('⏳ Bajando «' + (f.nombre || 'Proyecto') + '» de la nube' + tam + '…');
     bajaProyecto(f, function (o, err) {
-      if (!o) { uiAlert('No se pudo bajar de la nube: ' + (err || 'error')); setHint(''); pintaLista(); return; }
-      if (validaProyecto(o)) { uiAlert('El proyecto de la nube llegó dañado.'); setHint(''); pintaLista(); return; }
+      if (tok !== abriendoTok) return;
+      if (!o) { eleccionHecha(tok); uiAlert('No se pudo bajar de la nube: ' + (err || 'error')); setHint(''); pintaLista(); return; }
+      if (validaProyecto(o)) { eleccionHecha(tok); uiAlert('El proyecto de la nube llegó dañado.'); setHint(''); pintaLista(); return; }
       cierraPendiente(function () {
-        try { restoreProject(o); } catch (e) { uiAlert('No se pudo abrir: ' + (e && e.message || 'error')); return; }
+        eleccionHecha(tok);
+        try { restoreProject(o); } catch (e) { uiAlert('No se pudo abrir: ' + (e && e.message || 'error')); pintaLista(); return; }
         state.project.revNube = f.revNube != null ? f.revNube : (f.rev || 0);   // (7.5) sincronizado con lo que bajó
         try { guardaEnBiblioteca(false, null, { forzar: true }); } catch (e5) {}
         renderSheetTabs(); pmCerrar(); pintaLista();
         setHint('☁ ' + (state.project.name || 'Proyecto') + ' bajado de la nube');
-      });
+      }, tok);
     });
   }
   function pmAccion(acc, f) {
@@ -19909,22 +21050,40 @@
       revisaNube('abrir');
       return;
     }
+    /* (17/12) en conflicto, tocar la nube vuelve a abrir el cuadro de las 3 opciones AL
+       MOMENTO, con la ficha que ya se vio: sin «Subiendo ahora…» ni ir a la red antes
+       (en el iPad de Edgar tardaba y no se entendía). La nube se mira al elegir. */
+    var idT = state.project.id;
+    if (nube.conflictoAbierto) { if (document.getElementById('askModal').hidden) setHint('☁ Resolviendo el conflicto con la nube…'); return; }
+    // (NUBE-1) vale mientras el conflicto sabido siga sin resolver, aunque el estado haya pasado a «pendiente» por seguir dibujando
+    if (nubeActiva() && nube.filaConf[idT] && navigator.onLine !== false && !nube.subiendo && (nube.estado === 'conflicto' || nube.estado === 'espera' || nube.estado === 'ok')) {
+      delete nube.pospuestos[idT];
+      nube.conflictoAbierto = true;
+      dialogoConflicto(nube.filaConf[idT], true);
+      return;
+    }
     nubeAhora();
   }
   (function () { ['#nubePill', '#nubePunto'].forEach(function (s) { var np = $(s); if (np) np.addEventListener('click', nubeToque); }); })();
   $('#pjLista').addEventListener('change', function () {
     var v = String(this.value || '');
+    if (v === LISTA_ABRIENDO) { pintaLista(); return; }   // (F24, 17/12 · ronda 3, L3) «⏳ Abriendo…» no es una obra (no se puede elegir; por si acaso)
     if (v.indexOf('nube:') === 0) {
       var id = v.slice(5), f = null;
       (nubeLista.filas || []).forEach(function (r) { if (r.id === id) f = r; });
-      pintaLista();   // el select vuelve al abierto mientras baja
-      if (f) abrirDeNube(f); else refrescaNubeLista();
+      // (CAMBIO-1, 17/12) mientras baja, la lista sigue marcando la de la nube (antes volvía a la abierta y
+      // elegir la abierta otra vez no hacía nada: la de la nube se abría igual)
+      if (f) abrirDeNube(f); else { pintaLista(); refrescaNubeLista(); }   // (F24, 17/12 · ronda 3, L2) abrirDeNube ya repinta
       return;
     }
+    // (F24, 17/12) «(este proyecto aún no se ha guardado)» es la obra abierta: elegirla también cuenta
+    if (!v) { sigueAbierta(); return; }
     abrirDeBiblioteca(v);
   });
   $('#pjNuevo').addEventListener('click', function () {
-    if (!hayAlgoQueGuardar()) { setHint('Este proyecto ya está vacío'); return; }
+    // (F24, 17/12) aunque no haga falta uno nuevo, el toque cuenta: lo que estuviera por abrirse ya no se abre
+    // (CAMBIO-2, 17/12) …pero solo si de verdad había algo por abrirse (si no, cancelaba la bajada automática de la nube)
+    if (!hayAlgoQueGuardar()) { if (eligiendoAhora()) ++abriendoTok; eligiendo = null; setHint('Este proyecto ya está vacío'); pintaLista(); return; }
     nuevoProyecto();
   });
 
@@ -19979,7 +21138,7 @@
   }
   // los campos que todo proyecto trae (para comparar dos copias del mismo con la misma forma)
   function normPj(st) { st.project = Object.assign({ name: '', client: '', address: '', job: '' }, st.project || {}); return st; }
-  var COPIA_POR_HOJA = ['walls', 'openings', 'symbols', 'texts', 'dims', 'areas', 'wires', 'leaders', 'inks', 'counts', 'bg', 'bg2', 'guia', 'huecos', 'bgEnHoja'];
+  var COPIA_POR_HOJA = ['walls', 'openings', 'symbols', 'texts', 'dims', 'areas', 'wires', 'leaders', 'inks', 'counts', 'bg', 'bg2', 'guia', 'huecos', 'escaneos', 'bgEnHoja'];
   // lo que se escribe solo al abrir un proyecto: si vale lo de siempre, es como si no estuviera
   var COPIA_DEFECTOS = { printScale: 'fit', printSello: '', printPapel: 'carta', printSheet: 'limpia' };
   // JSON con las llaves en orden: el mismo proyecto guardado dos veces puede traerlas en otro orden
@@ -20331,6 +21490,8 @@
       texts: state.texts, dims: state.dims, areas: state.areas,
       wires: state.wires, leaders: state.leaders, bg: state.bg, bg2: state.bg2,
       guia: state.guia, huecos: state.huecos, inks: state.inks, counts: state.counts,
+      // (F36) solo si la hoja tiene capa 📷: las hojas de siempre se guardan letra por letra igual que antes
+      escaneos: (state.escaneos && state.escaneos.length) ? state.escaneos : undefined,
       view: { tx: view.tx, ty: view.ty, z: view.z }
     });
   }
@@ -20356,7 +21517,11 @@
     function col(o) { if (o.color != null) o.color = colorSeguro(o.color); }
     function nums(o, campos) { campos.forEach(function (k) { if (o[k] != null) { var v = N(o[k], null); if (v == null) delete o[k]; else o[k] = v; } }); }
     state.walls = (state.walls || []).filter(function (w) { return w && typeof w === 'object'; });
-    state.walls.forEach(function (w) { nums(w, ['x1', 'y1', 'x2', 'y2', 't', 'op']); });
+    state.walls.forEach(function (w) {
+      nums(w, ['x1', 'y1', 'x2', 'y2', 't', 'op']);
+      // (S10) el dato del grueso de una pared copiada de un escaneo: el mismo filtro que el de la capa (saneaEscaneos)
+      if (w.f38 != null && !f38DatoSano(w.f38)) delete w.f38;
+    });
     (state.openings || []).forEach(function (o) { nums(o, ['pos', 'w', 'swing', 'hinge', 'op']); });
     (state.symbols || []).forEach(function (o) {
       nums(o, ['x', 'y', 'rot', 'scale', 'sx', 'sy', 'op']);
@@ -20369,11 +21534,12 @@
       }
     });
     (state.texts || []).forEach(function (o) { nums(o, ['x', 'y', 'size', 'rot', 'op']); col(o); if (o.text != null) o.text = String(o.text); });
-    (state.dims || []).forEach(function (o) { nums(o, ['x1', 'y1', 'x2', 'y2', 'off', 'op']); });
+    (state.dims || []).forEach(function (o) { nums(o, ['x1', 'y1', 'x2', 'y2', 'off', 'op']); saneaFmtCota(o); });
     (state.areas || []).forEach(function (o) { if (o.pts) o.pts = pts(o.pts); nums(o, ['lw', 'rot', 'rc', 'op', 'glifoK', 'rellenoOp']); col(o); if (o.relleno != null) o.relleno = colorSeguro(o.relleno); if (o.arco != null && !CLOUD_ARCS[o.arco]) delete o.arco; if (o.ledRot != null && o.ledRot !== 'encima' && o.ledRot !== 'no') delete o.ledRot; if (o.cond != null) { if (typeof o.cond !== 'object') delete o.cond; else o.cond = condDe(o); } if (o.bul) o.bul = Array.isArray(o.bul) ? o.bul.map(function (b) { return N(b, 0); }) : undefined; });
     (state.wires || []).forEach(function (o) { nums(o, ['x1', 'y1', 'x2', 'y2', 'lw', 'bulge', 'side', 'op']); if (o.label != null) o.label = String(o.label); });
     (state.leaders || []).forEach(function (o) { nums(o, ['x', 'y', 'tx', 'ty', 'size', 'op', 'bold', 'italic']); col(o); if (o.text != null) o.text = String(o.text); if (o.font != null && !TEXT_FONTS[o.font]) delete o.font; if (o.align != null && !TEXT_ANCHOR[o.align]) delete o.align; });
     (state.inks || []).forEach(function (o) { if (o.pts) o.pts = pts(o.pts); nums(o, ['lw', 'op', 'k']); col(o); });
+    state.escaneos = saneaEscaneos(state.escaneos);   // (F36) la capa 📷: lo que no se pueda dibujar, fuera
     state.counts = (state.counts || []).filter(function (o) { return o && typeof o === 'object'; });
     state.counts.forEach(function (o) { nums(o, ['x', 'y']); if (o.cat != null) o.cat = String(o.cat).slice(0, 40); if (o.ia != null) { o.ia = +o.ia; if (!(o.ia >= 0 && o.ia <= 100)) delete o.ia; } if (o.iaNota != null) { o.iaNota = String(o.iaNota).slice(0, 120); if (!o.iaNota) delete o.iaNota; } if (o.ckt != null) { o.ckt = String(o.ckt).toUpperCase().replace(/\s+/g, '').slice(0, 16); if (!o.ckt) delete o.ckt; } });
     state.countCats = (state.countCats || []).filter(function (o) { return o && typeof o === 'object' && o.id; });
@@ -20455,6 +21621,7 @@
     state.bg = o.bg || null;
     state.bg2 = o.bg2 || null;
     state.guia = o.guia || []; state.huecos = o.huecos || [];
+    state.escaneos = o.escaneos || [];
     saneaState();
     if (o.view) { Object.assign(view, o.view); view.z = numSeguro(view.z, 1) || 1; view.tx = numSeguro(view.tx, 0); view.ty = numSeguro(view.ty, 0); }
     sel = null; selGroup = null; measure = null; drawing = null;
@@ -20522,7 +21689,10 @@
               state.sheets = [{ no: '', title: '', data: null }];
               state.curSheet = 0;
               state.project.sheetNo = ''; state.project.sheetTitle = '';
+              var pdfsAntes = docsVivos();
               pdfLive = {};
+              ovPdf = null;   // (R5, 17/12) el overlay traído de archivo también se va con la hoja (se quedaba abierto)
+              sueltaPdfs(pdfsAntes);   // (F23, 17/12) el PDF de la hoja borrada se cierra
               loadSheetData(null);
               syncProjectInputs();
               renderSheetTabs();
@@ -20534,16 +21704,18 @@
           uiConfirm('¿Eliminar la hoja "' + (state.sheets[idx].no || '') + '" con todo su dibujo?', function (ok) {
             if (!ok) return;
             var wasActive = idx === state.curSheet;
-            var activeObj = state.sheets[state.curSheet];
+            var activeObj = state.sheets[state.curSheet], borrada = state.sheets[idx];
             state.sheets.splice(idx, 1);
             // el mapa de PDFs vivos va por índice de hoja: correr los que siguen
-            var nl = {};
+            var nl = {}, pdfsAntes = docsVivos();
+            if (ovPdf && ovPdf.hojaObj && ovPdf.hojaObj === borrada) ovPdf = null;   // (R5, 17/12) era el overlay de esta hoja: se cierra con ella
             Object.keys(pdfLive).forEach(function (k) {
               k = +k;
               if (k < idx) nl[k] = pdfLive[k];
               else if (k > idx) nl[k - 1] = pdfLive[k];
             });
             pdfLive = nl;
+            sueltaPdfs(pdfsAntes);   // (F23, 17/12) el PDF de la hoja borrada se cierra, si ninguna otra hoja sale de él
             if (wasActive) activateSheet(Math.min(idx, state.sheets.length - 1));
             else { state.curSheet = state.sheets.indexOf(activeObj); renderSheetTabs(); scheduleAutosave(); }
           });
@@ -20680,7 +21852,15 @@
     var rd = new FileReader();
     rd.onload = function () {
       var img = new Image();
-      img.onload = function () { insertBackground(rd.result, img.width, img.height); };
+      img.onload = function () {
+        /* (R3, 17/12) una imagen en lugar de un fondo PDF: el PDF de antes deja de ser el de esta hoja. Antes se
+           quedaba en pdfLive: el render nítido lo pintaba encima de la imagen, Buscar encontraba su texto y la
+           leyenda / el cerebro recortaban del PDF viejo. Se quita de la hoja y se cierra si nadie más lo usa. */
+        var pdfsAntes = docsVivos();
+        delete pdfLive[state.curSheet];
+        insertBackground(rd.result, img.width, img.height);
+        sueltaPdfs(pdfsAntes);
+      };
       img.onerror = function () { uiAlert('No se pudo leer esa imagen (formato no soportado o archivo dañado).\n\nPrueba con JPG o PNG, o una captura de pantalla del plano.'); setHint(''); };
       rd.onerror = function () { uiAlert('No se pudo leer el archivo de la imagen.'); setHint(''); };
       img.src = rd.result;
@@ -20812,9 +21992,17 @@
   }
   function abreSet() { var b = $('#setModal'); if (b) b.hidden = false; }
   function cierraSet() {
+    var S = setPdf;
     if (setPdf) setPdf.cancel = true;
     var b = $('#setModal'); if (b) b.hidden = true;
     setPdf = null;
+    /* (F23, 17/12) los PDF del set que no entraron al proyecto (no marcados, o se cerró sin traer nada) se
+       cierran. Mientras importa no: lo que ya entró se queda y todavía usa su PDF (lo suelta finSet). */
+    if (S && S.fase !== 'importando') sueltaPdfs((S.archivos || []).map(function (a) { return a && a.doc; }));
+    /* (F23, 17/12 · ronda 3, RP2) cerrado con ✕ a media importación: las hojas ya armadas entran más tarde, en
+       finSet, y en ese rato sus PDF crudos no estaban ni en setPdf ni en ninguna hoja: la limpieza (💾 Guardar)
+       los borraba y las hojas quedaban sin su PDF en el aparato (y no subían a la nube). Van «en camino» hasta finSet. */
+    if (S && S.fase === 'importando') (S.archivos || []).forEach(function (a) { if (a && a.pdfKey) pdfEnCamino[a.pdfKey] = 1; });
   }
   /* Leer el índice: NO se dibuja ni una página, solo se pregunta su tamaño y
      se le lee el cajetín. Son milisegundos por hoja, no medio segundo. */
@@ -20835,7 +22023,7 @@
         var bytes = rd.result;
         pdfjsLib.GlobalWorkerOptions.workerSrc = window.MXP_PDF_WORKER_URL || 'js/vendor/pdf.worker.min.js';
         pdfjsLib.getDocument({ data: bytes.slice(0), isEvalSupported: false }).promise.then(function (doc) {
-          if (setPdf !== S || S.cancel) return;
+          if (setPdf !== S || S.cancel) { try { doc.destroy(); } catch (e) {} return; }   // (F23, 17/12) se cerró el set mientras abría: no se queda abierto
           var key = 'pdfbin_' + uid();
           try { idbSet(key, bytes.slice(0)); } catch (e) { key = null; }
           var ai = S.archivos.length;
@@ -20969,6 +22157,7 @@
     var S = setPdf; if (!S) return;
     var sel = setMarcadas(); if (!sel.length) return;
     S.fase = 'importando'; S.hechas = 0; S.total = sel.length; S.puestas = 0;
+    S.gen = genProyecto; S.obra = state.project && state.project.id;   // (F23, 17/12 · ronda 3, RP3) la obra en la que se importa
     pintaSet();
     var vacia = !state.bg && !hayContenido();
     S.usoActiva = false;
@@ -21025,13 +22214,29 @@
   }
   function finSet(S) {
     var n = S ? S.puestas : 0;
-    if (!n) { cierraSet(); return; }
+    // (F23, 17/12) si el set ya se cerró (se paró a media importación), sus PDF que no entraron se cierran aquí
+    var sueltaSiCerrado = function () { if (S && setPdf !== S) sueltaPdfs((S.archivos || []).map(function (a) { return a && a.doc; })); };
+    // (F23, 17/12 · ronda 3, RP2) sus PDF dejan de ir «en camino»: ya los nombran sus hojas, o no entraron (la próxima limpieza los quita)
+    var yaNoEnCamino = function () { if (S) (S.archivos || []).forEach(function (a) { if (a && a.pdfKey) delete pdfEnCamino[a.pdfKey]; }); };
+    if (!n) { if (!S || setPdf === S) cierraSet(); sueltaSiCerrado(); yaNoEnCamino(); return; }
+    /* (F23, 17/12 · ronda 3, RP3) cerraste el set a media importación y cambiaste de obra mientras terminaba la página:
+       las hojas armadas NO entran en la obra nueva (antes caían en ella, sin sus PDF, y subían a la nube). Las que ya
+       habían entrado en la de antes se quedan allí (quedaron guardadas al cambiar). Si es la MISMA obra (la nube trajo
+       su versión nueva), sí entran. */
+    if (S.obra && S.gen !== genProyecto && state.project.id !== S.obra) {
+      if (setPdf === S) cierraSet();
+      sueltaSiCerrado(); yaNoEnCamino();
+      if ((S.nuevas || []).length) setHint('No se trajeron las hojas del set: cambiaste de obra mientras entraban');
+      return;
+    }
     // las hojas armadas entran TODAS juntas, sin cambiar de hoja por el camino
     S.desde = state.sheets.length;
     (S.nuevas || []).forEach(function (x) {
       state.sheets.push(x.hoja);
-      pdfLive[state.sheets.length - 1] = { doc: x.doc, page: x.pg };
+      // (F23, 17/12 · ronda 3) un PDF ya cerrado (la obra se volvió a abrir mientras entraban) no se engancha: la hoja lo abre de su copia
+      if (x.doc && !x.doc.__mxpCerrado) pdfLive[state.sheets.length - 1] = { doc: x.doc, page: x.pg };
     });
+    sueltaSiCerrado(); yaNoEnCamino();
     S.nombres = (S.usoActiva ? [state.sheets[state.curSheet].no] : []).concat((S.nuevas || []).map(function (x) { return x.hoja.no; }));
     // los PDF del set a la nube: uno por archivo, no por hoja
     (S.archivos || []).forEach(function (a) { if (a.pdfKey) encolaPdfNube(a.pdfKey); });
@@ -21051,6 +22256,7 @@
     if (state.curSheet >= state.sheets.length) state.curSheet = Math.max(0, state.sheets.length - 1);
     if (S.usoActiva) {
       state.bg = null;
+      delete pdfLive[state.curSheet];   // (F23, 17/12) su PDF se fue con el fondo: cierraSet lo cierra
       var sh = state.sheets[state.curSheet];
       if (sh) { sh.no = S.nomAntes || ''; state.project.sheetNo = sh.no; }
       syncProjectInputs();
@@ -21116,6 +22322,9 @@
     pdfjsLib.GlobalWorkerOptions.workerSrc = window.MXP_PDF_WORKER_URL || 'js/vendor/pdf.worker.min.js';
     setHint('Leyendo PDF…');
     var pdfKey = null;   // el PDF crudo se guarda en IndexedDB: el zoom nítido sobrevive recargas
+    // (R2, 17/12) la obra y la hoja donde se pidió el plano: si al terminar de dibujarlo ya es otra, no se pone
+    var gen0 = genProyecto, hoja0 = state.sheets && state.sheets[state.curSheet];
+    var id0 = state.project && state.project.id;   // (F23, 17/12 · ronda 3, RP4) para no decir «cambiaste de obra» si es la misma
     var rd = new FileReader();
     rd.onload = function () {
       tryOpen(null);
@@ -21128,11 +22337,12 @@
           if (!deliver && !pdfKey && !password && doc.numPages === 1) {
             pdfKey = 'pdfbin_' + uid();
             try { idbSet(pdfKey, rd.result.slice(0)); } catch (e) { pdfKey = null; }
+            if (pdfKey) pdfEnCamino[pdfKey] = 1;   // (R1, 17/12) guardado y todavía sin hoja: la purga no lo toca
           }
           if (doc.numPages > 1) {
             if (deliver) {
               uiPrompt('El PDF tiene ' + doc.numPages + ' páginas. ¿Cuál quieres para el overlay?', '1', function (input) {
-                if (input === null) { setHint(''); return; }
+                if (input === null) { try { doc.destroy(); } catch (e) {} setHint(''); return; }   // (F23, 17/12) cancelado: no se queda abierto
                 renderPdfPage(doc, Math.max(1, Math.min(doc.numPages, parseInt(input, 10) || 1)), deliver);
               });
               return;
@@ -21140,6 +22350,7 @@
             /* (20/09) Ya no se pregunta «¿qué página?» a pelo ni se meten las
                15 primeras: se abre el ÍNDICE del set, con el número de cada
                hoja leído de su cajetín, y Edgar marca las que entran. */
+            try { doc.destroy(); } catch (e) {}   // (F23, 17/12) el índice del set abre el archivo por su cuenta: este ya no sirve
             escaneaSet([file]);
             return;
           }
@@ -21186,11 +22397,27 @@
           var big = cv.width * cv.height > 9e6;
           var url = vista ? cv.toDataURL('image/jpeg', VISTA_JPEG) : (lite || big) ? cv.toDataURL('image/jpeg', lite ? 0.82 : 0.9) : cv.toDataURL('image/png');
           cv.width = 1; cv.height = 1;   // libera la memoria del canvas de una
+          /* (R2, 17/12) mientras se dibujaba cambiaste de obra (o de hoja): el plano NO se pone. Antes caía en la
+             obra nueva (pisaba su plano, con un pdfId que la purga ya había borrado) o en la hoja que tuvieras
+             delante. Su PDF se cierra, deja de ir «en camino» (la próxima limpieza lo quita) y se avisa. */
+          if (genProyecto !== gen0 || (state.sheets && state.sheets[state.curSheet]) !== hoja0) {
+            if (pdfKey) delete pdfEnCamino[pdfKey];
+            try { sueltaPdfs([doc]); } catch (e3) {}
+            /* (F23, 17/12 · ronda 3, RP4) la misma obra recargada (la nube trajo su versión nueva, fuiste a otra y volviste,
+               o abriste otra vez su archivo) no es «cambiaste de obra»; el texto es neutro porque no siempre fue la nube */
+            setHint(genProyecto !== gen0 ? (state.project && state.project.id === id0
+                ? 'La obra se volvió a abrir mientras se abría el plano: ábrelo otra vez'
+                : 'No se puso el plano: cambiaste de obra mientras se abría')
+              : 'No se puso el plano: cambiaste de hoja mientras se abría (ábrelo otra vez en la hoja que quieras)');
+            return;
+          }
           if (cb) cb(url, Math.round(vp.width), Math.round(vp.height), vp1.width / 72, vp1.height / 72, { doc: doc, page: pageNum });
           else {
             insertBackground(url, Math.round(vp.width), Math.round(vp.height), vp1.width / 72, vp1.height / 72);
+            var pdfsAntes = docsVivos();
             pdfLive[state.curSheet] = { doc: doc, page: pageNum };
-            if (pdfKey) { state.bg.pdfId = pdfKey; state.bg.pdfPage = pageNum; if (vista) state.bg.vista = 1; encolaPdfNube(pdfKey); }
+            sueltaPdfs(pdfsAntes);   // (F23, 17/12) el PDF del fondo que este reemplaza se cierra (si ninguna otra hoja lo usa)
+            if (pdfKey) { state.bg.pdfId = pdfKey; state.bg.pdfPage = pageNum; if (vista) state.bg.vista = 1; encolaPdfNube(pdfKey); delete pdfEnCamino[pdfKey]; }   // (R1) ya lo tiene la hoja
             pintaPanelDer();   // (v36.C) el «PDF encima del original» aparece en cuanto hay pdfId
             pintaLinksHojas();   // N7: el PDF nuevo de esta hoja trae sus propios números de hoja
             if (!state.sheets[state.curSheet].no) {
@@ -21203,6 +22430,8 @@
         });
       }).catch(function (err) {
         console.error(err);
+        if (pdfKey) delete pdfEnCamino[pdfKey];   // (R1, 17/12) no entró: deja de ir en camino
+        try { sueltaPdfs([doc]); } catch (e2) {}   // (F23, 17/12) si no entró a ninguna hoja ni al overlay, se cierra
         uiAlert('No se pudo renderizar la página ' + pageNum + ' del PDF.\nDetalle: ' + (err && err.message ? err.message : err));
         setHint('');
       });
@@ -21303,10 +22532,891 @@
      2) cada pared se clasifica H o V y se le pone candado de eje
      3) las esquinas cercanas se sueldan: la pared V manda en X,
         la H manda en Y → esquinas perfectas a 90°                    */
+  /* F28 (18/12/2026, «Sí, que los haga» de Edgar a los arreglos 1 y 3).
+     PRECISIÓN AL IMPORTAR: antes cada paso redondeaba las puntas a la
+     pulgada entera ANTES de cuadrar. Una pared buena a 0.4° salía con un
+     escalón de 1" y la esquina a 89.1°, y una diagonal de 20° se torcía
+     medio grado. Ahora, mientras dura la importación (scanFino), los pasos
+     trabajan sin redondear; se cuadra, y AL FINAL cada punta se redondea a
+     1/16" (redondeaPieza). Fuera de la importación (🧲 Soldar, Rectificar
+     del análisis…) todo sigue redondeando a la pulgada como siempre. */
+  var scanFino = false;
+  function rIn(v) { return scanFino ? v : Math.round(v); }
+  function r16(v) { return Math.round(v * 16) / 16; }
+  function redondeaPieza(ws) {
+    ws.forEach(function (w) { w.x1 = r16(w.x1); w.y1 = r16(w.y1); w.x2 = r16(w.x2); w.y2 = r16(w.y2); });
+  }
+  /* (rep. F28, 19/12/2026) Tres cosas que F28 empeoró y aquí se arreglan
+     (las medidas están en tools/prueba-escaneo-geometria.js):
+     1 · SOLDA_GIRO / MICRO_GIRO: al importar, una soldadura de esquina no
+         ladea una pared más de 3° (weldCorners), ni la microSolda más de ½°
+         cuando lleva dos puntas paralelas al medio. Y el candado de la
+         limpieza mide cada pared contra la dirección de SU familia de antes
+         de limpiar (limpiaPiezaImportada): una pared que se tuerce más de 8°
+         ya no se le escapa. (Pilastra de 4"×16" en tres tramos encimados,
+         con ruido: la cara quedaba en diagonal a 9.4°; ahora derecha, con
+         sus 4" de fondo.)
+     2 · chaflán sin huella de piso: snapTJunctions ya no ladea la pared de al
+         lado y detectRoomPolys cierra cuartos con diagonales (ver allí).
+     3 · ESC_MIN / alineaPedazos: RoomPlan parte una pared en pedazos
+         alineados con un corrimiento de décimas de pulgada. Antes el
+         redondeo a la pulgada los juntaba; al trabajar sin redondear la
+         soldadura los unía en el promedio y quedaba un quiebre de 1/4"–1/3"
+         con las dos piezas ladeadas 0.2°–0.3°. En MODO FIEL, los pedazos
+         seguidos (punta con punta a 7" o menos, encimadas o con hueco: lo
+         que junta la soldadura del modo fiel) y corridos menos de ESC_MIN se
+         llevan a su eje común, pesado por largo, SIN ladearlos (cada uno se
+         corre de lado, entero). El corrimiento se mide en el medio de cada
+         pedazo, a lo ancho del eje del cuarto (el ruido del sensor gira cada
+         pared sobre su medio, así que el medio no se mueve). Si los dos
+         pedazos ya van sobre UNA misma recta (una pared fuera de escuadra
+         partida en dos) no se tocan: correrlos abriría un quiebre. Desde
+         ESC_MIN para arriba un corrimiento ya puede ser un escalón de verdad
+         y no se toca aquí. ESC_MIN es el mismo número que usan los
+         escalones (no volver a declararlo allí). */
+  var SOLDA_GIRO = 3;
+  var MICRO_GIRO = 0.5;
+  var ESC_MIN = 1.0;
+  /* (revisión 19/12/2026) 👣 LA HUELLA DEL PISO ES EL TESTIGO.
+     Con las paredes solas no se puede saber si dos pedazos seguidos son un
+     escalón: la distancia entre sus medios se medía a lo ancho del eje del
+     cuarto, y ese eje arrastra el error de giro del cuarto (≈1° con ruido de
+     1–3°). Sobre los 72" que separan los medios eso suma 1"–2½" (medido: lo
+     dibujado = d + 72·tan ε, 104 de 104 casos). Una pared RECTA partida en dos
+     salía con un escalón falso de 1"–3½" (7 de 20 casos con 0.3", 14 de 20 con
+     0.6"), y el escalón de 2" de Edgar salía de 4 3/8" o se perdía.
+     La huella (rooms[].floors[].polygonCorners, que gira junto con las
+     paredes) no trae ese error. Para cada pedazo se busca el lado de la huella
+     sobre el que cae su MEDIO (el ruido gira cada pared sobre su medio: el
+     medio no se mueve) y el salto se mide entre esos dos lados, EN LA JUNTA:
+       · el mismo lado (o dos lados en línea) → la huella va recta: pedazos;
+       · dos lados unidos por 1–2 vértices junto a la junta → su salto.
+     Devuelve null si la huella no pasa por ahí. k = el eje a lo largo de las
+     paredes ('x' si son horizontales), jn = la junta sobre ese eje. */
+  function huellaSalto(A, B, k, jn, huellas) {
+    var kc = 'c' + k, qc = k === 'x' ? 'cy' : 'cx', mejor = null;
+    (huellas || []).forEach(function (pts) {
+      var n = pts ? pts.length : 0;
+      if (n < 3) return;
+      function lado(w) {
+        var mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2, r = null;
+        for (var i = 0; i < n; i++) {
+          var a = pts[i], b = pts[(i + 1) % n], dx = b.cx - a.cx, dy = b.cy - a.cy, Le = Math.hypot(dx, dy);
+          if (Le < 1 || Math.abs(b[qc] - a[qc]) > Math.abs(b[kc] - a[kc]) * 0.18) continue;   // no va como la pared (más de 10°)
+          var t = ((mx - a.cx) * dx + (my - a.cy) * dy) / Le;
+          if (t < -2 || t > Le + 2) continue;
+          var d = Math.abs((mx - a.cx) * dy - (my - a.cy) * dx) / Le;
+          if (d > ESC_MAX || (r && d >= r.d)) continue;
+          r = { i: i, d: d, a: a, b: b, nx: -dy / Le, ny: dx / Le };
+        }
+        return r;
+      }
+      function qEn(s) {
+        var dk = s.b[kc] - s.a[kc];
+        return Math.abs(dk) < 1e-9 ? (s.a[qc] + s.b[qc]) / 2 : s.a[qc] + (s.b[qc] - s.a[qc]) * (jn - s.a[kc]) / dk;
+      }
+      var la = lado(A), lb = lado(B);
+      if (!la || !lb) return;
+      var sal = 0, vj = [];
+      if (la.i !== lb.i) {
+        /* (revisión 19/12/2026, A2) no se cuentan vértices: con uno repetido o un
+           escalón partido en dos escaloncitos el camino pasaba de 3 y el «sentido
+           corto» se iba por el otro lado del cuarto. Basta con que TODOS los
+           vértices del camino estén en la junta (a 8" o menos), en cualquiera de
+           los dos sentidos del polígono (con un tope holgado de 8 vértices). */
+        var enJ = function (s0, m) {
+          if (m > 8) return false;
+          for (var t2 = 1; t2 <= m; t2++) if (Math.abs(pts[(s0 + t2) % n][kc] - jn) > 8) return false;   // los vértices de en medio, en la junta
+          return true;
+        };
+        var fw = (lb.i - la.i + n) % n, bw = (la.i - lb.i + n) % n, cam = enJ(la.i, fw) ? [la.i, fw] : enJ(lb.i, bw) ? [lb.i, bw] : null;
+        if (!cam) return;
+        for (var t3 = 1; t3 <= cam[1]; t3++) vj.push(pts[(cam[0] + t3) % n]);     // los vértices de la junta (A6)
+        sal = qEn(lb) - qEn(la);
+      }
+      var sc = la.d + lb.d;
+      if (!mejor || sc < mejor.sc) mejor = { sal: sal, sc: sc, nx: la.nx, ny: la.ny, limpia: !!pts._limpia, vj: vj, sa: [la.a, la.b], sb: [lb.a, lb.b] };
+    });
+    return mejor;
+  }
+  /* (I5, 22/12/2026) LO QUE MIDEN LAS PAREDES SOLAS entre dos pedazos seguidos:
+     si van paralelos (≤ 0.25°), lo que separa sus dos rectas; si no, lo que
+     separa sus medios a lo ancho del eje del cuarto. q = el eje a lo ancho. */
+  function salParedes(A, B, q) {
+    if (Math.abs(inclEje(A) - inclEje(B)) <= 0.25) {
+      var dx = A.x2 - A.x1, dy = A.y2 - A.y1, l = Math.hypot(dx, dy) || 1, nx = -dy / l, ny = dx / l;
+      if ((q === 'x' ? nx : ny) < 0) { nx = -nx; ny = -ny; }
+      return ((B.x1 + B.x2) - (A.x1 + A.x2)) / 2 * nx + ((B.y1 + B.y2) - (A.y1 + A.y2)) / 2 * ny;
+    }
+    return (B[q + '1'] + B[q + '2']) / 2 - (A[q + '1'] + A[q + '2']) / 2;
+  }
+  /* (I5) ¿HAY DUDA? La huella va recta y, medidos sobre SU dirección, los medios
+     de los dos pedazos salen corridos 1" o más (salD). Eso solo vale si la
+     huella de verdad va con esas paredes. Se piden dos cosas:
+       · que ese lado de la huella pase por el MEDIO de alguna pared que va como
+         él (a 1/4" o menos; hs.sa / hs.sb son los lados de A y de B). En un
+         escaneo del sensor pasa justo por ahí (el ruido gira la pared sobre su
+         medio); una huella girada respecto a las paredes no pasa por ninguno.
+         Vale cualquier pared de ese lado, no solo A o B: en dos escalones
+         seguidos que la huella no trae, el segundo par no toca la huella;
+       · que las paredes solas digan lo mismo: un corrimiento de 1" o más y para
+         el mismo lado (salParedes).
+     Si falta una, la huella no es testigo de ESTA junta: no se pone escalón
+     (Planos no inventa), se sigue como sin huella y el 📋 Recibo lo avisa.
+     Caso medido: dos pedazos encimados 8", corridos 0.6", uno inclinado 2.25°,
+     huella girada 3° → salía un escalón de ≈ 4 1/2" que el archivo no trae.
+     (RI1, 22/12/2026) PERO si las paredes solas son CLARAS (los dos pedazos van
+     paralelos y sus rectas están a 1" o más), no hay duda del escalón: la
+     huella es la que no trae el detalle y va corrida o girada. Un escalón de
+     2" se perdía con la huella corrida 0.3" o girada 0.3°. Se conserva con «≈»
+     y mide lo que dicen las paredes (sal), no la dirección de esa huella. Solo
+     si TODAS las paredes largas van a escuadra con ellos (0.25°): con ruido, dos
+     pedazos de una pared recta girados igual por casualidad parecían escalón. */
+  function dudaHuella(A, B, hs, salD, q, walls) {
+    var sp = salParedes(A, B, q);
+    var claras = escMinOk(sp) && (walls || []).concat([A, B]).every(function (w) {
+      var i = Math.abs(inclEje(w));
+      return Math.hypot(w.x2 - w.x1, w.y2 - w.y1) < 24 || i > 8 || Math.abs(inclEje(w) - inclEje(A)) <= 0.25;
+    });
+    if (claras) return Math.abs(sp - salD) > 1 / 16 ? { sal: sp } : null;
+    if (hs && hs.sa) {
+      var anc = Infinity;
+      (walls || [A, B]).forEach(function (w) {
+        var Lw = Math.hypot(w.x2 - w.x1, w.y2 - w.y1), mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2;
+        if (Lw < 10) return;
+        [hs.sa, hs.sb].forEach(function (s) {
+          var dx = s[1].cx - s[0].cx, dy = s[1].cy - s[0].cy, Le = Math.hypot(dx, dy) || 1;
+          if (Math.abs((w.x2 - w.x1) * dy - (w.y2 - w.y1) * dx) / (Lw * Le) > 0.18) return;     // no va como ese lado (más de 10°)
+          var t = ((mx - s[0].cx) * dx + (my - s[0].cy) * dy) / Le;
+          if (t < -2 || t > Le + 2) return;
+          anc = Math.min(anc, Math.abs((mx - s[0].cx) * dy - (my - s[0].cy) * dx) / Le);
+        });
+      });
+      if (anc > 0.25) return { L: Math.abs(salD), L2: Math.abs(sp) };
+    }
+    // con 1/4" de margen (3/4"): un escalón de 1" justo, con un pelo de ruido, da 0.91" a lo ancho del eje
+    if (Math.abs(sp) < ESC_MIN - 0.25 || sp * salD < 0) return { L: Math.abs(salD), L2: Math.abs(sp) };
+    return null;
+  }
+  /* (revisión 19/12/2026, A2) la huella, como testigo, sin vértices de más: los
+     que están a menos de 1/4" del siguiente (repetidos) y los que caen sobre la
+     recta de sus vecinos (a 1/8" o menos, entre los dos) se quitan. Un vértice
+     colineal entre el medio de un pedazo y la junta partía el lado en dos y la
+     huella dejaba de ver el escalón. Solo para huellaSalto: el polígono del
+     cuarto (área, nombre) no se toca. */
+  function limpiaHuella(pts) {
+    var P = (pts || []).slice(), cambio = true;
+    while (cambio && P.length > 3) {
+      cambio = false;
+      for (var i = 0; i < P.length && P.length > 3; i++) {
+        var a = P[(i - 1 + P.length) % P.length], b = P[i], c = P[(i + 1) % P.length];
+        if (Math.hypot(c.cx - b.cx, c.cy - b.cy) < 0.25) { P.splice(i, 1); cambio = true; i--; continue; }
+        var dx = c.cx - a.cx, dy = c.cy - a.cy, L2 = dx * dx + dy * dy;
+        if (L2 < 1e-9) continue;
+        var t = ((b.cx - a.cx) * dx + (b.cy - a.cy) * dy) / L2;
+        if (t <= 0 || t >= 1) continue;
+        if (Math.abs((b.cx - a.cx) * dy - (b.cy - a.cy) * dx) / Math.sqrt(L2) <= 0.125) { P.splice(i, 1); cambio = true; i--; }
+      }
+    }
+    if (P.length < 3) P = (pts || []).slice();
+    /* (A1/A4/A6) ¿la huella es LIMPIA? sus lados largos (24" o más) que van con los
+       ejes, todos a 0.2° o menos de su dirección común. Solo con una huella limpia
+       se mide el corrimiento entre los medios de los pedazos sobre su normal: con
+       una huella con ruido propio (±0.5–1° por lado) ese corrimiento se iba 1"–2"
+       sobre 72" y salían escalones falsos en una pared recta partida 0.6". */
+    var dv = [], sL = 0, sD = 0;
+    for (var k = 0; k < P.length; k++) {
+      var p = P[k], r = P[(k + 1) % P.length], Le = Math.hypot(r.cx - p.cx, r.cy - p.cy);
+      if (Le < 24) continue;
+      var t2 = ((Math.atan2(r.cy - p.cy, r.cx - p.cx) * 180 / Math.PI % 90) + 90) % 90, d2 = t2 > 45 ? t2 - 90 : t2;
+      if (Math.abs(d2) > 8) continue;
+      dv.push(d2); sL += Le; sD += d2 * Le;
+    }
+    var mD = sL ? sD / sL : 0;
+    P._limpia = dv.length > 0 && dv.every(function (d) { return Math.abs(d - mD) <= 0.2; });
+    return P;
+  }
+  /* (revisión 19/12/2026, A4) cuando la huella no pasa por la junta: la normal del
+     lado de la huella más cercano a los medios de los pedazos que va como ellos
+     (≤ 10°, de 12" o más, a 24" o menos). Solo da la DIRECCIÓN para medir. */
+  function normalHuella(A, B, k, huellas) {
+    var kc = 'c' + k, qc = k === 'x' ? 'cy' : 'cx', mejor = null;
+    [A, B].forEach(function (w) {
+      var mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2;
+      (huellas || []).forEach(function (pts) {
+        var n = pts ? pts.length : 0;
+        for (var i = 0; i < n; i++) {
+          var a = pts[i], b = pts[(i + 1) % n], dx = b.cx - a.cx, dy = b.cy - a.cy, Le = Math.hypot(dx, dy);
+          if (Le < 12 || Math.abs(b[qc] - a[qc]) > Math.abs(b[kc] - a[kc]) * 0.18) continue;
+          var t = ((mx - a.cx) * dx + (my - a.cy) * dy) / Le;
+          if (t < -2 || t > Le + 2) continue;
+          var d = Math.abs((mx - a.cx) * dy - (my - a.cy) * dx) / Le;
+          if (d > 24 || (mejor && d >= mejor.d)) continue;
+          mejor = { d: d, nx: -dy / Le, ny: dx / Le, limpia: !!pts._limpia };
+        }
+      });
+    });
+    return mejor;
+  }
+  // la junta (sobre el eje k) entre dos pedazos seguidos: el medio de sus dos puntas más cercanas
+  function juntaDe(A, B, k) {
+    var best = null;
+    for (var ea = 1; ea <= 2; ea++) for (var eb = 1; eb <= 2; eb++) {
+      var d = Math.hypot(A['x' + ea] - B['x' + eb], A['y' + ea] - B['y' + eb]);
+      if (!best || d < best.d) best = { d: d, jn: (A[k + ea] + B[k + eb]) / 2 };
+    }
+    return best.jn;
+  }
+  function enPares(lista, a, b) {
+    return lista.some(function (e) { return (e.a === a && e.b === b) || (e.a === b && e.b === a); });
+  }
+  function alineaPedazos(walls, huellas) {
+    var n = walls.length, par = [], i, j;
+    for (i = 0; i < n; i++) par.push(i);
+    function find(k) { while (par[k] !== k) { par[k] = par[par[k]]; k = par[k]; } return k; }
+    function L(w) { return Math.hypot(w.x2 - w.x1, w.y2 - w.y1); }
+    function dir(w) { var l = L(w); return [(w.x2 - w.x1) / l, (w.y2 - w.y1) / l]; }
+    // dirección común de dos paredes (pesada por largo, con el mismo sentido)
+    function comun(a, b) {
+      var d0 = dir(a), d1 = dir(b), s = d0[0] * d1[0] + d0[1] * d1[1] < 0 ? -1 : 1, la = L(a), lb = L(b);
+      var sx = d0[0] * la + d1[0] * s * lb, sy = d0[1] * la + d1[1] * s * lb, m = Math.hypot(sx, sy) || 1;
+      return [sx / m, sy / m];
+    }
+    // H, V o diagonal (D, a más de 8° de los ejes); en la limpieza no traen _o
+    var ori = walls.map(function (w) {
+      if (w._o) return w._o;
+      var ax = Math.abs(w.x2 - w.x1), ay = Math.abs(w.y2 - w.y1);
+      return Math.min(ax, ay) > Math.max(ax, ay) * 0.14 ? 'D' : (ax >= ay ? 'H' : 'V');
+    });
+    // a lo ancho: el medio de la pared medido sobre la normal nv (la del eje del
+    // cuarto, o la del lado de la huella donde cae)
+    function lat(w, nv) { return ((w.x1 + w.x2) / 2) * nv[0] + ((w.y1 + w.y2) / 2) * nv[1]; }
+    /* (revisión 19/12/2026) Qué dice la huella (camino fiel, antes de soldar;
+       en la limpieza, lo que se apuntó entonces en pedScan/escScan):
+         · escalón según la huella → no se toca (lo mide buscaEscalones);
+         · recta según la huella → pedazos de una pared: se juntan aunque estén
+           corridos más de ESC_MIN (hasta ESC_MAX), porque ya derechos el error
+           de giro del cuarto los separa 1"–2½" (R1);
+         · sin huella → solo los corridos menos de ESC_MIN, y antes de enderezar
+           solo si ya van derechos (≤ 0.1°): correr de lado dos pedazos ladeados
+           de una pared fuera de escuadra abría un diente de sierra de 1.1" en
+           la junta (R2). El corrimiento se mide sobre la normal del lado de la
+           huella (una pared fuera de escuadra partida en línea da 0: no se
+           toca) o, sin huella, a lo ancho del eje del cuarto. */
+    var fiel = !!huellas, enlaces = [];
+    for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) {
+      var a = walls[i], b = walls[j];
+      if (ori[i] === 'D' || ori[i] !== ori[j]) continue;
+      if (L(a) < 10 || L(b) < 10) continue;
+      if (esInc(a) || esInc(b)) continue;          // (I6) el pedazo inclinado amarrado se deja como vino
+      var u = comun(a, b);
+      var da = dir(a), db = dir(b);
+      if (Math.abs(da[0] * u[1] - da[1] * u[0]) > 0.07 || Math.abs(db[0] * u[1] - db[1] * u[0]) > 0.07) continue;   // >4°: no van juntas
+      // una DESPUÉS de la otra (punta con punta), no una al lado de la otra
+      var ta = [a.x1 * u[0] + a.y1 * u[1], a.x2 * u[0] + a.y2 * u[1]].sort(function (p, q) { return p - q; });
+      var tb = [b.x1 * u[0] + b.y1 * u[1], b.x2 * u[0] + b.y2 * u[1]].sort(function (p, q) { return p - q; });
+      var seguidas = (ta[0] < tb[0] && ta[1] < tb[1]) || (tb[0] < ta[0] && tb[1] < ta[1]);
+      if (!seguidas) continue;
+      var hueco = Math.max(ta[0], tb[0]) - Math.min(ta[1], tb[1]);      // >0 hueco · <0 encimadas
+      if (Math.abs(hueco) > 7) continue;
+      var ver = null, hs = null;
+      if (fiel) {
+        hs = huellaSalto(a, b, ori[i] === 'V' ? 'y' : 'x', juntaDe(a, b, ori[i] === 'V' ? 'y' : 'x'), huellas);
+        var dH = hs ? lat(a, [hs.nx, hs.ny]) - lat(b, [hs.nx, hs.ny]) : 0;
+        // (RI8) la huella trae un escalón, pero los dos pedazos van en línea (a 1/4"): son una pared recta
+        if (hs) ver = escMinOk(hs.sal) && !(hs.limpia && Math.abs(dH) <= 0.25) ? 'escalon' : 'recta';
+        /* (revisión 19/12/2026, A1) la huella va recta pero los MEDIOS de los dos
+           pedazos (que aquí, antes de soldar, no se mueven con el ruido) están
+           corridos ESC_MIN o más sobre la normal de ese lado: la huella no trae el
+           detalle (RoomPlan simplifica el piso), no es que sean pedazos. No se
+           juntan; buscaEscalones lo conserva medido con las paredes («≈»). */
+        if (ver === 'recta' && hs.limpia && !escMinOk(hs.sal)) {
+          // (I5) …salvo que la huella no vaya con estas paredes: ahí no es testigo
+          // y el par se mira como sin huella (lo mismo decide buscaEscalones)
+          var qA = ori[i] === 'V' ? 'x' : 'y', sDa = -dH * ((qA === 'x' ? hs.nx : hs.ny) < 0 ? -1 : 1), duA = dudaHuella(a, b, hs, sDa, qA, walls);
+          if (duA && duA.sal) continue;            // (RI1) las paredes solas dicen escalón
+          if (escMinOk(dH)) {
+            if (!duA) continue;
+            hs = null; ver = null;
+          }
+        }
+        if (ver === 'recta' && !enPares(pedScan, a, b)) pedScan.push({ a: a, b: b });
+      } else if (enPares(escScan, a, b)) ver = 'escalon';
+      else if (enPares(pedScan, a, b)) ver = 'recta';
+      if (ver === 'escalon') continue;
+      if (fiel && !hs && (Math.abs(inclEje(a)) > 0.1 || Math.abs(inclEje(b)) > 0.1)) continue;
+      var nv = hs ? [hs.nx, hs.ny] : (ori[i] === 'V' ? [1, 0] : [0, 1]);
+      var off = lat(a, nv) - lat(b, nv);
+      if (ver === 'recta' ? Math.abs(off) > ESC_MAX + 1 / 16 : escMinOk(off)) continue;   // 1" o más sin huella: puede ser un escalón
+      if (Math.abs(off) < 0.05) continue;           // ya van sobre una misma recta
+      par[find(i)] = find(j);
+      enlaces.push({ i: i, nv: hs ? nv : null, recta: ver === 'recta' });
+    }
+    var grupos = {};
+    for (i = 0; i < n; i++) (grupos[find(i)] = grupos[find(i)] || []).push(i);
+    var movidas = 0;
+    Object.keys(grupos).forEach(function (k) {
+      var g = grupos[k];
+      if (g.length < 2) return;
+      var ls = enlaces.filter(function (e) { return find(e.i) === find(g[0]); });
+      var conH = ls.filter(function (e) { return e.nv; })[0];
+      var nv = conH ? conH.nv : (ori[g[0]] === 'V' ? [1, 0] : [0, 1]);
+      var tope = ls.every(function (e) { return e.recta; }) ? ESC_MAX + 1 / 16 : ESC_MIN - 1 / 16;
+      var lo = Infinity, hi = -Infinity, s = 0, lt = 0;
+      g.forEach(function (q) { var v = lat(walls[q], nv), l = L(walls[q]); lo = Math.min(lo, v); hi = Math.max(hi, v); s += v * l; lt += l; });
+      if (hi - lo >= tope) return;              // la cadena entera tiene que caber
+      var eje = s / lt;
+      g.forEach(function (q) {
+        var w = walls[q], dl = eje - lat(w, nv);
+        if (Math.abs(dl) < 1e-9) return;
+        w.x1 += dl * nv[0]; w.x2 += dl * nv[0]; w.y1 += dl * nv[1]; w.y2 += dl * nv[1];
+        movidas++;
+      });
+    });
+    return movidas;
+  }
+  /* 🪜 ESCALÓN CHICO AL IMPORTAR (rep. F28, parte 2, 19/12/2026). Edgar: «la
+     pared de la entrada tenía como un saliente de 2 pulgadas; lo determinaba
+     perfecto el scan». En Planos salía una pared casi recta y ladeada: el
+     tramito de 2" se tira al leer (todo lo de 6" o menos) y la soldadura
+     juntaba las dos puntas en un nudo (una rampa).
+     Un ESCALÓN no es un pelo de esquina: son dos paredes PARALELAS de 10" o
+     más, una DESPUÉS de la otra (cabeza con cola), con las puntas de la junta
+     a menos de la distancia de soldar, corridas de ESC_MIN (1", medido a 1/8")
+     a ESC_MAX (6"), y sin otra pared que llegue a esa junta. NO es escalón:
+       · una pared fuera de escuadra partida en dos (el medio de cada pedazo
+         cae a menos de ESC_MIN de la línea del otro: van en una misma recta);
+       · dos T lado a lado (sus puntas lejanas quedan del mismo lado).
+     CUÁNTO MIDE: el ruido del sensor gira cada pared sobre su medio (eso se
+     midió en los escaneos), así que el salto se mide entre los medios, a lo
+     ancho del eje del cuarto. Pero si la pared va FUERA DE ESCUADRA, entre
+     los medios se suma lo ladeado (2" en una pared de 20 ft a 0.5° salía de
+     2 3/4"): ahí manda el salto EN LA JUNTA. Se sabe que va fuera de
+     escuadra cuando los dos pedazos van paralelos, ladeados juntos 0.3° o
+     más y más del doble que el resto del cuarto, y además sus puntas lejanas
+     cierran sus esquinas tal como vienen (si fuera ruido, las cerrarían ya
+     derechos). Medir siempre en la junta no sirve: con el ruido de 1–3° de
+     los escaneos un escalón de 1" salía al revés (−15/16") y uno de 4", de
+     2" a 6" (medido; entre los medios: ±1/8").
+     La limpieza endereza cada pedazo sobre su medio; después se corren de
+     lado, sin ladearlos, para que el salto quede el medido (ajustaEscalones).
+     Solo en MODO FIEL (con huella) y solo mientras dura la importación: las
+     dos puntas de la junta no se sueldan ni se estiran, y al final se cierra
+     el escalón con su tramo de unión; el 📋 Recibo lo lista con su medida
+     (a 1/8") y dónde. Sin huella no se conservan (la soldadura del camino
+     sin huella los junta): solo se apuntan, para que el Recibo lo diga.
+     Fuera de la importación (🧲 Soldar, Rectificar) la lista está vacía y
+     nada cambia. */
+  var ESC_MAX = 6;
+  var ESC_CON_T = true;           // (I1, arreglo chico) el escalón que trae la huella se conserva aunque llegue una pared en T a la junta
+  var escScan = [];               // [{a, ea, b, eb, k, sal, ...}] mientras dura la importación
+  var pedScan = [];               // [{a, b}] pedazos de UNA pared según la huella (se juntan en la limpieza)
+  var escFiel = false;            // el piso que se está limpiando vino en modo fiel (con huella)
+  var enLimpieza = false;         // (B4) dentro de la limpieza de la importación (rectificarYcerrar)
+  var nombraEsc = null;           // (px, py) → el cuarto donde cae (para el Recibo), del último piso puesto
+  var reciboEsc = [];             // cada tramo de unión puesto: {L, nombre, ft, recup}
+  var reciboTramos = [];          // tramitos de ≤6" del archivo que no se dibujaron: {L, nombre}
+  var reciboQuiebres = [];        // (sin huella) quiebres de 1"+ que se enderezaron al juntar pedazos
+  var reciboDudas = [];           // (I5) juntas donde la huella y las paredes no dicen lo mismo: {L, L2, px, py, nombre}
+  function escMinOk(v) { return Math.abs(v) >= ESC_MIN - 1 / 16; }   // 1" o más, medido a 1/8"
+  function inclEje(w) {           // lo que se aparta de los ejes, en grados (H y V con el mismo signo)
+    var a = ((Math.atan2(w.y2 - w.y1, w.x2 - w.x1) * 180 / Math.PI % 90) + 90) % 90;
+    return a > 45 ? a - 90 : a;
+  }
+  /* (I6, 22/12/2026) ↗ PEDAZO INCLINADO AMARRADO: SE DEJA COMO VINO.
+     Un pedazo corto que sube 2" entre dos paredes entraba como escalón de 1":
+     la limpieza lo endereza sobre su MEDIO (así se quita el ruido del sensor,
+     que gira cada pared sobre su medio) y cada punta se quedaba a la mitad;
+     la esquina de al lado se corría esa mitad (paredes de 141" → 142").
+     Pero el ruido DESPEGA las puntas. Si las dos puntas del pedazo llegan
+     justas (a 1/4" o menos) a las puntas de sus vecinas, no es ruido: el
+     archivo dice que esa pared va de esta esquina a aquélla. No se sabe si en
+     la obra es una rampa o un escalón, así que no se inventa: se deja
+     inclinado, con sus puntas donde vinieron, y el 📋 Recibo lo dice con lo
+     que sube de punta a punta.
+     Es un pedazo así cuando: va con los ejes (a 8° o menos; lo demás ya es
+     diagonal y se respeta), sube 1" o más de punta a punta (ESC_MIN, a 1/8"),
+     sus DOS puntas están amarradas, y una de sus vecinas es una pared SEGUIDA
+     (misma dirección, para el otro lado de la junta) con la que hace un
+     quiebre de INC_QUIEBRE grados o más, siendo él el más inclinado. Así no
+     entra una pared entera fuera de escuadra (no tiene vecina seguida) ni una
+     pared fuera de escuadra partida en línea (sus pedazos no hacen quiebre).
+     Solo en MODO FIEL y mientras dura la importación (la lista se vacía al
+     final): no se junta con otra, no es escalón, no se endereza. */
+  var INC_QUIEBRE = 2;
+  var incScan = [];               // [{w, L, sube, at: [{e, N, en}, {e, N, en}], fd, nombre}] mientras dura la importación
+  var reciboInc = [];             // para el 📋 Recibo: {L, sube, nombre}
+  function esInc(w) { for (var i = 0; i < incScan.length; i++) if (incScan[i].w === w) return true; return false; }
+  /* Sus dos puntas y las dos puntas vecinas a las que llega no se sueldan ni se
+     estiran (igual que las de un escalón, ver escPunta): así la limpieza mueve
+     a las vecinas como si él no estuviera (soldarlas a él las arrastraba: una
+     pared de 9 ft 9" quedó 3" más corta). Al final vuelve a amarrarse a ellas. */
+  function incPunta(w, p) {
+    for (var i = 0; i < incScan.length; i++) {
+      var e = incScan[i];
+      if (e.w === w) return true;
+      if ((e.at[0].N === w && e.at[0].en === p) || (e.at[1].N === w && e.at[1].en === p)) return true;
+    }
+    return false;
+  }
+  function cierraInclinados() {
+    var vivas = state.walls;
+    incScan.forEach(function (e) {
+      if (vivas.indexOf(e.w) < 0) return;
+      e.at.forEach(function (a) {
+        if (vivas.indexOf(a.N) < 0) return;
+        e.w['x' + a.e] = a.N['x' + a.en]; e.w['y' + a.e] = a.N['y' + a.en];
+      });
+    });
+  }
+  /* Se buscan ANTES de girar el cuarto (redrawScan), porque el giro sale de las
+     familias de dirección y un pedazo inclinado las jala (el cuarto entero
+     entraba ladeado 0.1°–0.3°). a0 = el giro que saldría con todas las paredes
+     (grados): contra él se mide lo inclinado. Devuelve cuántos encontró. */
+  function buscaInclinados(walls, a0) {
+    function incl(w) {              // lo que se aparta de los ejes del cuarto, en grados
+      var a = ((Math.atan2(w.y2 - w.y1, w.x2 - w.x1) * 180 / Math.PI - a0) % 90 + 90) % 90;
+      return a > 45 ? a - 90 : a;
+    }
+    var n0 = incScan.length;
+    walls.forEach(function (R) {
+      var LR = Math.hypot(R.x2 - R.x1, R.y2 - R.y1), tR = incl(R);
+      if (LR < 1 || Math.abs(tR) > 8) return;                       // una diagonal ya se respeta
+      var sube = LR * Math.sin(Math.abs(tR) * Math.PI / 180);       // de punta a punta, a lo ancho del eje
+      if (!escMinOk(sube)) return;
+      var at = [], puras = true, quiebre = false, subeV = 0;
+      ['1', '2'].forEach(function (e) {
+        var px = R['x' + e], py = R['y' + e], o = e === '1' ? '2' : '1', n = 0;
+        walls.forEach(function (N) {
+          if (N === R) return;
+          ['1', '2'].forEach(function (en) {
+            if (Math.hypot(N['x' + en] - px, N['y' + en] - py) > 0.25) return;
+            n++;
+            at.push({ e: e, N: N, en: en });
+            var on = en === '1' ? '2' : '1', tN = incl(N), LN = Math.hypot(N.x2 - N.x1, N.y2 - N.y1) || 1;
+            // seguida: va como R (a 10° o menos) y sigue para el otro lado de la junta
+            var cs = ((R['x' + o] - px) * (N['x' + on] - N['x' + en]) + (R['y' + o] - py) * (N['y' + on] - N['y' + en])) / (LR * LN);
+            if (cs < -0.985 && Math.abs(tN) <= 8 && Math.abs(tR - tN) >= INC_QUIEBRE && Math.abs(tR) > Math.abs(tN)) {
+              quiebre = true;
+              // para el Recibo: lo que su otra punta se aparta de la recta de esa vecina (3" justas, no 2 7/8")
+              subeV = Math.max(subeV, Math.abs((R['x' + o] - px) * (N['y' + on] - N['y' + en]) - (R['y' + o] - py) * (N['x' + on] - N['x' + en])) / LN);
+            }
+          });
+        });
+        if (n !== 1) puras = false;          // cada punta, amarrada a UNA sola vecina (con tres paredes en el nudo, como hoy)
+      });
+      if (puras && quiebre && !esInc(at[0].N) && !esInc(at[1].N)) incScan.push({ w: R, L: LR, sube: subeV, at: at });
+    });
+    return incScan.length - n0;
+  }
+  /* (I1/I2, 22/12/2026) 📐 EL RECIBO COMPARA LO DIBUJADO CON EL ARCHIVO.
+     El Recibo contaba (paredes, pies, superficie) y por eso decía «Nada se
+     perdió» con una pared corrida 1" o un escalón borrado: los conteos
+     cuadran igual. Aquí se MIDE, pared por pared, en modo fiel:
+       · corrida: el MEDIO de cada pared del archivo (el ruido gira la pared
+         sobre su medio: el medio no se mueve) contra la pared dibujada que va
+         como ella y pasa por ahí. PAS_CORRE o más → se dice cuánto;
+       · ladeada: la dibujada quedó más inclinada que la del archivo (más de
+         0.1°) y sube PAS_LADEA o más de punta a punta;
+       · falta: ninguna dibujada pasa a PAS_FALTA o menos de ese medio;
+       · huella: un lado corto de la huella (de 1" a 10": un escalón, o el
+         costado o la cara de una pilastra o un nicho) sin una pared dibujada
+         encima (sus dos puntas a 1/2" o menos de ella).
+     No arregla nada: solo lo dice. Umbrales medidos con los casos de la
+     revisión (I1, I2) y con todos los cuartos buenos de las pruebas (0 avisos). */
+  var PAS_CORRE = 0.75, PAS_LADEA = 0.25, PAS_FALTA = 12;
+  var pasScan = [];               // por piso importado en modo fiel: {C: paredes del archivo, H: huellas, piso, nom}
+  function auditaPasada(lista, dib) {
+    var out = [];
+    function Lw(w) { return Math.hypot(w.x2 - w.x1, w.y2 - w.y1); }
+    function dAng(a, b) {
+      var d = Math.abs(Math.atan2(a.y2 - a.y1, a.x2 - a.x1) - Math.atan2(b.y2 - b.y1, b.x2 - b.x1)) * 180 / Math.PI % 180;
+      return Math.min(d, 180 - d);
+    }
+    (lista || []).forEach(function (P) {
+      var W = (P.piso != null && dib.pisos && dib.pisos[P.piso]) || dib.walls, ladeadas = [];
+      function nom(x, y) { return P.nom ? P.nom(x, y) : '(sin nombre)'; }
+      function parDe(c) {                    // la dibujada que va como c y pasa más cerca de su medio
+        var mx = (c.x1 + c.x2) / 2, my = (c.y1 + c.y2) / 2, best = null;
+        W.forEach(function (d) {
+          var Ld = Lw(d);
+          if (Ld < 1 || dAng(c, d) > 10) return;
+          var ux = (d.x2 - d.x1) / Ld, uy = (d.y2 - d.y1) / Ld, t = (mx - d.x1) * ux + (my - d.y1) * uy;
+          if (t < -2 || t > Ld + 2) return;
+          var s = (mx - d.x1) * uy - (my - d.y1) * ux, dd = Math.abs(s);
+          if (!best || dd < best.d) best = { d: dd, w: d, L: Ld, s: s, nx: uy, ny: -ux };
+        });
+        return best;
+      }
+      /* (RI6, 22/12/2026) el giro del cuarto se estima con las paredes y arrastra su ruido: si TODO el cuarto
+         quedó girado y corrido parejo contra lo dibujado (un giro + un traslado explican lo de todas las
+         paredes, a 0.3" o menos), ninguna se corrió de las demás: no se avisa «corrida». Se mira el medio de
+         cada pared a lo ancho Y a lo largo (el ruido no mueve el medio): un escalón corrido a lo largo sí avisa. */
+      var parejo = true, F = [];
+      P.C.forEach(function (c) {
+        var b = Lw(c) >= 10 ? parDe(c) : null; if (Lw(c) < 10) return;
+        if (!b || b.d > PAS_FALTA || Math.abs(b.L - Lw(c)) > 6) { parejo = false; return; }      // unida o partida: no se puede comparar entera
+        var cx = (c.x1 + c.x2) / 2, cy = (c.y1 + c.y2) / 2, dx = cx - (b.w.x1 + b.w.x2) / 2, dy = cy - (b.w.y1 + b.w.y2) / 2;
+        F.push([b.nx, b.ny, (b.nx * cy - b.ny * cx) / 100, b.s], [-b.ny, b.nx, (-b.ny * cy - b.nx * cx) / 100, dy * b.nx - dx * b.ny]);
+      });
+      if (F.length < 8) parejo = false;
+      if (parejo) {
+        var M = [[1e-9, 0, 0, 0], [0, 1e-9, 0, 0], [0, 0, 1e-9, 0]], i0, j0, k0;       // mínimos cuadrados: tx, ty y el giro
+        F.forEach(function (f) { for (i0 = 0; i0 < 3; i0++) for (j0 = 0; j0 < 4; j0++) M[i0][j0] += f[i0] * f[j0]; });
+        for (i0 = 0; i0 < 3; i0++) for (k0 = 0; k0 < 3; k0++) if (k0 !== i0) { var fk = M[k0][i0] / M[i0][i0]; for (j0 = 0; j0 < 4; j0++) M[k0][j0] -= fk * M[i0][j0]; }
+        var X3 = [0, 1, 2].map(function (q) { return M[q][3] / M[q][q]; });
+        parejo = F.every(function (f) { return Math.abs(f[0] * X3[0] + f[1] * X3[1] + f[2] * X3[2] - f[3]) <= 0.3; });
+      }
+      P.C.forEach(function (c) {
+        var Lc = Lw(c), mx = (c.x1 + c.x2) / 2, my = (c.y1 + c.y2) / 2, best = null;
+        if (Lc < 1) return;
+        best = parDe(c);
+        var tc = Math.abs(inclEje(c)), o = tc > 8 ? 'diagonal' : Math.abs(c.x2 - c.x1) >= Math.abs(c.y2 - c.y1) ? 'horizontal' : 'vertical';
+        if (!best || best.d > PAS_FALTA) { out.push({ k: 'falta', L: Lc, nombre: nom(mx, my), o: o }); return; }
+        if (Lc < 10) return;                 // de 6" a 10": solo si falta (lo corto lo mira la huella)
+        if (best.d >= PAS_CORRE && !parejo) out.push({ k: 'corrida', L: Lc, v: best.d, nombre: nom(mx, my), o: o });
+        var td = Math.abs(inclEje(best.w)), sube = best.L * Math.sin(td * Math.PI / 180);
+        if (tc <= 8 && td <= 8 && td > tc + 0.1 && sube >= PAS_LADEA && ladeadas.indexOf(best.w) < 0) {
+          ladeadas.push(best.w);
+          out.push({ k: 'ladeada', L: best.L, v: sube, v0: best.L * Math.sin(tc * Math.PI / 180), nombre: nom(mx, my), o: o });
+        }
+      });
+      (P.H || []).forEach(function (pts) {
+        for (var i = 0; i < pts.length; i++) {
+          var a = pts[i], b = pts[(i + 1) % pts.length], s = { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, Ls = Lw(s);
+          if (!escMinOk(Ls) || Ls > 10) continue;
+          // una pared dibujada como ese lado: de su largo (± 1") y con las dos puntas a 1 1/2" o menos
+          // (con ruido la limpieza la corre un poco), o una más larga que lo cubre entero (a 1/2").
+          // La pared de adentro que llega a la junta no cuenta: ni mide eso ni lo cubre.
+          var hay = W.some(function (d) {
+            if (dAng(s, d) > 15) return false;
+            var d1 = distToSeg(s.x1, s.y1, d.x1, d.y1, d.x2, d.y2).d, d2 = distToSeg(s.x2, s.y2, d.x1, d.y1, d.x2, d.y2).d, Ld = Lw(d);
+            return (Math.abs(Ld - Ls) <= 1 && d1 <= 1.5 && d2 <= 1.5) || (Ld >= Ls - 0.5 && d1 <= 0.5 && d2 <= 0.5);
+          });
+          if (!hay) out.push({ k: 'huella', L: Ls, nombre: nom((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2) });
+        }
+      });
+    });
+    return out;
+  }
+  function correPunta(w, p, k, v) {     // la punta p corre por el eje de w hasta que su k valga v
+    var o = p === '1' ? '2' : '1', dk = w[k + p] - w[k + o];
+    if (Math.abs(dk) < 1e-9) return;
+    var t = (v - w[k + o]) / dk;
+    w['x' + p] = w['x' + o] + (w['x' + p] - w['x' + o]) * t;
+    w['y' + p] = w['y' + o] + (w['y' + p] - w['y' + o]) * t;
+  }
+  /* soloMirar: no toca nada; devuelve los escalones que hay [{L, px, py}] (camino sin huella).
+     huellas (camino fiel; revisión 19/12/2026): la huella del piso decide (ver
+     huellaSalto). Si va recta en la junta son pedazos (no hay escalón); si
+     trae el salto, ese salto es la medida. Si la huella no pasa por ahí, no se
+     conserva (como antes de F28) y el 📋 Recibo lo apunta como aproximado. */
+  function buscaEscalones(walls, md, tramos, soloMirar, huellas) {
+    var vistos = [];
+    function L(w) { return Math.hypot(w.x2 - w.x1, w.y2 - w.y1); }
+    function dLin(px, py, w) { var dx = w.x2 - w.x1, dy = w.y2 - w.y1, l = Math.hypot(dx, dy) || 1; return Math.abs(dx * (w.y1 - py) - (w.x1 - px) * dy) / l; }
+    function enJunta(w, k, q, v) {      // la q de la recta de w donde su k vale v
+      var dk = w[k + '2'] - w[k + '1'];
+      if (Math.abs(dk) < 1e-9) return (w[q + '1'] + w[q + '2']) / 2;
+      return w[q + '1'] + (w[q + '2'] - w[q + '1']) * (v - w[k + '1']) / dk;
+    }
+    var n0 = escScan.length;
+    // (I5) una junta donde la huella y las paredes no dicen lo mismo: al 📋 Recibo
+    function apuntaDuda(du, A, B, best) {
+      if (soloMirar || du.L > ESC_MAX + 1 / 16) return;       // más de 6" tampoco habría sido escalón
+      reciboDudas.push({ L: du.L, L2: du.L2, px: (A['x' + best.ea] + B['x' + best.eb]) / 2, py: (A['y' + best.ea] + B['y' + best.eb]) / 2 });
+    }
+    for (var i = 0; i < walls.length; i++) for (var j = i + 1; j < walls.length; j++) {
+      var A = walls[i], B = walls[j];
+      if (A._o !== B._o || (A._o !== 'H' && A._o !== 'V')) continue;
+      var LA = L(A), LB = L(B);
+      if (LA < 10 || LB < 10) continue;
+      if (esInc(A) || esInc(B)) continue;          // (I6) el pedazo inclinado amarrado no es un escalón: se deja como vino
+      var k = A._o === 'H' ? 'x' : 'y', q = A._o === 'H' ? 'y' : 'x';
+      // con huella se mira hasta 10" (lo que junta la limpieza): con los dos pedazos
+      // ladeados 3° del mismo lado, las puntas de un escalón de 4" quedan a 7.8"
+      // y la junta se quedaba ABIERTA, sin tramo (R4); la huella decide abajo
+      var best = null, mdP = huellas ? 10 : md;
+      for (var ea = 1; ea <= 2; ea++) for (var eb = 1; eb <= 2; eb++) {
+        var d = Math.hypot(A['x' + ea] - B['x' + eb], A['y' + ea] - B['y' + eb]);
+        if (d < mdP && (!best || d < best.d)) best = { ea: '' + ea, eb: '' + eb, d: d };
+      }
+      if (!best) continue;
+      var jn = (A[k + best.ea] + B[k + best.eb]) / 2;
+      if ((A[k + (best.ea === '1' ? '2' : '1')] - jn) * (B[k + (best.eb === '1' ? '2' : '1')] - jn) >= 0) continue;   // lado a lado: no
+      // 👣 la huella del piso: si va recta en esta junta, son pedazos de una pared
+      var hs = huellas ? huellaSalto(A, B, k, jn, huellas) : null, desac = false, dudosa = false, salD = null, duda = null;
+      /* (revisión 19/12/2026, A1/A4/A6) lo que miden las PAREDES: el corrimiento
+         entre los MEDIOS de los dos pedazos (antes de soldar el medio no se mueve
+         con el ruido), sobre la normal de la huella (la de ese lado; si la huella
+         no pasa por la junta, la del lado más cercano que va como la pared, a 24"
+         o menos: la dirección de la huella no arrastra el error de giro del
+         cuarto, el eje sí). */
+      var nh = hs ? hs : huellas ? normalHuella(A, B, k, huellas) : null;
+      if (nh) salD = (((B.x1 + B.x2) - (A.x1 + A.x2)) / 2 * nh.nx + ((B.y1 + B.y2) - (A.y1 + A.y2)) / 2 * nh.ny) * ((q === 'x' ? nh.nx : nh.ny) < 0 ? -1 : 1);
+      if (hs && !escMinOk(hs.sal)) {
+        /* (A1) la huella va recta, pero las paredes están corridas ESC_MIN o más: la
+           huella no trae el detalle (una pilastra, un nicho o un escalón que
+           RoomPlan no puso en el piso). No se borra en silencio: se conserva
+           medido con las paredes y el 📋 Recibo lo da con «≈» (como antes de la
+           huella). Una pared recta partida con décimas de corrimiento sigue recta.
+           Solo con una huella LIMPIA (ver limpiaHuella): con una huella con ruido
+           propio la medida no es fiable y queda como antes (pedazos). */
+        if (!hs.limpia) continue;
+        // (I5) la huella no va con estas paredes: no es testigo de esta junta
+        var du = dudaHuella(A, B, hs, salD, q, walls);
+        if (du && du.sal) { salD = du.sal; du = null; }      // (RI1) las paredes solas son claras
+        if (!escMinOk(salD)) continue;
+        hs = null;
+        if (du) { nh = null; duda = du; } else desac = true;
+      } else if (hs) {
+        /* (RI8 · I12 punto 2, 22/12/2026) la huella (limpia) trae un escalón, pero los dos pedazos van en
+           línea: sus medios, sobre la normal de la huella, están a 1/4" o menos. Las paredes son lo que
+           midió el sensor: se quedan rectas y el 📋 Recibo dice qué quiebre de la huella no se dibujó
+           (📐). Sin ruido ya salía así; con 0.4° por pared entraba un escalón de 2". */
+        if (hs.limpia && Math.abs(salD) <= 0.25) continue;
+        // (A6) la huella trae el escalón, pero no cuadra con las paredes (más de 1/4"):
+        // trae su propio ruido o salió de las mismas paredes → «≈», no confirmado
+        if (Math.abs(salD - hs.sal) > 0.25) dudosa = true;
+        // …o sus vértices de la junta son las mismas puntas de las paredes, que vienen ladeadas
+        // (tanto que su punta se movió 1/2" o más): la huella salió de las paredes y no es un testigo aparte
+        else if (hs.vj && hs.vj.length && hs.vj.every(function (v) {
+          return [A, B].some(function (w) {
+            if (L(w) / 2 * Math.sin(Math.abs(inclEje(w)) * Math.PI / 180) < 0.5) return false;
+            return Math.hypot(w.x1 - v.cx, w.y1 - v.cy) <= 0.25 || Math.hypot(w.x2 - v.cx, w.y2 - v.cy) <= 0.25;
+          });
+        })) dudosa = true;
+      } else if (nh && nh.limpia) {
+        /* (A4) la huella (limpia) no pasa por la junta (corrida a lo ancho más de
+           6" o a lo largo más de 8"): si las paredes dicen escalón se conserva con
+           «≈» (antes se soldaba en una rampa y el Recibo lo daba a la vez como
+           dejado y como perdido); si no, son pedazos de una pared y no se apunta. */
+        // (I5) aquí la huella solo da la dirección: las paredes solas tienen que decir lo mismo
+        var du2 = dudaHuella(A, B, null, salD, q, walls);
+        if (du2 && du2.sal) { salD = du2.sal; du2 = null; }  // (RI1)
+        if (!escMinOk(salD)) continue;
+        if (du2) { nh = null; duda = du2; } else desac = true;
+      }
+      if (!hs && !desac && !duda && best.d >= md) continue;     // de 7" a 10" solo con la huella
+      // (sin huella) una misma recta (pared fuera de escuadra partida en dos): no. Solo si van
+      // casi paralelos (≤ 0.8°): con el ruido de 1–3° dos pedazos que se cruzan
+      // pasan cerca del medio del otro sin ir en línea (un escalón de 2" se perdía)
+      if (!hs && Math.abs(inclEje(A) - inclEje(B)) <= 0.8 &&
+          !escMinOk(dLin((B.x1 + B.x2) / 2, (B.y1 + B.y2) / 2, A)) && !escMinOk(dLin((A.x1 + A.x2) / 2, (A.y1 + A.y2) / 2, B))) continue;
+      // solo el escalón PURO (dos paredes y nada más): si otra punta llega a la junta
+      // (su tramo de unión de más de 6", una T, una esquina) se suelda como siempre
+      var ax = A['x' + best.ea], ay = A['y' + best.ea], bx = B['x' + best.eb], by = B['y' + best.eb];
+      if (walls.some(function (C) {
+        if (C === A || C === B) return false;
+        var enJ = 0;
+        for (var ec = 1; ec <= 2; ec++) {
+          if (Math.hypot(C['x' + ec] - ax, C['y' + ec] - ay) < md || Math.hypot(C['x' + ec] - bx, C['y' + ec] - by) < md) enJ++;
+        }
+        /* (I1, arreglo chico, 22/12/2026) …salvo una pared de ADENTRO que llega en T
+           a la junta, cuando la huella TRAE el escalón (hs): cruza a A y B y solo
+           UNA de sus puntas está en la junta. El escalón se conserva y la T se
+           queda donde vino. (Un tramo de unión de más de 6" tiene las DOS puntas
+           en la junta: sigue soldándose como siempre.) ESC_CON_T = false lo apaga. */
+        if (ESC_CON_T && hs && enJ === 1 && C._o !== A._o && (C._o === 'H' || C._o === 'V')) return false;
+        return enJ > 0;
+      })) continue;
+      if (escScan.some(function (e) { return (e.a === A && e.ea === best.ea) || (e.b === A && e.eb === best.ea) || (e.a === B && e.ea === best.eb) || (e.b === B && e.eb === best.eb); })) continue;
+      // (I5) con duda y las puntas a 7"–10": sin testigo no se mira; aquí habría salido un «≈» → se avisa
+      if (duda && best.d >= md) { apuntaDuda(duda, A, B, best); continue; }
+      // cuánto mide: entre los medios, o en la junta si la pared va fuera de escuadra
+      var sMid = (B[q + '1'] + B[q + '2']) / 2 - (A[q + '1'] + A[q + '2']) / 2;
+      var sJun = enJunta(B, k, q, jn) - enJunta(A, k, q, jn);
+      var tA = inclEje(A), tB = inclEje(B), tau = (tA * LA + tB * LB) / (LA + LB);
+      var resto = 0, Lr = 0, sig = 0;
+      var otras = walls.filter(function (C) { return C !== A && C !== B && (C._o === 'H' || C._o === 'V') && L(C) >= 24; });
+      otras.forEach(function (C) { resto += inclEje(C) * L(C); Lr += L(C); });
+      resto = Lr ? resto / Lr : 0;
+      otras.forEach(function (C) { sig = Math.max(sig, Math.abs(inclEje(C) - resto)); });
+      var lad = Math.abs(tau - resto);
+      var fuera = Math.abs(tA - tB) <= 0.25 && lad >= 0.3 && sig <= lad / 2;
+      if (fuera) {
+        // y lo dicen las esquinas: si la pared va fuera de escuadra, las puntas
+        // lejanas de los dos pedazos cierran sus esquinas TAL COMO VIENEN; si es
+        // ruido (cada pedazo girado sobre su medio), las cerrarían ya derechos
+        var gOos = 0, gRui = 0;
+        [[A, best.ea === '1' ? '2' : '1'], [B, best.eb === '1' ? '2' : '1']].forEach(function (pe) {
+          var w = pe[0], fe = pe[1], px = w['x' + fe], py = w['y' + fe], cv = null, cd = md;
+          walls.forEach(function (C) {
+            if (C === A || C === B || C._o !== (w._o === 'H' ? 'V' : 'H')) return;
+            for (var ec = 1; ec <= 2; ec++) { var dd = Math.hypot(C['x' + ec] - px, C['y' + ec] - py); if (dd < cd) { cd = dd; cv = C[q + ec]; } }
+          });
+          if (cv == null) { gOos = Infinity; return; }
+          gOos += Math.abs(w[q + fe] - cv); gRui += Math.abs((w[q + '1'] + w[q + '2']) / 2 - cv);
+        });
+        fuera = gOos <= 0.25 && gRui >= gOos + 0.25;
+      }
+      var sal = hs ? hs.sal : desac ? salD : fuera ? sJun : sMid;       // con huella: lo que mide la huella en la junta
+      // de 1" a 6", medido a 1/8". (I5) Con duda: las paredes solas no dan escalón → no se pone, y se avisa
+      if (!escMinOk(sal) || Math.abs(sal) > ESC_MAX + 1 / 16) { if (duda) apuntaDuda(duda, A, B, best); continue; }
+      var mx = (ax + bx) / 2, my = (ay + by) / 2;
+      // sin testigo (sin huella, o la huella no pasa por ahí): solo se apunta, medido
+      // con las paredes (aproximado: el Recibo lo da con «≈»)
+      if (soloMirar || (!hs && !desac)) { (soloMirar ? vistos : reciboQuiebres).push({ L: Math.abs(sal), px: mx, py: my, aprox: true, fiel: !soloMirar }); continue; }
+      var e = { a: A, ea: best.ea, b: B, eb: best.eb, k: k, sal: sal, fuera: false, recup: false, aprox: desac || dudosa };
+      // ¿el archivo traía el tramito de esta junta? (se tiró al leer por corto)
+      (tramos || []).forEach(function (t) {
+        if (t.recup || e.recup) return;
+        if (Math.hypot((t.p.cx + t.q.cx) / 2 - mx, (t.p.cy + t.q.cy) / 2 - my) <= Math.max(2, Math.abs(sal))) { t.recup = true; e.recup = true; }
+      });
+      escScan.push(e);
+      correPunta(A, best.ea, k, jn); correPunta(B, best.eb, k, jn);    // encimadas o con hueco: a la junta
+    }
+    return soloMirar ? vistos : escScan.length - n0;
+  }
+  function escPunta(w, p) {
+    p = String(p);
+    if (incScan.length && incPunta(w, p)) return true;      // (I6) ni las de un pedazo inclinado amarrado y sus vecinas
+    return escScan.some(function (e) { return (e.a === w && e.ea === p) || (e.b === w && e.eb === p); });
+  }
+  // (limpieza) ya derechos, cada escalón vuelve a su salto medido: los dos
+  // pedazos se corren de lado (sin ladearlos), pesado por largo
+  function ajustaEscalones(W) {
+    /* (revisión 19/12/2026, A6 aparte) una pilastra son DOS escalones seguidos
+       (pared–cara–pared) y comparten la cara: una sola pasada dejaba bien el
+       último y movía el primero (costados de 1.94" y 3", los dos tramos largos
+       corridos 1.06" entre sí). Se repite hasta que todos quedan en su salto. */
+    for (var vuelta = 0; vuelta < 40; vuelta++) {
+      var peor = 0;
+      escScan.forEach(function (e) {
+        var A = e.a, B = e.b;
+        if (W.indexOf(A) < 0 || W.indexOf(B) < 0) return;
+        var q = e.k === 'x' ? 'y' : 'x';
+        var d = e.sal - ((B[q + '1'] + B[q + '2']) / 2 - (A[q + '1'] + A[q + '2']) / 2);
+        if (Math.abs(d) < 1e-6) return;
+        peor = Math.max(peor, Math.abs(d));
+        var la = largo(A), lb = largo(B), da = -d * lb / (la + lb), db = d * la / (la + lb);
+        A[q + '1'] += da; A[q + '2'] += da; B[q + '1'] += db; B[q + '2'] += db;
+      });
+      if (peor < 1e-4) break;
+    }
+  }
+  // el cuarto (o la zona) de un punto: el polígono de piso con nombre más cercano
+  function zonaDe(px, py, fd, ox, oy, noms) {
+    var best = null, bd = Infinity;
+    (fd.polys || []).forEach(function (rp) {
+      if (!rp.name) return;
+      for (var i = 0; i < rp.pts.length; i++) {
+        var a = rp.pts[i], b = rp.pts[(i + 1) % rp.pts.length];
+        var d = distToSeg(px, py, a.cx + ox, a.cy + oy, b.cx + ox, b.cy + oy).d;
+        if (d < bd) { bd = d; best = rp.name; }
+      }
+    });
+    if (best == null) (fd.labels || []).forEach(function (l) {
+      var d = Math.hypot(l.cx + ox - px, l.cy + oy - py);
+      if (d < bd) { bd = d; best = l.text; }
+    });
+    if (best != null) return String(best).toUpperCase();
+    return (noms && noms.length) ? noms.join(' / ') : '(sin nombre)';
+  }
+  // al final, ya limpio: las dos puntas otra vez a la junta, y el tramo de unión
+  function cierraEscalones() {
+    var hechos = [], vivas = {};
+    state.walls.forEach(function (w) { vivas[w.id] = w; });
+    var vivos = escScan.filter(function (e) { return e.a.id && vivas[e.a.id] === e.a && e.b.id && vivas[e.b.id] === e.b; });
+    vivos.forEach(function (e) {
+      var jn = (e.a[e.k + e.ea] + e.b[e.k + e.eb]) / 2;
+      correPunta(e.a, e.ea, e.k, jn); correPunta(e.b, e.eb, e.k, jn);
+    });
+    // lo que mide lo que queda dibujado (las puntas se redondean a 1/16" al final)
+    function L16(w) { return Math.hypot(r16(w.x2) - r16(w.x1), r16(w.y2) - r16(w.y1)); }
+    // el largo de la pared entera: de punta a punta de los pedazos que encadenan los escalones
+    var par = {}, ejeDe = {};
+    function find(x) { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; }
+    vivos.forEach(function (e) { par[e.a.id] = par[e.a.id] || e.a.id; par[e.b.id] = par[e.b.id] || e.b.id; ejeDe[e.a.id] = ejeDe[e.b.id] = e.k; });
+    vivos.forEach(function (e) { par[find(e.a.id)] = find(e.b.id); });
+    var tramo = {};
+    Object.keys(par).forEach(function (id) {
+      var r = find(id), w = vivas[id], k = ejeDe[id], t = tramo[r] = tramo[r] || [Infinity, -Infinity];
+      t[0] = Math.min(t[0], r16(w[k + '1']), r16(w[k + '2'])); t[1] = Math.max(t[1], r16(w[k + '1']), r16(w[k + '2']));
+    });
+    vivos.forEach(function (e) {
+      var A = e.a, B = e.b;
+      var c = { id: uid(), x1: A['x' + e.ea], y1: A['y' + e.ea], x2: B['x' + e.eb], y2: B['y' + e.eb], type: A.type || 'drywall', t: A.t || 4.5 };
+      /* (revisión 19/12/2026, R7) si lo que quedó del salto ya no llega a ESC_MIN
+         (la limpieza o la esquina del cuarto vecino se lo comieron) no es un
+         escalón: las dos puntas se juntan al medio y no se lista (antes salía
+         «🪜 1/2"» en el Recibo, debajo del mínimo de 1"). */
+      if (!escMinOk(L16(c))) {
+        var jx = (c.x1 + c.x2) / 2, jy = (c.y1 + c.y2) / 2;
+        A['x' + e.ea] = jx; A['y' + e.ea] = jy; B['x' + e.eb] = jx; B['y' + e.eb] = jy;
+        return;
+      }
+      state.walls.push(c);
+      hechos.push(c);
+      var t = tramo[find(A.id)];
+      reciboEsc.push({ L: L16(c), nombre: e.nombre || '(sin nombre)', ft: Math.max(1, Math.round((t[1] - t[0]) / 12)), recup: e.recup, aprox: !!e.aprox,
+        px: (c.x1 + c.x2) / 2, py: (c.y1 + c.y2) / 2, fd: e.fd || null, union: !!e.union });
+    });
+    escScan = []; pedScan = [];
+    return hechos;
+  }
+  function pulg8(v) {             // pulgadas a 1/8": 2", 1 7/8", 3/4"
+    var t = Math.round(Math.abs(v) * 8), ent = Math.floor(t / 8), n = t % 8, s = (ent || !n) ? String(ent) : '';
+    if (n) { var g = gcd(n, 8); s += (s ? ' ' : '') + (n / g) + '/' + (8 / g); }
+    return s + '"';
+  }
+  function pulgAprox(v) { return '≈ ' + pulg8(Math.round(Math.abs(v) * 4) / 4); }   // ≈ 1 3/4" (a 1/4")
+  /* F28 · ARREGLO 1: el cuarto se pone derecho por la FAMILIA de
+     direcciones que tiene MÁS pie de pared, no por el promedio de todas.
+     El promedio (espacio 4θ) se iba al medio cuando el cuarto tiene una
+     pared en diagonal de verdad: con 6 ft a 20° el cuarto entraba girado 2°,
+     con 10 ft casi 4°, y ninguna pared salía derecha (la casa A: living/
+     dining, bedroom y kitchen a −5.3° … −5.8°). Las diagonales a 45° no
+     movían el promedio, así que con ellas no cambia nada.
+     REGLA DE LA DUDA: manda siempre la familia con más pared (igual que el
+     botón Enderezar). Si la segunda tiene el 80 % o más de lo que tiene la
+     primera (p. ej. 21 ft contra 17 ft), la elección es DUDOSA: se queda la
+     de más pared, pero el 📋 Recibo lo dice con los dos largos y el ángulo,
+     por si al armar la casa resulta que era la otra.
+     DERIVA (revisión de F28): gruposDir corta a 8°, así que una misma
+     dirección con la deriva del sensor (cada pared un poco más girada que la
+     anterior, 8° de punta a punta) salía partida en DOS familias. Girar por
+     la grande dejaba la otra a 8°, el candado H/V no la tocaba (>8° = diagonal
+     real) y el cuarto entraba torcido; además salía un «giro dudoso» falso.
+     Por eso, antes de elegir, las familias a menos de 12° de otra mayor se
+     juntan con ella (media pesada por largo). Ojo: aquí NO vale la prueba de
+     «esquina real» (grupoCoherente): dos paredes seguidas con la misma deriva
+     salen perpendiculares y pegadas, y pasaban por esquina de la casa (rect.
+     con +4.2°,+4.2°,−4.2°,−4.2° → «giro dudoso» falso). Las diagonales de
+     verdad (18–21° de la casa A, 30°, 45°) quedan lejos de ese margen; un
+     quiebre real de menos de 12° se trata como lo trataba el promedio de
+     antes (98d7ef7). */
+  var DUDA_GIRO = 0.8;
+  var JUNTA_DERIVA = 12;
+  var giroUltimo = null;          // lo que decidió el último redrawScan
+  var reciboGiro = [];            // cuartos con giro dudoso (para el Recibo)
+  function giroPorFamilia(walls) {
+    var gr0 = gruposDir(walls);
+    if (!gr0.length) return null;
+    var gr = [];
+    gr0.forEach(function (g) {          // ya vienen de más a menos pared
+      var m = null;
+      for (var i = 0; i < gr.length; i++) if (dist90(gr[i].a, g.a) < JUNTA_DERIVA) { m = gr[i]; break; }
+      if (!m) { gr.push({ a: g.a, L: g.L }); return; }
+      var d = g.a - m.a;
+      while (d > 45) d -= 90;
+      while (d < -45) d += 90;
+      m.a = ((m.a + d * g.L / (m.L + g.L)) % 90 + 90) % 90;
+      m.L += g.L;
+    });
+    gr.sort(function (p, q) { return q.L - p.L; });
+    var a = gr[0].a > 45 ? gr[0].a - 90 : gr[0].a;
+    var r = { a: a, ft: gr[0].L / 12, familias: gr.length };
+    if (gr.length > 1 && gr[1].L >= DUDA_GIRO * gr[0].L) {
+      r.dudoso = { ft2: gr[1].L / 12, sep: dist90(gr[0].a, gr[1].a) };
+    }
+    return r;
+  }
   function redrawScan(walls, anchors, noLock) {
     if (!walls.length) return;
     var i, j, w, dx, dy, len;
     // rotación dominante (espacio 4θ para que 0/90/180/270 cuenten juntos)
+    // — solo queda de respaldo si ninguna pared llega a 10" (gruposDir)
     var sinS = 0, cosS = 0;
     for (i = 0; i < walls.length; i++) {
       w = walls[i]; dx = w.x2 - w.x1; dy = w.y2 - w.y1; len = Math.hypot(dx, dy);
@@ -21315,6 +23425,11 @@
       sinS += Math.sin(a4) * len; cosS += Math.cos(a4) * len;
     }
     var rot = -Math.atan2(sinS, cosS) / 4;
+    var gf = giroPorFamilia(walls);
+    // (I6) ↗ los pedazos inclinados amarrados no cuentan para el giro: se apartan y se vuelve a medir
+    if (gf && noLock && scanFino && buscaInclinados(walls, gf.a)) gf = giroPorFamilia(walls) || gf;
+    if (gf) rot = -gf.a * Math.PI / 180;
+    giroUltimo = gf ? { grados: -gf.a, ft: gf.ft, familias: gf.familias, dudoso: gf.dudoso || null } : { grados: rot * 180 / Math.PI, ft: 0, familias: 0, dudoso: null };
     var cx = 0, cy = 0;
     for (i = 0; i < walls.length; i++) { cx += walls[i].x1 + walls[i].x2; cy += walls[i].y1 + walls[i].y2; }
     cx /= walls.length * 2; cy /= walls.length * 2;
@@ -21338,9 +23453,12 @@
       if (dev > 0.14) { w._o = 'D'; continue; }   // >8°: angulo real (rombo), se respeta
       w._o = Math.abs(dx) >= Math.abs(dy) ? 'H' : 'V';
       if (noLock) continue;               // modo FIEL: clasificar sin mover
-      if (w._o === 'H') { var my = Math.round((w.y1 + w.y2) / 2); w.y1 = my; w.y2 = my; w.x1 = Math.round(w.x1); w.x2 = Math.round(w.x2); }
-      else { var mx = Math.round((w.x1 + w.x2) / 2); w.x1 = mx; w.x2 = mx; w.y1 = Math.round(w.y1); w.y2 = Math.round(w.y2); }
+      if (w._o === 'H') { var my = rIn((w.y1 + w.y2) / 2); w.y1 = my; w.y2 = my; w.x1 = rIn(w.x1); w.x2 = rIn(w.x2); }
+      else { var mx = rIn((w.x1 + w.x2) / 2); w.x1 = mx; w.x2 = mx; w.y1 = rIn(w.y1); w.y2 = rIn(w.y2); }
     }
+    // (🪜) sin huella de piso los escalones no se conservan (la soldadura los
+    // junta): solo se apuntan, para que el 📋 Recibo no diga «Nada se perdió»
+    if (!noLock && scanFino) buscaEscalones(walls, 7, null, true).forEach(function (q) { reciboQuiebres.push(q); });
     if (!noLock) weldCorners(walls);
     return rot;
   }
@@ -21358,9 +23476,9 @@
       var dH = Math.min(Math.abs(ang), Math.abs(Math.abs(ang) - Math.PI));
       var dV = Math.abs(Math.abs(ang) - Math.PI / 2);
       if (dH <= tol && dH <= dV) {
-        var y = Math.round((w.y1 + w.y2) / 2); w.y1 = y; w.y2 = y;
+        var y = rIn((w.y1 + w.y2) / 2); w.y1 = y; w.y2 = y;
       } else if (dV <= tol) {
-        var x = Math.round((w.x1 + w.x2) / 2); w.x1 = x; w.x2 = x;
+        var x = rIn((w.x1 + w.x2) / 2); w.x1 = x; w.x2 = x;
       }
     });
   }
@@ -21388,6 +23506,7 @@
     walls.forEach(function (w) {
       var dx = w.x2 - w.x1, dy = w.y2 - w.y1, L = Math.hypot(dx, dy);
       if (L < 12) return;
+      if (esInc(w)) return;             // (I6) el pedazo inclinado amarrado se deja como vino
       var ang = Math.atan2(dy, dx);
       var dH = Math.min(Math.abs(ang), Math.abs(Math.abs(ang) - Math.PI));
       var dV = Math.abs(Math.abs(ang) - Math.PI / 2);
@@ -21396,8 +23515,8 @@
       if ((H && dy === 0) || (V && dx === 0)) return;      // ya está recta
       var h1 = apoyo(w.x1, w.y1, w), h2 = apoyo(w.x2, w.y2, w);
       var o1 = w.x1, o2 = w.y1, o3 = w.x2, o4 = w.y2;
-      if (H) { var yy = Math.round((w.y1 + w.y2) / 2); w.y1 = yy; w.y2 = yy; }
-      else { var xx = Math.round((w.x1 + w.x2) / 2); w.x1 = xx; w.x2 = xx; }
+      if (H) { var yy = rIn((w.y1 + w.y2) / 2); w.y1 = yy; w.y2 = yy; }
+      else { var xx = rIn((w.x1 + w.x2) / 2); w.x1 = xx; w.x2 = xx; }
       var ok = (!h1 || proy(w.x1, w.y1, h1) < 4.5) && (!h2 || proy(w.x2, w.y2, h2) < 4.5);
       if (!ok) { w.x1 = o1; w.y1 = o2; w.x2 = o3; w.y2 = o4; }
     });
@@ -21420,8 +23539,8 @@
           if (perp > 3) return;
           if (t < -MX || t > L + MX) return;
           if (t >= -0.5 && t <= L + 0.5) return;                // ya toca
-          if (t < 0) { o.x1 = Math.round(o.x1 + ux * t); o.y1 = Math.round(o.y1 + uy * t); }
-          else { o.x2 = Math.round(o.x1 + ux * t); o.y2 = Math.round(o.y1 + uy * t); }
+          if (t < 0) { o.x1 = rIn(o.x1 + ux * t); o.y1 = rIn(o.y1 + uy * t); }
+          else { o.x2 = rIn(o.x1 + ux * t); o.y2 = rIn(o.y1 + uy * t); }
         });
       });
     });
@@ -21449,7 +23568,82 @@
       var ejeB = B._o === 'H' ? (B.y1 + B.y2) / 2 : (B.x1 + B.x2) / 2;
       return Math.abs(ejeA - ejeB) > 6;
     }
-    for (i = 0; i < eps.length; i++) for (j = i + 1; j < eps.length; j++) {
+    if (scanFino) {
+      /* (F28) AL IMPORTAR, una pared nunca acaba con sus DOS puntas en el
+         mismo nudo. En un nicho de ~10" las dos puntas de su costado quedan
+         a menos de la distancia de soldar (10" en la limpieza): se unían en
+         cadena con las de las paredes vecinas, el nicho se aplastaba y el
+         candado tiraba toda la limpieza. Se sueldan primero las parejas más
+         cercanas y se salta la que juntaría las dos puntas de una pared.
+         (Fuera de la importación, 🧲 Soldar sigue exactamente igual.) */
+      var parejas = [];
+      for (i = 0; i < eps.length; i++) for (j = i + 1; j < eps.length; j++) {
+        if (eps[i].w === eps[j].w) continue;
+        if (paralelasSeparadas(eps[i].w, eps[j].w)) continue;
+        // (🪜 escalón) las dos puntas de la junta de un escalón no se sueldan
+        if (escPunta(eps[i].w, eps[i].e) || escPunta(eps[j].w, eps[j].e)) continue;
+        var dd = Math.hypot(gx(eps[i]) - gx(eps[j]), gy(eps[i]) - gy(eps[j]));
+        if (dd < MD) parejas.push([dd, i, j]);
+      }
+      parejas.sort(function (a, b) { return a[0] - b[0]; });
+      var miembros = eps.map(function (_, k) { var m = {}; m[k >> 1] = 1; return m; });   // k>>1 = qué pared
+      var puntasDe = eps.map(function (_, k) { return [k]; });
+      /* (rep. F28, 19/12/2026) y una soldadura no LADEA una pared más de
+         SOLDA_GIRO grados. Con una pilastra de 4"×16" que el sensor entrega
+         como tres tramos encimados, una punta de la cara se soldaba a la
+         pared de atrás y la otra no podía (la regla de arriba): la cara
+         quedaba como DIAGONAL a 9.4° (a 14° con la de 6"), y el candado no la
+         veía porque una pared torcida más de 8° pasa a ser «otra familia».
+         Solo se cuida a las paredes DERECHAS (a menos de 8° de los ejes): una
+         diagonal se acomoda a su esquina como siempre (en la casa A, la punta
+         de un pico de 40" quedaba suelta a 5" de su esquina). Las paredes
+         cortas se mueven rígidas (no se ladean): de esas se cuida que no las
+         arrastre de lado otra paralela. */
+      function diagonal(w) {
+        var adx = Math.abs(w.x2 - w.x1), ady = Math.abs(w.y2 - w.y1);
+        return Math.min(adx, ady) > Math.max(adx, ady) * 0.14;      // >8° (aquí _o no sirve: en la limpieza todas llegan H o V)
+      }
+      function ladea(lista) {
+        var xV = [], yH = [], ax = [], ay = [];
+        lista.forEach(function (k) {
+          var p = eps[k];
+          ax.push(gx(p)); ay.push(gy(p));
+          if (p.w._o === 'V') xV.push(gx(p));
+          if (p.w._o === 'H') yH.push(gy(p));
+        });
+        function avg(a) { return a.reduce(function (s, v) { return s + v; }, 0) / a.length; }
+        var fx = xV.length ? avg(xV) : avg(ax), fy = yH.length ? avg(yH) : avg(ay);
+        return lista.some(function (k) {
+          var p = eps[k], w = p.w, Lr = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
+          if (!Lr || diagonal(w)) return false;
+          if (Lr < MD * 1.6) {
+            // rígida: no se ladea, pero tampoco la ARRASTRA de lado más de
+            // media ESC_MIN otra pared PARALELA del mismo nudo (la cara de una
+            // pilastra de 3"×14" se corría 1.5" hacia la pared y el fondo de
+            // 3" quedaba en 0.9")
+            var lat = Math.abs((fx - gx(p)) * (w.y2 - w.y1) - (fy - gy(p)) * (w.x2 - w.x1)) / Lr;
+            return lat > ESC_MIN / 2;
+          }
+          var ox = p.e === 1 ? w.x2 : w.x1, oy = p.e === 1 ? w.y2 : w.y1;
+          var a0 = Math.atan2(gy(p) - oy, gx(p) - ox), a1 = Math.atan2(fy - oy, fx - ox);
+          var d = Math.abs(a1 - a0) * 180 / Math.PI % 360;
+          return Math.min(d, 360 - d) > SOLDA_GIRO;
+        });
+      }
+      parejas.forEach(function (pq) {
+        var ra = find(pq[1]), rb = find(pq[2]);
+        if (ra === rb) return;
+        for (var kk in miembros[ra]) if (miembros[rb][kk]) return;
+        /* (revisión 19/12/2026, B4) solo en el camino fiel (con huella) y en la
+           limpieza: en el camino sin huella de modo unir (mergeParallelWalls,
+           bridgeCollinear…) dejaba más paredes (40 → 55), puntas sueltas y
+           paredes ladeadas. Ahí la soldadura queda como en HEAD. */
+        if ((escFiel || enLimpieza) && ladea(puntasDe[ra].concat(puntasDe[rb]))) return;
+        par[ra] = rb;
+        for (var k2 in miembros[ra]) miembros[rb][k2] = 1;
+        puntasDe[rb] = puntasDe[rb].concat(puntasDe[ra]);
+      });
+    } else for (i = 0; i < eps.length; i++) for (j = i + 1; j < eps.length; j++) {
       if (eps[i].w === eps[j].w) continue;
       if (paralelasSeparadas(eps[i].w, eps[j].w)) continue;
       if (Math.hypot(gx(eps[i]) - gx(eps[j]), gy(eps[i]) - gy(eps[j])) < MD) par[find(i)] = find(j);
@@ -21475,8 +23669,8 @@
         if (p.w._o === 'H') yH.push(gy(p));
       });
       function avg(a) { return a.reduce(function (s, v) { return s + v; }, 0) / a.length; }
-      var fx = Math.round(xV.length ? avg(xV) : avg(ax));
-      var fy = Math.round(yH.length ? avg(yH) : avg(ay));
+      var fx = rIn(xV.length ? avg(xV) : avg(ax));
+      var fy = rIn(yH.length ? avg(yH) : avg(ay));
       g.forEach(function (p) {
         var id = p.w.id;
         if (rigida[id]) {
@@ -21546,11 +23740,11 @@
             var u1 = Math.min(a1, b1), u2 = Math.max(a2, b2);
             var rA2 = ruidoDeParada(a), rB2 = ruidoDeParada(b);
             var ejeU;
-            if (rA2 + 0.3 < rB2) ejeU = Math.round(axA);
-            else if (rB2 + 0.3 < rA2) ejeU = Math.round(axB);
-            else ejeU = Math.round((axA * La0 + axB * Lb0) / (La0 + Lb0 || 1));
-            if (H) { a.y1 = a.y2 = ejeU; a.x1 = Math.round(u1); a.x2 = Math.round(u2); }
-            else { a.x1 = a.x2 = ejeU; a.y1 = Math.round(u1); a.y2 = Math.round(u2); }
+            if (rA2 + 0.3 < rB2) ejeU = rIn(axA);
+            else if (rB2 + 0.3 < rA2) ejeU = rIn(axB);
+            else ejeU = rIn((axA * La0 + axB * Lb0) / (La0 + Lb0 || 1));
+            if (H) { a.y1 = a.y2 = ejeU; a.x1 = rIn(u1); a.x2 = rIn(u2); }
+            else { a.x1 = a.x2 = ejeU; a.y1 = rIn(u1); a.y2 = rIn(u2); }
             if ((b.t || 0) > (a.t || 0)) { a.type = b.type; a.t = b.t; }
             a.rids = (a.rids || (a.rid ? [a.rid] : [])).concat(b.rids || (b.rid ? [b.rid] : []));
             a._fus = true; b._dead = true;
@@ -21570,13 +23764,13 @@
               // lo que sobra es un pellizco: la LARGA lo absorbe (crece esas
               // pocas pulgadas, con la corta como testigo) y así la cadena
               // del cuarto no se rompe — matarla partía el closet en dos
-              if (izq > 0 && izq <= 16) { if (H) { if (larga.x1 < larga.x2) larga.x1 = Math.round(c1); else larga.x2 = Math.round(c1); } else { if (larga.y1 < larga.y2) larga.y1 = Math.round(c1); else larga.y2 = Math.round(c1); } }
-              if (der > 0 && der <= 16) { if (H) { if (larga.x1 > larga.x2) larga.x1 = Math.round(c2); else larga.x2 = Math.round(c2); } else { if (larga.y1 > larga.y2) larga.y1 = Math.round(c2); else larga.y2 = Math.round(c2); } }
+              if (izq > 0 && izq <= 16) { if (H) { if (larga.x1 < larga.x2) larga.x1 = rIn(c1); else larga.x2 = rIn(c1); } else { if (larga.y1 < larga.y2) larga.y1 = rIn(c1); else larga.y2 = rIn(c1); } }
+              if (der > 0 && der <= 16) { if (H) { if (larga.x1 > larga.x2) larga.x1 = rIn(c2); else larga.x2 = rIn(c2); } else { if (larga.y1 > larga.y2) larga.y1 = rIn(c2); else larga.y2 = rIn(c2); } }
               larga._fus = true;
               corta._dead = true;
             }
-            else if (H) { corta.x1 = Math.round(n1); corta.x2 = Math.round(n2); corta.y1 = corta.y2 = axL; corta._fus = true; }
-            else { corta.y1 = Math.round(n1); corta.y2 = Math.round(n2); corta.x1 = corta.x2 = axL; corta._fus = true; }
+            else if (H) { corta.x1 = rIn(n1); corta.x2 = rIn(n2); corta.y1 = corta.y2 = axL; corta._fus = true; }
+            else { corta.y1 = rIn(n1); corta.y2 = rIn(n2); corta.x1 = corta.x2 = axL; corta._fus = true; }
             if ((corta.t || 0) > (larga.t || 0)) { larga.type = corta.type; larga.t = corta.t; }
           }
           continue;
@@ -21587,9 +23781,9 @@
         var La = La0, Lb = Lb0;
         var rA = ruidoDeParada(a), rB = ruidoDeParada(b);
         var ax2;
-        if (rA + 0.3 < rB) ax2 = Math.round(axA);
-        else if (rB + 0.3 < rA) ax2 = Math.round(axB);
-        else ax2 = Math.round((axA * La + axB * Lb) / (La + Lb || 1));
+        if (rA + 0.3 < rB) ax2 = rIn(axA);
+        else if (rB + 0.3 < rA) ax2 = rIn(axB);
+        else ax2 = rIn((axA * La + axB * Lb) / (La + Lb || 1));
         // el tramo es el de la LARGA (la corta ya está dentro)
         var lo = La >= Lb ? a1 : b1, hi = La >= Lb ? a2 : b2;
         if (H) { a.y1 = ax2; a.y2 = ax2; a.x1 = lo; a.x2 = hi; }
@@ -21671,9 +23865,37 @@
       t = Math.max(0, Math.min(1, t));
       return Math.hypot(px - (x1 + dx * t), py - (y1 + dy * t));
     }
+    /* (rep. F28, 19/12/2026) AL IMPORTAR (scanFino) la T no puede LADEAR la
+       pared. Antes, si la punta caía más allá del final de la pared cruzada,
+       se «apretaba» contra ese final: la pared se torcía. Con las puntas a la
+       pulgada casi nunca pasaba (la soldadura de antes ya lo había juntado
+       todo); al trabajar sin redondear sí: con un chaflán de 6" sin huella
+       de piso, la pared de arriba se ladeaba 1.4° hasta la punta del chaflán,
+       la limpieza la enderezaba por su centro y el cuarto salía 2 1/8" más
+       bajo (141.9" en vez de 144"), sin cerrar y sin SQ FT. Ahora:
+         · una punta que YA es esquina (a menos de 1" de la punta de otra
+           pared que va en otra dirección, p. ej. el chaflán) no se toca: la
+           cierra la soldadura que viene detrás;
+         · la punta solo corre por el eje de SU pared, sin apretarse.
+       Fuera de la importación (🧲 Soldar, Rectificar) sigue igual. */
+    function esquinaYa(px, py, w) {
+      var aw = Math.atan2(w.y2 - w.y1, w.x2 - w.x1);
+      return walls.some(function (o) {
+        if (o === w) return false;
+        if (Math.hypot(o.x1 - px, o.y1 - py) > 1 && Math.hypot(o.x2 - px, o.y2 - py) > 1) return false;
+        var d = Math.abs(Math.atan2(o.y2 - o.y1, o.x2 - o.x1) - aw) * 180 / Math.PI % 180;
+        return Math.min(d, 180 - d) >= 5;
+      });
+    }
+    function aprieta(v, a, b) {
+      var c = Math.max(Math.min(a, b), Math.min(Math.max(a, b), v));
+      return scanFino ? v : c;
+    }
     walls.forEach(function (w) {
       ['1', '2'].forEach(function (e) {
         var px = w['x' + e], py = w['y' + e];
+        if (scanFino && esquinaYa(px, py, w)) return;
+        if (escPunta(w, e)) return;       // (🪜 escalón) la punta de un escalón no se estira
         var free = true;
         for (var k = 0; k < walls.length && free; k++) {
           if (walls[k] !== w && d2s(px, py, walls[k].x1, walls[k].y1, walls[k].x2, walls[k].y2) < 3) free = false;
@@ -21707,13 +23929,13 @@
             if (Math.abs(dyw) > 1e-6 && Math.abs(dxw) > 1e-6) nx = ox + dxw * (best.y1 - oy) / dyw;
             if (Math.abs(nx - px) > tol) nx = px;   // casi paralela: no dispara
             w['y' + e] = best.y1;
-            w['x' + e] = Math.max(Math.min(best.x1, best.x2), Math.min(Math.max(best.x1, best.x2), nx));
+            w['x' + e] = aprieta(nx, best.x1, best.x2);
           } else {
             var ny = py;
             if (Math.abs(dxw) > 1e-6 && Math.abs(dyw) > 1e-6) ny = oy + dyw * (best.x1 - ox) / dxw;
             if (Math.abs(ny - py) > tol) ny = py;
             w['x' + e] = best.x1;
-            w['y' + e] = Math.max(Math.min(best.y1, best.y2), Math.min(Math.max(best.y1, best.y2), ny));
+            w['y' + e] = aprieta(ny, best.y1, best.y2);
           }
         }
       });
@@ -21770,14 +23992,17 @@
      esquina, son LA MISMA esquina con ruido (medido 28/08: (351,194) contra
      (351,197) dejaba un hueco visible y sin inglete). Se llevan al medio. */
   function microSolda(walls) {
-    var T = 4.5;
+    // (F28) al importar se trabaja sin redondear: también se juntan los pelos
+    // de menos de media pulgada, que antes desaparecían con el redondeo
+    var T = 4.5, MIN = scanFino ? 0.01 : 0.5;
     for (var i = 0; i < walls.length; i++) for (var j = i + 1; j < walls.length; j++) {
       var a = walls[i], b = walls[j];
       [['1', '1'], ['1', '2'], ['2', '1'], ['2', '2']].forEach(function (par) {
         var ax = a['x' + par[0]], ay = a['y' + par[0]];
         var bx = b['x' + par[1]], by = b['y' + par[1]];
         var d = Math.hypot(ax - bx, ay - by);
-        if (d < 0.5 || d > T) return;
+        if (d < MIN || d > T) return;
+        if (escPunta(a, par[0]) || escPunta(b, par[1])) return;      // (🪜 escalón) no se juntan al medio
         // al punto donde se CRUZAN los dos ejes: ninguna de las dos se
         // inclina (el punto medio torcía las paredes cortas — auditoría 31/08).
         // Si son colineales (sin cruce) sí va al medio.
@@ -21785,11 +24010,56 @@
         var aux = ax - a['x' + oa], auy = ay - a['y' + oa];
         var bux = bx - b['x' + ob], buy = by - b['y' + ob];
         var den = aux * buy - auy * bux;
-        var mx3 = Math.round((ax + bx) / 2), my3 = Math.round((ay + by) / 2);
+        var mx3 = rIn((ax + bx) / 2), my3 = rIn((ay + by) / 2), alMedio = true;
         if (Math.abs(den) > 1e-6) {
           var tq = ((bx - ax) * buy - (by - ay) * bux) / den;
           var ix = ax + aux * tq, iy = ay + auy * tq;
-          if (Math.hypot(ix - ax, iy - ay) <= T * 1.5 && Math.hypot(ix - bx, iy - by) <= T * 1.5) { mx3 = Math.round(ix); my3 = Math.round(iy); }
+          if (Math.hypot(ix - ax, iy - ay) <= T * 1.5 && Math.hypot(ix - bx, iy - by) <= T * 1.5) { mx3 = rIn(ix); my3 = rIn(iy); alMedio = false; }
+        }
+        /* (rep. F28, 19/12/2026) al importar, llevar dos puntas paralelas al
+           medio no puede ladear una pared más de MICRO_GIRO (½°): eso ya no
+           es ruido de una esquina, es un escalón (la cara de una pilastra de
+           3"×14" con ruido de 1–3° quedaba torcida 2.2°; la de 4"×16", 3.4°).
+           Se dejan como vinieron. Dos pedazos alineados de una pared se
+           juntan por su eje y no se ladean: a esos no les afecta. */
+        if (scanFino && alMedio) {
+          var giro = function (w, e) {
+            var oe = e === '1' ? '2' : '1', qx = w['x' + oe], qy = w['y' + oe];
+            var g = Math.abs(Math.atan2(my3 - qy, mx3 - qx) - Math.atan2(w['y' + e] - qy, w['x' + e] - qx)) * 180 / Math.PI % 360;
+            return Math.min(g, 360 - g);
+          };
+          if (giro(a, par[0]) > MICRO_GIRO || giro(b, par[1]) > MICRO_GIRO) {
+            /* (revisión 19/12/2026, R4) dejarlas como vinieron dejaba la junta
+               ABIERTA, sin tramo, y el Recibo decía «todo llegó completo» (una
+               pared de la casa A quedó abierta 5/8"; escalones de 3"–4" quedaban
+               con huecos de 2.4"–3.3"). Ahora: si están corridas de lado menos de
+               ESC_MIN se cierran al medio como antes (la rampa de siempre); en
+               modo fiel, si están corridas ESC_MIN o más se apuntan como escalón
+               (cierraEscalones les pone su tramo y el Recibo lo da con «≈»,
+               porque la huella no lo confirmó). Sin huella, la rampa de siempre. */
+            var la = Math.hypot(a['x' + par[0]] - a['x' + oa], a['y' + par[0]] - a['y' + oa]) || 1;
+            var lat = Math.abs((bx - ax) * auy - (by - ay) * aux) / la;
+            var esV = Math.abs(auy) > Math.abs(aux), kk = esV ? 'y' : 'x', qq = esV ? 'x' : 'y';
+            if (escFiel && escMinOk(lat) && lat <= ESC_MAX + 1 / 16 && largo(a) >= 10 && largo(b) >= 10) {
+              /* (revisión 19/12/2026, B3) un escalón es lo que pide buscaEscalones:
+                 una DESPUÉS de la otra (las puntas lejanas a lados opuestos de la
+                 junta) y ninguna otra pared en esa junta. Una pared y un tabique
+                 paralelo lado a lado, junto a la esquina, salían en el Recibo como
+                 «🪜 ≈ 2 1/4"», con el consejo de borrar un tramo que en realidad
+                 cierra la esquina. El tramo se pone igual (dejarlas como vinieron
+                 abría 9–22 puntas en casas de modo unir, medido), pero se apunta
+                 como UNIÓN, no como escalón. */
+              var jk = (a[kk + par[0]] + b[kk + par[1]]) / 2;
+              var union = (a[kk + oa] - jk) * (b[kk + ob] - jk) >= 0 || walls.some(function (c) {
+                if (c === a || c === b) return false;
+                for (var ec = 1; ec <= 2; ec++) if (Math.hypot(c['x' + ec] - ax, c['y' + ec] - ay) <= T || Math.hypot(c['x' + ec] - bx, c['y' + ec] - by) <= T) return true;
+                return false;
+              });
+              escScan.push({ a: a, ea: par[0], b: b, eb: par[1], k: kk, sal: b[qq + par[1]] - a[qq + par[0]], fuera: false, recup: false, aprox: true, union: union,
+                nombre: nombraEsc ? nombraEsc((ax + bx) / 2, (ay + by) / 2) : null });
+              return;
+            }
+          }
         }
         a['x' + par[0]] = mx3; a['y' + par[0]] = my3;
         b['x' + par[1]] = mx3; b['y' + par[1]] = my3;
@@ -21957,8 +24227,8 @@
         return Ln >= Lw - 2 && Ln - Lw <= Math.min(ALARGA, Lw * 0.35 + 6);
       }
       if (!vale(a.w, a.e, ix, iy) || !vale(b.w, b.e, ix, iy)) return;
-      a.w['x' + a.e] = Math.round(ix); a.w['y' + a.e] = Math.round(iy);
-      b.w['x' + b.e] = Math.round(ix); b.w['y' + b.e] = Math.round(iy);
+      a.w['x' + a.e] = rIn(ix); a.w['y' + a.e] = rIn(iy);
+      b.w['x' + b.e] = rIn(ix); b.w['y' + b.e] = rIn(iy);
       a.done = b.done = true;
     });
   }
@@ -22026,7 +24296,7 @@
           if (r.d < 3) free = false;
           if (r.d < MAXD && (!best || r.d < best.d)) best = r;
         });
-        if (free && best) { w['x' + e] = Math.round(best.x); w['y' + e] = Math.round(best.y); }
+        if (free && best) { w['x' + e] = rIn(best.x); w['y' + e] = rIn(best.y); }
       });
     });
   }
@@ -22058,7 +24328,7 @@
           // si Edgar borró pared justo AHÍ, ese hueco es una puerta suya
           var gmid = (Math.min(a2, b2) + Math.max(a1, b1)) / 2;
           if (esHuecoQuerido(H ? gmid : (axA + axB) / 2, H ? (axA + axB) / 2 : gmid)) continue;
-          var ax2 = Math.round((axA + axB) / 2), lo = Math.min(a1, b1), hi = Math.max(a2, b2);
+          var ax2 = rIn((axA + axB) / 2), lo = Math.min(a1, b1), hi = Math.max(a2, b2);
           if (H) { a.y1 = ax2; a.y2 = ax2; a.x1 = lo; a.x2 = hi; }
           else { a.x1 = ax2; a.x2 = ax2; a.y1 = lo; a.y2 = hi; }
           a.rids = (a.rids || (a.rid ? [a.rid] : [])).concat(b.rids || (b.rid ? [b.rid] : []));
@@ -22082,10 +24352,44 @@
   /* --- detección de habitaciones: encuentra los cuartos CERRADOS en el
      grafo de paredes (caras internas del grafo plano). Con esto la app sabe
      dónde está cada cuarto, cuánto mide y qué paredes son exteriores. --- */
-  function detectRoomPolys(walls) {
+  function detectRoomPolys(walls, opts) {
+    /* (F38) opts.caras: devuelve TODAS las caras cerradas (área > 0, de cualquier tamaño), sin
+       descartar nada más: así sabe F38 de qué lado de cada pared hay cuarto (un clóset de 10 sq ft
+       también). Sin opts, todo sigue igual que siempre. */
+    /* (rep. F28, 19/12/2026) AL IMPORTAR (scanFino):
+         · una pared en DIAGONAL (chaflán, ala) entra con sus puntas de verdad.
+           Antes se aplanaba a horizontal o vertical: con un chaflán su punta
+           no tocaba la pared de al lado, el cuarto no cerraba y salía sin
+           SQ FT («NO SE DIBUJÓ» en el Recibo);
+         · las puntas llevan decimales (se redondea al final), así que dos
+           puntas a menos de 3/4" son el mismo nudo, aunque al redondear a la
+           pulgada caigan en números distintos (191.4 y 191.6).
+       Fuera de la importación (análisis, 🧲 Soldar) sigue igual. */
+    var fino = scanFino;
     // 1) segmentos virtuales: partir cada pared donde otra la toca (uniones T)
     var segs = [];
     walls.forEach(function (w) {
+      var dxw = w.x2 - w.x1, dyw = w.y2 - w.y1, Lw = Math.hypot(dxw, dyw);
+      var devw = Lw ? Math.atan2(Math.min(Math.abs(dxw), Math.abs(dyw)), Math.max(Math.abs(dxw), Math.abs(dyw))) * 180 / Math.PI : 0;
+      if (fino && devw > 8 && Lw > 1.5) {
+        var ux = dxw / Lw, uy = dyw / Lw, ts = [];
+        walls.forEach(function (o) {
+          if (o === w) return;
+          [[o.x1, o.y1], [o.x2, o.y2]].forEach(function (p) {
+            var t = (p[0] - w.x1) * ux + (p[1] - w.y1) * uy;
+            var perp = Math.abs((p[0] - w.x1) * uy - (p[1] - w.y1) * ux);
+            if (perp < 0.75 && t > 0.75 && t < Lw - 0.75) ts.push(t);
+          });
+        });
+        ts.sort(function (a, b) { return a - b; });
+        var st = [0];
+        ts.forEach(function (t) { if (t - st[st.length - 1] > 0.75) st.push(t); });
+        if (Lw - st[st.length - 1] > 0.75) st.push(Lw); else st[st.length - 1] = Lw;
+        for (var q = 0; q + 1 < st.length; q++) {
+          segs.push({ x1: w.x1 + ux * st[q], y1: w.y1 + uy * st[q], x2: w.x1 + ux * st[q + 1], y2: w.y1 + uy * st[q + 1], wall: w });
+        }
+        return;
+      }
       var H = Math.abs(w.y2 - w.y1) <= Math.abs(w.x2 - w.x1);
       var lo = H ? Math.min(w.x1, w.x2) : Math.min(w.y1, w.y2);
       var hi = H ? Math.max(w.x1, w.x2) : Math.max(w.y1, w.y2);
@@ -22109,7 +24413,14 @@
       }
     });
     // 2) grafo de medios-lados y trazado de caras (girar siempre lo más a la izquierda)
-    function key(x, y) { return Math.round(x) + ',' + Math.round(y); }
+    var nudos = [];
+    function key(x, y) {
+      if (!fino) return Math.round(x) + ',' + Math.round(y);
+      for (var k = 0; k < nudos.length; k++) if (Math.hypot(nudos[k][0] - x, nudos[k][1] - y) < 0.75) return nudos[k][2];
+      var nk = x + ',' + y;
+      nudos.push([x, y, nk]);
+      return nk;
+    }
     var nodes = {}, edges = [];
     segs.forEach(function (s) {
       var a = key(s.x1, s.y1), b = key(s.x2, s.y2);
@@ -22152,6 +24463,8 @@
       }
       faces.push({ poly: poly, area: area / 2, segs: faceSegs });
     });
+    // (F38) en este recorrido cada cara cerrada sale con área > 0 y la de afuera de cada pedazo, con área < 0
+    if (opts && opts.caras) return faces.filter(function (f) { return f.area > 1e-6; });
     if (!faces.length) return [];
     // la cara exterior es la de mayor área absoluta: se descarta
     var outer = faces.reduce(function (m, f) { return Math.abs(f.area) > Math.abs(m.area) ? f : m; }, faces[0]);
@@ -22240,6 +24553,17 @@
       });
       return Math.round(mejor);
     }
+    /* (revisión 19/12/2026, C8) formato simple de la app nativa (paredes x1..y2):
+       no trae dimensions ni polygonCorners. Los pies salen del largo de cada
+       pared y la superficie no se compara (el archivo no la trae): antes el
+       Recibo salía SIEMPRE con ⚠️ (0 ft, 0 sf) y con ventana de aviso. */
+    if (o && o.app === 'mxp-scan' && Array.isArray(o.walls) && o.walls[0] && o.walls[0].x1 != null) {
+      var kS = o.units === 'm' ? M : 1;
+      r.cuartos = 1; r.paredes = o.walls.length; r.puertas = (o.doors || []).length; r.ventanas = (o.windows || []).length;
+      o.walls.forEach(function (w) { r.pies += Math.hypot(w.x2 - w.x1, w.y2 - w.y1) * kS / 12; });
+      r.pies = Math.round(r.pies); r.sqft = null;
+      return r;
+    }
     var meta = (o.mxpMeta && Array.isArray(o.mxpMeta.rooms)) ? o.mxpMeta.rooms : [];
     // IMPORTANTE: hay que contar de DONDE LEE el importador, si no el recibo
     // miente. El archivo trae las dos cosas: las paredes de raíz (las que ya
@@ -22286,13 +24610,18 @@
     var sqDib = 0;
     reciboDib.forEach(function (c) { sqDib += c.sqft || 0; });
     var lin = [], fallas = 0;
-    function fila(rot, a, b, uni, tol, nota) {
+    function fila(rot, a, b, uni, tol, nota, expl) {
       // tol 0 = tiene que cuadrar EXACTO (cuartos, puertas, ventanas)
+      // expl = cuántas bajan por algo que se explica en el recibo (🚪 juntadas o encimadas)
       var lim = tol ? Math.max(1, a * tol) : 0;
-      var ok = Math.abs(a - b) <= lim;
+      var ok = Math.abs(a - b - (expl || 0)) <= lim;
       if (!ok) fallas++;
       var dif = a !== b ? '  (' + (b > a ? '+' : '') + (b - a) + ')' : '';
-      lin.push((ok ? '✅ ' : '⚠️ ') + rot.padEnd(16) +
+      /* (I12, 22/12/2026) lo que se CUENTA (cuartos, paredes, puertas, ventanas): con menos en el
+         plano que en el archivo no va ✅ aunque se explique al lado (pedazos unidos, puertas
+         juntadas). No es una falla: «HAY DIFERENCIAS» sale solo si no cuadra. Los pies y la
+         superficie se miden: ahí un pie de menos es redondeo. */
+      lin.push((ok && !(b < a && !uni) ? '✅ ' : '⚠️ ') + rot.padEnd(16) +
         'archivo ' + String(a + (uni || '')).padStart(9) +
         '   plano ' + String(b + (uni || '')).padStart(9) + dif + (nota || ''));
     }
@@ -22302,16 +24631,213 @@
     // los PIES DE PARED. Por eso el conteo de paredes solo avisa si además
     // se perdieron pies.
     var piesOk = Math.abs(A.pies - pies) <= Math.max(1, A.pies * 0.03);
+    /* (🪜 rep. F28, parte 2) POR QUÉ el plano tiene otro número de paredes.
+       Antes toda diferencia se ponía como «pedazos y duplicados unidos», y al
+       final decía «Nada se perdió» aunque un tramito de 2" (un saliente) se
+       hubiera tirado al leer. Ahora se cuenta cada causa: los tramitos de 6" o
+       menos que no volvieron (como tramo de unión de un escalón), los cabitos
+       que quitó la limpieza y los quiebres que se enderezaron al juntar
+       pedazos (sin huella); lo que sobra sí son pedazos y duplicados. */
+    var cab = (reciboLimpio && reciboLimpio.cabitos) || 0;
+    var escNuevos = reciboEsc.filter(function (e) { return !e.recup; }).length;
+    /* (revisión 19/12/2026, C7) sin huella, cada escalón que no se conservó ya es
+       una pared de menos (la soldadura junta sus dos pedazos en una): no se cuenta
+       otra vez como «pedazo unido» (salían dos causas para una sola pared). Con
+       huella los dos pedazos siguen siendo dos paredes: no cambian la cuenta. */
+    var qUne = reciboQuiebres.filter(function (qb) { return !qb.fiel; }).length;
+    var pedazos = A.paredes - dib.walls.length - reciboTramos.length - cab + escNuevos - qUne - reciboCero;
+    var por = [];
+    if (reciboCero) por.push(reciboCero + ' que se quedó sin largo');      // (I11)
+    if (pedazos > 0) por.push(pedazos + ' pedazo(s) y duplicado(s) unidos');
+    if (qUne) por.push(qUne + ' escalón(es) que no se conservaron');
+    if (reciboTramos.length) por.push(reciboTramos.length + ' tramito(s) de 6" o menos sin dibujar');
+    if (cab) por.push(cab + ' cabito(s) quitados');
+    if (escNuevos) por.push('+' + escNuevos + ' tramo(s) de unión' + (reciboEsc.some(function (e) { return e.union; }) ? '' : ' de escalón'));
     fila('PAREDES', A.paredes, dib.walls.length, '',
       piesOk ? 1 : 0.02,
-      (piesOk && A.paredes !== dib.walls.length)
-        ? '  ← pedazos y duplicados unidos (los pies cuadran)' : '');
-    fila('PUERTAS+ABERT.', A.puertas + A.aberturas, dib.doors, '', 0);
-    fila('VENTANAS', A.ventanas, dib.windows, '', 0);
+      (piesOk && A.paredes !== dib.walls.length && por.length)
+        ? '  ← ' + por.join(' · ') + (pedazos > 0 && por.length === 1 ? ' (los pies cuadran)' : '') : '');
+    // (🚪 parte 3) una puerta partida en dos se cuenta una vez; una ventana encimada en una abertura, ninguna
+    var junP = 0, copP = 0, encV = 0, copV = 0;
+    reciboAber.forEach(function (a) {
+      if (aberSoloAviso(a)) return;      // (C3/C5) solo avisos: no quitan nada
+      if (a.k === 'junta') junP += a.partes.length - 1;
+      else if (a.k === 'encima') encV++;
+      else if (a.ventana) copV++; else copP++;
+    });
+    var notaP = [], notaV = [];
+    if (junP) notaP.push(junP + ' pedazo(s) de una misma puerta juntados');
+    if (copP) notaP.push(copP + ' copia(s) encimada(s) quitada(s)');
+    if (encV) notaV.push(encV + ' encimada(s) en una abertura (era la misma)');
+    if (copV) notaV.push(copV + ' copia(s) encimada(s) quitada(s)');
+    fila('PUERTAS+ABERT.', A.puertas + A.aberturas, dib.doors, '', 0, notaP.length ? '  ← ' + notaP.join(' · ') : '', junP + copP);
+    fila('VENTANAS', A.ventanas, dib.windows, '', 0, notaV.length ? '  ← ' + notaV.join(' · ') : '', encV + copV);
     fila('PIES DE PARED', A.pies, pies, ' ft', 0.03);
-    fila('SUPERFICIE', A.sqft, sqDib, ' sf', 0.04);
+    if (A.sqft != null) fila('SUPERFICIE', A.sqft, sqDib, ' sf', 0.04);
+    else lin.push('ℹ️ ' + 'SUPERFICIE'.padEnd(16) + 'el archivo no la trae   plano ' + String(sqDib + ' sf').padStart(9));   // (C8)
     var txt = '📋 RECIBO DE IMPORTACIÓN — MXP Scan → MXP Planos\n\n' + lin.join('\n');
     if (reciboNota) txt += '\n\nℹ️ ' + reciboNota;
+    /* (F28) el cuarto se pone derecho por la dirección con MÁS pared; si la
+       segunda casi empata (80 % o más), se dice aquí: es la única elección
+       del importador que puede salir al revés. */
+    if (reciboGiro.length) {
+      txt += '\n\n🧭 GIRO DUDOSO en ' + reciboGiro.length + ' cuarto(s). Cada cuarto se pone derecho por la dirección que tiene más pared; aquí las dos casi empatan:';
+      reciboGiro.forEach(function (g) {
+        txt += '\n   • ' + g.nombre + ': ' + Math.round(g.ft) + ' ft de pared en una dirección y ' + Math.round(g.ft2) +
+          ' ft en otra, a ' + Math.round(g.sep) + '° → lo puse derecho por la de ' + Math.round(g.ft) + ' ft.';
+      });
+      txt += '\nSi al armar la casa la buena era la otra, gira esa pieza esos grados con el asa de giro (girarla no cambia su forma).';
+    }
+    // (🪜) cada escalón que se quedó, con su medida (a 1/8") y dónde; los iguales se juntan
+    function agrupa(list, fmt) {
+      var orden = [], cuenta = {};
+      list.forEach(function (x) { var s = fmt(x); if (!cuenta[s]) { cuenta[s] = 0; orden.push(s); } cuenta[s]++; });
+      return orden.map(function (s) { return '   • ' + (cuenta[s] > 1 ? cuenta[s] + ' × ' : '') + s; }).join('\n');
+    }
+    var escR = reciboEsc.filter(function (e) { return !e.union; }), uniR = reciboEsc.filter(function (e) { return e.union; });
+    if (escR.length) {
+      /* (I12, 22/12/2026) un «≈» no «vino del escaneo»: lo midió Planos con las
+         paredes. Solo los que trae la huella (sin ≈) se dejan «como vinieron». */
+      var hayAprox = escR.some(function (e) { return e.aprox; });
+      txt += '\n\n🪜 ESCALONES: ' + escR.length + ' quiebre(s) chico(s) de pared ' +
+        (hayAprox ? 'quedaron en el plano' : 'se dejaron como vinieron del escaneo') + ', con su tramo de unión:\n' +
+        agrupa(escR, function (e) { return (e.aprox ? pulgAprox(e.L) : pulg8(e.L)) + ' en ' + e.nombre + ', pared de ' + e.ft + ' ft'; }) +
+        (hayAprox ? '\n(Sin ≈ = lo trae la huella del piso, con esa medida. ≈ = la huella no lo trae o no cuadra con las paredes: lo midió Planos con las paredes, a 1/4". Revísalo en la obra.)' : '') +
+        '\nSi alguno no existe en la obra, borra ese tramo y endereza la pared.';
+    }
+    // (I6) ↗ pedazos inclinados que llegan justos a sus vecinas: se dejaron inclinados
+    if (reciboInc.length) {
+      txt += '\n\n↗ PEDAZOS INCLINADOS: ' + reciboInc.length + ' pedazo(s) de pared se dejaron inclinados, como vinieron del escaneo:\n' +
+        agrupa(reciboInc, function (e) { return 'pedazo de ' + pulg8(e.L) + ' que sube ' + pulg8(e.sube) + ' de punta a punta, en ' + e.nombre; }) +
+        '\nSus dos puntas llegan justas a las paredes de al lado, así que no es ruido del sensor: Planos no lo enderezó ni lo volvió escalón.' +
+        '\nSi en la obra es un escalón (un saliente), mide eso mismo de punta a punta: dibújalo a mano.';
+    }
+    // (I5) la huella y las paredes no dicen lo mismo: no se inventó un escalón
+    if (reciboDudas.length) {
+      txt += '\n\n❓ HUELLA Y PAREDES NO CUADRAN en ' + reciboDudas.length + ' junta(s) de pedazos de pared. No se puso escalón (Planos no inventa):\n' +
+        agrupa(reciboDudas, function (d) { return 'en ' + (d.nombre || '(sin nombre)') + ': con la dirección de la huella saldría ' + pulgAprox(d.L) + '; las paredes solas dan ' + pulgAprox(d.L2); }) +
+        '\nAhí la huella del piso no pasa por esas paredes o va girada respecto a ellas. Si en la obra hay un escalón, dibújalo.';
+    }
+    // (B3) dos paredes paralelas lado a lado (o con otra pared en la junta) que no se tocaban: no es un escalón
+    if (uniR.length) {
+      txt += '\n\n🔗 UNIONES: ' + uniR.length + ' tramo(s) chico(s) cierran una junta entre dos paredes paralelas que no se tocaban (no es un escalón):\n' +
+        agrupa(uniR, function (e) { return pulgAprox(e.L) + ' en ' + e.nombre; }) +
+        '\nSi en la obra esas dos paredes se tocan, junta las puntas a mano; no borres el tramo sin cerrar la esquina.';
+    }
+    // (🚪 parte 3) puertas partidas que se juntaron y aberturas encimadas que se quitaron
+    var aberJ = reciboAber.filter(function (a) { return !aberSoloAviso(a); });
+    var aberAv = reciboAber.filter(aberSoloAviso);
+    var pl = function (v) { return Math.round(v) + '"'; };
+    if (aberJ.length) {
+      txt += '\n\n🚪 PUERTAS Y VENTANAS: ' + aberJ.length + ' se juntaron o se quitaron porque eran la misma:\n' +
+        agrupa(aberJ, function (a) {
+          var donde = ' en ' + (a.nombre || '(sin nombre)') + ', pared de ' + (a.ft || '?') + ' ft';
+          // (C2) «con N" en medio»: puede ser un pilar falso del sensor… o la pared de verdad entre dos puertas
+          if (a.k === 'junta') return pl(a.w) + donde + ': llegó partida en ' + a.partes.length + ' (' + a.partes.map(pl).join(' + ') +
+            ', ' + a.huecos.map(function (h) { return h > 0 ? 'con ' + pulg8(h) + ' en medio' : 'encimados ' + pulg8(h); }).join(' y ') +
+            ') → una sola abertura. Puede ser doble o corrediza: el escaneo no trae el tipo, ponle la hoja con el editor. Si eran DOS puertas, sepáralas';
+          if (a.k === 'encima') return 'ventana de ' + pl(a.w) + ' encimada en la abertura de ' + pl(a.w2) + donde + ' (' + pl(a.ov) + ' encimados): era la misma → se quedó la abertura';
+          return (a.ventana ? 'ventana' : 'abertura') + ' de ' + pl(a.w) + ' repetida encima de otra de ' + pl(a.w2) + donde + ' → se quedó una';
+        }) +
+        '\nEl escaneo solo distingue puerta/abertura y ventana: las puertas entran como abertura (el hueco, sin hoja). Si alguna sí eran dos, vuelve a ponerla con el editor.';
+    }
+    // (C3/C5/C6) lo que se dejó como vino pero hay que mirar
+    if (aberAv.length) {
+      txt += '\n\n🚪 REVISA: ' + aberAv.length + ' caso(s) de puertas o ventanas que se dejaron como vinieron:\n' +
+        agrupa(aberAv, function (a) {
+          var donde = ' en ' + (a.nombre || '(sin nombre)') + ', pared de ' + (a.ft || '?') + ' ft';
+          // (decisión 1 de Edgar, 22/12/2026) con más de 2" de pared en medio son DOS, como las vio el sensor
+          if (a.k === 'dos') return a.partes.length + ' aberturas seguidas (' + a.partes.map(pl).join(' + ') + ', con ' + a.huecos.map(pulg8).join(' y ') + ' de pared en medio)' + donde +
+            ': el sensor vio ' + a.partes.length + ' → se dejaron como ' + a.partes.length + '. Si es una sola puerta (doble o corrediza), júntalas con el editor';
+          if (a.k === 'duda') return a.partes.length + ' aberturas seguidas (' + a.partes.map(pl).join(' + ') + ', con ' + a.huecos.map(pulg8).join(' y ') + ' en medio)' + donde +
+            ': no se sabe cuáles dos son una sola puerta → se dejaron separadas. Si dos son una doble, júntalas con el editor';
+          var n1 = (a.ventana ? 'ventana' : 'abertura') + ' de ' + pl(a.w), n2 = (a.ventana2 ? 'ventana' : 'abertura') + ' de ' + pl(a.w2);
+          return n1 + ' y ' + n2 + ' quedaron ENCIMADAS ' + pl(a.ov) + donde +
+            (a.ventana !== a.ventana2 ? ': si es una puerta con vidrios a los lados, está bien; si es la misma, borra una' : ': parece la misma repetida y corrida; si lo es, borra una');
+        });
+    }
+    // (I3 · G8, 22/12/2026) cada abertura que no quedó con el ancho del archivo, o que no cupo
+    if (reciboAnchos.length) {
+      txt += '\n\n🚪 ANCHOS: ' + reciboAnchos.length + ' puerta(s) o ventana(s) no quedaron con el ancho del archivo:\n' +
+        agrupa(reciboAnchos, function (a) {
+          var q = a.win ? 'ventana' : 'abertura', donde = ' en ' + (a.nombre || '(sin nombre)') + (a.ft ? ', pared de ' + a.ft + ' ft' : '');
+          if (a.w1 == null) return q + ' de ' + escPulg(a.w0) + donde + ': no se dibujó (su tramo de pared mide ' + escPulg(a.tramo) + ')';
+          return q + donde + ': ' + escPulg(a.w0) + ' en el archivo → ' + escPulg(a.w1) + ' en el plano (' + (a.w1 < a.w0 ? 'se recortó: su tramo de pared no da más' : 'se ensanchó') + ')';
+        }) + '\nMídela en la obra y ponle su ancho con el editor.';
+    }
+    // lo que trae el archivo y NO entró (y no son pedazos ni duplicados)
+    var fuera = [];
+    if (reciboCero) fuera.push(reciboCero + ' pared(es) chicas se quedaron sin largo al cerrar las esquinas (0") y se quitaron: mira esa esquina en la capa 📷.');
+    if (reciboTramos.length) fuera.push(reciboTramos.length + ' tramito(s) de pared de 6" o menos no se dibujaron:\n' +
+      agrupa(reciboTramos, function (t) { return pulg8(t.L) + ' en ' + t.nombre; }).replace(/^   • /gm, '      – ') +
+      '\n     Casi siempre son basura del sensor en una esquina; si en la obra hay un saliente o un quiebre ahí, dibújalo.');
+    // (revisión 19/12/2026) sin huella que lo confirme, la medida sale de las paredes y
+    // arrastra el error de giro del cuarto: se da con «≈» y a 1/4", no a 1/8"
+    if (reciboQuiebres.length) {
+      var qFiel = reciboQuiebres.filter(function (qb) { return qb.fiel; }).length;
+      fuera.push(reciboQuiebres.length + ' escalón(es) de pared NO se conservaron: ' +
+        (!qFiel ? 'el escaneo no trae huella de piso' : qFiel === reciboQuiebres.length ? 'la huella del piso no pasa por ahí' : 'sin huella de piso (o la huella no pasa por ahí)') +
+        ', y sin ella no se puede confirmar que sea un escalón; la soldadura junta los pedazos. Medidos con las paredes (aproximado):\n' +
+        agrupa(reciboQuiebres, function (qb) { return pulgAprox(qb.L) + ' en ' + (qb.nombre || '(sin nombre)'); }).replace(/^   • /gm, '      – '));
+    }
+    if (cab) fuera.push(cab + ' cabito(s) de 9" o menos con una punta al aire se quitaron (basura del sensor).');
+    if (fuera.length) txt += '\n\n🔎 NO TODO ENTRÓ:\n' + fuera.map(function (s) { return '   • ' + s; }).join('\n');
+    /* (revisión 19/12/2026, R4) las puntas que quedaron SUELTAS: no tocan
+       ninguna otra pared pero tienen una a 12" o menos (una esquina o una junta
+       abierta). Antes el Recibo decía «todo llegó completo» con una junta de
+       escalón abierta 2.4" y sin tramo. */
+    // (dos paredes PARALELAS lado a lado, como dos T contra la misma pared, no
+    // cuentan: solo si la punta queda cabeza con cola, a ≤ 6" de la punta de la otra)
+    var abiertas = 0, peorAb = 0, abCorta = false;
+    // (A3/C1) con varios pisos, cada piso se mira solo (van en hojas distintas, una encima de otra)
+    (dib.pisos || [dib.walls]).forEach(function (WP) { WP.forEach(function (w, i) {
+      ['1', '2'].forEach(function (e) {
+        var px = w['x' + e], py = w['y' + e], dmin = Infinity, vm = null, o = e === '1' ? '2' : '1';
+        // (G14) una T corta que el grueso ya cerró (llegó al centro de la del contorno) no está suelta
+        var If = f38Info[w.id];
+        if (If && If.te && If.te[+e - 1]) return;
+        WP.forEach(function (v, j) { if (i === j) return; var d = distToSeg(px, py, v.x1, v.y1, v.x2, v.y2).d; if (d < dmin) { dmin = d; vm = v; } });
+        if (!(dmin > 0.126)) return;          // toca otra pared: no está suelta
+        /* (revisión 19/12/2026, B1) la punta libre de una jamba, un retorno o un
+           cabito de 9–12" se medía contra la pared de la que sale: salía «🔓 a
+           12"», que es el largo de la jamba. Ahora una pared que la cruza (a 30° o
+           más) solo cuenta si queda DELANTE de la punta, siguiendo su pared (a 60°
+           o menos): la pared de atrás no es una esquina abierta. Las paralelas
+           (una junta cabeza con cola, un escalón abierto) se miran como antes. */
+        var Lw = Math.hypot(px - w['x' + o], py - w['y' + o]) || 1, ux = (px - w['x' + o]) / Lw, uy = (py - w['y' + o]) / Lw;
+        dmin = Infinity; vm = null;
+        WP.forEach(function (v, j) {
+          if (i === j) return;
+          var r = distToSeg(px, py, v.x1, v.y1, v.x2, v.y2), Lv = Math.hypot(v.x2 - v.x1, v.y2 - v.y1) || 1;
+          var cruza = Math.abs((v.x2 - v.x1) * uy - (v.y2 - v.y1) * ux) / Lv >= 0.5;
+          if (cruza && (v.x1 + (v.x2 - v.x1) * r.t - px) * ux + (v.y1 + (v.y2 - v.y1) * r.t - py) * uy < 0.5 * r.d) return;
+          if (r.d < dmin) { dmin = r.d; vm = v; }
+        });
+        if (!(dmin > 0.126 && dmin <= 12)) return;
+        var g = Math.abs(Math.atan2(w.y2 - w.y1, w.x2 - w.x1) - Math.atan2(vm.y2 - vm.y1, vm.x2 - vm.x1)) * 180 / Math.PI % 180;
+        if (Math.min(g, 180 - g) < 30 && Math.min(Math.hypot(vm.x1 - px, vm.y1 - py), Math.hypot(vm.x2 - px, vm.y2 - py)) > 6) return;
+        abiertas++; peorAb = Math.max(peorAb, dmin);
+        if (Math.hypot(w.x2 - w.x1, w.y2 - w.y1) <= 12.01) abCorta = true;
+      });
+    }); });
+    // (B1) 🧲 Soldar borra las paredes de 12" o menos (jambas, retornos): con una de ésas, solo a mano
+    if (abiertas) txt += '\n\n🔓 ESQUINAS ABIERTAS: ' + abiertas + ' punta(s) de pared quedaron sueltas, sin tocar otra pared (la más abierta, a ' +
+      pulg8(peorAb) + '). ' + (abCorta ? 'Ciérralas a mano: alguna es de una pared de 12" o menos (jamba, retorno), y 🧲 Soldar la borraría.' : 'Ciérralas con 🧲 Soldar o a mano.');
+    /* (I1/I2, 22/12/2026) 📐 lo dibujado contra el archivo y la huella: qué pared
+       se corrió o quedó ladeada, cuánto, y qué quiebre de la huella no quedó. */
+    var pas = auditaPasada(pasScan, dib);
+    if (pas.length) {
+      var pieP = function (v) { var t = Math.round(v), f = Math.floor(t / 12), p = t % 12; return (f ? f + ' ft' : '') + (f && p ? ' ' : '') + (p || !f ? p + '"' : ''); };
+      txt += '\n\n📐 NO QUEDÓ COMO VINO: en ' + pas.length + ' sitio(s) el plano no está como lo trae el archivo:\n' +
+        agrupa(pas, function (a) {
+          if (a.k === 'corrida') return a.nombre + ': la pared ' + a.o + ' de ' + pieP(a.L) + ' quedó corrida ' + pulg8(a.v) + ' de donde la trae el archivo (medido en su medio)';
+          if (a.k === 'ladeada') return a.nombre + ': la pared ' + a.o + ' de ' + pieP(a.L) + ' quedó ladeada: sube ' + pulg8(a.v) + ' de punta a punta (en el archivo, ' + (a.v0 < 1 / 16 ? 'va derecha' : pulg8(a.v0)) + ')';
+          if (a.k === 'huella') return a.nombre + ': la huella del piso trae un quiebre de ' + pulg8(a.L) + ' (un escalón, o un lado de una pilastra o un nicho) que no quedó dibujado';
+          return a.nombre + ': un pedazo de pared ' + a.o + ' de ' + pieP(a.L) + ' del archivo no quedó dibujado';
+        }) +
+        '\nPlanos todavía no conserva un escalón, una pilastra o un nicho cuando su cara mide menos de 10" o cuando está a menos de 10½" de una esquina: junta los pedazos y la pared se corre.' +
+        '\nMídelo en la obra y corrígelo a mano; la capa 📷 enseña cómo vino.';
+    }
     /* Trabajo callado, pero CON RECIBO: la limpieza corre sola al importar,
        y aquí queda escrito qué tocó y qué NO pudo mejorar. Edgar pidió que
        trabajara en silencio — no que trabajara a escondidas. */
@@ -22334,10 +24860,20 @@
           : '   ❌ ' + a.name + ': ' + a.sqft + ' sf — NO SE DIBUJÓ') + '\n';
       });
       txt += '\nSi falta un cuarto, ese escaneo llegó incompleto: vuelve a exportarlo desde MXP Scan.';
+    } else if (pas.length) {
+      // (I1/I2) los conteos cuadran, pero una pared no está donde vino: no se dice «Nada se perdió» ni «llegó completo»
+      txt += '\n\n⚠️ Los conteos cuadran (cuartos, puertas, ventanas, pies de pared y superficie), pero el plano NO quedó como vino en ' + pas.length + ' sitio(s): mira 📐 arriba' + (fuera.length ? ' y lo que no entró (🔎)' : '') + '.';
+    } else if (fuera.length) {
+      txt += '\n\n✅ Lo demás llegó completo: cuartos, puertas, ventanas, pies de pared y superficie cuadran. Lo que no entró está arriba (🔎).';
+    } else if (aberJ.some(function (a) { return a.k === 'junta'; })) {
+      // (C2) si se juntaron dos pedazos de 24" o más, puede que fueran dos puertas: no se dice «Nada se perdió»
+      txt += '\n\n✅ Todo lo que trae el archivo está en el plano. Se juntaron pedazos de puerta (arriba, 🚪): si eran dos puertas, sepáralas.';
     } else {
-      txt += '\n\n✅ Todo lo que trae el archivo está en el plano. Nada se perdió.';
+      txt += '\n\n✅ Todo lo que trae el archivo está en el plano' + (aberJ.length ? ' (lo que se juntó está arriba, 🚪)' : '') +
+        (reciboAnchos.length ? ', pero ' + reciboAnchos.length + ' puerta(s) o ventana(s) no quedaron con su ancho (arriba, 🚪 ANCHOS)' + (aberAv.length ? ' y otras hay que revisarlas (🚪 REVISA).' : '.')
+          : '. Nada se perdió' + (aberAv.length ? ', pero revisa las puertas y ventanas de arriba (🚪 REVISA).' : '.'));
     }
-    return { txt: txt, fallas: fallas };
+    return { txt: txt, fallas: fallas, fuera: reciboTramos.length + reciboQuiebres.length + cab + reciboCero, anchos: reciboAnchos.length, abiertas: abiertas, pas: pas.length };
   }
   function scanRoomsFromPolys(newWalls, polys, ox, oy, outer, noType) {
     var names = [];
@@ -22467,21 +25003,766 @@
   // acotado automático: solo el PERÍMETRO (las cotas interiores cruzando los
   // cuartos son ruido — Twindo tampoco las pone); si no se detectó exterior,
   // se acotan las paredes largas
+  /* (F28, revisión) la cota se hace en buildFloor, ANTES de la limpieza que
+     cuadra la pieza: la pared salía derecha y su cota se quedaba ladeada.
+     Mientras dura la importación se apunta qué pared mide cada cota, y al
+     final (importRoomScan) la cota copia las puntas de su pared ya cuadrada. */
+  var dimsScan = [];
   function scanAutoDims(newWalls) {
     var ext = newWalls.filter(function (w) { return w.type === 'block'; });
     var list = ext.length >= 3 ? ext : newWalls;
     list.forEach(function (w) {
-      if (Math.hypot(w.x2 - w.x1, w.y2 - w.y1) < 48) return;
-      state.dims.push({ id: uid(), x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2, off: 14 });
+      // (F38) si la pared ya creció hacia afuera, la cota va de cara a cara (en el contorno, su cara de adentro)
+      var I = f38Info[w.id], S = I && I.cara ? { x1: I.cara[0], y1: I.cara[1], x2: I.cara[2], y2: I.cara[3] } : w;
+      if (Math.hypot(S.x2 - S.x1, S.y2 - S.y1) < 48) return;
+      var d = { id: uid(), x1: S.x1, y1: S.y1, x2: S.x2, y2: S.y2, off: 14 };
+      state.dims.push(d);
+      if (scanFino) dimsScan.push({ d: d, w: w });
     });
+  }
+  function dimsSiguenPared() {
+    var vivas = {};
+    state.walls.forEach(function (w) { vivas[w.id] = w; });
+    dimsScan.forEach(function (p) {
+      var w = vivas[p.w.id];
+      if (w !== p.w) return;        // la pared ya no está en esta hoja: la cota se queda como estaba
+      var I = f38Info[w.id];         // (F38) de cara a cara
+      if (I && I.cara) { p.d.x1 = I.cara[0]; p.d.y1 = I.cara[1]; p.d.x2 = I.cara[2]; p.d.y2 = I.cara[3]; return; }
+      p.d.x1 = w.x1; p.d.y1 = w.y1; p.d.x2 = w.x2; p.d.y2 = w.y2;
+    });
+    dimsScan = [];
+  }
+  /* (🚪 rep. F28, parte 3, 19/12/2026) PUERTAS Y VENTANAS AL IMPORTAR.
+     Medido en la casa A (E-2) y en escaneos sintéticos:
+       · las puertas dobles y corredizas llegan PARTIDAS en dos aberturas,
+         con un pilar falso de 0.5"–6" en medio (30" + 28" con 4"; 32" + 35"
+         con 1/2"; 31" + 27" con 6"): dos pedazos seguidos en la MISMA pared,
+         en línea y sin otra pared que llegue entre ellos, son una sola;
+       · la puerta principal llegó DOS veces: abertura de 73" y ventana de 69"
+         encimadas 69": si se enciman el 80 % del más chico son la misma, y se
+         queda la puerta/abertura;
+       · la posición se guarda desde la punta x1 de su pared, y la limpieza
+         mueve esa punta: con 1–3° de ruido una ventana acababa 3" corrida.
+         Se apunta el centro de cada abertura EN EL MUNDO al ponerla y, ya
+         limpio y redondeado, se vuelve a poner proyectándolo sobre su pared.
+     Las ventanas que llegan «7" más angostas» NO las recorta Planos: así
+     vienen del archivo (medido: ninguna de las 16 de la casa A tocó el
+     recorte de scanPlaceOpening —tramo libre − 4"— ni el mínimo de 18", y
+     esa función no ha cambiado desde el 26/08, antes de esa importación).
+     El tipo no se inventa: RoomPlan solo da puerta/abertura y ventana, y por
+     pedido de Edgar las puertas entran como abertura (el hueco, sin hoja).
+     Solo durante la importación; 🧲 Soldar, el calce y Rectificar no lo usan. */
+  var abrScan = [];       // [{o, px, py}] cada abertura puesta en esta importación, con su centro en el mundo
+  var reciboAber = [];    // lo que se juntó o se quitó: {k:'junta'|'encima'|'copia', ...} o solo un aviso: {k:'dos'|'duda'|'encimadas', ...}
+  function aberSoloAviso(a) { return a.k === 'dos' || a.k === 'duda' || a.k === 'encimadas'; }
+  var reciboAnchos = [];  // (I3 · G8) aberturas que no quedaron con el ancho del archivo: {win, w0, w1 (null = no se dibujó), nombre, ft}
+  var reciboCero = 0;     // (I11) paredes que la limpieza dejó sin largo y se quitaron
+  /* (decisión 1 de Edgar, 22/12/2026) «con pared en medio son dos, como las vio el sensor»: solo se
+     juntan con 2" o menos entre ellas (antes 6"). De 2" a 6", lo que parece una doble se deja como
+     dos y el 📋 Recibo lo dice, por si es una sola. */
+  var ABR_HUECO = 2;      // pilar falso: hasta 2" de pared entre dos pedazos de una misma puerta
+  var ABR_HUECO_AVISO = 6;
+  var ABR_ENCIMA = 0.8;   // encimadas en el 80 % (o más) del más chico = la misma abertura
+  /* (revisión 19/12/2026, R5) dos o tres puertas DE VERDAD separadas 3"–6"
+     (los clósets de un pasillo: 24" + 24" con 5" de pared) se juntaban en una
+     sola abertura de 51"–54" (o de 82" con tres). En un cuarto suelto no se
+     escanea el tabique de entre los clósets, así que uneEntre no lo ve. Ahora
+     solo se juntan DOS pedazos, de 24" o más cada uno, de la misma categoría
+     de RoomPlan (puerta con puerta, abertura con abertura), y si lo juntado
+     queda en un ancho de puerta doble o corrediza: de 56" a 80" (en la casa A
+     salieron 62", 64" y 67½"). (22/12) Y solo con 2" o menos en medio (ABR_HUECO):
+     dos puertas de 30" a 4" ya no se juntan; el Recibo las lista. */
+  var ABR_PEDAZO = 24;
+  var ABR_DOBLE = [56, 80];
+  // (R8) ¿se enciman también de ALTO? null = el archivo no trae las alturas
+  function enAlto(a, b) {
+    var p = a.d || {}, q = b.d || {};
+    if (p.z0 == null || q.z0 == null) return null;
+    var ov = Math.min(p.z1, q.z1) - Math.max(p.z0, q.z0);
+    return ov >= 0.5 * Math.min(p.z1 - p.z0, q.z1 - q.z0);
+  }
+  // ¿otra pared llega a la pared w entre s0 y s1 (a lo largo)? entonces lo de en medio es pared de verdad
+  function uneEntre(w, s0, s1, walls) {
+    var L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1), hay = false;
+    (walls || []).forEach(function (o) {
+      if (o === w || hay) return;
+      /* (revisión 19/12/2026, C2) un tabique que llega DE FRENTE (a 45° o más) y se
+         queda corto 2–6" (el hueco normal del sensor) también es pared de verdad:
+         con 3" de hueco, dos clósets de 30" se juntaban en una «doble» de 65" y el
+         mismo Recibo avisaba la punta suelta del tabique en ese hueco. */
+      var Lo = Math.hypot(o.x2 - o.x1, o.y2 - o.y1) || 1;
+      var deFrente = Math.abs((o.x2 - o.x1) * (w.x2 - w.x1) + (o.y2 - o.y1) * (w.y2 - w.y1)) / (Lo * (L || 1)) <= 0.7072;
+      [[o.x1, o.y1], [o.x2, o.y2]].forEach(function (p) {
+        var r = distToSeg(p[0], p[1], w.x1, w.y1, w.x2, w.y2);
+        if (r.d > (deFrente ? 6 : 2)) return;
+        var s = r.t * L;
+        if (s > 1 && s < L - 1 && s > s0 - 1 && s < s1 + 1) hay = true;
+      });
+    });
+    return hay;
+  }
+  /* (revisión 19/12/2026, C4) MODO FIEL, al importar: una abertura que se sale de
+     su pedazo de pared por la punta donde sigue OTRO pedazo EN LÍNEA (la misma
+     recta, o la misma pared según la huella: pedScan) y ninguna otra pared llega
+     a esa junta: los dos pedazos son una sola pared y se dejan como una. Antes la
+     abertura se empujaba dentro de su pedazo (de 5" a 31" de su sitio), y una
+     doble colgada del mismo pedazo se ponía en x 40 en vez de x 71. Devuelve los
+     pedazos que se quitaron (ya unidos al otro). */
+  function unePorAbertura(C, walls) {
+    var quitadas = [], hecho = true, vueltas = 0;
+    while (hecho && vueltas++ < 8) {
+      hecho = false;
+      for (var ci = 0; ci < C.length && !hecho; ci++) {
+        var c = C[ci], w = c.wall, L = largo(w);
+        if (L < 1) continue;
+        var ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L, t = (c.px - w.x1) * ux + (c.py - w.y1) * uy;
+        [['1', t - c.w / 2 < -1], ['2', t + c.w / 2 > L + 1]].forEach(function (pe) {
+          if (hecho || !pe[1]) return;
+          var e = pe[0], ex = w['x' + e], ey = w['y' + e], N = null, eN = null;
+          if (escPunta(w, e)) return;
+          walls.forEach(function (v) {
+            if (v === w || N) return;
+            var Lv = largo(v);
+            if (Lv < 1) return;
+            var sn = Math.abs((v.x2 - v.x1) * uy - (v.y2 - v.y1) * ux) / Lv, ped = enPares(pedScan, w, v);
+            if (sn > (ped ? 0.07 : 0.0087)) return;         // en línea: ≤ ½° (o ≤ 4° si la huella dice que es la misma pared)
+            for (var f = 1; f <= 2; f++) {
+              if (Math.hypot(v['x' + f] - ex, v['y' + f] - ey) > 1) continue;
+              var g = f === 1 ? '2' : '1', along = (v['x' + g] - w.x1) * ux + (v['y' + g] - w.y1) * uy;
+              if (!ped && Math.abs(-(v['x' + g] - w.x1) * uy + (v['y' + g] - w.y1) * ux) > 0.25) continue;
+              if (e === '1' ? along >= -1 : along <= L + 1) continue;     // tiene que seguir más allá de la punta
+              N = v; eN = '' + f;
+            }
+          });
+          if (!N || escPunta(N, eN)) return;
+          // si otra pared llega a esa junta (una T, una esquina), la abertura no la cruza
+          if (walls.some(function (v) { return v !== w && v !== N && distToSeg(ex, ey, v.x1, v.y1, v.x2, v.y2).d <= 2; })) return;
+          var gN = eN === '1' ? '2' : '1';
+          w['x' + e] = N['x' + gN]; w['y' + e] = N['y' + gN];
+          C.forEach(function (c2) { if (c2.wall === N) c2.wall = w; });
+          escScan.forEach(function (es) { if (es.a === N && es.ea === gN) { es.a = w; es.ea = e; } if (es.b === N && es.eb === gN) { es.b = w; es.eb = e; } });
+          pedScan.forEach(function (ps) { if (ps.a === N) ps.a = w; if (ps.b === N) ps.b = w; });
+          walls.splice(walls.indexOf(N), 1);
+          quitadas.push(N);
+          hecho = true;
+        });
+      }
+    }
+    return quitadas;
+  }
+  /* C = [{wall, px, py, w, isWin, d}] (ya con su pared). Marca .fuera en lo que
+     sobra y deja en el que se queda sus nuevas medidas (w, px, py). */
+  function juntaAberturas(C, walls, fd) {
+    C.forEach(function (c) {
+      var w = c.wall, L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1, ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L;
+      var t = (c.px - w.x1) * ux + (c.py - w.y1) * uy;
+      c.off = -(c.px - w.x1) * uy + (c.py - w.y1) * ux;      // qué tan lejos de la línea de su pared queda el centro
+      c.s0 = t - c.w / 2; c.s1 = t + c.w / 2; c.partes = [c.w]; c.huecos = [];
+    });
+    function enLinea(a, b) { return Math.abs(a.off) <= 6 && Math.abs(b.off) <= 6 && Math.abs(a.off - b.off) <= 3; }
+    function recoloca(c) {
+      var w = c.wall, L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1, ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L, s = (c.s0 + c.s1) / 2;
+      c.w = c.s1 - c.s0; c.px = w.x1 + ux * s - uy * c.off; c.py = w.y1 + uy * s + ux * c.off;
+    }
+    var porPared = [];
+    C.forEach(function (c) {
+      var g = porPared.filter(function (q) { return q.w === c.wall; })[0];
+      if (!g) porPared.push(g = { w: c.wall, l: [] });
+      g.l.push(c);
+    });
+    porPared.forEach(function (g) {
+      var l = g.l, i, j, a, b;
+      // b) encimadas: una ventana sobre una puerta/abertura (o dos copias de lo mismo)
+      for (i = 0; i < l.length; i++) for (j = i + 1; j < l.length; j++) {
+        a = l[i]; b = l[j];
+        if (a.fuera || b.fuera || !enLinea(a, b)) continue;
+        var ov = Math.min(a.s1, b.s1) - Math.max(a.s0, b.s0), chico = Math.min(a.w, b.w);
+        if (ov < ABR_ENCIMA * chico - 1 / 32) continue;
+        /* (revisión 19/12/2026, C5) y también el 80 % de la MÁS GRANDE: «era la
+           misma» solo si tienen anchos parecidos (la puerta principal de 73" y 69"). Una puerta
+           de 36" dentro de una ventana de 72" (vidrios a los lados) son dos: antes
+           se borraba la ventana y se perdían 36" de hueco. */
+        if (ov < ABR_ENCIMA * Math.max(a.w, b.w) - 1 / 32) continue;
+        // (R8) una ventana alta (transom) o un clerestorio va en el mismo sitio del
+        // plano pero ARRIBA: si no se enciman de alto (la mitad del más bajo), son dos
+        if (enAlto(a, b) === false) continue;
+        var queda, sale;
+        if (a.isWin !== b.isWin) { queda = a.isWin ? b : a; sale = a.isWin ? a : b; }
+        else { queda = a.w >= b.w ? a : b; sale = queda === a ? b : a; }
+        sale.fuera = true;
+        reciboAber.push({ k: a.isWin !== b.isWin ? 'encima' : 'copia', ventana: sale.isWin, w: sale.w, w2: queda.w, ov: ov, px: queda.px, py: queda.py, wall: g.w, fd: fd });
+      }
+      // a) partidas: pedazos seguidos de puerta/abertura con un pilar falso de ≤ 6" (o un poco encimados)
+      var ps = l.filter(function (c) { return !c.isWin && !c.fuera; }).sort(function (p, q) { return p.s0 - q.s0; });
+      // en el Recibo, de izquierda a derecha (o de arriba a abajo) como se ve en el plano
+      var dx = g.w.x2 - g.w.x1, dy = g.w.y2 - g.w.y1, alReves = Math.abs(dx) >= Math.abs(dy) ? dx < 0 : dy < 0;
+      /* (revisión 19/12/2026, C3) primero se listan TODOS los pares que cumplen y
+         luego se junta el mejor: el de anchos más parecidos (las dos hojas de una
+         doble) y, si empatan, el de menos pared en medio. Antes se juntaba el
+         primero en el sentido en que venía la pared en el archivo: con tres
+         aberturas seguidas, el resultado cambiaba según ese sentido. Si un pedazo
+         puede ir con el de un lado o con el del otro y no hay con qué decidir, no
+         se junta nada y el Recibo lo dice. */
+      var pares = [], lejos = [];
+      for (i = 0; i < ps.length; i++) for (j = i + 1; j < ps.length; j++) {
+        a = ps[i]; b = ps[j];
+        var hueco = b.s0 - a.s1;
+        if (hueco > ABR_HUECO_AVISO + 1 / 32) break;
+        // (C6) dos copias corridas (encimadas más de 2") no son dos hojas de una doble
+        if (hueco < -2 - 1 / 32) continue;
+        if (!enLinea(a, b) || (hueco > 0 && uneEntre(g.w, a.s1, b.s0, walls))) continue;
+        // (R5) cada pedazo de 24" o más, la misma categoría, y lo juntado de 56" a 80"
+        var tot = Math.max(a.s1, b.s1) - Math.min(a.s0, b.s0);
+        if (a.w < ABR_PEDAZO - 1 / 32 || b.w < ABR_PEDAZO - 1 / 32) continue;
+        if (tot < ABR_DOBLE[0] - 1 / 32 || tot > ABR_DOBLE[1] + 1 / 32) continue;
+        // (C8) sin la categoría de RoomPlan (formato simple) no hay con qué decidir: no se juntan
+        if (!(a.d && b.d && a.d.cat && b.d.cat) || a.d.cat !== b.d.cat) continue;
+        if (enAlto(a, b) === false) continue;
+        (hueco > ABR_HUECO + 1 / 32 ? lejos : pares).push({ a: a, b: b, hueco: hueco, dw: Math.abs(a.w - b.w) });
+      }
+      pares.sort(function (x, y) { return (Math.round(x.dw) - Math.round(y.dw)) || (x.hueco - y.hueco); });
+      var tocaA = function (x, y) { return x.a === y.a || x.a === y.b || x.b === y.a || x.b === y.b; };
+      pares.forEach(function (x, ix) {
+        if (x.a._jt || x.b._jt) return;
+        var rivales = pares.filter(function (y, iy) { return iy !== ix && !y.a._jt && !y.b._jt && tocaA(x, y) && Math.abs(y.dw - x.dw) < 1 && Math.abs(y.hueco - x.hueco) < 1; });
+        if (rivales.length) {
+          var todos = [];
+          [x].concat(rivales).forEach(function (y) { [y.a, y.b].forEach(function (c) { if (todos.indexOf(c) < 0) todos.push(c); }); });
+          todos.sort(function (p, q) { return p.s0 - q.s0; });
+          todos.forEach(function (c) { c._jt = true; });
+          var hs2 = []; for (var t3 = 1; t3 < todos.length; t3++) hs2.push(todos[t3].s0 - todos[t3 - 1].s1);
+          reciboAber.push({ k: 'duda', partes: todos.map(function (c) { return c.w; }), huecos: hs2, alReves: alReves,
+            px: (todos[0].px + todos[todos.length - 1].px) / 2, py: (todos[0].py + todos[todos.length - 1].py) / 2, wall: g.w, fd: fd });
+          if (alReves) { reciboAber[reciboAber.length - 1].partes.reverse(); hs2.reverse(); }
+          return;
+        }
+        a = x.a; b = x.b; a._jt = b._jt = true;
+        a.off = (a.off + b.off) / 2;
+        a.s0 = Math.min(a.s0, b.s0); a.s1 = Math.max(a.s1, b.s1);
+        a.partes.push(b.w); a.huecos.push(x.hueco);
+        b.fuera = true;
+        recoloca(a);
+        reciboAber.push({ k: 'junta', w: a.w, partes: alReves ? a.partes.slice().reverse() : a.partes, huecos: alReves ? a.huecos.slice().reverse() : a.huecos,
+          px: a.px, py: a.py, wall: g.w, fd: fd });
+      });
+      // (decisión 1) las que tienen de 2" a 6" en medio se quedaron como vinieron: un aviso por cada fila seguida
+      var filasL = [];
+      lejos.forEach(function (x) {
+        if (x.a._jt || x.b._jt) return;                 // una ya se juntó con otra (o ya va en una duda)
+        var fl = filasL.filter(function (q) { return q[q.length - 1] === x.a; })[0];
+        if (fl) fl.push(x.b); else filasL.push([x.a, x.b]);
+      });
+      filasL.forEach(function (fl) {
+        var hs3 = [], us = fl[fl.length - 1];
+        for (var t4 = 1; t4 < fl.length; t4++) hs3.push(fl[t4].s0 - fl[t4 - 1].s1);
+        var pw = fl.map(function (c) { return c.w; });
+        if (alReves) { pw.reverse(); hs3.reverse(); }
+        reciboAber.push({ k: 'dos', partes: pw, huecos: hs3, px: (fl[0].px + us.px) / 2, py: (fl[0].py + us.py) / 2, wall: g.w, fd: fd });
+      });
+      ps.forEach(function (c) { delete c._jt; });
+      /* (C5/C6) lo que se quedó ENCIMADO en la misma pared (y a la misma altura):
+         una puerta dentro de una ventana ancha, o dos copias corridas. No se
+         borra nada (no se sabe cuál es), pero el Recibo lo dice. */
+      var vivas = l.filter(function (c) { return !c.fuera; });
+      for (i = 0; i < vivas.length; i++) for (j = i + 1; j < vivas.length; j++) {
+        a = vivas[i]; b = vivas[j];
+        var ov2 = Math.min(a.s1, b.s1) - Math.max(a.s0, b.s0);
+        if (ov2 < 1 || !enLinea(a, b) || enAlto(a, b) === false) continue;
+        reciboAber.push({ k: 'encimadas', w: a.w, w2: b.w, ventana: a.isWin, ventana2: b.isWin, ov: ov2,
+          px: (a.px + b.px) / 2, py: (a.py + b.py) / 2, wall: g.w, fd: fd });
+      }
+    });
+  }
+  /* (c) ya limpio y redondeado: cada abertura de esta importación vuelve a SU
+     sitio en el mundo: el centro con el que se puso (el del archivo, salvo que
+     al ponerla la regla de las uniones la haya corrido) se proyecta sobre su
+     pared final. No se vuelve a decidir qué es unión (con la pared ya movida
+     unas décimas, una punta a 2" podía contar distinto y correr la puerta 5"):
+     solo se cuida que no se salga de su pared. */
+  function aberturasEnSuSitio() {
+    var vivas = {};
+    state.walls.forEach(function (w) { vivas[w.id] = w; });
+    abrScan.forEach(function (e) {
+      if (state.openings.indexOf(e.o) < 0) return;
+      var w = vivas[e.o.wallId];
+      if (!w) return;
+      var L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
+      if (L < 1) return;
+      var c = distToSeg(e.px, e.py, w.x1, w.y1, w.x2, w.y2).t * L;
+      /* (F38) se recorta contra la RAYA de su pared (lo que trae el archivo), también en una punta que se
+         ACORTÓ al crecer (una esquina de adentro, la junta de un escalón: e < 0). (Decisión 2 de Edgar, 22/12/2026) la puerta o ventana pegada a una esquina de
+         adentro NO se corre: se queda donde la puso el sensor, y el 📋 Recibo avisa que con la pared de
+         4½" no cabe ahí (la revisión del 20/12 la corría hasta 2¾"). */
+      var I = f38Info[w.id], e1 = I ? I.e1 : 0, e2 = I ? I.e2 : 0, Lr = L - e1 - e2;
+      // (I3) de pared a pared: el ancho del escaneo; solo se recorta si ya no cabe en su pared limpia
+      if (e.o.w > Lr + 1 / 32) e.o.w = Math.max(1 / 16, Math.floor((Lr + 1 / 64) * 16) / 16);
+      /* (RI3 · RI4, 22/12/2026) sin dejar 1" contra la punta: la que está al ras de una esquina o de una pared se
+         quedaba corrida hasta 1" sin avisar. Donde la puso el sensor, mientras quepa en su pared. */
+      var a = e1 + e.o.w / 2, b = L - e2 - e.o.w / 2;
+      if (a > b) a = b = (e1 + L - e2) / 2;
+      /* a 1/16" desde la punta 1 de la RAYA (en una diagonal, lo que creció la punta no cae en 1/16").
+         (G13, 22/12/2026) lo que va a 1/16" son las JAMBAS (el centro queda a 1/32" si el ancho es de 1/16"
+         impar), igual que tools/mxp-limpio.js: el centro a medio 1/16" caía para un lado aquí y para el otro allá. */
+      var h2 = e.o.w / 2, cR = Math.max(a, Math.min(b, c)) - e1, p1 = Math.round((cR - h2) * 16) / 16 + h2;
+      e.o.pos = I ? f38Num(e1 + p1) : p1;
+      var pisa = f38Pisa(e.o, w, I);
+      if (pisa && f38Rec && f38Rec.esq) f38Rec.esq.push(f38NomPisa(e.o, w, I, pisa));
+      // el Recibo dice el ancho que cambió (más que el redondeo a 1/16")
+      if (e.w0 && Math.abs(e.o.w - e.w0) > 1 / 32 + 1e-3) reciboAnchos.push({ win: e.o.type === 'window', w0: e.w0, w1: e.o.w, nombre: e.nombre, ft: e.ft });
+    });
+    abrScan = [];
+  }
+  /* (decisión 2) cuánto pisa una abertura la pared de al lado en una esquina de adentro o en la junta de un
+     escalón: ahí la pared dibujada se acortó (e < 0) hasta el centro de la de al lado, que ocupa otro tanto.
+     (RI4) También la pared centrada que llega de frente a ésta (una T): ocupa medio grueso a cada lado de su raya.
+     Ahí se avisa desde 1/4" (menos es ruido del sensor: una puerta suele ir pegada a la pared). 0 = cabe. */
+  function f38Pisa(o, w, I) {
+    if (!I) return 0;
+    var g = f38Dir(w), L = g.L, p = 0, a = o.pos - o.w / 2, b = o.pos + o.w / 2, pT = 0;
+    if (I.e1 < 0) p = Math.max(p, -I.e1 - a);
+    if (I.e2 < 0) p = Math.max(p, b - (L + I.e2));
+    state.walls.forEach(function (v) {
+      var J = f38Info[v.id];
+      if (v === w || !J || J.lado) return;
+      var gv = f38Dir(v), cr = Math.abs(g.ux * gv.uy - g.uy * gv.ux);
+      if (cr < 0.5) return;
+      [[v.x1, v.y1], [v.x2, v.y2]].forEach(function (q) {
+        var s = (q[0] - w.x1) * g.ux + (q[1] - w.y1) * g.uy, h = v.t / 2 / cr;
+        if (Math.abs((q[0] - w.x1) * g.nx + (q[1] - w.y1) * g.ny) <= w.t / 2 + 0.75 && s >= -1 && s <= L + 1) pT = Math.max(pT, Math.min(b, s + h) - Math.max(a, s - h));
+      });
+    });
+    if (pT >= 0.25) p = Math.max(p, pT);
+    return p > 1 / 32 ? p : 0;
+  }
+  function f38EsqDe(ws) {        // las que no caben, en estas paredes
+    var de = {}, out = [];
+    ws.forEach(function (w) { de[w.id] = w; });
+    (state.openings || []).forEach(function (o) {
+      var w = de[o.wallId], I = w && f38Info[w.id], p = w ? f38Pisa(o, w, I) : 0;
+      if (p) out.push(f38NomPisa(o, w, I, p));
+    });
+    return out;
+  }
+  function f38NomPisa(o, w, I, pisa) {
+    return 'la ' + (o.type === 'window' ? 'ventana' : 'abertura') + ' de ' + escPulg(o.w) + ' en ' + f38Nombre(f38RayaDe(w, I), null) + ' (pisa ' + escPulg(pisa) + ' de la pared de al lado)';
+  }
+
+  /* ══════════ F38 · EL GRUESO DE LAS PAREDES DEL ESCANEO (19/12/2026) ══════════
+     Edgar (19/12, con su cuarto y su cinta): «que las paredes de afuera crezcan hacia afuera, eso lo
+     veo perfecto. Y las de adentro, déjalo en 4,5». El escaneo da cada pared como una RAYA: las del
+     contorno en su cara de ADENTRO (lo que ve el teléfono) y las de adentro más o menos por su centro.
+     Antes la pared de 4½" (2x4 + drywall de ½" por cada cara) se centraba en la raya: las de afuera se
+     comían 2¼" del cuarto y las cotas salían de centro a centro.
+     SOLO al importar un escaneo (lo que dibuja buildFloor) y al dibujar un sobre (F36):
+       · cada pared se mira a 6" de cada lado: la huella del piso (fd.polys / fd.outer; en un sobre, las
+         huellas de su bruta) y los cuartos cerrados que forman las mismas paredes (detectRoomPolys,
+         caras). Cuarto de UN lado = del CONTORNO: se corre t/2 hacia afuera y su cara de adentro queda
+         en la raya. Cuarto de los DOS lados (una pared compartida entre dos cuartos, un clóset) = de
+         ADENTRO: se queda centrada. Si no se sabe, se queda centrada y el 📋 Recibo lo dice. (Revisión 20/12)
+         Cuarto de los dos lados en un pedazo y de uno solo en otro (compartida SOLO EN PARTE) = MIXTA: se queda
+         centrada y el Recibo la nombra; ninguna pared crece hacia un lado donde se vio cuarto;
+       · las esquinas y las T se vuelven a cerrar en el cruce de las rayas nuevas (Planos las ingletea
+         o las recorta en la cara, como siempre);
+       · las cotas automáticas van de cara a cara (las del contorno, sobre su cara de adentro, que es la
+         raya: el mismo número y el mismo sitio de antes); los SQ FT no cambian;
+       · las puertas y ventanas se quedan en su sitio del mundo (su pos crece lo que creció la punta 1).
+     De cada pared se apunta cómo se corrió ([lado, e1, e2]: f38Info y, en un sobre, e.f38 de su capa)
+     para volver a su raya: el «✅ Igual a lo que salió de MXP Scan» compara LA RAYA de lo dibujado (la
+     cara de adentro de las del contorno, el centro de las de adentro) contra el sobre, a 1/16". La capa
+     📷 no se mueve: sigue sobre la cara de adentro.
+     No cambia: 🧲 Soldar, 🧩 calce, Rectificar, dibujar a mano, las obras ya guardadas y OpenPlan3D. */
+  var F38_LADO = 6;          // a cuánto de la raya se mira si hay cuarto
+  var f38Info = {};          // id de pared → { k: 'c'|'a'|'?', lado, e1, e2, cara } (las importaciones de esta sesión)
+  var f38Huellas = [];       // durante la importación: las huellas del piso de cada pieza, en el mundo
+  var f38Hechas = {};        // durante la importación: las paredes ya corridas (varios pisos se corren en su hoja)
+  var f38Activa = false;     // durante la importación: buildFloor dibujó algo (OpenPlan3D no)
+  var f38Rec = null;         // { c, a, x, m, p, err } de la importación, para el 📋 Recibo
+  // la cuenta en cero: del contorno, de adentro, no se supo, mixtas, con la huella pasada; nomC = las que llevan la cota a la raya
+  function f38Cero() { return { c: 0, a: 0, x: 0, m: 0, p: 0, ts: {}, nomA: [], nomM: [], nomX: [], nomP: [], nomC: [], err: null }; }
+  function f38Dir(w) {
+    var dx = w.x2 - w.x1, dy = w.y2 - w.y1, L = Math.hypot(dx, dy) || 1;
+    return { L: Math.hypot(dx, dy), ux: dx / L, uy: dy / L, nx: -dy / L, ny: dx / L };
+  }
+  // a 1/16" si ya lo está (a una millonésima); si no (una diagonal), con 6 decimales: la cara queda donde va
+  function f38Num(v) { var r = Math.round(v * 16) / 16; return Math.abs(v - r) < 1e-6 ? r : Math.round(v * 1e6) / 1e6; }
+  function f38Cruce(px, py, ux, uy, qx, qy, vx, vy) {
+    var cr = ux * vy - uy * vx;
+    if (Math.abs(cr) < 1e-9) return null;
+    var s = ((qx - px) * vy - (qy - py) * vx) / cr;
+    return [px + ux * s, py + uy * s];
+  }
+  // la raya de una pared dibujada: inf = [lado, e1, e2] (o su f38Info); sin inf, la pared misma
+  function f38RayaDe(w, inf) {
+    if (!inf) return { x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 };
+    var lado = Array.isArray(inf) ? inf[0] : inf.lado, e1 = (Array.isArray(inf) ? inf[1] : inf.e1) || 0, e2 = (Array.isArray(inf) ? inf[2] : inf.e2) || 0;
+    var g = f38Dir(w), h = (lado || 0) * w.t / 2, sx = g.nx * h, sy = g.ny * h;
+    return { x1: f38Num(w.x1 - sx + g.ux * e1), y1: f38Num(w.y1 - sy + g.uy * e1), x2: f38Num(w.x2 - sx - g.ux * e2), y2: f38Num(w.y2 - sy - g.uy * e2) };
+  }
+  /* (S2 · S10, 22/12/2026) EL DATO DEL GRUESO DE UNA PARED [lado, e1, e2]: manda el que lleva la pared misma (w.f38;
+     RM1, 22/12: lo llevan TODAS las de un escaneo desde que se importan, no solo las copias: si la capa 📷 se quita con ✕
+     o la obra se guarda en un Planos viejo, 📏 seguía por el centro y el cuarto quedaba 4½" chico con un ✅), luego el de la capa de su cuarto (e.f38) y al final el de la
+     importación de esta sesión (f38Info, que Ctrl+Z no deshace: por eso va de último). null = no es de un escaneo
+     con grueso, o se quedó en su raya. */
+  function f38DatoDe(w) {
+    if (Array.isArray(w.f38)) return w.f38;
+    var L = state.escaneos || [];
+    for (var i = 0; i < L.length; i++) if (L[i].f38 && Array.isArray(L[i].f38[w.id])) return L[i].f38[w.id];
+    var I = f38Info[w.id];
+    return I && (I.lado || I.e1 || I.e2) ? [I.lado, I.e1, I.e2] : null;
+  }
+  // ¿es una pared de un escaneo que pasó por F38? (también las que se quedaron centradas en su raya)
+  function f38EsEscaneo(w) {
+    return !!(Array.isArray(w.f38) || f38Info[w.id] || (state.escaneos || []).some(function (e) { return (e.f38 || e.grueso) && (e.ids || []).indexOf(w.id) >= 0; }));
+  }
+  // se escribe donde Ctrl+Z lo deshace: en la pared y, si está ahí, en la capa de su cuarto (las dos iguales)
+  function f38PonDato(w, d) {
+    (state.escaneos || []).forEach(function (e) { if (e.f38 && e.f38[w.id]) e.f38[w.id] = d.slice(); });
+    w.f38 = d.slice();
+  }
+  /* la pared se volteó con ⇋ Espejo, o una herramienta le cambió de orden las puntas: su normal queda del otro lado, así
+     que el «lado» cambia de signo (si no, la raya salía por fuera y ningún cuarto cerraba para la IA y 🔍 Analizar) */
+  function f38CambiaLado(w, puntas) { var d = f38DatoDe(w); if (d) f38PonDato(w, puntas ? [-d[0] || 0, d[2], d[1]] : [-d[0] || 0, d[1], d[2]]); }
+  // partida en dos: cada pedazo sigue corrido hacia el mismo lado, y en el corte ninguna punta creció
+  function f38Parte(w, copia) { var d = f38DatoDe(w); if (d) { d = d.slice(); f38PonDato(w, [d[0], d[1], 0]); copia.f38 = [d[0], 0, d[2]]; } }
+  // las rayas de una lista de paredes (para el 📋 Recibo de siempre: cuenta los pies de lo que trae el archivo)
+  function f38Rayas(L) { return (L || []).map(function (w) { var r = f38RayaDe(w, f38Info[w.id]); r.id = w.id; r.t = w.t; r.type = w.type; return r; }); }
+  /* De qué lado de cada pared hay cuarto. huellas = polígonos [[x, y]…] en el mundo. Devuelve, por pared,
+     { k: 'c', lado: ±1 } (del contorno: crece hacia lado·n, n = la normal izquierda de x1→x2),
+     { k: 'a', lado: 0 } (de adentro) o { k: '?', lado: 0 } (no se sabe). */
+  /* (revisión 20/12/2026, G1 · C3) una pared COMPARTIDA SOLO EN PARTE (estructura de varios cuartos: el
+     cuarto chico pegado a un pedazo de la pared del grande) se decidía por mayoría con 5 muestras: con el
+     vecino en menos de la mitad salía «del contorno» y crecía 2¼" DENTRO del vecino (su cota decía 96" y
+     medía 91½"), y con más de la mitad salía «de adentro» y el pedazo que da a la calle se quedaba
+     centrado, sin aviso. Ahora, además de las 5, se mira a lo largo de toda la pared cada 6" (sin las
+     puntas): una pared NUNCA crece hacia un lado donde alguna muestra vio cuarto. Si un pedazo tiene cuarto
+     de los dos lados y otro de uno solo, es MIXTA ('m'): se queda centrada (como hoy) y el 📋 Recibo la
+     nombra para que Edgar la revise. De cada pared que no crece se apunta su nombre (orientación, largo y
+     cuarto) para el Recibo. */
+  var F38_PASO = 6;
+  function f38Clasifica(W, huellas, nombre0) {
+    var fino0 = scanFino, caras = [];
+    scanFino = true;
+    try { caras = detectRoomPolys(W, { caras: true }); } catch (e) { caras = []; } finally { scanFino = fino0; }
+    var reg = (huellas || []).filter(function (h) { return Array.isArray(h) && h.length >= 3; }).concat(caras.map(function (c) { return c.poly; }));
+    var dentro = function (x, y) { for (var i = 0; i < reg.length; i++) if (ptInPoly(x, y, reg[i])) return true; return false; };
+    var F = [0.15, 0.3, 0.5, 0.7, 0.85];
+    /* (G1, 22/12/2026) LA HUELLA PASADA: si la huella de Apple se pasa 6" o más de una pared de afuera, los
+       dos lados caen en la huella y la pared salía «de adentro» sin decir nada. Se mira de cada lado, derecho
+       hacia afuera: si se sale de la huella a 24" o menos (48" si del otro lado hay un cuarto cerrado por
+       paredes y de éste no) sin topar con otra pared, ahí no hay cuarto: la huella se pasó. Si ese lado
+       tiene la huella de OTRO cuarto, es una pared compartida de verdad. */
+    var H = (huellas || []).filter(function (h) { return Array.isArray(h) && h.length >= 3; });
+    var enCara = function (p) { return caras.some(function (c) { return ptInPoly(p[0], p[1], c.poly); }); };
+    function sePasa(w, g, f, sg) {
+      var mx = w.x1 + (w.x2 - w.x1) * f, my = w.y1 + (w.y2 - w.y1) * f, vx = g.nx * sg, vy = g.ny * sg;
+      var de = [mx + vx * F38_LADO, my + vy * F38_LADO], otro = [mx - vx * F38_LADO, my - vy * F38_LADO];
+      if (H.some(function (h) { return ptInPoly(de[0], de[1], h) && !ptInPoly(otro[0], otro[1], h); })) return false;
+      var tope = enCara(otro) && !enCara(de) ? 48 : 24, sale = null;
+      for (var d = F38_LADO + 1; d <= tope + 1; d++) if (!dentro(mx + vx * d, my + vy * d)) { sale = d; break; }
+      if (sale == null) return false;
+      return !W.some(function (v) {
+        if (v === w) return false;
+        var gv = f38Dir(v), X = f38Cruce(mx, my, vx, vy, v.x1, v.y1, gv.ux, gv.uy);
+        if (!X) return false;
+        var t = (X[0] - mx) * vx + (X[1] - my) * vy, u = (X[0] - v.x1) * gv.ux + (X[1] - v.y1) * gv.uy;
+        return t > 1 && t <= sale + 6 && u >= -1 && u <= gv.L + 1;
+      });
+    }
+    // los rótulos de los cuartos (no los de SQ FT): para nombrar las paredes en el Recibo
+    var rot = (state.texts || []).filter(function (t) { return t && t.text && !/SQ FT/i.test(t.text) && isFinite(t.x) && isFinite(t.y); });
+    function nombresDe(pts) {
+      var out = [];
+      pts.forEach(function (p) {
+        reg.forEach(function (P) {
+          if (!ptInPoly(p[0], p[1], P)) return;
+          rot.forEach(function (t) { var n = String(t.text).toUpperCase(); if (out.indexOf(n) < 0 && ptInPoly(t.x, t.y, P)) out.push(n); });
+        });
+      });
+      if (!out.length && nombre0) out.push(String(nombre0).toUpperCase());
+      return out.slice(0, 3);
+    }
+    return W.map(function (w) {
+      var g = f38Dir(w), mas = 0, menos = 0, dos = 0;
+      if (g.L < 0.5 || !reg.length) return { k: '?', lado: 0, nom: f38Nombre(w, nombre0 ? [String(nombre0).toUpperCase()] : []) };
+      var mira = function (f) {
+        var mx = w.x1 + (w.x2 - w.x1) * f, my = w.y1 + (w.y2 - w.y1) * f;
+        var pa = [mx + g.nx * F38_LADO, my + g.ny * F38_LADO], pb = [mx - g.nx * F38_LADO, my - g.ny * F38_LADO];
+        var a = dentro(pa[0], pa[1]), b = dentro(pb[0], pb[1]);
+        return { q: a && b ? 'dos' : a ? 'mas' : b ? 'menos' : '', pts: (a ? [pa] : []).concat(b ? [pb] : []) };
+      };
+      var vistos = { dos: 0, mas: 0, menos: 0 }, pts = [];
+      F.forEach(function (f) {
+        var m = mira(f);
+        if (m.q === 'dos') dos++; else if (m.q === 'mas') mas++; else if (m.q === 'menos') menos++;
+        if (m.q) vistos[m.q]++;
+        pts = pts.concat(m.pts);
+      });
+      // a lo largo de toda la pared, cada 6" (sin los 6" de cada punta, que tocan las esquinas)
+      for (var s = F38_LADO; s <= g.L - F38_LADO + 1e-9; s += F38_PASO) { var m2 = mira(s / g.L); if (m2.q) vistos[m2.q]++; }
+      var r;
+      if (mas * 2 > F.length) r = { k: 'c', lado: -1 };          // el cuarto está del lado +n: crece hacia −n
+      else if (menos * 2 > F.length) r = { k: 'c', lado: 1 };
+      else if (dos * 2 > F.length) r = { k: 'a', lado: 0 };
+      else r = { k: '?', lado: 0 };
+      var unLado = vistos.mas > 0 || vistos.menos > 0, mixta = unLado && (vistos.dos > 0 || (vistos.mas > 0 && vistos.menos > 0));
+      // nunca hacia un lado donde se vio cuarto
+      if (r.k === 'c' && (vistos.dos > 0 || (r.lado === -1 ? vistos.menos > 0 : vistos.mas > 0))) r = { k: 'm', lado: 0 };
+      else if ((r.k === 'a' || r.k === '?') && mixta) r = { k: 'm', lado: 0 };
+      // (G1) «de adentro» solo porque la huella se pasa de ella: se queda centrada (con duda, como vino), pero avisada
+      else if (r.k === 'a') {
+        var pMas = 0, pMen = 0;
+        F.forEach(function (f) { if (mira(f).q !== 'dos') return; var a1 = sePasa(w, g, f, 1), b1 = sePasa(w, g, f, -1); if (a1 && !b1) pMas++; else if (b1 && !a1) pMen++; });
+        if (Math.max(pMas, pMen) * 2 > dos) r = { k: 'p', lado: 0 };
+      }
+      if (r.k !== 'c') r.nom = f38Nombre(w, nombresDe(pts));
+      return r;
+    });
+  }
+  // «la vertical de 10' 0" (SALA2 / COMEDOR)»: cómo se nombra una pared en el 📋 Recibo
+  function f38Pies(v) { var n = Math.round(Math.abs(v) * 16) / 16, ft = Math.floor(n / 12 + 1e-9), r = n - ft * 12; return ft + "' " + escPulg(r); }
+  function f38Nombre(w, noms) {
+    var dx = Math.abs(w.x2 - w.x1), dy = Math.abs(w.y2 - w.y1), a = Math.atan2(Math.min(dx, dy), Math.max(dx, dy)) * 180 / Math.PI;
+    var ori = a > 3 ? 'diagonal' : dx >= dy ? 'horizontal' : 'vertical';
+    return 'la ' + ori + ' de ' + f38Pies(Math.hypot(w.x2 - w.x1, w.y2 - w.y1)) + (noms && noms.length ? ' (' + noms.join(' / ') + ')' : '');
+  }
+  /* Corre las del contorno t/2 hacia afuera y vuelve a cerrar esquinas y T en el cruce de las rayas
+     nuevas. Todo se calcula primero y se pone de una vez. Devuelve { c, a, x }. */
+  function f38Aplica(W, C) {
+    var TN = 0.75, TT = 1;
+    var G = W.map(function (w, i) {
+      var g = f38Dir(w), h = C[i].lado * w.t / 2;
+      return { w: w, g: g, sx: g.nx * h, sy: g.ny * h, k: C[i].k, lado: C[i].lado, r: [w.x1, w.y1, w.x2, w.y2] };
+    });
+    var cross = function (A, B) { return Math.abs(A.g.ux * B.g.uy - A.g.uy * B.g.ux); };
+    var nuevo = G.map(function () { return [null, null]; }), anf = G.map(function () { return [null, null]; }), esT = G.map(function () { return [false, false]; });
+    G.forEach(function (A, i) {
+      [1, 2].forEach(function (e) {
+        var px = A.r[e === 1 ? 0 : 2], py = A.r[e === 1 ? 1 : 3], qx = px + A.sx, qy = py + A.sy;
+        // 1) un nudo: puntas de otras paredes en el mismo punto (la más atravesada manda; a la par, la del contorno)
+        var host = null, bc = -1, enNudo = false;
+        G.forEach(function (B, j) {
+          if (j === i) return;
+          [0, 2].forEach(function (f) {
+            if (Math.hypot(B.r[f] - px, B.r[f + 1] - py) > TN) return;
+            enNudo = true;
+            var c = cross(A, B) + (B.lado ? 0.001 : 0);
+            if (c > bc) { bc = c; host = B; }
+          });
+        });
+        if (host && bc < 0.05) host = null;       // en la misma recta: a tope, cada una con su corrimiento
+        /* 2) una T: la punta cae sobre el cuerpo de otra pared (a ≤ 1" de su raya).
+           (revisión 20/12/2026, G2) del lado del CUARTO de una del contorno, hasta t/2 + 1": antes su grueso
+           centrado tapaba esa punta corta (una T que se quedó 1¾" antes del contorno, en el camino con huella,
+           donde la limpieza no pega las T), y al crecer hacia afuera quedaba un hueco que se veía (15 pulg²
+           en las dos T del clóset). Ahora esa punta llega al centro nuevo, como cualquier T. Solo sobre el
+           cuerpo de la otra (no pasada de su punta: eso es una esquina, y la cierra la limpieza). */
+        if (!enNudo) {
+          var bd = Infinity;
+          G.forEach(function (B, j) {
+            if (j === i || cross(A, B) < 0.05) return;
+            var r = distToSeg(px, py, B.r[0], B.r[1], B.r[2], B.r[3]), lim = TT;
+            if (B.lado && r.t > 0 && r.t < 1 && ((px - B.r[0]) * B.g.nx + (py - B.r[1]) * B.g.ny) * B.lado < 0) lim = B.w.t / 2 + TT;
+            if (r.d > lim || r.d >= bd) return;
+            bd = r.d; host = B;
+          });
+          if (host) esT[i][e - 1] = true;
+        }
+        var P = [qx, qy];
+        if (host) {
+          var X = f38Cruce(qx, qy, A.g.ux, A.g.uy, host.r[0] + host.sx, host.r[1] + host.sy, host.g.ux, host.g.uy);
+          if (X && Math.hypot(X[0] - qx, X[1] - qy) <= 2 * Math.max(A.w.t, host.w.t) + 1) P = X;
+        }
+        nuevo[i][e - 1] = P; anf[i][e - 1] = host;
+      });
+    });
+    var out = f38Cero(), ponOps = {};
+    G.forEach(function (A, i) {
+      var N1 = nuevo[i][0], N2 = nuevo[i][1], g = A.g;
+      // que no se voltee ni se quede en nada (una pared más corta que su grueso): entonces solo se corre
+      if ((N2[0] - N1[0]) * g.ux + (N2[1] - N1[1]) * g.uy < 0.25) { N1 = [A.r[0] + A.sx, A.r[1] + A.sy]; N2 = [A.r[2] + A.sx, A.r[3] + A.sy]; }
+      var w = A.w;
+      w.x1 = f38Num(N1[0]); w.y1 = f38Num(N1[1]); w.x2 = f38Num(N2[0]); w.y2 = f38Num(N2[1]);
+      var e1 = f38Num(-((w.x1 - A.r[0] - A.sx) * g.ux + (w.y1 - A.r[1] - A.sy) * g.uy));
+      var e2 = f38Num((w.x2 - A.r[2] - A.sx) * g.ux + (w.y2 - A.r[3] - A.sy) * g.uy);
+      /* la cota de cara a cara: las del contorno, su cara de adentro (la raya) de esquina a esquina; en una
+         punta que llega a una de ADENTRO (o mixta), hasta la cara de ésa (no a su centro).
+         (revisión 20/12/2026, G2 · C3) en una T sobre el cuerpo de una del CONTORNO, hasta su cara: la de
+         adentro (su raya) si esta pared queda del lado del cuarto, o la de afuera si queda del lado hacia
+         donde creció (un muro que sale del contorno hacia la calle). Antes se quedaba en la punta de la
+         raya: con una T corta medía de menos. En una esquina del contorno, como antes (las rayas se cruzan).
+         (G1, 22/12/2026) en una punta que llega a una pared que se quedó centrada SIN SABER de qué lado está
+         el cuarto (no se supo, mixta o con la huella pasada), hasta la RAYA, como en la v36.J: esa raya puede
+         ser su cara de adentro, y restarle 2¼" daba menos que lo que midió el sensor. El Recibo lo dice. */
+      var cara = A.r.slice(), aRaya = false;
+      [1, 2].forEach(function (e) {
+        var H = anf[i][e - 1]; if (!H) return;
+        if (H.lado && !esT[i][e - 1]) {
+          /* (RI2, 22/12/2026) en la junta de un escalón manda su tramito (del contorno), y si ahí llega también una
+             pared de ADENTRO, la cota pasaba hasta el centro de ésa: 2 1/4" de más. Va hasta su cara, como en una T
+             sin escalón y como tools/mxp-limpio.js. */
+          if (H.g.L > ESC_MAX + 1 / 16) return;
+          var px = e === 1 ? A.r[0] : A.r[2], py = e === 1 ? A.r[1] : A.r[3];
+          var N = G.filter(function (B) {
+            return B !== A && B !== H && !B.lado && B.g.L > ESC_MAX + 1 / 16 && cross(A, B) > 0.5 && Math.abs((px - B.r[0]) * B.g.nx + (py - B.r[1]) * B.g.ny) <= 2 &&
+              Math.min(Math.hypot(B.r[0] - px, B.r[1] - py), Math.hypot(B.r[2] - px, B.r[3] - py)) <= H.g.L + TT;
+          })[0];
+          if (!N) return;
+          H = N;
+        }
+        // (RI10) el tramito de un escalón, o el costado de una pilastra, que la huella no trae: no es una pared con sus dos caras a la vista
+        if (!H.lado && (H.k !== 'a' || (H.g.L <= ESC_MAX + 1 / 16 && !esT[i][e - 1]))) { aRaya = true; return; }
+        var o = e === 1 ? [A.r[2], A.r[3]] : [A.r[0], A.r[1]];                    // la otra punta: de ese lado va la cara
+        var so = (o[0] - H.r[0]) * H.g.nx + (o[1] - H.r[1]) * H.g.ny, h;
+        if (!H.lado) h = (so >= 0 ? 1 : -1) * H.w.t / 2;
+        else h = so * H.lado > 0 ? H.lado * H.w.t : 0;
+        var X = f38Cruce(A.r[0], A.r[1], g.ux, g.uy, H.r[0] + H.g.nx * h, H.r[1] + H.g.ny * h, H.g.ux, H.g.uy);
+        var R = e === 1 ? [A.r[0], A.r[1]] : [A.r[2], A.r[3]];
+        if (X && Math.hypot(X[0] - R[0], X[1] - R[1]) <= H.w.t + TT) { cara[e === 1 ? 0 : 2] = f38Num(X[0]); cara[e === 1 ? 1 : 3] = f38Num(X[1]); }
+      });
+      f38Info[w.id] = { k: A.k, lado: A.lado, e1: e1, e2: e2, cara: cara, te: [esT[i][0] && !!anf[i][0], esT[i][1] && !!anf[i][1]], nom: C[i].nom || '' };
+      if (aRaya && Math.hypot(cara[2] - cara[0], cara[3] - cara[1]) >= 48) f38Info[w.id].raya = f38Nombre({ x1: cara[0], y1: cara[1], x2: cara[2], y2: cara[3] }, null);
+      w.f38 = [A.lado, e1, e2];              // (RM1) el dato va también en la pared: no depende de que siga su capa 📷
+      if (e1) ponOps[w.id] = e1;
+      f38Suma(out, w, f38Info[w.id]);
+    });
+    // las aberturas se quedan en su sitio del mundo: su pos crece lo que creció la punta 1
+    (state.openings || []).forEach(function (o) { if (ponOps[o.wallId] != null) o.pos = f38Num(o.pos + ponOps[o.wallId]); });
+    return out;
+  }
+  // suma una pared ya corrida a la cuenta del Recibo (nomC = las que llevan su cota hasta la raya)
+  function f38Suma(out, w, I) {
+    var kk = /^[camp]$/.test(I.k) ? I.k : 'x';
+    out[kk]++;
+    out.ts[w.t] = (out.ts[w.t] || 0) + 1;
+    if (kk !== 'c' && I.nom) out['nom' + kk.toUpperCase()].push(I.nom);
+    if (I.raya) out.nomC.push(I.raya);
+  }
+  // clasifica y corre; si algo falla, no se movió nada y todo queda centrado como antes
+  function f38Corre(W, huellas, nombre0) {
+    W = (W || []).filter(function (w) { return w && !f38Hechas[w.id] && state.walls.indexOf(w) >= 0; });
+    var r = f38Cero();
+    if (!W.length) return r;
+    try {
+      var C = f38Clasifica(W, huellas, nombre0);
+      var antes = W.map(function (w) { return [w.x1, w.y1, w.x2, w.y2]; }), antesO = (state.openings || []).map(function (o) { return o.pos; });
+      try { r = f38Aplica(W, C); r.err = null; }
+      catch (e2) {
+        W.forEach(function (w, i) { w.x1 = antes[i][0]; w.y1 = antes[i][1]; w.x2 = antes[i][2]; w.y2 = antes[i][3]; delete f38Info[w.id]; delete w.f38; });
+        (state.openings || []).forEach(function (o, i) { if (antesO[i] != null) o.pos = antesO[i]; });
+        throw e2;
+      }
+    } catch (e) { r = f38Cero(); r.x = W.length; r.err = String(e && e.message || e).slice(0, 80); }
+    W.forEach(function (w) { f38Hechas[w.id] = 1; });
+    if (f38Rec) {
+      ['c', 'a', 'x', 'm', 'p'].forEach(function (k) { f38Rec[k] = (f38Rec[k] || 0) + r[k]; }); if (r.err) f38Rec.err = r.err;
+      f38Rec.ts = f38Rec.ts || {}; Object.keys(r.ts).forEach(function (t) { f38Rec.ts[t] = (f38Rec.ts[t] || 0) + r.ts[t]; });
+      ['nomA', 'nomM', 'nomX', 'nomP', 'nomC'].forEach(function (k) { f38Rec[k] = (f38Rec[k] || []).concat(r[k]); });
+    }
+    return r;
+  }
+  function f38Pl(n, uno, varios) { return n + ' ' + (n === 1 ? uno : varios); }
+  /* (revisión 20/12/2026, C2) F37 guarda el ancho y el sitio a 1/16", pero la obra viene a 1/4" de fábrica
+     y así no se ve: la abertura de 25 7/8" decía 2'-2". Al importar un escaneo o dibujar un sobre, una obra
+     en 1/4" pasa a 1/8" (lo más fino de Planos, como el limpio de S22) y el 📋 Recibo lo dice. Si Edgar
+     escogió otra precisión, no se toca. */
+  function f37Precision() {
+    if ((state.precision || 4) !== 4) return '';
+    precSalta(4, 8);
+    // (G11) el paso de Ctrl+Z de esta importación se lleva el cambio (con varios pisos ya no hay paso: cambió de hoja)
+    var n = undoStack.length;
+    if (n && !precDeSnap(undoStack[n - 1])) undoStack[n - 1] = undoStack[n - 1].slice(0, -1) + ',"precImp":[4,8]}';
+    return '📏 Las medidas de esta obra se ven ahora a 1/8" (estaba en 1/4", lo de fábrica), para que se vean como las trae el escaneo. Se cambia en Proyecto → Redondear a.';
+  }
+  // el bloque del 📋 Recibo de siempre (importar un escaneo)
+  /* (revisión 20/12/2026) el bloque 🧱 dice cuáles paredes no crecieron (C5: con su orientación, su largo
+     y su cuarto), las compartidas solo en parte (G1 · C3), las puertas que se corrieron junto a una esquina
+     de adentro (G3), el grueso que se usó de verdad (G6: un sobre puede traer otro), y avisa que cambiar el
+     tipo o 🧲 Soldar deja la pared en su centro (G4 · C4). Ya no manda a un tipo de 4¾" que no existe
+     (C6). Y dice que los PIES DE PARED de arriba son de la raya, no de lo dibujado (C9). */
+  function f38Lista(L, max) {
+    L = L || []; max = max || 8;
+    return L.slice(0, max).join('; ') + (L.length > max ? '; y ' + (L.length - max) + ' más' : '');
+  }
+  function f38Grueso(ts) {
+    var ks = Object.keys(ts || {}).filter(function (k) { return ts[k] > 0; });
+    var fmt = function (t) { return +t === 4.5 ? '4½"' : escPulg(+t); };
+    if (!ks.length || (ks.length === 1 && +ks[0] === 4.5)) return '4½" (2x4 con drywall de ½" por cada cara)';
+    if (ks.length === 1) return fmt(ks[0]);
+    ks.sort(function (a, b) { return ts[b] - ts[a] || a - b; });
+    return ks.map(function (k) { return fmt(k) + ' (' + f38Pl(ts[k], 'pared', 'paredes') + ')'; }).join(', ');
+  }
+  var F38_OJO_TIPO = 'Si una pared lleva otro grueso, cámbiale el tipo en Propiedades. OJO: al cambiarle el tipo, o con 🧲 Soldar (que pasa las del contorno a block de 8"), Planos la deja en su centro y su cara de adentro se mete al cuarto la mitad de lo que engorda (con block de 8", 1¾"): revisa esa medida.';
+  // (G1) cuántas cotas no son de cara a cara (llegan a una pared centrada que no se supo)
+  function f38TxtCotas(R, max) {
+    var n = (R.nomC || []).length;
+    return 'Las cotas van de cara a cara' + (n ? ', MENOS ' + f38Pl(n, 'que llega', 'que llegan') + ' a una de esas paredes centradas: ' + (n === 1 ? 'va' : 'van') +
+      ' hasta la raya del escaneo (lo que midió el sensor), NO de cara a cara: ' + f38Lista(R.nomC, max) : '');
+  }
+  // (decisión 2) el aviso de las puertas y ventanas pegadas a una esquina de adentro: al importar y en un sobre, igual
+  function f38TxtEsq(R, max) {
+    var n = R.esq.length;
+    return f38Pl(n, 'puerta o ventana queda pegada', 'puertas o ventanas quedan pegadas') + ' a una esquina de adentro (o a un escalón, o a una pared de adentro) y con la pared de 4½" no ' + (n === 1 ? 'cabe' : 'caben') +
+      ' ahí. Planos no la' + (n === 1 ? ' movió: sigue' : 's movió: siguen') + ' donde la' + (n === 1 ? '' : 's') + ' puso el sensor: ' + f38Lista(R.esq, max) + '. Revísala' + (n === 1 ? '' : 's') + ' en la obra.';
+  }
+  function f38TextoRecibo(R) {
+    if (!R || !(R.c + R.a + R.x + (R.m || 0) + (R.p || 0))) return '';
+    if (R.err) return '🧱 GRUESO DE LAS PAREDES: no se pudo poner el grueso hacia afuera (' + R.err + '): las ' + R.x + ' paredes quedaron centradas en su raya, como antes.';
+    var t = '🧱 GRUESO DE LAS PAREDES: ' + f38Grueso(R.ts) + '.';
+    if (R.c) t += '\n   • ' + f38Pl(R.c, 'pared del contorno creció', 'paredes del contorno crecieron') + ' hacia afuera: su cara de adentro queda en la raya del escaneo (lo que vio el teléfono). Se cuentan por tramos: donde llega una pared en T, ese lado va en dos.';
+    if (R.a) t += '\n   • ' + f38Pl(R.a, 'pared de adentro quedó centrada', 'paredes de adentro quedaron centradas') + ' en su raya' + (R.nomA && R.nomA.length ? ': ' + f38Lista(R.nomA) : '') + '.';
+    if (R.m) t += '\n   • ' + f38Pl(R.m, 'pared compartida solo en parte quedó centrada', 'paredes compartidas solo en parte quedaron centradas') + ' en su raya (en un pedazo hay cuarto, o huella del piso, de los dos lados y en otro de uno solo: la comparten dos cuartos, o la huella se sale por una puerta)' +
+      (R.nomM && R.nomM.length ? ': ' + f38Lista(R.nomM) : '') + '. Revísala' + (R.m === 1 ? '' : 's') + ': si un pedazo da a la calle, ahí se quedó 2¼" metida en su cuarto.';
+    if (R.p) t += '\n   • ⚠️ ' + f38Pl(R.p, 'pared quedó centrada', 'paredes quedaron centradas') + ' en su raya porque la huella del piso se pasa de ella' + (R.p === 1 ? '' : 's') + ' y del otro lado no hay otra pared: no se sabe si es de afuera' +
+      (R.nomP && R.nomP.length ? ': ' + f38Lista(R.nomP) : '') + '. Revísala' + (R.p === 1 ? '' : 's') + ': la que dé a la calle se quedó 2¼" metida en su cuarto.';
+    if (R.x) t += '\n   • ' + f38Pl(R.x, 'pared quedó centrada', 'paredes quedaron centradas') + ' en su raya porque no se supo de qué lado está el cuarto (no hay huella del piso ni un cuarto cerrado de ningún lado)' +
+      (R.nomX && R.nomX.length ? ': ' + f38Lista(R.nomX) : '') + ': revísala' + (R.x === 1 ? '' : 's') + '.';
+    if (R.esq && R.esq.length) t += '\n   • ⚠️ ' + f38TxtEsq(R);
+    t += '\n   ' + f38TxtCotas(R) + '; los SQ FT, igual que antes.';
+    t += '\n   ' + F38_OJO_TIPO;
+    if (R.ftDib) t += '\n   Los PIES DE PARED de arriba (archivo y plano) se miden por la raya del escaneo, para ver que no se perdió nada del archivo. Lo dibujado suma ' + R.ftDib + ' ft por el centro de las paredes: las del contorno se alargan en las esquinas.';
+    return t;
+  }
+  /* gancho de las herramientas y las pruebas: lo dibujado, por su RAYA (lo que trae el escaneo). Lo leen
+     tools/sobre-lib.js (la depurada de un sobre son las rayas, como antes de F38) y las pruebas que miden
+     la limpieza; las aberturas, con su pos desde la punta 1 de la raya. Sin F38, la pared misma. */
+  window.__scanRayasDbg = function () {
+    var D = {};
+    state.walls.forEach(function (w) { D[w.id] = f38DatoDe(w); });
+    return {
+      walls: state.walls.map(function (w) { var I = f38Info[w.id], r = f38RayaDe(w, D[w.id]); return { id: w.id, x1: r.x1, y1: r.y1, x2: r.x2, y2: r.y2, t: w.t, type: w.type, f38: I ? I.k : null }; }),
+      openings: state.openings.map(function (o) { var d = D[o.wallId]; return { id: o.id, wallId: o.wallId, type: o.type, pos: d ? f38Num(o.pos - d[1]) : o.pos, w: o.w }; })
+    };
+  };
+  window.__f38Dbg = { info: function () { return JSON.parse(JSON.stringify(f38Info)); }, rec: function () { return f38Rec ? JSON.parse(JSON.stringify(f38Rec)) : null; } };
+  // el renglón del bloque 📷 de un sobre
+  function f38RenglonSobre(R) {
+    if (!R || !(R.c + R.a + R.x + (R.m || 0) + (R.p || 0))) return '';
+    if (R.err) return '   🧱 No se pudo poner el grueso hacia afuera (' + R.err + '): las paredes quedaron centradas en su raya.';
+    return '   🧱 Grueso de ' + f38Grueso(R.ts) + ': ' + f38Pl(R.c, 'pared del contorno creció', 'paredes del contorno crecieron') + ' hacia afuera (su cara de adentro queda en la raya del escaneo) y ' +
+      f38Pl(R.a, 'de adentro quedó centrada', 'de adentro quedaron centradas') + '.' +
+      (R.m ? ' ' + f38Pl(R.m, 'compartida solo en parte quedó centrada', 'compartidas solo en parte quedaron centradas') + (R.nomM && R.nomM.length ? ' (' + f38Lista(R.nomM, 4) + ')' : '') + ': revísala' + (R.m === 1 ? '' : 's') + '.' : '') +
+      (R.p ? ' ' + f38Pl(R.p, 'quedó centrada', 'quedaron centradas') + ' porque la huella del piso se pasa de ella' + (R.p === 1 ? '' : 's') + (R.nomP && R.nomP.length ? ' (' + f38Lista(R.nomP, 4) + ')' : '') + ': revísala' + (R.p === 1 ? '' : 's') + '.' : '') +
+      (R.x ? ' ' + f38Pl(R.x, 'quedó centrada', 'quedaron centradas') + ' porque no se supo de qué lado está el cuarto' + (R.nomX && R.nomX.length ? ' (' + f38Lista(R.nomX, 4) + ')' : '') + ': revísala' + (R.x === 1 ? '' : 's') + '.' : '') +
+      (R.esq && R.esq.length ? ' ⚠️ ' + f38TxtEsq(R, 4) : '') +
+      ' ' + f38TxtCotas(R, 4) + '. Cambiarle el tipo o 🧲 Soldar la deja en su centro: su cara de adentro se mete al cuarto.';
   }
   // colocar una abertura sobre una pared, proyectando su centro.
   // REGLA: una abertura JAMÁS cruza el punto donde otra pared se une a esta
   // (un portón no puede atravesar la división del cuarto de al lado) — se
   // encaja en el tramo libre entre uniones y se recorta si no cabe.
-  function scanPlaceOpening(wall, px, py, wdt, type, counts, isWin, allWalls) {
+  // (🚪 parte 3) fino = {} opcional: ahí se apunta el centro con que quedó, en el mundo y sin redondear
+  /* (F37, 19/12/2026, del cuarto de Edgar con su cinta) AL IMPORTAR UN ESCANEO (scanFino y con `fino`,
+     que solo pasa buildFloor) el ancho y el sitio van a 1/16", no a la pulgada: una abertura de 30 1/2"
+     (cinta 30 3/8") quedaba en 30, y una de 24 1/4" (cinta 24 5/16") en 24. Las reglas de siempre se
+     quedan (el mínimo de 18", que no cruce una unión y que no se salga de su tramo), solo sin redondear
+     a la pulgada. OpenPlan3D (no pasa `fino`) sigue como hoy. */
+  function scanPlaceOpening(wall, px, py, wdt, type, counts, isWin, allWalls, fino) {
     var len = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1);
-    wdt = Math.max(18, Math.round(wdt || 36));
+    var f37 = !!fino && scanFino;
+    /* (I3 · G8, 22/12/2026) y sin tocar el ancho: el mínimo de 18" ensanchaba una de 12", y dejar 2" de
+       pared a cada lado recortaba 4" la que va de pared a pared. Se recorta solo si no cabe en su tramo
+       entre uniones (contra la punta de su pared, al final: aberturasEnSuSitio), y el Recibo lo dice. */
+    wdt = f37 ? Math.max(1 / 16, r16(wdt || 36)) : Math.max(18, Math.round(wdt || 36));
     var r = distToSeg(px, py, wall.x1, wall.y1, wall.x2, wall.y2);
     var c = r.t * len;
     // tramo libre: entre los puntos donde otras paredes tocan esta
@@ -22498,11 +25779,29 @@
       });
     });
     var span = hi - lo;
-    if (span < 22) return;                       // no cabe ninguna abertura aquí
-    if (wdt > span - 4) wdt = Math.round(span - 4);   // se recorta al tramo
-    var pos = Math.max(lo + wdt / 2 + 1, Math.min(hi - wdt / 2 - 1, Math.round(c)));
-    state.openings.push({ id: uid(), wallId: wall.id, type: type || (isWin ? 'window' : 'door'), pos: Math.round(pos), w: wdt, swing: 1, hinge: 0 });
+    var mg = 1;
+    if (f37) {
+      if (span < 22 && wdt > span + 1) { fino.tramo = span; return; }      // no cabe aquí (el Recibo lo dice)
+      if (wdt > span && (lo > 0 || hi < len)) wdt = Math.max(1 / 16, Math.floor((span + 1 / 64) * 16) / 16);
+      mg = 0;                                      // (RI4) al ras de la otra pared, si ahí la vio el sensor
+    } else {
+      if (span < 22) return;                       // no cabe ninguna abertura aquí
+      if (wdt > span - 4) wdt = Math.round(span - 4);   // se recorta al tramo
+    }
+    var pos = Math.max(lo + wdt / 2 + mg, Math.min(hi - wdt / 2 - mg, f37 ? c : Math.round(c)));
+    if (fino) {
+      /* (revisión 19/12/2026, B5) el sitio fino se recorta solo contra las UNIONES
+         (lo/hi de otra pared), no contra las puntas de la pared cruda: con el
+         ruido esa punta todavía no llega a la esquina, y una ventana a 1" de la
+         esquina se guardaba 2–5" corrida hacia adentro. aberturasEnSuSitio la
+         recorta al final contra la pared ya limpia. */
+      var p0 = Math.max(lo > 0 ? lo + wdt / 2 + mg : -1e9, Math.min(hi < len ? hi - wdt / 2 - mg : 1e9, c));
+      fino.x = wall.x1 + (wall.x2 - wall.x1) * p0 / len; fino.y = wall.y1 + (wall.y2 - wall.y1) * p0 / len;
+    }
+    var op = { id: uid(), wallId: wall.id, type: type || (isWin ? 'window' : 'door'), pos: f37 ? r16(pos) : Math.round(pos), w: wdt, swing: 1, hinge: 0 };
+    state.openings.push(op);
     if (isWin) counts.windows++; else counts.doors++;
+    return op;
   }
   // tipos de puerta del editor OpenPlan3D → los nuestros
   var OP3D_DOOR = { single: 'door', double: 'double', french: 'double', sliding: 'slider', bifold: 'bifold', pocket: 'pocket', opening: 'opening', garage: 'garage' };
@@ -22540,6 +25839,1433 @@
     return '';
   }
   // cuántos muebles útiles trae el escaneo (las sillas se ignoran: solo estorban)
+  /* ══════════ F36 · EL SOBRE DE MXP SCAN Y LA CAPA 📷 DEL ESCANEO (19/12/2026) ══════════
+     Edgar: «no quiero desechar nada… dos copias, una bruta… y otra que haga las cosas
+     automáticas»; «¿no puede estar en MX Scan y que ya cuando salga para MX Planos esté todo
+     depurado, y que se encargue de que lo que reciba Planos sea lo mismo que se escaneó?»;
+     «ok, vamos a probarlo de esa manera». Ver docs/PLAN-MXP-SCAN-Y-PASADA.md (1b, S21, F36) y
+     docs/MXP-SOBRE-FORMATO.md (el sobre, el marco de la depurada, el JSON canónico, la huella y
+     la sección 7, «Cómo lo leerá Planos»).
+     · UN SOBRE (formato «mxp-sobre», versión 1): Planos NO lo vuelve a procesar.
+       – Dibuja la copia DEPURADA tal cual: cada cuarto solo se corre (un múltiplo de 1/16") para
+         ponerlo al lado del anterior, como los cuartos sueltos de siempre. Sin limpiar, sin
+         soldar, sin recortar: la forma no cambia.
+       – Guarda la copia BRUTA como capa gris 📷, encima puesta con la fórmula del sobre:
+         p_depurada = R(giro)·p_bruta + traslado.
+       – COMPRUEBA las huellas (sha256 del JSON canónico, la misma cuenta de tools/sobre-lib.js)
+         y que cada pared y abertura dibujada quedó donde dice el sobre, a 1/16", en las dos
+         direcciones (nada falta, nada sobra). El 📋 Recibo dice «✅ Igual a lo que salió de MXP
+         Scan» o lista cada diferencia, con la lista de cambios del sobre y su porqué.
+       – Un sobre «sin depurar» se dibuja con la limpieza de hoy (es lo único que trae).
+     · UN ARCHIVO VIEJO (sin sobre) se importa EXACTAMENTE como hoy (F28–F31). Lo único nuevo:
+       se copia lo que trae el archivo para la capa 📷, con un punto ancla más en el giro de
+       redrawScan que nadie más usa (el centro del giro sale solo de las paredes).
+     · LA CAPA no vive en walls ni en ninguna lista que lean la selección, el estimador, 🧲
+       Soldar, el calce o Rectificar: no cuenta y no se agarra. Su sitio se CALCULA de las
+       paredes vivas de su cuarto (poseDe), así sigue al cuarto por cualquier camino (arrastrar,
+       girar, calce, flechas, Ctrl+Z). 🧲 Soldar no es mover: la capa se queda y se vuelve a
+       anclar a las paredes que salen de soldar (escDespuesDeSoldar). ⇋ Espejo avisa y la voltea
+       con el cuarto; calibrar el fondo la escala. No se imprime salvo con la casilla del cuadro de
+       Imprimir / Exportar PDF. Se guarda con la hoja (aparato, nube, deshacer).
+     · Revisión del 19/12 (G1–G10, U1–U14): ver tools/prueba-f36-sobre.js, secciones M–T.
+     Nada de esto se publica sin el sí de Edgar y la luz verde de Duet. */
+  var ESC_V = 1;
+  var escImport = null;       // la importación en curso: { origen, archivo, lista, sobre, cuarto, depurado }
+  var escCapturaOff = false;  // gancho de prueba: importar SIN capa (para ver que lo dibujado sale igual)
+  var escEnPapel = false;     // la casilla «📷 Incluir la capa del escaneo» de Imprimir / Exportar PDF
+  var escUltimo = null;       // lo que salió de la última comprobación de un sobre (para las pruebas)
+  var escUltimoRec = null;    // (U4/U5) de qué capas es el último Recibo: { ids, resto } (resto = el texto de siempre)
+  /* (U5) el 📋 Recibo del último escaneo, armado al abrirlo: los bloques 📷 de esa importación (con
+     cómo está cada cuarto AHORA) y el texto de siempre. Si esas capas ya no están (otra obra, una
+     obra nueva, se deshizo la importación), el Recibo de cada cuarto de la hoja. null = no hay. */
+  function escTextoRecibo() {
+    if (ultimoRecibo && escUltimoRec && escUltimoRec.ids && escUltimoRec.ids.length) {
+      var b = escBloquesDe(escUltimoRec.ids, !!escUltimoRec.resto);
+      if (b) return escUltimoRec.resto ? b + '\n\n' + escUltimoRec.resto : b;
+    } else if (ultimoRecibo) return ultimoRecibo;
+    if (state.escaneos && state.escaneos.length) return reciboEscaneos(state.escaneos);
+    return escReciboVivo() ? ultimoRecibo : null;
+  }
+  /* (S9, 22/12/2026) ¿el último Recibo todavía es de algo que está en la obra? Después de deshacer la importación no
+     quedan ni sus capas ni sus paredes: antes el botón seguía enseñando el ✅. Si solo se quitó la capa (✕ en la
+     lista), las paredes siguen y su Recibo también. Se llama al pintar el panel: primero lo barato (esta hoja). */
+  function escReciboVivo() {
+    if (!ultimoRecibo) return false;
+    var R = escUltimoRec;
+    if (!R || !R.ids || !R.ids.length) return true;
+    if ((state.escaneos || []).some(function (e) { return R.ids.indexOf(e.id) >= 0; })) return true;
+    var ws = R.ws || (R.ws = {});
+    if (state.walls.some(function (w) { return ws[w.id]; })) return true;
+    var q = R.ids.concat(Object.keys(ws)).map(function (id) { return '"' + id + '"'; });
+    return (state.sheets || []).some(function (sh, i) { return i !== state.curSheet && sh && typeof sh.data === 'string' && q.some(function (t) { return sh.data.indexOf(t) >= 0; }); });
+  }
+  function escIdsDe(ids) {        // las paredes de esas capas (las de esta hoja): { id: 1 }
+    var ws = {};
+    (state.escaneos || []).forEach(function (e) { if (ids.indexOf(e.id) >= 0) (e.ids || []).forEach(function (id) { if (id) ws[id] = 1; }); });
+    return ws;
+  }
+  function escNum(v) { return typeof v === 'number' && isFinite(v); }
+  function esc3(v) { return Math.round(v * 1000) / 1000; }        // la capa guarda la bruta a 1/1000"
+  function esc4(v) { return Math.round(v * 10000) / 10000; }      // y la dirección de cada abertura
+  function escPulg(v) {                                            // 168 7/16" (a 1/16")
+    if (!escNum(v)) return '—';
+    var n = Math.round(Math.abs(v) * 16);
+    if (!n) return '0"';
+    var ent = Math.floor(n / 16), num = n % 16, den = 16;
+    while (num && num % 2 === 0) { num /= 2; den /= 2; }
+    return (v < 0 ? '−' : '') + (num ? (ent ? ent + ' ' : '') + num + '/' + den : String(ent)) + '"';
+  }
+  function f38DatoSano(v) { return Array.isArray(v) && v.length >= 3 && (v[0] === -1 || v[0] === 0 || v[0] === 1) && escNum(v[1]) && escNum(v[2]) && Math.abs(v[1]) < 48 && Math.abs(v[2]) < 48; }
+  function saneaEscaneos(L) {
+    if (!Array.isArray(L)) return [];
+    var cuatro = function (q) { return Array.isArray(q) && q.length >= 4 && escNum(q[0]) && escNum(q[1]) && escNum(q[2]) && escNum(q[3]); };
+    return L.filter(function (e) {
+      if (!e || typeof e !== 'object' || !e.crudo || typeof e.crudo !== 'object') return false;
+      if (!Array.isArray(e.pose) || e.pose.length < 3 || !escNum(e.pose[0]) || !escNum(e.pose[1]) || !escNum(e.pose[2])) return false;
+      if (typeof e.id !== 'string' || !/^[\w-]{1,40}$/.test(e.id)) e.id = uid();
+      e.pose = e.pose[3] === -1 ? [e.pose[0], e.pose[1], e.pose[2], -1] : [e.pose[0], e.pose[1], e.pose[2]];   // -1 = volteado con ⇋ Espejo
+      if (e.esc != null && !(escNum(e.esc) && e.esc > 0.2 && e.esc < 5)) delete e.esc;                      // escalado al calibrar el fondo
+      e.crudo.pa = (Array.isArray(e.crudo.pa) ? e.crudo.pa : []).filter(cuatro);
+      e.crudo.ab = (Array.isArray(e.crudo.ab) ? e.crudo.ab : []).filter(function (a) { return Array.isArray(a) && a.length >= 4 && escNum(a[0]) && escNum(a[1]) && escNum(a[2]); });
+      e.crudo.hu = (Array.isArray(e.crudo.hu) ? e.crudo.hu : []).filter(function (h) { return Array.isArray(h) && h.length >= 6 && h.every(escNum); });
+      if (e.crudo.mu != null) e.crudo.mu = (Array.isArray(e.crudo.mu) ? e.crudo.mu : []).filter(function (m) { return Array.isArray(m) && m.length >= 6 && escNum(m[0]) && escNum(m[1]) && escNum(m[2]) && escNum(m[3]) && escNum(m[4]); })
+        .map(function (m) { return [m[0], m[1], m[2], m[3], m[4], String(m[5] == null ? '' : m[5]).slice(0, 24)]; });
+      if (e.dep != null) e.dep = (Array.isArray(e.dep) ? e.dep : []).filter(cuatro);
+      // (F38) cómo se corrió cada pared al importarla: { id: [lado (−1, 0, 1), e1, e2] }
+      if (e.f38 != null) {
+        var f38 = {}, f0 = e.f38 && typeof e.f38 === 'object' && !Array.isArray(e.f38) ? e.f38 : {};
+        Object.keys(f0).slice(0, 2000).forEach(function (k) {
+          var v = f0[k];
+          if (/^[\w-]{1,40}$/.test(k) && f38DatoSano(v)) f38[k] = [v[0], v[1], v[2]];
+        });
+        e.f38 = f38;
+      }
+      e.ids = Array.isArray(e.ids) ? e.ids.map(function (x) { return typeof x === 'string' ? x : null; }) : [];
+      e.ref = (Array.isArray(e.ref) ? e.ref : []).slice(0, e.ids.length).map(function (q) { return cuatro(q) ? q : null; });
+      while (e.ref.length < e.ids.length) e.ref.push(null);
+      // (S3) cómo quedaron las paredes corregidas; (S4) las aberturas del sobre: [pared (índice en dep), tipo, sitio, ancho]
+      if (e.vis != null) {
+        var v0 = e.vis && typeof e.vis === 'object' && !Array.isArray(e.vis) ? e.vis : {}, vis = {}, hayV = false;
+        Object.keys(v0).slice(0, 2000).forEach(function (k) { if (/^[\w-]{1,40}$/.test(k) && cuatro(v0[k])) { vis[k] = v0[k].slice(0, 4); hayV = true; } });
+        if (hayV) e.vis = vis; else delete e.vis;
+      }
+      if (e.depAb != null) e.depAb = (Array.isArray(e.depAb) ? e.depAb : []).filter(function (a) { return Array.isArray(a) && a.length >= 4 && e.dep && e.dep[a[0]] && typeof a[1] === 'string' && escNum(a[2]) && escNum(a[3]); });
+      e.nombre = String(e.nombre == null ? '' : e.nombre).slice(0, 80);
+      if (e.grueso != null) { if (typeof e.grueso === 'string') e.grueso = e.grueso.slice(0, 4000); else delete e.grueso; }      // (G12) el renglón 🧱
+      e.recibo = Array.isArray(e.recibo) ? e.recibo.slice(0, 300).map(function (t) { return String(t).slice(0, 2000); }) : [];
+      return true;
+    });
+  }
+
+  /* ——— el JSON canónico y la huella (sha256), idénticos a tools/sobre-lib.js ———
+     claves ordenadas por unidades UTF-16 (el sort() de JavaScript); números con 6 decimales:
+     n = round(|x| × 1e6) con la multiplicación de double y la mitad hacia arriba, sin exponente
+     ni ceros de sobra, «0» sin signo; textos como JSON.stringify; sin espacios. */
+  function sobreNum(x) {
+    if (!isFinite(x)) throw new Error('número no válido en el JSON: ' + x);
+    var n = Math.round(Math.abs(x) * 1e6);
+    if (n === 0) return '0';
+    if (n > 9007199254740991) throw new Error('número demasiado grande para la huella: ' + x);
+    var s = String(n);
+    while (s.length < 7) s = '0' + s;
+    var ent = s.slice(0, -6), fr = s.slice(-6).replace(/0+$/, '');
+    return (x < 0 ? '-' : '') + ent + (fr ? '.' + fr : '');
+  }
+  function sobreCanon(v) {
+    if (v === null) return 'null';
+    if (typeof v === 'number') return sobreNum(v);
+    if (typeof v === 'boolean') return v ? 'true' : 'false';
+    if (typeof v === 'string') return JSON.stringify(v);
+    if (Array.isArray(v)) return '[' + v.map(function (x) { return (x === undefined || typeof x === 'function') ? 'null' : sobreCanon(x); }).join(',') + ']';
+    if (typeof v === 'object') return '{' + Object.keys(v).filter(function (k) { return v[k] !== undefined && typeof v[k] !== 'function'; }).sort()
+      .map(function (k) { return JSON.stringify(k) + ':' + sobreCanon(v[k]); }).join(',') + '}';
+    throw new Error('tipo no válido en el JSON: ' + typeof v);
+  }
+  var SHA_K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+  // sha256 en JavaScript (por si el navegador no trae crypto.subtle: una página sin https)
+  function sha256Js(b) {
+    var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var n = b.length, L = ((n + 9 + 63) >> 6) << 6, m = new Uint8Array(L), W = new Int32Array(64), i;
+    m.set(b); m[n] = 0x80;
+    var hi = Math.floor(n / 0x20000000), lo = (n * 8) >>> 0;
+    m[L - 8] = hi >>> 24; m[L - 7] = (hi >>> 16) & 255; m[L - 6] = (hi >>> 8) & 255; m[L - 5] = hi & 255;
+    m[L - 4] = lo >>> 24; m[L - 3] = (lo >>> 16) & 255; m[L - 2] = (lo >>> 8) & 255; m[L - 1] = lo & 255;
+    for (var o = 0; o < L; o += 64) {
+      for (i = 0; i < 16; i++) W[i] = (m[o + 4 * i] << 24) | (m[o + 4 * i + 1] << 16) | (m[o + 4 * i + 2] << 8) | m[o + 4 * i + 3];
+      for (i = 16; i < 64; i++) {
+        var x = W[i - 15], y = W[i - 2];
+        var s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+        var s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+        W[i] = (W[i - 16] + s0 + W[i - 7] + s1) | 0;
+      }
+      var a = H[0], bb = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (i = 0; i < 64; i++) {
+        var S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        var t1 = (h + S1 + ((e & f) ^ (~e & g)) + SHA_K[i] + W[i]) | 0;
+        var S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        var t2 = (S0 + ((a & bb) ^ (a & c) ^ (bb & c))) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = bb; bb = a; a = (t1 + t2) | 0;
+      }
+      H[0] = (H[0] + a) | 0; H[1] = (H[1] + bb) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+      H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+    }
+    return H.map(function (v) { return ('00000000' + (v >>> 0).toString(16)).slice(-8); }).join('');
+  }
+  function escUtf8(t) { return new TextEncoder().encode(t); }
+  // la huella de unos bytes: crypto.subtle del navegador (lo de siempre) y, si no hay, la de arriba
+  function sha256Hex(bytes) {
+    try {
+      if (window.crypto && window.crypto.subtle && typeof window.crypto.subtle.digest === 'function') {
+        return window.crypto.subtle.digest('SHA-256', bytes).then(function (buf) {
+          return Array.prototype.map.call(new Uint8Array(buf), function (v) { return ('0' + v.toString(16)).slice(-2); }).join('');
+        });
+      }
+    } catch (e) { }
+    return Promise.resolve(sha256Js(bytes));
+  }
+
+  /* ——— la copia bruta, como la lee Planos (las reglas de importRoomScanCore) ———
+     mxpMeta.separate + rooms[] → cada cuarto suelto es una pieza; si no, UNA pieza: con un
+     solo cuarto y sus paredes del sensor al menos tantas como las de la raíz, el sensor; si no,
+     la raíz; sin raíz, todos los rooms[] juntos. (Lo mismo que leeEscaneo de sobre-lib.js.) */
+  function escPlano(t) { return Array.isArray(t && t[0]) ? [].concat(t[0], t[1], t[2], t[3]) : t; }
+  function escSeg(s) {
+    var f = s && escPlano(s.transform);
+    if (!f || f.length < 16) return null;
+    var L = ((s.dimensions && s.dimensions[0]) || 0) * M2IN, cx = f[12] * M2IN, cy = f[14] * M2IN;
+    var dx = f[0], dz = f[2], dl = Math.hypot(dx, dz) || 1;
+    dx /= dl; dz /= dl;
+    if (!(isFinite(L) && isFinite(cx) && isFinite(cy) && isFinite(dx) && isFinite(dz))) return null;
+    return { x1: cx - dx * L / 2, y1: cy - dz * L / 2, x2: cx + dx * L / 2, y2: cy + dz * L / 2, cx: cx, cy: cy, w: L, ux: dx, uy: dz };
+  }
+  function escPiezasBruta(o) {
+    var rooms = Array.isArray(o && o.rooms) ? o.rooms : [], arr = function (v) { return Array.isArray(v) ? v : []; };
+    if (o && o.mxpMeta && o.mxpMeta.separate && rooms.length && rooms[0] && rooms[0].walls) {
+      return rooms.map(function (rm, i) {
+        rm = rm || {};
+        return { i: i, walls: arr(rm.walls), doors: arr(rm.doors), windows: arr(rm.windows), openings: arr(rm.openings), cuartos: [rm] };
+      });
+    }
+    var src = null;
+    if (rooms.length === 1 && rooms[0] && Array.isArray(rooms[0].walls) && rooms[0].walls.length && Array.isArray(o.walls) && rooms[0].walls.length >= o.walls.length) {
+      var r = rooms[0];
+      src = { walls: r.walls, doors: arr(r.doors || o.doors), windows: arr(r.windows || o.windows), openings: arr(r.openings || o.openings) };
+    } else if (Array.isArray(o && o.walls)) src = { walls: o.walls, doors: arr(o.doors), windows: arr(o.windows), openings: arr(o.openings) };
+    else if (rooms.length && rooms[0] && rooms[0].walls) {
+      src = { walls: [], doors: [], windows: [], openings: [] };
+      rooms.forEach(function (rm) { ['walls', 'doors', 'windows', 'openings'].forEach(function (k) { if (rm && Array.isArray(rm[k])) src[k] = src[k].concat(rm[k]); }); });
+    } else return [];
+    src.i = 0; src.cuartos = rooms; src.objects = o && o.objects;
+    return [src];
+  }
+  /* Lo que trae una pieza (o un piso: st), en pulgadas del teléfono: TODAS las paredes (también
+     las de 6" o menos), las puertas (k 0), aberturas (k 1) y ventanas (k 2) con su dirección, y
+     todas las huellas de piso de sus cuartos. pa: [x1,y1,x2,y2] · ab: [cx,cy,ancho,k,ux,uy] ·
+     hu: [x,y,x,y,…]. Los nombres no son pts/x1/x: ningún manejador genérico la toca. */
+  function escCrudoDe(pz, st) {
+    var deSt = function (s) { return st == null || (typeof s.story === 'number' ? s.story : 0) === st; };
+    var C = { pa: [], ab: [], hu: [] };
+    (pz.walls || []).forEach(function (s) { if (!s || !deSt(s)) return; var g = escSeg(s); if (g) C.pa.push([g.x1, g.y1, g.x2, g.y2]); });
+    [['doors', 0], ['openings', 1], ['windows', 2]].forEach(function (kk) {
+      (pz[kk[0]] || []).forEach(function (s) { if (!s || !deSt(s)) return; var g = escSeg(s); if (g) C.ab.push([g.cx, g.cy, g.w, kk[1], g.ux, g.uy]); });
+    });
+    (pz.cuartos || []).forEach(function (rm) {
+      ((rm && Array.isArray(rm.floors)) ? rm.floors : []).forEach(function (fs) {
+        if (!fs || !Array.isArray(fs.polygonCorners) || fs.polygonCorners.length < 3 || !fs.transform || !deSt(fs)) return;
+        var f = escPlano(fs.transform); if (!f || f.length < 16) return;
+        var h = [];
+        fs.polygonCorners.forEach(function (c) {
+          if (!Array.isArray(c)) return;
+          var z = c[2] || 0;
+          h.push((f[0] * c[0] + f[4] * c[1] + f[8] * z + f[12]) * M2IN, (f[2] * c[0] + f[6] * c[1] + f[10] * z + f[14]) * M2IN);
+        });
+        if (h.length >= 6 && h.every(isFinite)) C.hu.push(h);
+      });
+    });
+    /* (G4) los muebles y aparatos que trae el archivo (la cama, el refrigerador, la estufa…): el
+       electricista los necesita para los circuitos. mu: [cx, cy, ancho, fondo, grados, 'NOMBRE'].
+       Se copian todos (también los que la pregunta de los muebles no pone), uno por objeto. */
+    var vistos = [];
+    [pz.objects].concat((pz.cuartos || []).map(function (rm) { return rm && rm.objects; })).forEach(function (lista) {
+      (Array.isArray(lista) ? lista : []).forEach(function (s) {
+        if (!s || vistos.indexOf(s) >= 0 || !deSt(s) || !Array.isArray(s.dimensions)) return;
+        vistos.push(s);
+        var f = escPlano(s.transform); if (!f || f.length < 16) return;
+        var k = catKey(s.category), cx = f[12] * M2IN, cy = f[14] * M2IN, w = (s.dimensions[0] || 0.5) * M2IN, d = (s.dimensions[2] || 0.5) * M2IN, a = Math.atan2(f[2], f[0]) * 180 / Math.PI;
+        if (!(isFinite(cx) && isFinite(cy) && isFinite(w) && isFinite(d) && isFinite(a))) return;
+        (C.mu = C.mu || []).push([cx, cy, w, d, a, FURN_NAMES[k] || String(k || 'OBJETO').toUpperCase().slice(0, 24)]);
+      });
+    });
+    return C;
+  }
+  // el movimiento rígido p' = R·p + t (R = [c −s; s c]), redondeado a 1/1000"
+  function escMueveCrudo(C, c, s, tx, ty) {
+    var P = function (x, y) { return [esc3(x * c - y * s + tx), esc3(x * s + y * c + ty)]; };
+    var R = {
+      pa: C.pa.map(function (q) { var a = P(q[0], q[1]), b = P(q[2], q[3]); return [a[0], a[1], b[0], b[1]]; }),
+      ab: C.ab.map(function (q) { var a = P(q[0], q[1]); return [a[0], a[1], esc3(q[2]), q[3], esc4(q[4] * c - q[5] * s), esc4(q[4] * s + q[5] * c)]; }),
+      hu: C.hu.map(function (h) { var o = []; for (var i = 0; i + 1 < h.length; i += 2) { var p = P(h[i], h[i + 1]); o.push(p[0], p[1]); } return o; })
+    };
+    if (C.mu && C.mu.length) {
+      var g = Math.atan2(s, c) * 180 / Math.PI;
+      R.mu = C.mu.map(function (m) { var a = P(m[0], m[1]); return [a[0], a[1], esc3(m[2]), esc3(m[3]), esc3(escAng(m[4] + g)), m[5]]; });
+    }
+    return R;
+  }
+  function escCuenta(C) {
+    var n = { pa: C.pa.length, tram: 0, ab: 0, ve: 0, mu: (C.mu || []).length };
+    C.pa.forEach(function (q) { if (Math.hypot(q[2] - q[0], q[3] - q[1]) <= 6) n.tram++; });
+    C.ab.forEach(function (a) { if (a[3] === 2) n.ve++; else n.ab++; });
+    return n;
+  }
+  function escCuentaTxt(C) {
+    var n = escCuenta(C), y = [];
+    if (C.hu.length) y.push(C.hu.length + ' huella' + (C.hu.length === 1 ? '' : 's') + ' de piso');
+    if (n.mu) y.push(n.mu + ' mueble' + (n.mu === 1 ? '' : 's') + ' o aparato' + (n.mu === 1 ? '' : 's') + ' (punteados)');
+    return n.pa + ' pared' + (n.pa === 1 ? '' : 'es') + (n.tram ? ' (' + n.tram + ' de 6" o menos)' : '') + ', ' +
+      n.ab + ' puerta' + (n.ab === 1 ? '' : 's') + ' o abertura' + (n.ab === 1 ? '' : 's') + ', ' + n.ve + ' ventana' + (n.ve === 1 ? '' : 's') +
+      (y.length ? ' y ' + y.join(' y ') : '');
+  }
+
+  /* ——— dónde está la capa: poseDe(e) ———
+     mundo = R(a)·local + (x, y). La referencia son las paredes que se dibujaron al importar
+     (e.ref, en el marco local), cada una con su pared viva (e.ids, el mismo orden). Se busca el
+     movimiento rígido que las lleva a donde están ahora:
+       1. camino rápido: si el 60 % del largo vivo sigue en su sitio (a menos de 1/16") con la pose
+          guardada, se queda (mover una pared, una punta o 🧲 Soldar no la tocan);
+       2. (S3, 22/12/2026) si un GRUPO de paredes sigue exacto en su sitio, tampoco se mueve: lo demás
+          son correcciones con la cinta, no un movimiento del cuarto. Grupo = paredes en dos
+          direcciones que siguen sobre su misma recta (aunque se hayan estirado), o el 25 % del largo
+          con sus dos puntas donde estaban;
+       3. si ninguna sigue en su sitio, el cuarto se movió o giró (escMovido). Ideas: por cada pared viva
+          de 24" o más (las 20 más largas), la que la lleva exacta a su sitio (con las puntas en orden y
+          al revés). Gana la que deja el 60 % del largo o más en su sitio, afinada por mínimos cuadrados
+          con esas. Si el cuarto ya traía correcciones, se mira también contra cómo estaba la última vez
+          (e.vis): así una corrección no se confunde con mover el cuarto, ni al revés;
+       4. si no hay un movimiento así pero las paredes siguen a 6" o menos (se corrigieron todas), la
+          capa se queda donde estaba; si no, lo de antes: la idea que junta más largo a ≤ 6", afinada;
+          sigue si lo que casa a ≤ 1" es la mitad o más del largo de la referencia;
+       5. si cambia menos de 1/32" y 0.01°, se queda la guardada. */
+  var ESC_IGUAL = 0.06;      // «en su sitio» = se corrió menos de 1/16" (1/16" justo ya es un cambio)
+  // con la pose P: { rectas: hay un grupo exacto en dos direcciones, puntas: largo de las que tienen sus dos puntas en su sitio, L: largo del grupo }
+  function escEnSitio(P, pares, tol) {
+    var g = [], puntas = 0, L = 0, dos = false;
+    pares.forEach(function (p) {
+      var a = escTx(P, p.r[0], p.r[1]), b = escTx(P, p.r[2], p.r[3]), w = p.w;
+      if (Math.max(Math.hypot(a[0] - w.x1, a[1] - w.y1), Math.hypot(b[0] - w.x2, b[1] - w.y2)) <= tol) puntas += p.L;
+      if (p.L < 6) return;                                     // un tramito no dice hacia dónde
+      var ux = (b[0] - a[0]) / p.L, uy = (b[1] - a[1]) / p.L;
+      var n1 = (w.x1 - a[0]) * uy - (w.y1 - a[1]) * ux, n2 = (w.x2 - a[0]) * uy - (w.y2 - a[1]) * ux;
+      if (Math.max(Math.abs(n1), Math.abs(n2)) > tol) return;  // ya no va sobre su recta
+      var t1 = (w.x1 - a[0]) * ux + (w.y1 - a[1]) * uy, t2 = (w.x2 - a[0]) * ux + (w.y2 - a[1]) * uy;
+      if (Math.min(p.L, Math.max(t1, t2)) - Math.max(0, Math.min(t1, t2)) < 0.5 * Math.min(p.L, Math.abs(t2 - t1))) return;
+      if (g.some(function (v) { return Math.abs(v[0] * uy - v[1] * ux) > 0.26; })) dos = true;      // 15° o más entre las dos
+      g.push([ux, uy]); L += p.L;
+    });
+    return { rectas: dos, puntas: puntas, L: dos ? L : 0 };
+  }
+  // P = [x, y, grados] o [x, y, grados, -1] (volteado con ⇋ Espejo: primero se voltea el marco local, y = −y)
+  function escTx(P, x, y) { if (P[3] === -1) y = -y; var a = P[2] * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return [P[0] + x * c - y * s, P[1] + x * s + y * c]; }
+  function escInv(P, x, y) { var a = P[2] * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), dx = x - P[0], dy = y - P[1], ly = -dx * s + dy * c; return [dx * c + dy * s, P[3] === -1 ? -ly : ly]; }
+  // la capa en el mundo: las rayas de la bruta van además escaladas por e.esc (calibrar el fondo, G8)
+  function escTxC(P, e, x, y) { var k = (e && e.esc) || 1; return escTx(P, x * k, y * k); }
+  function escErr(P, r, w) {
+    var a = escTx(P, r[0], r[1]), b = escTx(P, r[2], r[3]);
+    var d1 = Math.max(Math.hypot(a[0] - w.x1, a[1] - w.y1), Math.hypot(b[0] - w.x2, b[1] - w.y2));
+    var d2 = Math.max(Math.hypot(a[0] - w.x2, a[1] - w.y2), Math.hypot(b[0] - w.x1, b[1] - w.y1));
+    return d1 <= d2 ? { d: d1, rev: false } : { d: d2, rev: true };
+  }
+  function escAng(a) { a = ((a + 180) % 360 + 360) % 360 - 180; return a <= -180 ? 180 : a; }
+  function escAjusta(P, pares, tol) {
+    var pts = [];
+    pares.forEach(function (p) {
+      var e = escErr(P, p.r, p.w); if (e.d > tol) return;
+      pts.push([p.r[0], p.r[1], e.rev ? p.w.x2 : p.w.x1, e.rev ? p.w.y2 : p.w.y1, p.L]);
+      pts.push([p.r[2], p.r[3], e.rev ? p.w.x1 : p.w.x2, e.rev ? p.w.y1 : p.w.y2, p.L]);
+    });
+    if (pts.length < 2) return null;
+    var W = 0, rx = 0, ry = 0, wx = 0, wy = 0, sxx = 0, sxy = 0;
+    pts.forEach(function (q) { W += q[4]; rx += q[0] * q[4]; ry += q[1] * q[4]; wx += q[2] * q[4]; wy += q[3] * q[4]; });
+    if (!(W > 0)) return null;
+    rx /= W; ry /= W; wx /= W; wy /= W;
+    pts.forEach(function (q) { var ax = q[0] - rx, ay = q[1] - ry, bx = q[2] - wx, by = q[3] - wy; sxx += q[4] * (ax * bx + ay * by); sxy += q[4] * (ax * by - ay * bx); });
+    var th = Math.atan2(sxy, sxx), c = Math.cos(th), s = Math.sin(th);
+    return [wx - (rx * c - ry * s), wy - (rx * s + ry * c), escAng(th * 180 / Math.PI)];
+  }
+  function poseDe(e, vivas) {
+    // volteado (⇋ Espejo): se trabaja con la referencia ya volteada y el resultado sale volteado igual
+    var P00 = e.pose, f = P00[3] === -1 ? -1 : 1, P0 = f === -1 ? [P00[0], P00[1], P00[2]] : P00, pares = [], paresV = e.vis ? [] : null, Ltot = 0;
+    var sale = function (P, sigue, n) { return { pose: P === P0 ? P00 : (f === -1 ? [P[0], P[1], P[2], -1] : P), sigue: sigue, vivas: n }; };
+    (e.ids || []).forEach(function (id, i) {
+      var r = e.ref && e.ref[i]; if (!r) return;
+      var L = Math.hypot(r[2] - r[0], r[3] - r[1]); Ltot += L;
+      var w = id && vivas[id]; if (!w) return;
+      pares.push({ r: f === -1 ? [r[0], -r[1], r[2], -r[3]] : r, w: w, L: L });
+      if (paresV) { var v = e.vis[id] || r; paresV.push({ r: f === -1 ? [v[0], -v[1], v[2], -v[3]] : v, w: w, L: Math.hypot(v[2] - v[0], v[3] - v[1]) }); }
+    });
+    if (!pares.length) return sale(P0, false, 0);
+    var Lv = 0, okL = 0;
+    pares.forEach(function (p) { Lv += p.L; if (escErr(P0, p.r, p.w).d <= ESC_IGUAL) okL += p.L; });
+    if (okL >= 0.6 * Lv) return sale(P0, true, pares.length);
+    var junta = function (P, tol) { var t = 0; pares.forEach(function (p) { if (escErr(P, p.r, p.w).d <= tol) t += p.L; }); return t; };
+    var firme = function (S) { return S.rectas || S.puntas >= 0.25 * Lv; }, S0 = escEnSitio(P0, pares, ESC_IGUAL);
+    /* (S3) hay un grupo en su sitio: la capa no se mueve. Si lo que se quedó es poco (menos de la cuarta
+       parte) y casi todo lo demás está junto en otro lado, sí se movió el cuarto y se dejó algo atrás. */
+    var fijo = firme(S0), poco = fijo && Math.max(S0.L, S0.puntas) < 0.25 * Lv;
+    if (fijo && !poco) return sale(P0, true, pares.length);
+    var ideas = escIdeas(pares), M = escMovido(P0, pares, ideas);
+    if (M) return sale(M, true, pares.length);
+    // con paredes ya corregidas: contra cómo estaban la última vez que se vieron (e.vis)
+    if (paresV) {
+      if (firme(escEnSitio(P0, paresV, ESC_IGUAL))) return sale(P0, true, pares.length);
+      M = escMovido(P0, paresV, escIdeas(paresV));
+      if (M) return sale(M, true, pares.length);
+    }
+    if (fijo || junta(P0, 6) >= 0.5 * Ltot) return sale(P0, true, pares.length);
+    var best = P0, bs = junta(P0, 6);
+    ideas.forEach(function (P) { var sc = junta(P, 6); if (sc > bs * 1.05 + 1e-9) { best = P; bs = sc; } });
+    var P1 = escAjusta(best, pares, 6) || best;
+    P1 = escAjusta(P1, pares, 1) || P1;
+    if (junta(P1, 1) < 0.5 * Ltot) return sale(P0, false, pares.length);
+    if (Math.hypot(P1[0] - P0[0], P1[1] - P0[1]) < 1 / 32 && Math.abs(escAng(P1[2] - P0[2])) < 0.01) return sale(P0, true, pares.length);
+    return sale(P1, true, pares.length);
+  }
+  // las ideas de a dónde se fue el cuarto: por cada pared larga, el movimiento que la lleva exacta a donde está
+  function escIdeas(pares) {
+    var out = [];
+    pares.filter(function (p) { return p.L >= 24; }).sort(function (a, b) { return b.L - a.L; }).slice(0, 20).forEach(function (p) {
+      [false, true].forEach(function (rev) {
+        var w1 = rev ? [p.w.x2, p.w.y2] : [p.w.x1, p.w.y1], w2 = rev ? [p.w.x1, p.w.y1] : [p.w.x2, p.w.y2];
+        var a = Math.atan2(w2[1] - w1[1], w2[0] - w1[0]) - Math.atan2(p.r[3] - p.r[1], p.r[2] - p.r[0]);
+        var c = Math.cos(a), s = Math.sin(a), mx = (p.r[0] + p.r[2]) / 2, my = (p.r[1] + p.r[3]) / 2;
+        out.push([(w1[0] + w2[0]) / 2 - (mx * c - my * s), (w1[1] + w2[1]) / 2 - (mx * s + my * c), escAng(a * 180 / Math.PI)]);
+      });
+    });
+    return out;
+  }
+  /* ¿el cuarto se movió o giró entero? el movimiento que deja el 60 % del largo con sus dos puntas en su sitio
+     (a 1/8": al girar en un ángulo cualquiera cada punta se redondea a 1/16"); null si no lo hay */
+  function escMovido(P0, pares, ideas) {
+    var tot = 0, best = null, bs = 0;
+    var exacto = function (P) { var t = 0; pares.forEach(function (p) { if (escErr(P, p.r, p.w).d <= 0.125) t += p.L; }); return t; };
+    pares.forEach(function (p) { tot += p.L; });
+    ideas.forEach(function (P) { var t = exacto(P); if (t > bs * 1.001) { best = P; bs = t; } });
+    if (!best || bs < 0.6 * tot) return null;
+    var P1 = escAjusta(best, pares, 0.25);
+    if (!P1 || exacto(P1) < 0.999 * bs) P1 = best;
+    return Math.hypot(P1[0] - P0[0], P1[1] - P0[1]) < 1 / 32 && Math.abs(escAng(P1[2] - P0[2])) < 0.01 ? P0 : P1;
+  }
+  /* (S3) cómo quedaron las paredes corregidas, en el marco local de la capa: así, si después se mueve el cuarto
+     entero, se reconoce aunque ya no sea como se importó. e.ref no se toca (es lo que se importó). */
+  function escApuntaVistas(e, P, vivas) {
+    var vis = {}, hay = false;
+    (e.ids || []).forEach(function (id, i) {
+      var r = e.ref && e.ref[i], w = id && vivas[id]; if (!r || !w) return;
+      var a = escInv(P, w.x1, w.y1), b = escInv(P, w.x2, w.y2), q = [a[0], a[1], b[0], b[1]];
+      if (q.some(function (v, k) { return Math.abs(v - r[k]) > ESC_IGUAL; })) { vis[id] = q.map(esc3); hay = true; }
+    });
+    if (hay) e.vis = vis; else delete e.vis;
+  }
+  function escVivas() { var v = {}; state.walls.forEach(function (w) { v[w.id] = w; }); return v; }
+
+  /* ——— (G1 · U1 · G2 · U2) 🧲 Soldar no mueve la capa: la vuelve a anclar ———
+     Soldar junta, parte, alarga y corre paredes (y les pone otro id o las pasa a block): eso no
+     es mover el cuarto, así que la capa se queda donde estaba. Antes de soldar se apunta dónde
+     está cada capa; al terminar, con esa MISMA pose, su cuarto pasa a ser: las paredes suyas que
+     siguen vivas, las nuevas que caen sobre una de las suyas (un pedazo partido, un tramo nuevo) y
+     las que se tragaron a una suya que ya no existe (dos paredes juntadas en una: la compartida es
+     de los dos cuartos). Su referencia es como quedaron, así que la capa no se corre ni un pelo y
+     después sigue al cuarto (o a la casa soldada) al moverlo o girarlo. Ctrl+Z trae todo junto. */
+  function escAntesDeSoldar() {
+    var L = state.escaneos || [];
+    if (!L.length) return null;
+    var vivas = escVivas(), antes = {};
+    state.walls.forEach(function (w) { antes[w.id] = [w.x2 - w.x1, w.y2 - w.y1]; });
+    return { antes: antes, lista: L.map(function (e) { var r = poseDe(e, vivas); return { e: e, P: r.sigue ? r.pose : e.pose }; }) };
+  }
+  // ¿la pared w cae sobre la recta S (en el mundo)? paralela (±3°), encimada la mitad o más y a ≤ tol de lado
+  function escSobreRecta(w, S, tol) {
+    var sx = S[2] - S[0], sy = S[3] - S[1], Ls = Math.hypot(sx, sy), wx = w.x2 - w.x1, wy = w.y2 - w.y1, Lw = Math.hypot(wx, wy);
+    if (Ls < 0.5 || Lw < 0.5) return null;
+    var ux = sx / Ls, uy = sy / Ls;
+    if (Math.abs(ux * wy - uy * wx) / Lw > 0.0524) return null;
+    var t1 = (w.x1 - S[0]) * ux + (w.y1 - S[1]) * uy, t2 = (w.x2 - S[0]) * ux + (w.y2 - S[1]) * uy;
+    var n1 = -(w.x1 - S[0]) * uy + (w.y1 - S[1]) * ux, n2 = -(w.x2 - S[0]) * uy + (w.y2 - S[1]) * ux;
+    var lo = Math.max(0, Math.min(t1, t2)), hi = Math.min(Ls, Math.max(t1, t2)), sol = hi - lo;
+    if (sol < Math.max(0.5, 0.5 * Math.min(Ls, Lw))) return null;
+    var nEn = function (t) { return Math.abs(t2 === t1 ? n1 : n1 + (n2 - n1) * (t - t1) / (t2 - t1)); };
+    var lat = Math.max(nEn(lo), nEn(hi));
+    return lat <= tol ? lat : null;
+  }
+  function escDespuesDeSoldar(A) {
+    if (!A) return;
+    var vivas = escVivas();
+    // (S2) al juntar dos paredes, la que queda puede salir con las puntas en otro orden: su «lado» va con ellas
+    state.walls.forEach(function (w) { var v = A.antes[w.id]; if (v && v[0] * (w.x2 - w.x1) + v[1] * (w.y2 - w.y1) < 0) f38CambiaLado(w, true); });
+    A.lista.forEach(function (x) {
+      var e = x.e, P = x.P, ids = [], ya = {}, muertas = [], suyas = [];
+      var aMundo = function (r) { var a = escTx(P, r[0], r[1]), b = escTx(P, r[2], r[3]); return [a[0], a[1], b[0], b[1]]; };
+      (e.ids || []).forEach(function (id, i) {
+        var r = e.ref && e.ref[i];
+        if (id && vivas[id]) { if (!ya[id]) { ya[id] = 1; ids.push(id); } if (r) suyas.push(aMundo(r)); }
+        else if (r) muertas.push(aMundo(r));
+      });
+      // la que se tragó a una suya: la capa de paredes más cercana (≤ 24", lo que junta Soldar)
+      muertas.forEach(function (S) {
+        if (Math.hypot(S[2] - S[0], S[3] - S[1]) < 12) return;     // un cabito que Soldar quitó no tiene sustituta
+        var c = [];
+        state.walls.forEach(function (w) { if (ya[w.id]) return; var d = escSobreRecta(w, S, 24.5); if (d != null) c.push({ w: w, d: d }); });
+        if (!c.length) return;
+        var m = Math.min.apply(null, c.map(function (q) { return q.d; }));
+        c.forEach(function (q) { if (q.d <= m + 3 && !ya[q.w.id]) { ya[q.w.id] = 1; ids.push(q.w.id); } });
+      });
+      // las nuevas (que no existían antes de soldar) que caen sobre una de las suyas
+      state.walls.forEach(function (w) {
+        if (ya[w.id] || A.antes[w.id]) return;
+        if (suyas.some(function (S) { return escSobreRecta(w, S, 3) != null; })) { ya[w.id] = 1; ids.push(w.id); }
+      });
+      e.ids = ids;
+      e.ref = ids.map(function (id) { var w = vivas[id], a = escInv(P, w.x1, w.y1), b = escInv(P, w.x2, w.y2); return [a[0], a[1], b[0], b[1]]; });
+      delete e.vis;
+      e.pose = P.slice();
+    });
+  }
+
+  /* ——— (G9 · U12) ⇋ Espejo de un cuarto escaneado ———
+     Antes la capa se quedaba donde estaba (huérfana) o enseñaba la pilastra del lado contrario.
+     Ahora se avisa antes («ya no es como se escaneó») y, si se voltea, la capa se voltea con él
+     (pose con −1): sigue encima, sigue al cuarto después, y el Recibo y la lista lo dicen. */
+  function escDelEspejo(refs) {
+    var L = state.escaneos || []; if (!L.length) return [];
+    var vivas = escVivas(), en = {};
+    (refs || []).forEach(function (r) { if (r && r.kind === 'wall') en[r.id] = 1; });
+    return L.filter(function (e) {
+      var tot = 0, dentro = 0;
+      (e.ids || []).forEach(function (id) { var w = id && vivas[id]; if (!w) return; var l = Math.hypot(w.x2 - w.x1, w.y2 - w.y1); tot += l; if (en[id]) dentro += l; });
+      return tot > 0 && dentro >= 0.5 * tot;
+    }).map(function (e) { var r = poseDe(e, vivas); return { e: e, P: r.sigue ? r.pose : e.pose }; });
+  }
+  function escVoltea(lista, vertical, cx, cy) {
+    (lista || []).forEach(function (x) {
+      var P = x.P, f = P[3] === -1 ? -1 : 1, np;
+      np = vertical ? [2 * cx - P[0], P[1], escAng(180 - P[2])] : [P[0], 2 * cy - P[1], escAng(-P[2])];
+      if (f === 1) np.push(-1);                 // se voltea una vez más: si ya estaba volteado, vuelve a derecho
+      x.e.pose = np;
+    });
+  }
+
+  /* ——— (G8) calibrar la escala con el fondo: la capa se escala igual que lo demás ———
+     X, Y = la misma cuenta que reencajaAlFondo hace con cada punta (sin redondear). Con una escala
+     pareja (sx ≈ sy) la pose pasa por X/Y, la referencia se escala y la capa lleva su escala
+     (e.esc): sigue encima de las paredes escaladas. Con una dispareja no es un movimiento del
+     cuarto: la capa se queda y el Recibo lo dice. */
+  function escReencaja(X, Y, sx, sy) {
+    var L = state.escaneos || []; if (!L.length) return;
+    var vivas = escVivas(), parejo = Math.abs(sx - sy) <= 0.002 * Math.max(Math.abs(sx), Math.abs(sy)), s = (sx + sy) / 2;
+    L.forEach(function (e) {
+      if (!parejo) { e.escRara = [Math.round(sx * 10000) / 10000, Math.round(sy * 10000) / 10000]; return; }
+      var r = poseDe(e, vivas), P = r.sigue ? r.pose : e.pose;
+      e.pose = P[3] === -1 ? [X(P[0]), Y(P[1]), P[2], -1] : [X(P[0]), Y(P[1]), P[2]];
+      e.ref = (e.ref || []).map(function (q) { return q ? q.map(function (v) { return v * s; }) : q; });
+      delete e.vis;                                  // se vuelve a apuntar al pintar
+      if (escNum(e.L0)) e.L0 = esc3(e.L0 * s);
+      e.esc = ((e.esc || 1) * s);
+      if (Math.abs(e.esc - 1) < 1e-9) delete e.esc;
+    });
+  }
+
+  /* ——— dibujar la capa: un <g transform> por cuarto, debajo de las paredes ———
+     El contenido se escribe solo si cambió (firma); al arrastrar solo cambia el transform.
+     Las rayas no engordan con el zoom en pantalla (vector-effect); en el papel llevan su grueso
+     en pulgadas del plano (data-pw), que pone cleanSvgClone. */
+  function escFirma(e) { return e.id + ':' + e.crudo.pa.length + ':' + e.crudo.ab.length + ':' + e.crudo.hu.length + ':' + (e.crudo.mu || []).length + ':2'; }
+  function escCapaSvg(e) {
+    var C = e.crudo, out = [];
+    var ln = function (q, col, px, pw, extra) {
+      return '<line x1="' + q[0] + '" y1="' + q[1] + '" x2="' + q[2] + '" y2="' + q[3] + '" stroke="' + col + '" stroke-width="' + px +
+        '" data-pw="' + pw + '" vector-effect="non-scaling-stroke" stroke-linecap="round"' + (extra || '') + '/>';
+    };
+    C.hu.forEach(function (h) {
+      var s = []; for (var i = 0; i + 1 < h.length; i += 2) s.push(h[i] + ',' + h[i + 1]);
+      out.push('<polygon class="escHu" points="' + s.join(' ') + '" fill="#9aa4ae" fill-opacity="0.14" stroke="none"/>');
+    });
+    C.pa.forEach(function (q, i) {
+      var corto = Math.hypot(q[2] - q[0], q[3] - q[1]) <= 6;
+      out.push(ln(q, '#8a94a0', corto ? 3 : 1.6, corto ? 2.2 : 1.2, ' class="escPa" data-i="' + i + '"'));
+    });
+    /* (U14) las puertas y ventanas de la bruta van claras, finas y punteadas: antes eran una barra
+       gris oscura que tapaba el hueco de la puerta y se leía como pared o umbral */
+    C.ab.forEach(function (a, i) {
+      var ux = a[4] || 0, uy = a[5] || 0, h = a[2] / 2;
+      if (!ux && !uy) { out.push('<circle class="escAb" data-i="' + i + '" cx="' + a[0] + '" cy="' + a[1] + '" r="' + Math.max(3, h / 3) + '" fill="none" stroke="#a7b0ba" stroke-width="1" data-pw="0.6" vector-effect="non-scaling-stroke"/>'); return; }
+      out.push(ln([a[0] - ux * h, a[1] - uy * h, a[0] + ux * h, a[1] + uy * h], '#a7b0ba', 1.2, 0.7,
+        ' class="escAb" data-i="' + i + '" data-k="' + a[3] + '" stroke-dasharray="' + (a[3] === 2 ? '6 2' : '2 3') + '"'));
+    });
+    // (G4) los muebles y aparatos del archivo: un rectángulo punteado con su nombre
+    (C.mu || []).forEach(function (m, i) {
+      var g = m[4] * Math.PI / 180, ux = Math.cos(g), uy = Math.sin(g), hw = m[2] / 2, hd = m[3] / 2, p = [];
+      [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(function (k) { p.push(esc3(m[0] + ux * hw * k[0] - uy * hd * k[1]) + ',' + esc3(m[1] + uy * hw * k[0] + ux * hd * k[1])); });
+      out.push('<polygon class="escMu" data-i="' + i + '" points="' + p.join(' ') + '" fill="none" stroke="#a7b0ba" stroke-width="1" data-pw="0.6" stroke-dasharray="3 2" vector-effect="non-scaling-stroke"/>');
+      out.push('<text class="escMuT" x="' + esc3(m[0]) + '" y="' + esc3(m[1]) + '" font-size="5" text-anchor="middle" dominant-baseline="middle" fill="#9aa4ae">' + esc(m[5] || '') + '</text>');
+    });
+    return out.join('');
+  }
+  function renderEscaneo(vivo) {
+    var g = document.getElementById('gEscaneo'); if (!g) return;
+    var L = state.escaneos || [];
+    if (!L.length) { if (g.firstChild) g.innerHTML = ''; return; }
+    var vivas = escVivas(), hay = {}, nodos = {};
+    [].slice.call(g.children).forEach(function (n) { nodos[n.getAttribute('data-esc')] = n; });
+    L.forEach(function (e) {
+      hay[e.id] = 1;
+      var n = nodos[e.id];
+      if (!n) { n = document.createElementNS('http://www.w3.org/2000/svg', 'g'); n.setAttribute('data-esc', e.id); g.appendChild(n); }
+      var fm = escFirma(e);
+      if (n.getAttribute('data-firma') !== fm) { n.innerHTML = escCapaSvg(e); n.setAttribute('data-firma', fm); }
+      var r = poseDe(e, vivas);
+      /* la última buena: si un día no quedan paredes (las borraste), la capa se queda donde estaba su
+         cuarto. Se apunta también mientras se arrastra (al soltar no siempre hay un refresh), pero no
+         mientras se importa. Fuera del Ctrl+Z no descuadra nada: sale de las paredes, y Ctrl+Z trae
+         las paredes y su pose juntas. */
+      if (!scanFino && r.sigue && r.pose !== e.pose) e.pose = r.pose;
+      if (!scanFino && r.sigue) escApuntaVistas(e, r.pose, vivas);
+      n.setAttribute('transform', 'translate(' + r.pose[0] + ' ' + r.pose[1] + ') rotate(' + r.pose[2] + ')' +
+        (r.pose[3] === -1 || (e.esc && e.esc !== 1) ? ' scale(' + (e.esc || 1) + ' ' + ((e.esc || 1) * (r.pose[3] === -1 ? -1 : 1)) + ')' : ''));
+    });
+    Object.keys(nodos).forEach(function (k) { if (!hay[k] && nodos[k].parentNode === g) g.removeChild(nodos[k]); });
+  }
+  // la caja de la capa en el mundo (solo para el papel, con la casilla)
+  function escCajaMundo(xs, ys) {
+    var vivas = escVivas();
+    (state.escaneos || []).forEach(function (e) {
+      var P = poseDe(e, vivas).pose;
+      e.crudo.pa.forEach(function (q) { var a = escTxC(P, e, q[0], q[1]), b = escTxC(P, e, q[2], q[3]); xs.push(a[0], b[0]); ys.push(a[1], b[1]); });
+      e.crudo.hu.forEach(function (h) { for (var i = 0; i + 1 < h.length; i += 2) { var p = escTxC(P, e, h[i], h[i + 1]); xs.push(p[0]); ys.push(p[1]); } });
+    });
+  }
+
+  /* ——— el 📋 Recibo de cada cuarto (se guarda con la capa: sobrevive al recargar) ———
+     Cada bloque empieza con 📷 y no lleva renglones en blanco por dentro. En los archivos viejos
+     solo usa 📷 ✅ ❌ 📱 y nunca las frases ni los íconos del Recibo de siempre (🪜 🚪 🔎 🧹 🔓 🧭
+     ℹ️ ⚠️, «Nada se perdió», «HAY DIFERENCIAS»…): las pruebas y tools/sobre-lib.js leen esos. */
+  /* (U4 · G9 · G3) cómo está el cuarto AHORA, contra lo que dejó la importación: se calcula cada
+     vez (al abrir el Recibo y al pintar la lista), así el ✅ de la importación no se queda viejo.
+     tal = las paredes del sobre (e.dep) que siguen donde dice el sobre (se corrieron menos de 1/16": 1/16"
+     justo ya es un cambio), con la pose de hoy. (S4, 22/12/2026) ab = las aberturas del sobre (e.depAb)
+     contra las de hoy; demas = las paredes nuevas dentro del cuarto. igual = nada de eso cambió. */
+  function escVivo(e, vivas) {
+    vivas = vivas || escVivas();
+    var r = poseDe(e, vivas), n = (e.ids || []).filter(function (id) { return id && vivas[id]; }).length, out = { sigue: r.sigue, vivas: n, tal: null, total: null, ab: null, demas: 0, igual: true };
+    if (Array.isArray(e.dep) && e.dep.length && n) {
+      // (F38) cada pared viva, por su raya (la cara de adentro de las del contorno): lo que dice el sobre
+      var F = e.f38 || {}, mias = (e.ids || []).map(function (id) { var w = id && vivas[id]; return w ? f38RayaDe(w, F[id]) : null; }).filter(Boolean), T = ESC_IGUAL;
+      out.total = e.dep.length;
+      out.tal = e.dep.filter(function (q) {
+        var a = escTx(r.pose, q[0], q[1]), b = escTx(r.pose, q[2], q[3]);
+        return mias.some(function (w) { return escDifPared({ x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, w).d <= T; });
+      }).length;
+      // volteado o escalado: ya no es lo que dice el sobre aunque caiga encima
+      if ((e.pose && e.pose[3] === -1) || (e.esc && Math.abs(e.esc - 1) > 1e-9)) out.tal = 0;
+      else if (r.sigue) {
+        if (Array.isArray(e.depAb)) out.ab = escAberturasVivas(e, r.pose, vivas);
+        out.demas = escParedesDeMas(e, r.pose);
+      }
+      out.igual = out.tal === out.total && !(out.ab && out.ab.dif) && !out.demas;
+    }
+    return out;
+  }
+  /* (S4) las aberturas del sobre contra las que hay hoy en las paredes de su cuarto. Se comparan A LO LARGO de su
+     pared: si la pared se corrió de lado, la puerta va con ella y eso ya lo dicen las paredes. */
+  function escAberturasVivas(e, P, vivas) {
+    var mias = {}, H = [], pares = [], uD = {}, uH = {}, R = { total: e.depAb.length, falta: 0, sobra: 0, corrida: 0, ancho: 0, tipo: 0, dif: 0 };
+    (e.ids || []).forEach(function (id) { if (id && vivas[id]) mias[id] = vivas[id]; });
+    state.openings.forEach(function (o) {
+      var w = mias[o.wallId], L = w ? Math.hypot(w.x2 - w.x1, w.y2 - w.y1) : 0; if (!L) return;
+      var c = escInv(P, w.x1 + (w.x2 - w.x1) * o.pos / L, w.y1 + (w.y2 - w.y1) * o.pos / L), a = escInv(P, w.x1, w.y1), b = escInv(P, w.x2, w.y2);
+      H.push({ o: o, x: c[0], y: c[1], ux: (b[0] - a[0]) / L, uy: (b[1] - a[1]) / L });
+    });
+    e.depAb.forEach(function (a, i) {
+      var q = e.dep[a[0]], L = Math.hypot(q[2] - q[0], q[3] - q[1]) || 1, ux = (q[2] - q[0]) / L, uy = (q[3] - q[1]) / L;
+      H.forEach(function (h, j) {
+        if (Math.abs(ux * h.uy - uy * h.ux) > 0.1) return;
+        var dx = h.x - q[0], dy = h.y - q[1], lado = Math.abs(dx * uy - dy * ux); if (lado > 24) return;
+        var x = { i: i, j: j, corrida: Math.abs(dx * ux + dy * uy - a[2]), ancho: Math.abs(h.o.w - a[3]) > ESC_IGUAL, tipo: h.o.type !== a[1] };
+        x.c = lado + x.corrida + (x.ancho ? 1 : 0) + (x.tipo ? 1 : 0); pares.push(x);
+      });
+    });
+    pares.sort(function (a, b) { return a.c - b.c; }).forEach(function (x) {
+      if (uD[x.i] || uH[x.j]) return; uD[x.i] = uH[x.j] = 1;
+      if (x.corrida > ESC_IGUAL) R.corrida++;
+      if (x.ancho) R.ancho++;
+      if (x.tipo) R.tipo++;
+      if (x.corrida > ESC_IGUAL || x.ancho || x.tipo) R.dif++;
+    });
+    R.falta = e.depAb.length - Object.keys(uD).length; R.sobra = H.length - Object.keys(uH).length;
+    R.dif += R.falta + R.sobra;
+    return R;
+  }
+  /* (S4) cuántas paredes que no son de ningún escaneo caen DENTRO de este cuarto: en su huella de piso (a más de
+     3" de la orilla) o rodeadas por sus paredes en las 4 direcciones. Un pedazo de una pared suya (✂ Partir) no. */
+  function escParedesDeMas(e, P) {
+    var suya = {}, D = e.dep, n = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    (state.escaneos || []).forEach(function (q) { (q.ids || []).forEach(function (id) { if (id) suya[id] = 1; }); });
+    D.forEach(function (q) { x0 = Math.min(x0, q[0], q[2]); x1 = Math.max(x1, q[0], q[2]); y0 = Math.min(y0, q[1], q[3]); y1 = Math.max(y1, q[1], q[3]); });
+    var enHuella = function (x, y) {
+      return (e.crudo.hu || []).some(function (h) {
+        var d = false, orilla = false;
+        for (var i = 0, j = h.length - 2; i + 1 < h.length; j = i, i += 2) {
+          if ((h[i + 1] > y) !== (h[j + 1] > y) && x < (h[j] - h[i]) * (y - h[i + 1]) / (h[j + 1] - h[i + 1]) + h[i]) d = !d;
+          if (distToSeg(x, y, h[j], h[j + 1], h[i], h[i + 1]).d <= 3) orilla = true;
+        }
+        return d && !orilla;
+      });
+    };
+    var rodeado = function (x, y) {
+      var v = [0, 0, 0, 0];                    // izquierda, derecha, arriba, abajo
+      D.forEach(function (q) {
+        if ((q[1] > y) !== (q[3] > y)) { var xc = q[0] + (q[2] - q[0]) * (y - q[1]) / (q[3] - q[1]); if (xc < x) v[0] = 1; else v[1] = 1; }
+        if ((q[0] > x) !== (q[2] > x)) { var yc = q[1] + (q[3] - q[1]) * (x - q[0]) / (q[2] - q[0]); if (yc < y) v[2] = 1; else v[3] = 1; }
+      });
+      return v[0] && v[1] && v[2] && v[3];
+    };
+    state.walls.forEach(function (w) {
+      if (suya[w.id]) return;
+      var a = escInv(P, w.x1, w.y1), b = escInv(P, w.x2, w.y2);
+      if (Math.max(a[0], b[0]) < x0 || Math.min(a[0], b[0]) > x1 || Math.max(a[1], b[1]) < y0 || Math.min(a[1], b[1]) > y1) return;
+      var g = { x1: a[0], y1: a[1], x2: b[0], y2: b[1] };
+      if (D.some(function (q) { return escSobreRecta(g, q, 3) != null; })) return;
+      for (var k = 1; k < 10; k++) {
+        var x = a[0] + (b[0] - a[0]) * k / 10, y = a[1] + (b[1] - a[1]) * k / 10;
+        if (enHuella(x, y) || rodeado(x, y)) { n++; return; }
+      }
+    });
+    return n;
+  }
+  // (S4) el renglón «Ahora» de un cuarto del sobre: lo que sigue igual o qué cambió, solo lo que se comprobó
+  function escTextoAhora(v) {
+    var pl = function (n, uno, varios) { return n + ' ' + (n === 1 ? uno : varios); }, A = v.ab, C = [];
+    if (v.igual) return '   Ahora: sus ' + v.total + ' paredes' + (A && A.total ? (A.total === 1 ? ' y su puerta o ventana' : ' y sus ' + A.total + ' puertas y ventanas') : '') +
+      ' siguen donde dice el sobre (ninguna se corrió 1/16" o más)' + (A ? ' y nada sobra' : '') + '.';
+    if (v.tal !== v.total) C.push((v.total - v.tal) + ' de ' + v.total + ' paredes ya no están donde dice el sobre (se corrieron, giraron o cambiaron de largo 1/16" o más)');
+    if (A) {
+      if (A.falta) C.push(pl(A.falta, 'puerta o ventana del sobre ya no está', 'puertas o ventanas del sobre ya no están'));
+      if (A.corrida) C.push(pl(A.corrida, 'puerta o ventana se corrió', 'puertas o ventanas se corrieron') + ' sobre su pared');
+      if (A.ancho) C.push(pl(A.ancho, 'puerta o ventana cambió', 'puertas o ventanas cambiaron') + ' de ancho');
+      if (A.tipo) C.push(pl(A.tipo, 'puerta o ventana cambió', 'puertas o ventanas cambiaron') + ' de tipo');
+      if (A.sobra) C.push('hay ' + pl(A.sobra, 'puerta o ventana', 'puertas o ventanas') + ' de más');
+    }
+    if (v.demas) C.push('hay ' + pl(v.demas, 'pared nueva', 'paredes nuevas') + ' dentro del cuarto');
+    return '   ✏️ Ahora: ' + C.join('; ') + '. Lo cambiaste después de importarlo (a mano, con 📏 o con 🧲 Soldar).';
+  }
+  // sinGrueso: debajo va el Recibo de siempre, que ya trae el bloque 🧱 completo (G12)
+  function reciboEscaneos(L, sinGrueso) {
+    var vivas = escVivas();
+    return (L || []).map(function (e) {
+      var T = (e.recibo && e.recibo.length ? e.recibo : ['📷 ' + (e.nombre || 'CUARTO')]).slice(), v = null;
+      if (e.grueso && !sinGrueso) T.push(e.grueso);
+      try { v = escVivo(e, vivas); } catch (eV) { v = null; }
+      if (e.pose && e.pose[3] === -1) T.push('   ⇋ Volteado con Espejo después de importarlo: ya no es como se escaneó (la capa se volteó con él para seguir encima).');
+      if (e.esc && Math.abs(e.esc - 1) > 1e-6) T.push('   📐 Escalado ×' + (Math.round(e.esc * 10000) / 10000) + ' al calibrar el fondo: ya no es la medida del archivo (la capa se escaló igual).');
+      if (Array.isArray(e.escRara)) T.push('   📐 El fondo se calibró con una escala dispareja (×' + e.escRara[0] + ' a lo ancho, ×' + e.escRara[1] + ' a lo alto): la capa no se puede escalar así y ya no coincide con su cuarto.');
+      if (v && (state.escaneos || []).indexOf(e) >= 0) {
+        if (!v.vivas) T.push('   Ahora: ya no queda ninguna pared de este cuarto en la hoja (la capa se quedó donde estaba; ✕ en la lista la quita).');
+        else if (!v.sigue) T.push('   Ahora: la capa ya no sigue a su cuarto (casi todas sus paredes cambiaron o se movieron por separado). Ctrl+Z, o ✕ en la lista la quita.');
+        else if (v.total != null) T.push(escTextoAhora(v));
+      }
+      return T.join('\n');
+    }).join('\n\n');
+  }
+  function escHoy() { var d = new Date(); return ('0' + d.getDate()).slice(-2) + '/' + ('0' + (d.getMonth() + 1)).slice(-2) + '/' + d.getFullYear(); }
+  function escFecha(t) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(t || '')); return m ? m[3] + '/' + m[2] + '/' + m[1] : ''; }
+
+  /* ——— un archivo viejo (o un sobre «sin depurar»): la entrada nace al final de buildFloor ———
+     rot = el giro de redrawScan (radianes); ancla = dónde quedó el (0,0) del teléfono tras ese
+     giro; ox, oy = el corrimiento a la cuadrícula. El marco local: (baseX, baseY) a 1/16". */
+  function escNuevaEntrada(fd, rot, ancla, ox, oy, baseX, baseY, newWalls, noms) {
+    if (!escImport || escCapturaOff || !fd.crudoF36) return null;
+    var X0 = Math.round(baseX * 16) / 16, Y0 = Math.round(baseY * 16) / 16;
+    var C = escMueveCrudo(fd.crudoF36, Math.cos(rot), Math.sin(rot), ancla.cx + ox - X0, ancla.cy + oy - Y0);
+    /* (G10) con varios pisos, los nombres de todos los cuartos caen en el primer piso (como siempre):
+       la capa de cada piso se llama «PISO n» (o su único nombre). Y «CUARTO n» cuenta las capas de
+       toda la importación, no las de la hoja abierta. */
+    var nImp = escImport.lista.length + 1;
+    var nom = fd.redondear ? (noms && noms.length === 1 ? noms[0] : 'PISO ' + nImp)
+      : ((noms && noms.length ? noms.join(' / ') : '') || ('CUARTO ' + nImp));
+    var e = { id: uid(), v: ESC_V, origen: escImport.sobre ? 'sobre-sin-depurar' : 'viejo', nombre: String(nom).toUpperCase(),
+      archivo: { nombre: escImport.archivo || '', fecha: escHoy(), cuarto: escImport.cuarto == null ? null : escImport.cuarto, piso: fd.crudoF36.piso == null ? 0 : fd.crudoF36.piso },
+      pose: [X0, Y0, 0], giro: esc3(rot * 180 / Math.PI), crudo: C,
+      ids: newWalls.map(function (w) { return w.id; }), ref: [] };
+    var S = escImport.sobre, L = [];
+    if (S) {
+      L.push('📷 ' + e.nombre + ' — el sobre de MXP Scan llegó «sin depurar»' + (S.motivo ? ' (' + S.motivo + ')' : '') + ': Planos lo limpió como hoy (F28–F31), porque es lo único que trae. Importado el ' + e.archivo.fecha + '.');
+      L.push(S.huellasOk ? '   ✅ La copia bruta llegó entera: sus huellas cuadran con las del sobre.'
+        : '   ❌ OJO: ' + S.huellasMal + '. Se dibujó igual lo que trae.');
+    } else L.push('📷 ' + e.nombre + ' — archivo viejo: Planos lo limpió (F28–F31), como siempre. Importado el ' + e.archivo.fecha + '.');
+    L.push('   Debajo va la capa 📷 con lo que traía el archivo, tal cual: ' + escCuentaTxt(C) + '. Es gris, no cuenta en materiales, no se agarra y sigue a su cuarto cuando lo mueves.');
+    if (escImport.depurado && escImport.depurado.mejorados > 0)
+      L.push('   📱 El teléfono (MXP Scan) ya había limpiado las paredes de este escaneo antes de guardarlo: la capa no es 100 % cruda (para eso hace falta MXP Scan 1.0.36).');
+    e.recibo = L;
+    state.escaneos.push(e);
+    escImport.lista.push(e.id);
+    // varios pisos: la hoja se cambia antes de que termine la importación, así que se cierra aquí (ya está redondeada)
+    if (fd.redondear) { escAsienta([e], escImport.antesW); escImport.cerradas.push(e.id); }
+    return e;
+  }
+  /* Cierra las entradas de la importación: quita las paredes que ya no viven (cabitos, pedazos
+     juntados), da a la entrada más cercana las paredes nuevas que no son de nadie (los tramos de
+     unión de los escalones, a ≤ 24") y apunta la referencia en el marco local. */
+  function escAsienta(lista, antesW) {
+    var vivas = escVivas(), deQuien = {};
+    lista.forEach(function (e) { e.ids = e.ids.filter(function (id) { return vivas[id]; }); e.ids.forEach(function (id) { deQuien[id] = e; }); });
+    state.walls.forEach(function (w) {
+      if ((antesW && antesW[w.id]) || deQuien[w.id]) return;
+      var best = null, bd = 24;
+      lista.forEach(function (e) {
+        e.ids.forEach(function (id) {
+          var v = vivas[id];
+          [[w.x1, w.y1], [w.x2, w.y2]].forEach(function (p) {
+            var d = Math.min(Math.hypot(p[0] - v.x1, p[1] - v.y1), Math.hypot(p[0] - v.x2, p[1] - v.y2));
+            if (d < bd) { bd = d; best = e; }
+          });
+        });
+      });
+      if (best) { best.ids.push(w.id); deQuien[w.id] = best; }
+    });
+    lista.forEach(function (e) {
+      e.ref = e.ids.map(function (id) { var w = vivas[id]; return [w.x1 - e.pose[0], w.y1 - e.pose[1], w.x2 - e.pose[0], w.y2 - e.pose[1]]; });
+      e.L0 = esc3(e.ref.reduce(function (t, q) { return t + Math.hypot(q[2] - q[0], q[3] - q[1]); }, 0));
+      /* (revisión 20/12/2026, G5 · C10) cómo se corrió cada pared (F38) también en la capa de un escaneo
+         directo, para que sobreviva al guardar: con eso el resumen para la IA y 🔍 Analizar miden los
+         cuartos por la raya (153 SQ FT en el cuarto de Edgar, como el rótulo) y no por el centro (162). */
+      var f = {}, hay = false;
+      e.ids.forEach(function (id) { var I = f38Info[id]; if (I && (I.lado || I.e1 || I.e2)) { f[id] = [I.lado, I.e1, I.e2]; hay = true; } });
+      if (hay) e.f38 = f; else delete e.f38;
+      /* (G12, 22/12/2026) y el renglón 🧱 de este cuarto (cuáles quedaron centradas, cuáles revisar): el Recibo
+         completo no se guarda con la obra, así que al volver a abrirla sale éste en el bloque 📷. */
+      var R = f38Cero(), ws = e.ids.map(function (id) { return vivas[id]; }).filter(function (w) { return w && f38Info[w.id]; });
+      ws.forEach(function (w) { f38Suma(R, w, f38Info[w.id]); });
+      R.esq = f38EsqDe(ws);
+      var tG = f38RenglonSobre(R);
+      if (tG) e.grueso = tG; else delete e.grueso;
+    });
+  }
+  /* (G5 · C10) las paredes por su RAYA (la cara de adentro de las del contorno de un escaneo, el centro de las
+     demás), para medir los cuartos como el rótulo. Sin escaneos con F38, las paredes mismas: un plano a mano
+     no cambia. */
+  function paredesPorRaya(W) {
+    // (las de adentro también: sus puntas llegan al centro nuevo de las del contorno; por su raya, a su cara)
+    var hay = false, R = W.map(function (w) {
+      var d = f38DatoDe(w);
+      if (!d || !(d[0] || d[1] || d[2])) return w;
+      hay = true;
+      var r = f38RayaDe(w, d);
+      return { id: w.id, x1: r.x1, y1: r.y1, x2: r.x2, y2: r.y2, t: w.t, type: w.type };
+    });
+    return hay ? R : W;
+  }
+
+  /* ——— 📂 Abrir un escaneo SIN sobre (o la bruta de un sobre «sin depurar») ———
+     Lo de siempre, letra por letra (F28–F31), más la capa 📷. `sobre` = null (archivo viejo) o
+     { motivo, huellasOk, huellasMal } (la bruta de un sobre «sin depurar»). */
+  function importaEscaneoArchivo(o, nombreArchivo, sobre) {
+    var nObj = scanFurnCount(o);
+    var doImport = function (withFurn) {
+      pushUndo();
+      reciboDib = []; reciboNota = ''; reciboLimpio = null;
+      var wAntes = state.walls.length;
+      var antesW = {}; state.walls.forEach(function (w) { antesW[w.id] = 1; });
+      escImport = { archivo: nombreArchivo, lista: [], cerradas: [], sobre: sobre || null, cuarto: null, antesW: antesW,
+        depurado: o && o.mxpMeta && o.mxpMeta.depurado && typeof o.mxpMeta.depurado === 'object' ? o.mxpMeta.depurado : null };
+      var n, idsNuevas, cerradas;
+      try { n = importRoomScan(o, { furniture: withFurn, fileName: nombreArchivo }); }
+      finally { idsNuevas = escImport.lista; cerradas = escImport.cerradas; escImport = null; }
+      // (F36) las entradas de esta hoja se cierran ya con la limpieza terminada (las de varios pisos se cerraron en su hoja)
+      var sinCerrar = (state.escaneos || []).filter(function (e) { return idsNuevas.indexOf(e.id) >= 0 && cerradas.indexOf(e.id) < 0; });
+      if (sinCerrar.length) escAsienta(sinCerrar, antesW);
+      // (A3/C1) con varios pisos, las paredes de TODAS las hojas que creó la importación (no solo la abierta)
+      // (F38) el Recibo de siempre mide las RAYAS (lo que trae el archivo): los pies y las puntas, igual que antes
+      var rec = reciboImport(o, {
+        walls: f38Rayas(n.pisosW ? [].concat.apply([], n.pisosW) : state.walls.slice(wAntes)), pisos: n.pisosW ? n.pisosW.map(f38Rayas) : null,
+        doors: n.doors, windows: n.windows
+      });
+      // (C9) lo dibujado, por el centro de las paredes (los PIES DE PARED del Recibo son de la raya)
+      if (f38Rec && f38Rec.c) f38Rec.ftDib = Math.round((n.pisosW ? [].concat.apply([], n.pisosW) : state.walls.slice(wAntes)).reduce(function (s, w) { return s + Math.hypot(w.x2 - w.x1, w.y2 - w.y1); }, 0) / 12 * 10) / 10;
+      var t38 = f38TextoRecibo(f38Rec);      // (F38) cuántas tomó como del contorno y cuántas de adentro
+      var tPrec = t38 ? f37Precision() : '';  // (C2) solo si buildFloor dibujó algo (OpenPlan3D, como hoy)
+      if (tPrec) { t38 += '\n   ' + tPrec; try { refresh(); } catch (eP) {} }
+      if (t38) rec.txt += '\n\n' + t38;
+      // (F36) el bloque 📷 de cada cuarto va primero; el texto de siempre, igual, después
+      var bloques = escBloquesDe(idsNuevas, true);
+      ultimoRecibo = bloques ? bloques + '\n\n' + rec.txt : rec.txt;
+      escUltimoRec = { ids: idsNuevas.slice(), resto: rec.txt, ws: escIdsDe(idsNuevas) };      // (U4/U5) el 📋 se vuelve a armar al abrirlo
+      pintaPanelDer(); try { renderEscaneo(); } catch (eR) {}
+      setHint('🏠 Escaneo importado: ' + n.walls + ' paredes, ' + n.doors + ' aberturas, ' +
+        n.windows + ' ventanas' + (n.floors > 1 ? ' en ' + n.floors + ' pisos' : '') +
+        (withFurn && n.furn ? ' + ' + n.furn + ' muebles de referencia' : ' — plano limpio, sin muebles') +
+        (rec.fallas ? ' · ⚠️ el RECIBO marca ' + rec.fallas + ' diferencia(s) — Plano y capas → Casa escaneada → Recibo'
+                    : rec.pas ? ' · 📐 recibo: en ' + rec.pas + ' sitio(s) el plano no quedó como lo trae el archivo (míralo en el Recibo)'
+                    : rec.fuera ? ' · 📋 recibo: ' + rec.fuera + ' cosa(s) chica(s) no entraron (míralo en el Recibo)'
+                    : rec.anchos ? ' · 🚪 recibo: ' + rec.anchos + ' puerta(s) o ventana(s) no quedaron con el ancho del archivo (míralo en el Recibo)'
+                    : rec.abiertas ? ' · 📋 recibo: ' + rec.abiertas + ' punta(s) de pared suelta(s) (míralo en el Recibo)'
+                    : ' · 📋 recibo: todo llegó completo') +
+        (reciboGiro.length ? ' · 🧭 giro dudoso en ' + reciboGiro.length + ' cuarto(s): míralo en el Recibo' : '') +
+        (function () {      // (C3/C5) los avisos de «revisa» van aparte: no se juntó nada
+          var nj = reciboAber.filter(function (a) { return !aberSoloAviso(a); }).length, na = reciboAber.length - nj;
+          return (nj ? ' · 🚪 ' + nj + ' puerta(s) o ventana(s) partida(s) o encimada(s) se juntaron: míralo en el Recibo' : '') +
+            (na ? ' · 🚪 ' + na + ' puerta(s) o ventana(s) para revisar en el Recibo' : '');
+        })() +
+        ' · a escala real, en drywall (el block lo pone 🧲 Soldar)' +
+        (idsNuevas.length ? ' · 📷 la capa del escaneo va debajo (gris, no cuenta)' : '') +
+        (sobre ? ' · sobre «sin depurar»: Planos lo limpió como hoy' + (sobre.huellasOk ? '' : ' · ❌ ' + (sobre.corto || 'el sobre se cambió después de salir de MXP Scan')) : ''));
+      // si algo se perdió, se enseña en la cara: es el punto débil (y si el sobre se cambió, también)
+      if (sobre && !sobre.huellasOk) uiAlert(ultimoRecibo);
+      else if (rec.fallas) uiAlert(rec.txt);
+      scanNecTips(n.names);
+    };
+    if (nObj > 0) {
+      uiConfirm('El escaneo detectó ' + nObj + ' muebles/equipos (cama, sofá, nevera…).\n\n' +
+        'OK = incluirlos como referencia gris claro (se pueden borrar uno a uno)\n' +
+        'Cancelar = PLANO LIMPIO, solo paredes, puertas y ventanas', doImport);
+    } else doImport(false);
+  }
+  // los bloques 📷 de las entradas nacidas en esta importación (las de otras hojas se leen de su hoja)
+  function escBloquesDe(ids, sinGrueso) {
+    if (!ids || !ids.length) return '';
+    var porId = {};
+    (state.escaneos || []).forEach(function (e) { porId[e.id] = e; });
+    (state.sheets || []).forEach(function (sh, i) {
+      if (i === state.curSheet || !sh || typeof sh.data !== 'string' || sh.data.indexOf('"escaneos"') < 0) return;
+      try { (JSON.parse(sh.data).escaneos || []).forEach(function (e) { if (e && e.id && !porId[e.id]) porId[e.id] = e; }); } catch (e) { }
+    });
+    return reciboEscaneos(ids.map(function (id) { return porId[id]; }).filter(Boolean), sinGrueso);
+  }
+
+  /* ——— 📂 Abrir un SOBRE (formato «mxp-sobre», versión 1) ——— */
+  function escB64(t) { var s = atob(String(t).replace(/\s+/g, '')), b = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
+  function abreSobre(s, nombreArchivo) {
+    // (U10) la versión: «1» escrito como texto también es la 1; sin versión, se dice así
+    var ver = s.version;
+    if (typeof ver === 'string' && /^\s*1(\.0*)?\s*$/.test(ver)) ver = 1;
+    if (ver == null || ver === '') { uiAlert('Este sobre de MXP Scan no dice de qué versión es, así que Planos no sabe cómo leerlo.\n\nNo se dibujó nada. Vuelve a sacar el sobre con MXP Scan.'); return; }
+    if (ver !== 1) { uiAlert('Este sobre de MXP Scan es de la versión ' + String(ver).slice(0, 20) + ', y este Planos solo sabe leer la versión 1.\n\nNo se dibujó nada. Actualiza Planos (o vuelve a sacar el sobre).'); return; }
+    var br = s.bruta;
+    if (!br || typeof br !== 'object' || (typeof br.texto !== 'string' && typeof br.base64 !== 'string')) {
+      uiAlert('Este sobre de MXP Scan no trae la copia bruta (el escaneo tal cual): no se puede abrir.\n\nNo se dibujó nada.'); return;
+    }
+    var bytes, texto, objB;
+    try {
+      if (br.codificacion === 'base64' || typeof br.texto !== 'string') { bytes = escB64(br.base64); texto = new TextDecoder('utf-8').decode(bytes); }
+      else { texto = br.texto; bytes = escUtf8(texto); }
+      objB = JSON.parse(texto.replace(/^\uFEFF/, ''));
+    } catch (e) { uiAlert('La copia bruta de este sobre está dañada (no se puede leer como escaneo).\n\nNo se dibujó nada.'); return; }
+    var dep = s.depurada && typeof s.depurada === 'object' ? s.depurada : null;
+    var canB = null, canD = null;
+    try { canB = sobreCanon(objB); } catch (e) { canB = null; }
+    try { canD = dep ? sobreCanon(dep) : null; } catch (e) { canD = null; }
+    Promise.all([sha256Hex(bytes), canB != null ? sha256Hex(escUtf8(canB)) : null, canD != null ? sha256Hex(escUtf8(canD)) : null]).then(function (h) {
+      var sinHuellas = !(s.huellas && typeof s.huellas === 'object' && !Array.isArray(s.huellas));
+      var H = sinHuellas ? {} : s.huellas;
+      var chk = {
+        bytes: bytes.length === br.bytes && h[0] === br.sha256_bytes,
+        bruta: h[1] != null && h[1] === H.bruta,
+        depurada: dep ? (h[2] != null && h[2] === H.depurada) : !H.depurada,
+        hBytes: h[0], hBruta: h[1], hDep: h[2], dice: { bytes: br.sha256_bytes, bruta: H.bruta, depurada: H.depurada }, sinHuellas: sinHuellas
+      };
+      // los cuartos de la depurada que se pueden dibujar (U11: lo que no es un cuarto no se dibuja ni deja una capa vacía)
+      var cuartosOk = dep && Array.isArray(dep.cuartos) ? dep.cuartos.filter(function (cu) { return cu && typeof cu === 'object' && !Array.isArray(cu); }) : [];
+      var usable = s.estado === 'depurada' && cuartosOk.length > 0;
+      var mal = [];
+      if (!chk.bytes) mal.push('la copia bruta no es la misma (' + bytes.length + ' bytes, su huella de bytes no cuadra)');
+      if (!sinHuellas) {
+        if (!chk.bruta) mal.push('la huella de la copia bruta no cuadra (el sobre dice ' + String(H.bruta || '—').slice(0, 12) + '…, lo que trae da ' + String(h[1] || '—').slice(0, 12) + '…)');
+        if (dep && !chk.depurada) mal.push('la huella de la depurada no cuadra (el sobre dice ' + String(H.depurada || '—').slice(0, 12) + '…, lo que trae da ' + String(h[2] || '—').slice(0, 12) + '…)');
+        // (G5 a) trae la huella de una depurada que ya no viene (o que no se puede dibujar)
+        if (H.depurada && s.estado === 'depurada' && !usable) mal.push('trae la huella de una copia depurada que ya no viene (o que no trae ningún cuarto)');
+        // (G5 b) dice «sin depurar» pero trae una depurada sellada: el estado no entra en ninguna huella
+        if (s.estado !== 'depurada' && dep && cuartosOk.length && chk.depurada && H.depurada)
+          mal.push('dice «' + String(s.estado || 'sin estado').slice(0, 30) + '» pero trae una copia depurada sellada (con su huella): Planos no la usó y limpió la bruta como hoy; si la quieres, vuelve a sacar el sobre en MXP Scan');
+      }
+      // (U10) sin huellas no es «se cambió»: es que no se puede comprobar
+      chk.ok = !mal.length && !sinHuellas;
+      if (sinHuellas) mal.unshift('el sobre no trae sus huellas: no se puede comprobar que llegó igual a como salió de MXP Scan');
+      chk.mal = mal;
+      chk.corto = sinHuellas ? 'el sobre no trae sus huellas: no se puede comprobar que llegó igual' : 'el sobre se cambió después de salir de MXP Scan';
+      chk.texto = sinHuellas ? mal.join('; ') : chk.corto + ': ' + mal.join('; ');
+      if (usable) { dibujaSobre(s, objB, chk, nombreArchivo, cuartosOk); return; }
+      // «sin depurar» (o una depurada que no se puede usar): la bruta con la limpieza de hoy, y el Recibo lo dice
+      if (!looksLikeRoomScan(objB)) { uiAlert('La copia bruta de este sobre no es un escaneo que Planos sepa leer.\n\nNo se dibujó nada.'); return; }
+      var motivo = s.estado === 'depurada' ? 'dice «depurada» pero no trae la copia depurada' : (s.sin_depurar_por ? String(s.sin_depurar_por) : 'sin señal o todavía sin depurar');
+      escUltimo = { sobre: true, sinDepurar: true, huellas: chk, motivo: motivo };
+      importaEscaneoArchivo(objB, s.origen || nombreArchivo, { motivo: motivo, huellasOk: chk.ok, huellasMal: chk.texto, corto: chk.corto });
+    }).catch(function (e) {
+      uiAlert('No pude abrir el sobre de MXP Scan: ' + (e && e.message ? e.message : e) + '.\n\nNo se dibujó nada.');
+    });
+  }
+  // la pared dibujada contra la del sobre: la mayor diferencia de sus puntas (en orden o al revés)
+  function escDifPared(s, d) {
+    var a = Math.max(Math.abs(d.x1 - s.x1), Math.abs(d.y1 - s.y1), Math.abs(d.x2 - s.x2), Math.abs(d.y2 - s.y2));
+    var b = Math.max(Math.abs(d.x2 - s.x1), Math.abs(d.y2 - s.y1), Math.abs(d.x1 - s.x2), Math.abs(d.y1 - s.y2));
+    return a <= b ? { d: a, rev: false } : { d: b, rev: true };
+  }
+  /* Lo dibujado contra el sobre, en LAS DOS direcciones (lo mismo que comparaConPlanos de
+     sobre-lib.js): cada pared y abertura del sobre tiene que estar, una por una (dos del sobre
+     no pueden caer en la misma), y nada de lo dibujado puede faltar en el sobre. */
+  /* (F38) lo dibujado se compara por su RAYA (la cara de adentro de las del contorno, el centro de las de
+     adentro: lo que trae el sobre), no por su centro: la raya sale de la pared viva (su centro, su grueso
+     y su dirección) y de lo que creció cada punta al cerrar las esquinas (ent.f38). */
+  function escCompruebaCuarto(cu, ent, tx, ty) {
+    var T = 1 / 16 + 1e-9, dif = [], vivas = escVivas(), F = ent.f38 || {};
+    var P = Array.isArray(cu.paredes) ? cu.paredes : [], A = Array.isArray(cu.aberturas) ? cu.aberturas : [];
+    var D = ent.ids.map(function (id) {
+      var w = vivas[id]; if (!w) return null;
+      var r = f38RayaDe(w, F[id]);
+      return { w: w, x1: r.x1 - tx, y1: r.y1 - ty, x2: r.x2 - tx, y2: r.y2 - ty, e1: F[id] ? F[id][1] || 0 : 0 };
+    }).filter(Boolean);
+    var buenas = [];
+    P.forEach(function (s, k) {
+      if (s && escNum(s.x1) && escNum(s.y1) && escNum(s.x2) && escNum(s.y2)) buenas.push({ s: s, k: k });
+      else dif.push('la pared ' + ((s && s.id) || '#' + (k + 1)) + ' del sobre no trae sus números: no se dibujó');
+    });
+    var pares = [];
+    buenas.forEach(function (b, i) { D.forEach(function (d, j) { var e = escDifPared(b.s, d); pares.push({ i: i, j: j, d: e.d, rev: e.rev }); }); });
+    pares.sort(function (a, b) { return a.d - b.d; });
+    var usoS = {}, usoD = {}, casa = {};
+    pares.forEach(function (p) { if (p.d > T || usoS[p.i] || usoD[p.j]) return; usoS[p.i] = 1; usoD[p.j] = 1; casa[buenas[p.i].s.id] = { d: D[p.j], rev: p.rev }; });
+    var peor = 0;
+    buenas.forEach(function (b, i) {
+      var nomP = b.s.id || '#' + (b.k + 1);
+      /* (G6) lo mismo que revisa tools/sobre-lib.js: cada punta de la depurada a 1/16" exactos (la
+         depurada sale de MXP Scan así; una punta fuera es un sobre mal hecho aunque esté sellado) */
+      var fuera = 0;
+      [b.s.x1, b.s.y1, b.s.x2, b.s.y2].forEach(function (v) { fuera = Math.max(fuera, Math.abs(v - Math.round(v * 16) / 16)); });
+      if (fuera > 1e-6) dif.push('la pared ' + nomP + ' del sobre tiene una punta fuera de 1/16" (se sale ' + (Math.round(fuera * 10000) / 10000) + '")');
+      if (usoS[i]) {
+        // (G6 · U11) el tipo y el grueso: si Planos tuvo que cambiarlos, ya no es lo que dice el sobre
+        var c = casa[b.s.id], w = c && c.d.w;
+        if (w && b.s.tipo != null && b.s.tipo !== w.type) dif.push('la pared ' + nomP + ' del sobre es «' + String(b.s.tipo).slice(0, 20) + '»: Planos no conoce ese tipo y la puso ' + w.type);
+        if (w && b.s.t != null && !(escNum(b.s.t) && Math.abs(b.s.t - w.t) <= 1e-9)) dif.push('la pared ' + nomP + ' del sobre tiene un grueso de ' + (escNum(b.s.t) ? escPulg(b.s.t) : String(b.s.t).slice(0, 12)) + ': Planos la puso de ' + escPulg(w.t));
+        return;
+      }
+      var m = Infinity; D.forEach(function (d) { m = Math.min(m, escDifPared(b.s, d).d); });
+      dif.push('la pared ' + nomP + ' del sobre no está dibujada donde dice' + (isFinite(m) ? ' (la más cercana, a ' + escPulg(m) + ')' : ''));
+      if (isFinite(m)) peor = Math.max(peor, m);
+    });
+    D.forEach(function (d, j) { if (!usoD[j]) dif.push('Planos dibujó una pared de ' + escPulg(Math.hypot(d.x2 - d.x1, d.y2 - d.y1)) + ' que no está en el sobre'); });
+    // aberturas: sobre su pared casada, del mismo tipo, con el mismo ancho y el mismo sitio a 1/16"
+    var idsW = {}; ent.ids.forEach(function (id) { idsW[id] = 1; });
+    var ops = state.openings.filter(function (o) { return idsW[o.wallId]; }), usoO = {}, abOk = 0;
+    A.forEach(function (a, k) {
+      var nom = (a && a.id) || '#' + (k + 1), c = a && casa[a.pared];
+      if (!a || !escNum(a.pos) || !escNum(a.ancho)) { dif.push('la abertura ' + nom + ' del sobre no trae sus números: no se dibujó'); return; }
+      if (!c) { dif.push('la abertura ' + nom + ' del sobre va en la pared ' + a.pared + (buenas.some(function (b) { return b.s.id === a.pared; }) ? ', que no quedó donde dice' : ', que no está en el sobre') + ': no se dibujó'); return; }
+      // (F38) el largo y el sitio, sobre la raya (pos de la punta 1 de la raya = pos dibujada − lo que creció esa punta)
+      var L = Math.hypot(c.d.x2 - c.d.x1, c.d.y2 - c.d.y1);
+      // (U11) que tenga sentido: un ancho de verdad, que quepa en su pared y que no se salga de ella
+      if (!(a.ancho > 0)) dif.push('la abertura ' + nom + ' del sobre tiene un ancho de ' + escPulg(a.ancho) + ': no es una abertura');
+      else if (a.ancho > L + T) dif.push('la abertura ' + nom + ' del sobre (' + escPulg(a.ancho) + ') es más ancha que su pared ' + a.pared + ' (' + escPulg(L) + ')');
+      else if (a.pos - a.ancho / 2 < -T || a.pos + a.ancho / 2 > L + T) dif.push('la abertura ' + nom + ' del sobre se sale de su pared ' + a.pared);
+      var o = ops.filter(function (q) {
+        var pr = q.pos - c.d.e1;
+        return !usoO[q.id] && q.wallId === c.d.w.id && q.type === a.tipo && Math.abs(q.w - a.ancho) <= T && Math.abs((c.rev ? L - pr : pr) - a.pos) <= T;
+      })[0];
+      if (o) { usoO[o.id] = 1; abOk++; return; }
+      dif.push('la abertura ' + nom + ' (' + (a.tipo || '?') + ' de ' + escPulg(a.ancho) + ') no quedó como dice el sobre' + (OPEN_NAMES[a.tipo] ? '' : ': Planos no conoce el tipo «' + a.tipo + '» y la puso como abertura'));
+    });
+    ops.forEach(function (q) { if (!usoO[q.id]) dif.push('Planos dibujó una abertura de ' + escPulg(q.w) + ' que no está en el sobre'); });
+    if (!P.length) dif.push('el sobre no trae ninguna pared de este cuarto');
+    return { ok: !dif.length, pa: [Object.keys(usoS).length, P.length], ab: [abOk, A.length], dif: dif, peor: peor };
+  }
+  /* Dibuja la depurada TAL CUAL. Cada cuarto se corre a su sitio de la cuadrícula de siempre
+     (lado a lado, filas de 110 ft, 72" entre piezas) con un traslado múltiplo de 1/16": las
+     puntas siguen exactas. Con su nombre y sus SQ FT (como hoy), y sus cotas automáticas. */
+  /* (G4) un mueble o aparato del escaneo, como lo pone buildFloor (el mismo símbolo de la paleta,
+     escalado y orientado; sin símbolo, el rectángulo gris con su nombre). ang en radianes. */
+  function escPonMueble(fo, cx2, cy2, ang) {
+    var symKey = furnSymbol(fo.cat, Math.max(fo.w, fo.d));
+    var def = symKey && SYMBOLS[symKey];
+    if (def) {
+      var degs = Math.round((ang * 180 / Math.PI) / 15) * 15;
+      if ((fo.w >= fo.d) !== (def.w >= def.h)) degs += 90;
+      var sMaj = Math.max(fo.w, fo.d) / Math.max(def.w, def.h);
+      var sMin = Math.min(fo.w, fo.d) / Math.min(def.w, def.h);
+      var sc = Math.max(0.5, Math.min(1.8, (sMaj + sMin) / 2));
+      state.symbols.push({ id: uid(), key: symKey, x: Math.round(cx2), y: Math.round(cy2), rot: ((degs % 360) + 360) % 360, scale: Math.round(sc * 100) / 100 });
+      return;
+    }
+    var ux = Math.cos(ang), uy = Math.sin(ang), vx = -uy, vy = ux, hw = fo.w / 2, hd = fo.d / 2;
+    state.areas.push({
+      id: uid(), pattern: 'none', rot: 0, color: '#9aa4ad', lw: 0.8,
+      pts: [
+        [Math.round(cx2 - ux * hw - vx * hd), Math.round(cy2 - uy * hw - vy * hd)],
+        [Math.round(cx2 + ux * hw - vx * hd), Math.round(cy2 + uy * hw - vy * hd)],
+        [Math.round(cx2 + ux * hw + vx * hd), Math.round(cy2 + uy * hw + vy * hd)],
+        [Math.round(cx2 - ux * hw + vx * hd), Math.round(cy2 - uy * hw + vy * hd)]
+      ]
+    });
+    state.texts.push({ id: uid(), x: Math.round(cx2 - fo.label.length * 1.5), y: Math.round(cy2), text: fo.label, size: 5 });
+  }
+  // los muebles útiles de una pieza de la bruta (los que cuenta scanFurnCount), en pulgadas del teléfono
+  function escMueblesDe(pz) {
+    var out = [], vistos = [];
+    [pz && pz.objects].concat(((pz && pz.cuartos) || []).map(function (rm) { return rm && rm.objects; })).forEach(function (lista) {
+      (Array.isArray(lista) ? lista : []).forEach(function (s) {
+        if (!s || vistos.indexOf(s) >= 0) return; vistos.push(s);
+        var label = FURN_NAMES[catKey(s.category)];
+        if (!label || !s.transform || !s.dimensions) return;
+        var f = escPlano(s.transform); if (!f || f.length < 16) return;
+        out.push({ cx: f[12] * M2IN, cy: f[14] * M2IN, w: (s.dimensions[0] || 0.5) * M2IN, d: (s.dimensions[2] || 0.5) * M2IN, ang: Math.atan2(f[2], f[0]), label: label, cat: catKey(s.category) });
+      });
+    });
+    return out;
+  }
+  // (G4) con un sobre se hace la misma pregunta de los muebles que con el archivo suelto
+  function dibujaSobre(s, objB, chk, nombreArchivo, cuartosOk) {
+    var nObj = scanFurnCount(objB);
+    if (nObj > 0) {
+      uiConfirm('El escaneo detectó ' + nObj + ' muebles/equipos (cama, sofá, nevera…).\n\n' +
+        'OK = incluirlos como referencia gris claro (se pueden borrar uno a uno)\n' +
+        'Cancelar = PLANO LIMPIO, solo paredes, puertas y ventanas\n\n' +
+        'Con los dos, la capa 📷 los guarda punteados (no se pierde nada).', function (ok) { dibujaSobreYa(s, objB, chk, nombreArchivo, cuartosOk, !!ok); });
+    } else dibujaSobreYa(s, objB, chk, nombreArchivo, cuartosOk, false);
+  }
+  /* (S5, 22/12/2026) el sobre no trae cambios para este cuarto. Esa lista no lleva huella, así que Planos no lo da
+     por bueno: compara él mismo la bruta (e.crudo, ya puesta encima) con la depurada, y dice lo que comprobó. */
+  function escSinLista(cu, e, sinCapa) {
+    if (sinCapa) return 'El sobre no trae la lista de cambios de este cuarto, y sin la copia bruta Planos no lo pudo comprobar.';
+    var P = e.dep || [], B = e.crudo.pa, T = 1 / 16 + 2e-3, uP = {}, uA = {}, casaP = 0, casaA = 0;
+    P.forEach(function (q) {
+      var s = { x1: q[0], y1: q[1], x2: q[2], y2: q[3] };
+      for (var i = 0; i < B.length; i++) if (!uP[i] && escDifPared(s, { x1: B[i][0], y1: B[i][1], x2: B[i][2], y2: B[i][3] }).d <= T) { uP[i] = 1; casaP++; return; }
+    });
+    (e.depAb || []).forEach(function (a) {
+      var q = P[a[0]], L = Math.hypot(q[2] - q[0], q[3] - q[1]) || 1, x = q[0] + (q[2] - q[0]) * a[2] / L, y = q[1] + (q[3] - q[1]) * a[2] / L;
+      for (var i = 0; i < e.crudo.ab.length; i++) {
+        var b = e.crudo.ab[i];
+        if (!uA[i] && Math.abs(b[2] - a[3]) <= T && Math.hypot(b[0] - x, b[1] - y) <= T && (b[3] === 2) === (a[1] === 'window')) { uA[i] = 1; casaA++; return; }
+      }
+    });
+    var nA = (Array.isArray(cu.aberturas) ? cu.aberturas : []).length, cuenta = function (p, a) { return p + ' pared' + (p === 1 ? '' : 'es') + ' y ' + a + ' puerta' + (a === 1 ? '' : 's') + ', abertura' + (a === 1 ? '' : 's') + ' o ventana' + (a === 1 ? '' : 's'); };
+    if (casaP === P.length && casaP === B.length && casaA === nA && casaA === e.crudo.ab.length)
+      return 'El sobre no trae cambios para este cuarto, y Planos lo comprobó: ' + cuenta(P.length, nA) + ' de la depurada son las de la copia bruta, a 1/16".';
+    return '⚠️ El sobre no trae la lista de cambios de este cuarto, pero la depurada no es igual a la copia bruta: la bruta trae ' + cuenta(B.length, e.crudo.ab.length) +
+      '; la depurada, ' + cuenta(P.length, nA) + ' (' + casaP + ' de esas paredes y ' + casaA + ' de esas aberturas caen a 1/16" de una de la bruta). Míralo contra la capa 📷.';
+  }
+  // los textos del sobre en el Recibo: «Planos» era la limpieza de MXP Scan al depurar (U6)
+  function escPorQue(t) { return String(t || '').replace(/\s+/g, ' ').trim().replace(/\bPlanos\b/g, 'la limpieza'); }
+  function dibujaSobreYa(s, objB, chk, nombreArchivo, cuartosOk, conMuebles) {
+    pushUndo();
+    reciboDib = []; reciboNota = ''; reciboLimpio = null; f38Rec = null;
+    var antesW = {}, antesO = {};
+    state.walls.forEach(function (w) { antesW[w.id] = 1; });
+    state.openings.forEach(function (o) { antesO[o.id] = 1; });
+    var todosCu = Array.isArray(s.depurada.cuartos) ? s.depurada.cuartos : [];
+    var piezas = escPiezasBruta(objB), cuartos = cuartosOk || todosCu.filter(function (cu) { return cu && typeof cu === 'object' && !Array.isArray(cu); }), hechos = [], nombres = [];
+    var noCuartos = todosCu.length - cuartos.length;      // (U11) lo que no es un cuarto: no se dibuja ni deja capa
+    var ANCHO_MAX = 110 * 12, SEP = 72, tot = { pa: 0, ab: 0, mu: 0 };
+    cuartos.forEach(function (cu, k) {
+      var P = (Array.isArray(cu.paredes) ? cu.paredes : []).filter(function (w) { return w && escNum(w.x1) && escNum(w.y1) && escNum(w.x2) && escNum(w.y2); });
+      var A = Array.isArray(cu.aberturas) ? cu.aberturas : [];
+      if (!state.walls.length) { gridX = 24; gridY = 24; gridRowH = 0; }
+      var mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity;
+      P.forEach(function (w) { mnx = Math.min(mnx, w.x1, w.x2); mny = Math.min(mny, w.y1, w.y2); mxx = Math.max(mxx, w.x1, w.x2); mxy = Math.max(mxy, w.y1, w.y2); });
+      if (!P.length) { mnx = mny = 0; mxx = mxy = 0; }
+      var ancho = mxx - mnx, alto = mxy - mny;
+      if (state.walls.length && gridX + ancho > ANCHO_MAX) { gridX = 24; gridY = gridY + gridRowH + SEP; gridRowH = 0; }
+      var tx = r16(gridX) - r16(mnx), ty = r16(gridY) - r16(mny);
+      gridX += ancho + SEP; gridRowH = Math.max(gridRowH, alto);
+      var porId = {}, ids = [], ref = [], nuevas = [];
+      P.forEach(function (w) {
+        var tp = WALL_TYPES[w.tipo] ? w.tipo : 'drywall';
+        var nw = { id: uid(), x1: w.x1 + tx, y1: w.y1 + ty, x2: w.x2 + tx, y2: w.y2 + ty, type: tp, t: (escNum(w.t) && w.t > 0 && w.t <= 24) ? w.t : (WALL_TYPES[tp].t || 4.5) };
+        state.walls.push(nw); nuevas.push(nw);
+        if (w.id != null && !porId[w.id]) porId[w.id] = nw;
+        ids.push(nw.id); ref.push([w.x1, w.y1, w.x2, w.y2]);
+      });
+      var nAb = 0, depAb = [];
+      A.forEach(function (a) {
+        var w = a && porId[a.pared];
+        if (!w || !escNum(a.pos) || !escNum(a.ancho)) return;
+        state.openings.push({ id: uid(), wallId: w.id, type: OPEN_NAMES[a.tipo] ? a.tipo : 'opening', pos: a.pos, w: a.ancho, swing: 1, hinge: 0 });
+        depAb.push([nuevas.indexOf(w), OPEN_NAMES[a.tipo] ? a.tipo : 'opening', a.pos, a.ancho]);
+        nAb++;
+      });
+      tot.pa += nuevas.length; tot.ab += nAb;
+      // la capa: la bruta de esta pieza, puesta con alinear_bruta (el marco local ES el de la depurada)
+      var pz = piezas.filter(function (p) { return p.i === cu.i; })[0] || (cuartos.length === 1 ? piezas[0] : null);
+      var al = cu.alinear_bruta && typeof cu.alinear_bruta === 'object' ? cu.alinear_bruta : {};
+      var g = escNum(al.giro_grados) ? al.giro_grados : 0, tr = Array.isArray(al.traslado) && escNum(al.traslado[0]) && escNum(al.traslado[1]) ? al.traslado : [0, 0];
+      var ga = g * Math.PI / 180, cg = Math.cos(ga), sg = Math.sin(ga);
+      var crudo = pz ? escMueveCrudo(escCrudoDe(pz, null), cg, sg, tr[0], tr[1]) : { pa: [], ab: [], hu: [] };
+      /* (F38) las del contorno crecen hacia afuera: la huella del piso es la de la bruta, ya en el marco del
+         cuarto; las aberturas se quedan en su sitio. La raya de cada una (la del sobre) se apunta en la capa. */
+      var hu38 = (crudo.hu || []).map(function (h) { var q = []; for (var i = 0; i + 1 < h.length; i += 2) q.push([h[i] + tx, h[i + 1] + ty]); return q; });
+      f38Hechas = {};
+      var nomCu = cu.nombre && cu.nombre !== '(sin nombre)' ? String(cu.nombre).toUpperCase() : '';
+      var r38 = f38Corre(nuevas, hu38, nomCu), f38e = {};
+      nuevas.forEach(function (w) { var I = f38Info[w.id]; if (I) f38e[w.id] = [I.lado, I.e1, I.e2]; });
+      /* (revisión 20/12/2026, G3) la abertura no se mueve (rompería el ✅): si con el grueso no cabe junto a una
+         esquina de adentro, el 📋 Recibo lo dice (igual que al importar) */
+      r38.esq = f38EsqDe(nuevas);
+      ref = nuevas.map(function (w) { return [w.x1 - tx, w.y1 - ty, w.x2 - tx, w.y2 - ty]; });     // lo dibujado, en el marco del cuarto (para seguirlo)
+      // el nombre y los SQ FT, en el centro del cuarto (los mismos tamaños de letra que hoy)
+      var nom = cu.nombre && cu.nombre !== '(sin nombre)' ? String(cu.nombre).toUpperCase() : '';
+      var sq = escNum(cu.sqft) ? Math.round(cu.sqft) : null;
+      if (P.length) {
+        var cx = (mnx + mxx) / 2 + tx, cy = (mny + mxy) / 2 + ty, small = sq != null && sq < 120, ls = small ? 7 : 10, as2 = small ? 4.5 : 6;
+        if (nom) state.texts.push({ id: uid(), x: Math.round(cx - nom.length * ls * 0.29), y: Math.round(cy), text: nom, size: ls });
+        if (sq != null) state.texts.push({ id: uid(), x: Math.round(cx - as2 * 0.55 * String(sq + ' SQ FT').length / 2), y: Math.round(cy + (nom ? ls * 1.3 : 0)), text: sq + ' SQ FT', size: as2 });
+        scanAutoDims(nuevas);        // (F38) de cara a cara
+      }
+      if (nom) nombres.push(nom);
+      // (G4) con «OK» a la pregunta, los muebles de la bruta van al plano, puestos con alinear_bruta y el corrimiento del cuarto
+      var nMu = 0;
+      if (conMuebles && pz) escMueblesDe(pz).forEach(function (fo) {
+        escPonMueble(fo, fo.cx * cg - fo.cy * sg + tr[0] + tx, fo.cx * sg + fo.cy * cg + tr[1] + ty, fo.ang + ga); nMu++;
+      });
+      tot.mu += nMu;
+      var e = { id: uid(), v: ESC_V, origen: 'sobre', nombre: nom || ('CUARTO ' + (k + 1)),
+        archivo: { nombre: s.origen || nombreArchivo || '', fecha: escHoy(), cuarto: escNum(cu.i) ? cu.i : k, piso: 0, sobre: nombreArchivo || '' },
+        pose: [tx, ty, 0], giro: esc3(g), crudo: crudo, ids: ids, ref: ref,
+        dep: P.map(function (w) { return [w.x1, w.y1, w.x2, w.y2]; }),     // (U4) la depurada tal cual (las rayas), para saber después si sigue igual
+        depAb: depAb,                                                      // (S4) y sus aberturas: [pared (índice en dep), tipo, sitio, ancho]
+        f38: f38e,                                                         // (F38) cómo se corrió cada pared: [lado, e1, e2], para volver a su raya
+        L0: esc3(ref.reduce(function (t, q) { return t + Math.hypot(q[2] - q[0], q[3] - q[1]); }, 0)) };
+      state.escaneos.push(e);
+      hechos.push({ e: e, cu: cu, tx: tx, ty: ty, sinBruta: !pz, brutaIlegible: !piezas.length, nMu: nMu, r38: r38 });
+    });
+    var tPrec = hechos.length ? f37Precision() : '';      // (C2) la obra en 1/4" pasa a 1/8"
+    refresh(); zoomFit();
+    // ——— la comprobación: con lo que quedó DIBUJADO, después de pintar ———
+    var todoOk = chk.ok, nDif = 0, filas = [];
+    var nuevasGlob = state.walls.filter(function (w) { return !antesW[w.id]; }), deAlguno = {};
+    hechos.forEach(function (h) { h.e.ids.forEach(function (id) { deAlguno[id] = 1; }); });
+    var sobranGlob = nuevasGlob.filter(function (w) { return !deAlguno[w.id]; }).length;
+    var cambios = Array.isArray(s.cambios) ? s.cambios : [], rondas = Array.isArray(s.revision_ia) ? s.revision_ia.filter(function (r) { return r && typeof r === 'object'; }) : [];
+    var ronda = rondas.filter(function (r) { return r.estado !== 'pendiente' && !r.quitado; });
+    var fDep = escFecha(s.depurado || s.creado), hoy = escHoy();
+    nDif = chk.ok ? 0 : chk.mal.length;                       // (U6) una huella mala cuenta una vez, no una por cuarto
+    if (noCuartos) { nDif++; todoOk = false; }
+    var nCapas = 0;
+    hechos.forEach(function (h, k) {
+      var r = escCompruebaCuarto(h.cu, h.e, h.tx, h.ty), e = h.e, L = [];
+      if (k === hechos.length - 1 && sobranGlob) { r.dif.push('Planos dibujó ' + sobranGlob + ' pared(es) más que no son de ningún cuarto del sobre'); r.ok = false; }
+      if (k === 0 && noCuartos) { r.dif.push(noCuartos + ' de los cuartos del sobre no son un cuarto (vienen vacíos o mal escritos): no se dibujaron'); r.ok = false; nDif--; }
+      // (U9) sin capa no es «igual»: la copia bruta que no se pudo poner se perdería sin que nadie se entere
+      var sinCapa = h.sinBruta || !e.crudo.pa.length;
+      if (sinCapa) {
+        r.dif.push(h.brutaIlegible ? 'el sobre trae la copia bruta, pero Planos no la sabe leer (no es un escaneo que conozca): no hay capa 📷'
+          : h.sinBruta ? 'la copia bruta no trae el cuarto ' + (escNum(h.cu.i) ? h.cu.i : k) + ' de la depurada: no hay capa 📷' : 'la copia bruta de este cuarto no trae paredes: la capa 📷 sale vacía');
+        r.ok = false;
+      } else nCapas++;
+      var ok = r.ok && chk.ok;
+      if (!ok) todoOk = false;
+      nDif += r.dif.length;
+      e.ok = ok; e.sinCapa = sinCapa || undefined;
+      L.push('📷 ' + e.nombre + ' — del sobre de MXP Scan (' + (cuartos.length > 1 ? 'cuarto ' + (k + 1) + ' de ' + cuartos.length + ' · ' : '') + 'escaneo ' + (s.origen || '—') + (fDep ? ' · depurado el ' + fDep : '') + ' · importado el ' + hoy + ')');
+      // (U6 · U4) primero el resumen: ✅ o ❌, con la fecha en que se comprobó
+      if (ok) L.push('   ✅ Igual a lo que salió de MXP Scan (comprobado al importarlo, el ' + hoy + '): ' + r.pa[0] + ' de ' + r.pa[1] + ' paredes y ' + r.ab[0] + ' de ' + r.ab[1] + ' aberturas donde dice el sobre, a 1/16", nada sobra y las huellas cuadran' +
+        (h.r38 && h.r38.c ? ' (cada pared, por su raya: la cara de adentro de las del contorno y el centro de las de adentro)' : '') + '.');
+      else {
+        if (!chk.ok) L.push('   ❌ OJO: ' + chk.texto + (cuartos.length > 1 ? ' (la huella es de todo el sobre: no dice qué cuarto se tocó)' : '') + '. Se dibujó igual lo que trae, sin limpiar.');
+        if (r.dif.length) {
+          L.push('   ❌ No es igual a lo que dice el sobre (' + r.dif.length + ' diferencia' + (r.dif.length === 1 ? '' : 's') + '): ' + r.pa[0] + ' de ' + r.pa[1] + ' paredes y ' + r.ab[0] + ' de ' + r.ab[1] + ' aberturas en su sitio a 1/16".');
+          r.dif.slice(0, 40).forEach(function (t) { L.push('    – ' + t); });
+          if (r.dif.length > 40) L.push('    – y ' + (r.dif.length - 40) + ' más');
+        } else L.push('   ✅ Lo dibujado es lo que trae el sobre: ' + r.pa[0] + ' de ' + r.pa[1] + ' paredes y ' + r.ab[0] + ' de ' + r.ab[1] + ' aberturas, a 1/16".');
+      }
+      var cs = cambios.filter(function (c) { return c && typeof c === 'object' && (c.cuarto === h.cu.i || (c.cuarto == null && k === 0)); });
+      // los avisos de la limpieza (🔎 lo que no entró, 🔓 esquinas abiertas, 🧭 giro dudoso…) arriba y cortos: repiten cambios de abajo
+      var avisos = cs.filter(function (c) { return c.tipo === 'recibo'; }), reales = cs.filter(function (c) { return c.tipo !== 'recibo'; });
+      if (avisos.length) {
+        L.push('   ⚠️ Lo que avisó la limpieza de MXP Scan al depurarlo (míralo en el plano):');
+        avisos.slice(0, 12).forEach(function (c) { var t = String(c.que || '').replace(/\s+/g, ' ').trim(); L.push('    · ' + (t.length > 170 ? t.slice(0, 168) + '…' : t)); });
+      }
+      L.push('   Planos no lo volvió a limpiar: lo dibujó tal cual' + (h.r38 && h.r38.c ? ' (con el grueso de las paredes: 🧱 abajo)' : '') + ' y solo lo corrió ' + escPulg(h.tx) + ', ' + escPulg(h.ty) + ' para ponerlo en la hoja (sin girarlo ni cambiarle la forma). ' +
+        (sinCapa ? '❌ Sin capa 📷: ' + r.dif[r.dif.length - 1] + '.'
+          : 'Debajo va la capa 📷 con la copia bruta (gris, no cuenta): ' + escCuentaTxt(e.crudo) + ', puesta con el giro (' + (Math.round(e.giro * 100) / 100) + '°) y el traslado del sobre.'));
+      var t38 = f38RenglonSobre(h.r38);     // (F38) cuántas tomó como del contorno (hacia afuera) y cuántas de adentro
+      // (C2) lo de la precisión va en el mismo renglón, una vez (U6: el Recibo corto)
+      if (t38 || (k === 0 && tPrec)) L.push((t38 || '  ') + (k === 0 && tPrec ? ' ' + tPrec : ''));
+      /* (G5 · S8, 22/12/2026) un sobre hecho con la limpieza de antes de F37 trae los anchos a la pulgada
+         (todos enteros) aunque su copia bruta no: el sobre está bien, pero conviene sacarlo otra vez. */
+      var abS = (Array.isArray(h.cu.aberturas) ? h.cu.aberturas : []).filter(function (a) { return a && escNum(a.ancho); });
+      if (abS.length && abS.every(function (a) { return a.ancho === Math.round(a.ancho); }) && (e.crudo.ab || []).some(function (a) { return escNum(a[2]) && Math.abs(a[2] - Math.round(a[2])) > 1 / 32 + 1e-3; }))
+        L.push('   📏 Este sobre se hizo con una limpieza vieja: sus puertas y ventanas vienen con el ancho a la pulgada, y el escaneo las trae a 1/16". Vuelve a sacar el sobre para tenerlas justas.');
+      // (U6) la IA: si revisó, si quedó pendiente o si no revisó
+      var hizo = ronda.filter(function (r) { return r.via === 'cerebro' || r.modelo; }).slice(-1)[0];
+      var iaTxt = hizo ? '🤖 La IA (' + String(hizo.modelo || 'cerebro').slice(0, 40) + ') lo revisó' + (escFecha(hizo.fecha) ? ' el ' + escFecha(hizo.fecha) : '') + '.'
+        : rondas.some(function (r) { return r.estado === 'pendiente'; }) ? '🤖 La revisión de la IA quedó pendiente: no cambió nada.'
+        : !cs.some(function (c) { return c.quien === 'IA'; }) ? '🤖 La IA no revisó este sobre.' : '';
+      if (reales.length) {
+        var nIA = reales.filter(function (c) { return c.quien === 'IA'; }).length;
+        L.push('   Lo que cambió MXP Scan al depurarlo: ' + reales.length + ' cambio' + (reales.length === 1 ? '' : 's') + ' (' + (nIA ? nIA + ' de la IA, marcados 🤖' : 'todos de la regla') + '). ' +
+          (iaTxt ? iaTxt + ' ' : '') + 'Esta lista no lleva huella: es informativa.');
+        /* (U6) cada porqué se dice UNA vez: la primera, entero y con su número [n]; después, solo el
+           número. Los cambios con los mismos porqués van en un renglón. */
+        var numPq = {}, nPq = 0, grupos = [], porClave = {};
+        reales.forEach(function (c) {
+          var ia = c.quien === 'IA', partes = ia ? [String(c.por_que || '').replace(/\s+/g, ' ').trim()] : escPorQue(c.por_que).split(/\s*;\s*/);
+          var ns = partes.filter(Boolean).map(function (t) { var k = (ia ? 'IA|' : 'R|') + t; if (!numPq[k]) numPq[k] = { n: ++nPq, t: t, dicho: false }; return numPq[k]; });
+          var cl = (ia ? 'IA:' : 'R:') + ns.map(function (x) { return x.n; }).join(',');
+          if (!porClave[cl]) { porClave[cl] = { ia: ia, ns: ns, que: [] }; grupos.push(porClave[cl]); }
+          porClave[cl].que.push(String(c.que || '').replace(/\s+/g, ' ').trim());
+        });
+        grupos.slice(0, 40).forEach(function (gr) {
+          var q = gr.que.slice(0, 10).join('; ') + (gr.que.length > 10 ? '; y ' + (gr.que.length - 10) + ' más' : '');
+          var pq = gr.ns.map(function (x) { var t = '[' + x.n + ']' + (x.dicho ? '' : ' ' + x.t); x.dicho = true; return t; }).join('; ');
+          L.push('    – ' + (gr.ia ? '🤖 IA: ' : '') + (gr.que.length > 1 ? gr.que.length + ' cambios: ' : '') + q + (pq ? ' · por qué: ' + pq : ''));
+        });
+        if (grupos.length > 40) L.push('    – y ' + (grupos.length - 40) + ' renglones más (están en el sobre)');
+      } else L.push('   ' + escSinLista(h.cu, e, sinCapa) + (iaTxt ? ' ' + iaTxt : ''));
+      if (h.nMu) L.push('   Se pusieron ' + h.nMu + ' mueble(s) o aparato(s) del escaneo como referencia gris (OK a la pregunta).');
+      (Array.isArray(s.avisos) ? s.avisos : []).forEach(function (a) { if (k === 0) L.push('   📱 ' + String(a).replace(/\s+/g, ' ').trim()); });
+      e.recibo = L;
+      filas.push({ cuarto: h.cu.i, ok: ok, pa: r.pa, ab: r.ab, dif: r.dif, pose: e.pose.slice(), id: e.id });
+    });
+    escUltimo = { sobre: true, sinDepurar: false, ok: todoOk, huellas: chk, cuartos: filas, nDif: nDif, muebles: tot.mu };
+    var idsSobre = hechos.map(function (h) { return h.e.id; });
+    ultimoRecibo = reciboEscaneos(hechos.map(function (h) { return h.e; }));
+    escUltimoRec = { ids: idsSobre, resto: '', ws: escIdsDe(idsSobre) };
+    pintaPanelDer(); renderEscaneo();
+    // (U7) el aviso empieza con ✅ o ❌: así sale con su punto de color y se lee primero
+    setHint((todoOk ? '✅ Escaneo importado del sobre de MXP Scan: igual a lo que salió de MXP Scan · '
+      : '❌ Escaneo importado del sobre de MXP Scan, con diferencias: el RECIBO marca ' + nDif + (chk.ok ? '' : ' · ' + chk.corto) + ' — Plano y capas → Casa escaneada → Recibo · ') +
+      hechos.length + ' cuarto(s), ' + tot.pa + ' paredes y ' + tot.ab + ' aberturas, tal cual (Planos no lo volvió a limpiar)' +
+      (tot.mu ? ' + ' + tot.mu + ' muebles de referencia' : '') +
+      (nCapas ? ' · 📷 la copia bruta va debajo (gris, no cuenta)' : ' · ❌ sin capa 📷'));
+    if (!todoOk) uiAlert(ultimoRecibo);
+    scanNecTips(nombres);
+  }
+
+  /* ——— la lista de cuartos (Plano y capas → Casa escaneada) ——— */
+  function pintaEscLista() {
+    var box = document.getElementById('escLista'); if (!box) return;
+    var L = state.escaneos || [], vivas = escVivas();
+    /* (U4 · G9) el estado se calcula con cómo está el cuarto AHORA: «✅ del sobre» solo mientras
+       sus paredes siguen donde dice el sobre; si las cambiaste, si las borraste o si la capa ya no
+       lo sigue, lo dice */
+    var ests = L.map(function (e) {
+      var v = null; try { v = escVivo(e, vivas); } catch (eV) { v = null; }
+      var est;
+      if (e.origen === 'sobre') est = e.ok === false ? (e.sinCapa ? '❌ sin capa 📷' : '❌ sobre con diferencias')
+        : v && !v.vivas ? '✕ sin paredes (las borraste)' : v && !v.sigue ? '⚠️ la capa ya no sigue a su cuarto'
+        : v && v.total != null && !v.igual ? '✏️ del sobre, cambiado después' : '✅ del sobre';
+      else est = (e.origen === 'sobre-sin-depurar' ? 'sobre sin depurar: limpiado aquí' : 'archivo viejo: limpiado aquí') +
+        (v && !v.vivas ? ' · sin paredes' : v && !v.sigue ? ' · la capa ya no sigue a su cuarto' : '');
+      if (e.pose && e.pose[3] === -1) est += ' · ⇋ volteado';
+      return est;
+    });
+    var firma = L.map(function (e, i) { return e.id + ':' + e.nombre + ':' + ests[i]; }).join('|');
+    if (box.getAttribute('data-firma') === firma) return;
+    box.setAttribute('data-firma', firma);
+    box.hidden = !L.length;
+    box.innerHTML = !L.length ? '' : '<div class="escTit">📷 Escaneos de esta hoja (capa gris: no cuenta, no se agarra)</div>' + L.map(function (e, i) {
+      var est = ests[i];
+      return '<div class="escFila" data-esc="' + esc(e.id) + '"><span class="escNom">📷 ' + esc(e.nombre) + '</span><span class="escEst">' + esc(est) + '</span>' +
+        '<span class="escBtns"><button type="button" class="touch" data-acc="recibo" title="El 📋 Recibo de este cuarto">📋</button>' +
+        '<button type="button" class="touch" data-acc="sel" title="Selecciona las paredes, el nombre y las cotas del cuarto (para moverlo)">Seleccionar</button>' +
+        '<button type="button" class="touch" data-acc="quita" title="Quita la capa 📷 de este cuarto (las paredes se quedan; Ctrl+Z la devuelve)">✕</button></span></div>';
+    }).join('');
+  }
+  (function () {
+    var box = document.getElementById('escLista'); if (!box) return;
+    box.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.closest && ev.target.closest('button[data-acc]'); if (!b) return;
+      var fila = b.closest('[data-esc]'), id = fila && fila.getAttribute('data-esc');
+      var e = (state.escaneos || []).filter(function (x) { return x.id === id; })[0]; if (!e) return;
+      var acc = b.getAttribute('data-acc');
+      if (acc === 'recibo') { uiAlert(reciboEscaneos([e])); return; }
+      if (acc === 'sel') {
+        /* (U2) las paredes del cuarto (después de 🧲 Soldar también las fundidas y las partidas: ver
+           escDespuesDeSoldar), y el nombre, los SQ FT, las cotas y los muebles que caen dentro de la
+           caja del cuarto o de su capa. Si del cuarto queda poco, avisa antes de seleccionar a medias. */
+        var vivas = escVivas(), refs = [], x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, Lsel = 0;
+        var caja = function (x, y) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
+        e.ids.forEach(function (wid) { var w = vivas[wid]; if (!w || refs.some(function (r) { return r.id === w.id; })) return; refs.push({ kind: 'wall', id: w.id }); caja(w.x1, w.y1); caja(w.x2, w.y2); Lsel += Math.hypot(w.x2 - w.x1, w.y2 - w.y1); });
+        if (!refs.length) { setHint('📷 ' + e.nombre + ': ya no quedan paredes de este cuarto en la hoja (✕ quita la capa)'); return; }
+        var rp = poseDe(e, vivas), Lcapa = escNum(e.L0) ? e.L0 : 0;      // L0 = el largo de sus paredes al importarlo (escalado si se calibró)
+        e.crudo.pa.forEach(function (q) { var a = escTxC(rp.pose, e, q[0], q[1]), b = escTxC(rp.pose, e, q[2], q[3]); caja(a[0], a[1]); caja(b[0], b[1]); });
+        var dentro = function (x, y) { return x >= x0 - 2 && x <= x1 + 2 && y >= y0 - 2 && y <= y1 + 2; };
+        state.texts.forEach(function (t) { if (dentro(t.x, t.y)) refs.push({ kind: 'text', id: t.id }); });
+        (state.dims || []).forEach(function (d) { if (dentro(d.x1, d.y1) && dentro(d.x2, d.y2)) refs.push({ kind: 'dim', id: d.id }); });
+        (state.symbols || []).forEach(function (sy) { if (dentro(sy.x, sy.y)) refs.push({ kind: 'symbol', id: sy.id }); });
+        (state.areas || []).forEach(function (ar) { if (Array.isArray(ar.pts) && ar.pts.length && ar.pts.every(function (q) { return dentro(q[0], q[1]); })) refs.push({ kind: 'area', id: ar.id }); });
+        var poco = !rp.sigue || (Lcapa > 0 && Lsel < 0.5 * Lcapa);
+        if (poco) {
+          uiConfirm('📷 De ' + e.nombre + ' ya no queda el cuarto entero: ' + (rp.sigue ? 'sus paredes suman ' + Math.round(100 * Lsel / Lcapa) + ' % del largo del escaneo' : 'la capa ya no sigue a su cuarto') +
+            '.\n\nSi lo arrastras así, puedes arrancar paredes de la casa.\n\nOK = seleccionar lo que queda · Cancelar = no seleccionar', function (ok) { if (ok) ponSel(refs, true); });
+          return;
+        }
+        ponSel(refs, true);
+        return;
+      }
+      if (acc === 'quita') {
+        uiConfirm('¿Quito la capa 📷 de ' + e.nombre + '?\n\nLas paredes se quedan como están. Ctrl+Z la devuelve.', function (ok) {
+          if (!ok) return;
+          pushUndo();
+          state.escaneos = state.escaneos.filter(function (x) { return x.id !== e.id; });
+          // (NUBE-L1, 22/12) quitada a propósito: otro aparato que la tenga no la repone al traer esta versión
+          state.project.escFuera = (Array.isArray(state.project.escFuera) ? state.project.escFuera : []).filter(function (x) { return x !== e.id; }).concat([e.id]).slice(-200);
+          refresh(); pintaPanelDer();
+          setHint('📷 Capa de ' + e.nombre + ' quitada (Ctrl+Z la devuelve)');
+        });
+      }
+    });
+  })();
+  // ganchos SOLO para las pruebas automáticas (tools/prueba-f36-sobre.js)
+  window.__escaneosDbg = {
+    lista: function () { var v = escVivas(); return (state.escaneos || []).map(function (e) { var r = poseDe(e, v); return { e: JSON.parse(JSON.stringify(e)), pose: r.pose, sigue: r.sigue }; }); },
+    // la capa como la dibuja la pantalla: cada raya del DOM pasada al mundo (getScreenCTM)
+    capa: function (id) {
+      var g = document.querySelector('#gEscaneo g[data-esc="' + id + '"]'); if (!g) return null;
+      var inv = G.world.getScreenCTM().inverse(), pt = svg.createSVGPoint();
+      var aM = function (m, x, y) { pt.x = x; pt.y = y; var q = pt.matrixTransform(m); return [q.x, q.y]; };
+      var out = { pa: [], ab: [] };
+      [].slice.call(g.querySelectorAll('line')).forEach(function (l) {
+        var m = inv.multiply(l.getScreenCTM()), a = aM(m, +l.getAttribute('x1'), +l.getAttribute('y1')), b = aM(m, +l.getAttribute('x2'), +l.getAttribute('y2'));
+        (l.classList.contains('escPa') ? out.pa : out.ab).push({ i: +l.getAttribute('data-i'), x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
+      });
+      return out;
+    },
+    sinCaptura: function (b) { escCapturaOff = !!b; },
+    // selecciona TODO lo de la hoja (paredes, textos, cotas), como el marco sobre la casa entera
+    selTodo: function () {
+      var refs = [];
+      state.walls.forEach(function (w) { refs.push({ kind: 'wall', id: w.id }); });
+      state.texts.forEach(function (t) { refs.push({ kind: 'text', id: t.id }); });
+      (state.dims || []).forEach(function (d) { refs.push({ kind: 'dim', id: d.id }); });
+      ponSel(refs, false); return refs.length;
+    },
+    selRefs: function () { return selGroup ? selGroup.map(function (r) { return { kind: r.kind, id: r.id }; }) : (sel ? [{ kind: sel.kind, id: sel.id }] : []); },
+    vivo: function (id) { var e = (state.escaneos || []).filter(function (x) { return x.id === id; })[0]; return e ? escVivo(e) : null; },
+    estados: function () { pintaEscLista(); return [].slice.call(document.querySelectorAll('#escLista .escFila')).map(function (f) { return f.querySelector('.escNom').textContent + ' | ' + f.querySelector('.escEst').textContent; }); },
+    canon: function (v) { return sobreCanon(v); },
+    sha256Js: function (t) { return sha256Js(escUtf8(t)); },
+    sha256: function (t) { return sha256Hex(escUtf8(t)); },
+    recibo: function () { return reciboEscaneos(state.escaneos); },
+    ultimo: function () { return escUltimo ? JSON.parse(JSON.stringify(escUltimo)) : null; },
+    // arma la hoja de imprimir como lo hace el botón (con la casilla tal como está) y dice si lleva la capa
+    papel: function () {
+      var cb = document.getElementById('salEscaneo');
+      escEnPapel = !!(cb && cb.checked);
+      var cont = document.createElement('div'); cont.style.cssText = 'position:fixed;left:-60000px;top:0';
+      document.body.appendChild(cont);
+      try {
+        buildPrintFrame(cont);
+        var g = cont.querySelector('[id$="gEscaneo"]');
+        return { capa: !!g, rayas: g ? g.querySelectorAll('line').length : 0, conVE: g ? g.querySelectorAll('[vector-effect]').length : 0, visible: g ? getComputedStyle(g).display !== 'none' : false };
+      } finally { escEnPapel = false; document.body.removeChild(cont); }
+    },
+    render: function () { renderEscaneo(); }
+  };
+
   function scanFurnCount(o) {
     var n = 0;
     function cnt(list) { (list || []).forEach(function (s) { if (FURN_NAMES[catKey(s.category)]) n++; }); }
@@ -22598,11 +27324,39 @@
     }
 
     // 2) enderezar el ruido de 1-5° contra las familias de la propia pieza
+    /* (F28, 18/12/2026) Desde 0.3°, no desde 0.6°: con las puntas
+       redondeadas a la pulgada no se podía dejar una pared mejor que ~0.5°,
+       así que no valía la pena tocar las de 0.4°; ahora se trabaja sin
+       redondear y una pared buena de 0.4° sí queda exacta. El CANDADO es el
+       mismo de siempre: si no baja 0.3° o más, la pieza vuelve como vino. */
     rep.ruido0 = ruidoDePieza(W);
-    if (rep.ruido0 >= 0.6 && W.length >= 3) {
+    if (rep.ruido0 >= 0.3 && W.length >= 3) {
       var foto = W.map(function (w) { return { w: w, x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 }; });
-      var r = rectificarYcerrar(W);
+      /* (rep. F28, 19/12/2026) el candado mide cada pared contra la dirección
+         de SU familia de ANTES de limpiar (la misma a la que la endereza
+         rectificarYcerrar; a 0/90 exactos si quedó a <1° de los ejes). Antes
+         volvía a agrupar después de limpiar, y una pared que la soldadura
+         torcía más de 8° pasaba a ser «otra familia» con ruido 0: la cara de
+         una pilastra quedaba en diagonal a 9.4° y el candado decía «mejoró». */
+      var famAntes = {};
+      gruposDir(W).forEach(function (g) {
+        var a = dist90(g.a, 0) < 1 ? 0 : g.a;
+        g.ws.forEach(function (w) { famAntes[w.id] = a; });
+      });
+      enLimpieza = true;
+      var r;
+      try { r = rectificarYcerrar(W, { min: 0.3, ejes: true }); } finally { enLimpieza = false; }
       rep.ruido1 = ruidoDePieza(W);
+      W.forEach(function (w) {
+        /* (revisión 19/12/2026, B2) solo las familias de los ejes (o a menos de 8°
+           de ellos). Una diagonal de verdad —un chaflán es una familia de UNA
+           pared— gira unos grados al soldar sus puntas a las vecinas ya
+           derechas, y eso no es ruido: contándolo, el candado devolvía el cuarto
+           como vino y el chaflán quedaba suelto o 2–8" más largo. */
+        if (famAntes[w.id] == null || dist90(famAntes[w.id], 0) > 8 || Math.hypot(w.x2 - w.x1, w.y2 - w.y1) < 1) return;
+        var t = ((Math.atan2(w.y2 - w.y1, w.x2 - w.x1) * 180 / Math.PI % 90) + 90) % 90;
+        rep.ruido1 = Math.max(rep.ruido1, dist90(t, famAntes[w.id]));
+      });
       // 🔒 CANDADO: si no mejoró de verdad, la pieza vuelve EXACTA a como vino
       if (rep.ruido1 > rep.ruido0 - 0.3) {
         foto.forEach(function (o) { o.w.x1 = o.x1; o.w.y1 = o.y1; o.w.x2 = o.x2; o.w.y2 = o.y2; });
@@ -22624,7 +27378,74 @@
     return rep;
   }
 
+  /* (F28) Envoltura: mientras dura la importación se trabaja sin redondear
+     (scanFino) y, ya cuadrado y limpio, cada punta nueva se redondea a
+     1/16" (las cotas automáticas de la importación también). Solo toca lo
+     que entra ahora: las obras ya importadas no se mueven. */
+  /* (I11, 22/12/2026) la limpieza puede dejar una pared chica (un chaflán con mucho ruido) con sus dos
+     puntas en el mismo sitio: 0" de largo. Se quita y el 📋 Recibo lo dice. */
+  function quitaCeros(ws) {
+    var mal = ws.filter(function (w) { return Math.hypot(w.x2 - w.x1, w.y2 - w.y1) < 1 / 16 - 1e-9 && !(state.openings || []).some(function (o) { return o.wallId === w.id; }); });
+    if (!mal.length) return ws;
+    reciboCero += mal.length;
+    state.walls = state.walls.filter(function (w) { return mal.indexOf(w) < 0; });
+    return ws.filter(function (w) { return mal.indexOf(w) < 0; });
+  }
   function importRoomScan(o, opts) {
+    if (scanFino) return importRoomScanCore(o, opts);      // anidada (cuartos sueltos)
+    var antesW = {}, antesD = {};
+    state.walls.forEach(function (w) { antesW[w.id] = 1; });
+    (state.dims || []).forEach(function (d) { antesD[d.id] = 1; });
+    reciboGiro = [];
+    reciboEsc = []; escScan = []; pedScan = []; reciboTramos = []; reciboQuiebres = []; reciboDudas = []; escFiel = false; nombraEsc = null;
+    incScan = []; reciboInc = []; pasScan = [];
+    reciboAber = []; abrScan = []; reciboAnchos = []; reciboCero = 0;
+    dimsScan = [];
+    f38Huellas = []; f38Hechas = {}; f38Activa = false; f38Rec = f38Cero(); f38Rec.esq = [];     // (F38)
+    scanFino = true;
+    var res = null;
+    try { return (res = importRoomScanCore(o, opts)); }
+    finally {
+      var esc = cierraEscalones();          // 🪜 ya limpio: se cierran los escalones
+      if (res && esc.length) res.walls = (res.walls || 0) + esc.length;
+      /* (revisión 19/12/2026, A4) un escalón que buscaEscalones apuntó como «no se
+         conservó» y que después la microSolda dejó como escalón «≈» (con su tramo)
+         salía en el Recibo dos veces: como dejado y como perdido. Se queda el
+         dejado. */
+      reciboQuiebres = reciboQuiebres.filter(function (qb) {
+        return qb.wx == null || !reciboEsc.some(function (e) {
+          return e.px != null && (!e.fd || !qb.fd || e.fd === qb.fd) && Math.hypot(e.px - qb.wx, e.py - qb.wy) <= Math.max(6, qb.L + 2);
+        });
+      });
+      /* (RI7, 22/12/2026) un tramito del archivo que la limpieza volvió a poner al final, como tramo de unión
+         (en el mismo sitio y del mismo largo), SÍ está dibujado: no va en «no se dibujaron» ni como tramo nuevo. */
+      reciboTramos = reciboTramos.filter(function (t) {
+        var e = t.px == null ? null : reciboEsc.filter(function (q) {
+          return !q.recup && q.px != null && (!q.fd || q.fd === t.fd) && Math.abs(q.L - t.L) <= 0.75 && Math.hypot(q.px - t.px, q.py - t.py) <= Math.max(2, t.L / 2);
+        })[0];
+        if (e) e.recup = true;
+        return !e;
+      });
+      scanFino = false; escFiel = false; nombraEsc = null;
+      // (I6) ↗ los inclinados que siguen en el plano, al Recibo; la lista se vacía (fuera de la importación no hay)
+      cierraInclinados();
+      reciboInc = incScan.filter(function (e) { return state.walls.indexOf(e.w) >= 0; })
+        .map(function (e) { return { L: e.L, sube: e.sube, nombre: e.nombre || '(sin nombre)' }; });
+      incScan = [];
+      redondeaPieza(state.walls.filter(function (w) { return !antesW[w.id]; }));
+      var nCero = reciboCero;
+      quitaCeros(state.walls.filter(function (w) { return !antesW[w.id]; }));      // (I11)
+      if (res && reciboCero > nCero) res.walls = (res.walls || 0) - (reciboCero - nCero);
+      // (F38) ya limpio y a 1/16": las del contorno crecen hacia afuera (solo lo que dibujó buildFloor)
+      if (f38Activa) f38Corre(state.walls.filter(function (w) { return !antesW[w.id]; }), f38Huellas);
+      f38Huellas = []; f38Activa = false;
+      aberturasEnSuSitio();                 // 🚪 cada abertura a su sitio en el mundo, sobre su pared ya limpia
+      dimsSiguenPared();
+      redondeaPieza((state.dims || []).filter(function (d) { return !antesD[d.id]; }));
+      try { refresh(); } catch (e) {}
+    }
+  }
+  function importRoomScanCore(o, opts) {
     opts = opts || {};
     // OJO: el CapturedStructure REAL de Apple también trae "floors" (las
     // superficies de piso). Solo es un proyecto OpenPlan3D si sus pisos
@@ -22638,7 +27459,7 @@
     var srcRooms = Array.isArray(o.rooms) ? o.rooms : [];
     var metaAll = (o.mxpMeta && Array.isArray(o.mxpMeta.rooms)) ? o.mxpMeta.rooms : [];
     // si el cuarto se escaneó sin ponerle nombre con los chips, se usa el
-    // NOMBRE DEL ARCHIVO (Edgar los nombra descriptivos: "Caroline_office")
+    // NOMBRE DEL ARCHIVO (Edgar los nombra descriptivos: "CasaA_office")
     if (opts.fileName && metaAll.length === 1 && !metaAll[0].name) {
       var fnm = String(opts.fileName).replace(/\.[^.]*$/, '')
         .replace(/^[0-9a-f]{6,}[-_]/i, '')
@@ -22664,19 +27485,26 @@
         };
         var idsAntes = {};
         state.walls.forEach(function (w) { idsAntes[w.id] = 1; });
+        if (escImport) escImport.cuarto = ri;          // (F36) la capa 📷 sabe qué cuarto del archivo es
         var n = importRoomScan(sub, opts);
         // 🧹 limpieza silenciosa de ESTA pieza (nunca de toda la hoja: cada
         // cuarto tiene sus propias familias de dirección)
         var nuevos = {};
         state.walls.forEach(function (w) { if (!idsAntes[w.id]) nuevos[w.id] = 1; });
         var lp = limpiaPiezaImportada(nuevos);
-        if (lp) {
+        /* (F28) la importación del cuarto (arriba) YA pasó su limpieza; esta
+           segunda casi nunca encuentra nada. El Recibo solo contaba esta, así
+           que un cuarto enderezado salía como si nadie lo hubiera tocado. Se
+           suman las dos (un cuarto cuenta una sola vez). */
+        var li = n.limpio || null;
+        if (lp || li) {
           totS.limpio = totS.limpio || { enderezadas: 0, cabitos: 0, puntas: 0, mejoradas: 0, revertidas: 0 };
-          totS.limpio.enderezadas += lp.enderezadas;
-          totS.limpio.cabitos += lp.cabitos;
-          totS.limpio.puntas += lp.puntas;
-          if (lp.revertido) totS.limpio.revertidas++;
-          else if (lp.ruido0 - lp.ruido1 > 0.3) totS.limpio.mejoradas++;
+          totS.limpio.enderezadas += (li ? li.enderezadas : 0) + (lp ? lp.enderezadas : 0);
+          totS.limpio.cabitos += (li ? li.cabitos : 0) + (lp ? lp.cabitos : 0);
+          totS.limpio.puntas += (li ? li.puntas : 0) + (lp ? lp.puntas : 0);
+          var mejoro = (li && li.mejoradas) || (lp && !lp.revertido && lp.ruido0 - lp.ruido1 > 0.3);
+          if (mejoro) totS.limpio.mejoradas++;
+          else if ((li && li.revertidas) || (lp && lp.revertido)) totS.limpio.revertidas++;
         }
         ['walls', 'doors', 'windows', 'furn'].forEach(function (k2) { totS[k2] += n[k2] || 0; });
         totS.names = totS.names.concat(n.names || []);
@@ -22694,11 +27522,21 @@
       dx /= dl; dz /= dl;
       return { x1: cx - dx * L / 2, y1: cy - dz * L / 2, x2: cx + dx * L / 2, y2: cy + dz * L / 2, cx: cx, cy: cy, w: L };
     }
+    /* (revisión 19/12/2026, R8) de abajo a arriba (pulgadas desde el piso del
+       teléfono): transform[13] es el centro en metros y dimensions[1] el alto.
+       Una ventana alta (transom, clerestorio) va en el MISMO sitio del plano que
+       la puerta de abajo; sin la altura se borraba como «encimada». */
+    function alturas(s, a) {
+      var f = s.transform ? flat(s.transform) : null, h = s.dimensions && s.dimensions[1];
+      if (!f || typeof f[13] !== 'number' || !(h > 0)) return a;
+      a.z0 = (f[13] - h / 2) * M2IN; a.z1 = (f[13] + h / 2) * M2IN;
+      return a;
+    }
     var totals = { walls: 0, doors: 0, windows: 0, furn: 0, floors: 0, names: [] };
     // ⚖️ AUDITORÍA 08/28: el archivo trae las paredes DOS VECES —
     //   rooms[].walls = lo que capturó el sensor (LO QUE DIBUJA MX SCAN)
     //   walls (raíz)  = lo que devolvió el StructureBuilder de Apple
-    // Medido en los 13 escaneos de Caroline: casi siempre idénticas, pero el
+    // Medido en los 13 escaneos de la casa A: casi siempre idénticas, pero el
     // StructureBuilder BORRA paredes (Master Bedroom −1, living/dining −2) y
     // funde tramos (closet: una pared cambió 31"). Con UN SOLO cuarto el
     // StructureBuilder no aporta nada (no hay nada que entrelazar) y sí
@@ -22751,13 +27589,25 @@
          una versión "arreglada" del contorno, que es justo lo que él pidió
          que no se hiciera. Con él se van dirClusters/clusterDelta/
          squarePoly/snapWallDir, que solo vivían ahí. */
-      if (!fd.walls.length) return;
+      if (!fd.walls.length) {
+        (fd.tramos || []).forEach(function (t) { reciboTramos.push({ L: t.L, nombre: '(sin nombre)' }); });
+        return;
+      }
       // los puntos de los polígonos de cuarto (y la huella exterior)
       // giran junto con las paredes
       var polyPts = [];
       (fd.polys || []).forEach(function (rp) { polyPts = polyPts.concat(rp.pts); });
       (fd.outer || []).forEach(function (op) { polyPts = polyPts.concat(op); });
-      var rot = redrawScan(fd.walls, fd.drs.concat(fd.wins, fd.labels, fd.furn, polyPts), fd.faithful);
+      (fd.tramos || []).forEach(function (t) { polyPts.push(t.p, t.q); });     // (🪜) los tramitos también
+      escFiel = !!fd.faithful;
+      // (F36) un punto ancla en el (0,0) del teléfono: gira con todo lo demás y dice dónde quedó el
+      // archivo, para poner la capa 📷 en el mismo marco. El centro del giro sale solo de las paredes.
+      var escAncla = { cx: 0, cy: 0 };
+      var rot = redrawScan(fd.walls, fd.drs.concat(fd.wins, fd.labels, fd.furn, polyPts, [escAncla]), fd.faithful);
+      // (I1/I2) lo que trae el archivo, ya girado y ANTES de tocarlo: el 📋 Recibo lo compara con lo dibujado
+      var crudoPas = (scanFino && fd.faithful) ? fd.walls.map(function (w) { return { x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 }; }) : null, pasFd = null;
+      reciboQuiebres.forEach(function (qb) { if (!qb.fd) qb.fd = fd; });    // (🪜) los que apuntó redrawScan
+      var giroPiso = giroUltimo;
       if (fd.faithful) {
         // MODO FIEL (pedido de Edgar, y tiene razon): las paredes se
         // dibujan EXACTAS como las entrega el escaneo — lo MISMO que se
@@ -22765,6 +27615,16 @@
         // derecha y soldar pelos de esquina de <7". Cada paso de
         // "arreglar" (enderezar/fusionar/cuadrar) era donde se perdia
         // la informacion.
+        // (rep. F28) los pedazos de una misma pared, corridos décimas de
+        // pulgada, a su eje común ANTES de soldar (si no, la soldadura los
+        // unía en el promedio y los dejaba ladeados — ver alineaPedazos)
+        // (revisión 19/12/2026) 👣 y los dos miran la HUELLA del piso: ella dice
+        // si dos pedazos seguidos son una pared recta o un escalón, y cuánto mide
+        var huellas = (fd.polys || []).map(function (rp) { return rp.pts; }).concat(fd.outer || []).map(limpiaHuella);
+        alineaPedazos(fd.walls, huellas);
+        buscaEscalones(fd.walls, 7, fd.tramos, false, huellas);    // 🪜 un escalón de 1"–6" no es un pelo de esquina
+        reciboQuiebres.forEach(function (qb) { if (!qb.fd) qb.fd = fd; });
+        reciboDudas.forEach(function (qb) { if (!qb.fd) qb.fd = fd; });      // (I5)
         weldCorners(fd.walls, 7);
       } else {
         mergeParallelWalls(fd.walls);
@@ -22801,11 +27661,41 @@
       var ox = baseX - minx, oy = baseY - miny;
       var byRid = {};
       var newWalls = fd.walls.map(function (w) {
-        var nw = { id: uid(), x1: Math.round(w.x1 + ox), y1: Math.round(w.y1 + oy), x2: Math.round(w.x2 + ox), y2: Math.round(w.y2 + oy), type: 'drywall', t: w.t || 4.5 };
+        // (F28) sin redondear todavía: se cuadra primero y se redondea a 1/16"
+        // al final de la importación (redondeaPieza)
+        var nw = { id: uid(), x1: rIn(w.x1 + ox), y1: rIn(w.y1 + oy), x2: rIn(w.x2 + ox), y2: rIn(w.y2 + oy), type: 'drywall', t: w.t || 4.5 };
         (w.rids || (w.rid ? [w.rid] : [])).forEach(function (rid) { byRid[rid] = nw; });
         return nw;
       });
+      escScan.forEach(function (e) {        // 🪜 los escalones siguen a sus paredes ya puestas
+        var ia = fd.walls.indexOf(e.a), ib = fd.walls.indexOf(e.b);
+        if (ia >= 0 && ib >= 0) { e.a = newWalls[ia]; e.b = newWalls[ib]; e.fd = fd; }
+      });
+      incScan.forEach(function (e) {        // (I6) ↗ y los pedazos inclinados amarrados
+        var iw = fd.walls.indexOf(e.w);
+        if (iw < 0) return;
+        e.w = newWalls[iw]; e.fd = fd;
+        e.at.forEach(function (a) { var ia2 = fd.walls.indexOf(a.N); if (ia2 >= 0) a.N = newWalls[ia2]; });
+      });
+      pedScan.forEach(function (e) {        // 👣 y los pedazos que la huella dice que son una pared
+        var ia = fd.walls.indexOf(e.a), ib = fd.walls.indexOf(e.b);
+        if (ia >= 0 && ib >= 0) { e.a = newWalls[ia]; e.b = newWalls[ib]; }
+      });
       state.walls = state.walls.concat(newWalls);
+      // (F38) las huellas del piso de esta pieza, en el mundo: dicen de qué lado de cada pared está el cuarto
+      var hu38 = (fd.polys || []).map(function (rp) { return rp.pts.map(function (p) { return [p.cx + ox, p.cy + oy]; }); })
+        .concat((fd.outer || []).map(function (op) { return op.map(function (p) { return [p.cx + ox, p.cy + oy]; }); }));
+      f38Activa = true;
+      if (!fd.redondear) f38Huellas = f38Huellas.concat(hu38);
+      // (I1/I2) las paredes del archivo y la huella, en el mundo, para auditaPasada (varios pisos: cada uno contra los suyos)
+      if (crudoPas) {
+        pasFd = { C: crudoPas.map(function (w) { return { x1: w.x1 + ox, y1: w.y1 + oy, x2: w.x2 + ox, y2: w.y2 + oy }; }), H: hu38,
+          piso: fd.redondear ? (totals.pisosW || []).length : null, nom: null };
+        pasScan.push(pasFd);
+      }
+      // (🚪 parte 3) primero cada abertura busca su pared; luego se juntan las
+      // partidas y se quitan las encimadas; luego se ponen, apuntando su centro
+      var cands = [];
       function attach(list, isWin) {
         list.forEach(function (d) {
           var px = d.cx + ox, py = d.cy + oy;
@@ -22819,15 +27709,56 @@
             if (!best || best.r.d > 18) return;
             wall = best.w;
           }
-          scanPlaceOpening(wall, px, py, d.w, d.type, totals, isWin, newWalls);
+          cands.push({ d: d, wall: wall, px: px, py: py, w: d.w || 36, isWin: isWin });
         });
       }
       attach(fd.drs, false); attach(fd.wins, true);
+      if (fd.faithful && scanFino) {          // (C4) la abertura que pasa la junta de dos pedazos en línea
+        var unidas = unePorAbertura(cands, newWalls);
+        if (unidas.length) state.walls = state.walls.filter(function (w) { return unidas.indexOf(w) < 0; });
+      }
+      juntaAberturas(cands, newWalls, fd);
+      cands.forEach(function (c) {
+        if (c.fuera) return;
+        var fino = {}, op = scanPlaceOpening(c.wall, c.px, c.py, c.w, c.d.type, totals, c.isWin, newWalls, fino);
+        if (op) abrScan.push({ o: op, px: fino.x, py: fino.y, w0: c.w, wall: c.wall, fd: fd });
+        else if (scanFino) reciboAnchos.push({ win: c.isWin, w0: c.w, w1: null, tramo: fino.tramo, px: c.px, py: c.py, wall: c.wall, fd: fd });
+      });
       // habitaciones: nombre + sq ft en el centro, y tipo de pared (exterior=block)
-      if (fd.polys && fd.polys.length) {
-        totals.names = totals.names.concat(scanRoomsFromPolys(newWalls, fd.polys, ox, oy, fd.outer, fd.noType));
-      } else {
-        totals.names = totals.names.concat(scanRoomsPost(newWalls, fd.labels, ox, oy));
+      var nomsPiso = (fd.polys && fd.polys.length)
+        ? scanRoomsFromPolys(newWalls, fd.polys, ox, oy, fd.outer, fd.noType)
+        : scanRoomsPost(newWalls, fd.labels, ox, oy);
+      totals.names = totals.names.concat(nomsPiso);
+      // (🪜) dónde quedó cada escalón, y los tramitos y quiebres que no entraron, para el 📋 Recibo
+      // (si el cuarto no casó su nombre por área pero el archivo trae uno solo, se usa ése)
+      var nomsZ = nomsPiso.length ? nomsPiso : (metaAll.length === 1 && metaAll[0] && metaAll[0].name ? [String(metaAll[0].name).toUpperCase()] : []);
+      nombraEsc = function (px, py) { return zonaDe(px, py, fd, ox, oy, nomsZ); };
+      if (pasFd) pasFd.nom = nombraEsc;      // (I1/I2)
+      escScan.forEach(function (e) {
+        if (e.fd !== fd) return;
+        e.nombre = zonaDe((e.a['x' + e.ea] + e.b['x' + e.eb]) / 2, (e.a['y' + e.ea] + e.b['y' + e.eb]) / 2, fd, ox, oy, nomsZ);
+      });
+      (fd.tramos || []).forEach(function (t) {
+        if (!t.recup) reciboTramos.push({ L: t.L, fd: fd, px: (t.p.cx + t.q.cx) / 2 + ox, py: (t.p.cy + t.q.cy) / 2 + oy, nombre: zonaDe((t.p.cx + t.q.cx) / 2 + ox, (t.p.cy + t.q.cy) / 2 + oy, fd, ox, oy, nomsZ) });
+      });
+      reciboQuiebres.forEach(function (qb) {
+        if (qb.fd === fd && !qb.nombre) { qb.nombre = zonaDe(qb.px + ox, qb.py + oy, fd, ox, oy, nomsZ); qb.wx = qb.px + ox; qb.wy = qb.py + oy; }
+      });
+      incScan.forEach(function (e) {         // (I6)
+        if (e.fd === fd && !e.nombre) e.nombre = zonaDe((e.w.x1 + e.w.x2) / 2, (e.w.y1 + e.w.y2) / 2, fd, ox, oy, nomsZ);
+      });
+      reciboDudas.forEach(function (qb) {    // (I5)
+        if (qb.fd === fd && !qb.nombre) qb.nombre = zonaDe(qb.px + ox, qb.py + oy, fd, ox, oy, nomsZ);
+      });
+      reciboAber.concat(reciboAnchos, abrScan).forEach(function (a) {      // (🚪) dónde quedó lo que se juntó o se quitó (y cada abertura, por si cambia de ancho)
+        if (a.fd !== fd || a.nombre) return;
+        a.nombre = zonaDe(a.px, a.py, fd, ox, oy, nomsZ);
+        a.ft = Math.max(1, Math.round(Math.hypot(a.wall.x2 - a.wall.x1, a.wall.y2 - a.wall.y1) / 12));
+      });
+      // (F28) giro dudoso: dos familias casi del mismo largo → al Recibo
+      if (giroPiso && giroPiso.dudoso) {
+        reciboGiro.push({ nombre: (nomsPiso || []).join(' / ') || '(sin nombre)', ft: giroPiso.ft,
+          ft2: giroPiso.dudoso.ft2, sep: giroPiso.dudoso.sep });
       }
       if (opts.furniture) {
         fd.furn.forEach(function (fo) {
@@ -22861,8 +27792,15 @@
           totals.furn++;
         });
       }
+      // (F28) varios pisos: cada uno se va a su hoja antes de que acabe la
+      // importación, así que se redondea aquí (sin limpieza no hay más pasos)
+      if (fd.redondear) { newWalls = newWalls.concat(cierraEscalones()); cierraInclinados(); redondeaPieza(newWalls); newWalls = quitaCeros(newWalls); f38Corre(newWalls, hu38); aberturasEnSuSitio(); }
       scanAutoDims(newWalls);
       totals.walls += newWalls.length;
+      // (A3/C1) varios pisos: cada piso queda en SU hoja; el 📋 Recibo cuenta lo de todas
+      if (fd.redondear) (totals.pisosW = totals.pisosW || []).push(newWalls.slice());
+      // (F36) la capa 📷: lo que traía el archivo, con el mismo giro y corrimiento (no toca nada de lo dibujado)
+      try { escNuevaEntrada(fd, rot, escAncla, ox, oy, baseX, baseY, newWalls, nomsZ); } catch (eF36) { }
     }
 
     if (o.app === 'mxp-scan' && o.walls && o.walls[0] && o.walls[0].x1 != null) {
@@ -22872,6 +27810,10 @@
       o.walls.forEach(function (w) { fd0.walls.push({ x1: w.x1 * k, y1: w.y1 * k, x2: w.x2 * k, y2: w.y2 * k, t: w.t || 4.5 }); });
       (o.doors || []).forEach(function (d) { fd0.drs.push({ cx: d.x * k, cy: d.y * k, w: (d.w || 36 / k) * k, type: 'opening' }); });
       (o.windows || []).forEach(function (d) { fd0.wins.push({ cx: d.x * k, cy: d.y * k, w: (d.w || 36 / k) * k, type: 'window' }); });
+      // (F36) lo que trae el archivo, para la capa 📷 (puertas y ventanas: solo su centro y su ancho)
+      if (escImport && !escCapturaOff) fd0.crudoF36 = { piso: 0, hu: [],
+        pa: fd0.walls.map(function (w) { return [w.x1, w.y1, w.x2, w.y2]; }),
+        ab: fd0.drs.map(function (d) { return [d.cx, d.cy, d.w, 0, 0, 0]; }).concat(fd0.wins.map(function (d) { return [d.cx, d.cy, d.w, 2, 0, 0]; })) };
       buildFloor(fd0);
       totals.floors = 1;
       refresh(); zoomFit();
@@ -22879,7 +27821,7 @@
     }
 
     // JSON nativo de Apple RoomPlan — agrupado por piso (story; sin story = 0)
-    var floors = {};
+    var floors = {}, tramosPiso = {};
     function fl(s) {
       var st = typeof s.story === 'number' ? s.story : 0;
       return floors[st] = floors[st] || { walls: [], drs: [], wins: [], labels: [], furn: [] };
@@ -22887,6 +27829,12 @@
     (o.walls || []).forEach(function (s) {
       var g = seg(s);
       if (g.w > 6) fl(s).walls.push({ x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, t: 4.5, rid: s.identifier });
+      // (🪜) lo de 6" o menos no se dibuja; se apunta: si es el tramo de un
+      // escalón vuelve como su tramo de unión, y si no, va al 📋 Recibo
+      else {
+        var stT = typeof s.story === 'number' ? s.story : 0;
+        (tramosPiso[stT] = tramosPiso[stT] || []).push({ L: g.w, p: { cx: g.x1, cy: g.y1 }, q: { cx: g.x2, cy: g.y2 } });
+      }
     });
     var APPLE_DOOR = { door: 'door', doubleDoor: 'double', french: 'double', slidingDoor: 'slider', foldingDoor: 'bifold', garage: 'garage', opening: 'opening' };
     (o.doors || []).forEach(function (s) {
@@ -22894,10 +27842,11 @@
       // pedido de Edgar: el escaneo pone SOLO la abertura (el hueco en la
       // pared, sin hoja ni arco de abatir) — las puertas con su hoja las
       // pone el en 2 minutos con el editor, como a el le gusta
-      fl(s).drs.push({ cx: g.cx, cy: g.cy, w: g.w, type: 'opening', pid: s.parentIdentifier });
+      // (R5) cat = la categoría de RoomPlan: una puerta y una abertura no son pedazos de la misma
+      fl(s).drs.push(alturas(s, { cx: g.cx, cy: g.cy, w: g.w, type: 'opening', pid: s.parentIdentifier, cat: 'door' }));
     });
-    (o.openings || []).forEach(function (s) { var g = seg(s); fl(s).drs.push({ cx: g.cx, cy: g.cy, w: g.w, type: 'opening', pid: s.parentIdentifier }); });
-    (o.windows || []).forEach(function (s) { var g = seg(s); fl(s).wins.push({ cx: g.cx, cy: g.cy, w: g.w, type: 'window', pid: s.parentIdentifier }); });
+    (o.openings || []).forEach(function (s) { var g = seg(s); fl(s).drs.push(alturas(s, { cx: g.cx, cy: g.cy, w: g.w, type: 'opening', pid: s.parentIdentifier, cat: 'opening' })); });
+    (o.windows || []).forEach(function (s) { var g = seg(s); fl(s).wins.push(alturas(s, { cx: g.cx, cy: g.cy, w: g.w, type: 'window', pid: s.parentIdentifier })); });
     // polígonos de piso REALES por cuarto (rooms[].floors[].polygonCorners):
     // la fuente más fiel de área, centro y nombre — cuando existen, mandan
     var polyCount = 0, allPolys = [];
@@ -23035,14 +27984,25 @@
         ang: Math.atan2(f[2], f[0]), label: label, cat: catKey(s.category)
       });
     });
+    // (🪜) los tramitos de ≤6" viajan con su piso (si el piso no trae nada más, van directo al Recibo)
+    Object.keys(tramosPiso).forEach(function (stT) {
+      if (floors[stT]) floors[stT].tramos = tramosPiso[stT];
+      else tramosPiso[stT].forEach(function (t) { reciboTramos.push({ L: t.L, nombre: '(sin nombre)' }); });
+    });
     var keys = Object.keys(floors).map(Number).sort(function (a, b) { return a - b; });
     if (!keys.length) return totals;
     var idsPrevios = {};
     state.walls.forEach(function (w) { idsPrevios[w.id] = 1; });
     keys.forEach(function (st, i) {
       if (i > 0) addSheet('PISO-' + (i + 1));
+      // (F36) lo que trae el archivo de este piso, tal cual, para la capa 📷 (se copia: la limpieza no lo ve)
+      if (escImport && !escCapturaOff) {
+        try { floors[st].crudoF36 = escCrudoDe({ walls: o.walls, doors: o.doors, openings: o.openings, windows: o.windows, objects: o.objects, cuartos: srcRooms }, st); floors[st].crudoF36.piso = st; }
+        catch (eF36) { floors[st].crudoF36 = null; }
+      }
       floors[st].faithful = polysComplete;
       floors[st].noType = !!o._noType;
+      floors[st].redondear = keys.length > 1;
       buildFloor(floors[st]);
     });
     // 🧹 limpieza silenciosa de lo recién importado (con su candado)
@@ -23058,7 +28018,12 @@
     }
     totals.floors = keys.length;
     reciboLimpio = totals.limpio || reciboLimpio;
-    if (keys.length > 1) activateSheet(state.curSheet);
+    /* (revisión 19/12/2026, A3/C1) VARIOS PISOS: el último piso se dibujaba en
+       su hoja y aquí se volvía a cargar desde sh.data, que nadie había guardado
+       (addSheet guarda el piso ANTERIOR, no el último): la hoja quedaba vacía
+       y el Recibo hablaba de paredes, puertas y escalones que no estaban.
+       Ahora se guarda antes de recargarla. (Ya pasaba en HEAD.) */
+    if (keys.length > 1) { syncSheet(); activateSheet(state.curSheet); }
     refresh(); zoomFit();
     return totals;
   }
@@ -23116,7 +28081,7 @@
     return totals;
   }
 
-  var COLECCIONES = ['walls', 'openings', 'symbols', 'texts', 'dims', 'areas', 'wires', 'leaders', 'panels', 'guia', 'huecos', 'inks', 'counts', 'countCats'];
+  var COLECCIONES = ['walls', 'openings', 'symbols', 'texts', 'dims', 'areas', 'wires', 'leaders', 'panels', 'guia', 'huecos', 'inks', 'counts', 'countCats', 'escaneos'];
   /* VALIDAR ANTES DE TOCAR (auditoría robustez 03/09): un archivo con
      walls:"hola" o sheets:[null] destruía el proyecto abierto, dejaba la app
      muerta y el autosave lo perpetuaba tras F5. Devuelve un texto de error o
@@ -23169,11 +28134,26 @@
        alta resolucion, solo en memoria) se quedaba del proyecto de antes y se
        dibujaba encima del fondo del nuevo. Todo eso se limpia aqui. */
     undoStack.length = 0; redoStack.length = 0;
+    /* (F23, 17/12) los PDF abiertos de la obra que se cierra: los que la obra nueva también usa (una copia
+       duplicada trae los mismos pdfId) pasan a sus hojas sin volver a abrirse; los demás se cierran más
+       abajo, cuando ya se sabe qué usa la nueva. Antes solo se vaciaba pdfLive y se quedaban en memoria. */
+    var pdfsAntes = docsVivos(), pdfReusa = {}, hayReusa = false;
+    Object.keys(pdfLive).forEach(function (k) {
+      var r = pdfLive[k], bgK = (r && r.doc && !r.doc.__mxpCerrado) ? fondoDeHoja(+k) : null;
+      if (bgK && bgK.pdfId) { pdfReusa[bgK.pdfId] = r.doc; hayReusa = true; }
+    });
     pdfLive = {};
+    // (F23) el overlay traído de un archivo era de la obra de antes (si es la misma obra, traída de la nube, se queda)
+    var mismaObra = !!(o.state.project && state.project && o.state.project.id && o.state.project.id === state.project.id);
+    // (F23, 17/12 · ronda 3, RP5) en qué hoja (posición) estaba, para engancharlo a la hoja nueva que le toca
+    var ovPos = (mismaObra && ovPdf && state.sheets) ? state.sheets.indexOf(ovPdf.hojaObj) : -1;
+    if (!mismaObra) ovPdf = null;
     // (F21, revisión 14/12) las fallas de guardado contadas eran del proyecto de antes
     autosaveFallos = 0; autosaveAvisado = false; clearTimeout(autosaveReintento); genProyecto++;
     sel = null; selGroup = null; drawing = null; G.prev.innerHTML = '';
-    ['walls', 'openings', 'symbols', 'texts', 'dims', 'areas', 'wires', 'leaders', 'panels', 'guia', 'huecos', 'inks', 'counts', 'countCats'].forEach(function (k) {
+    // (F36 · U5) el 📋 Recibo del último escaneo era de la obra que se cierra (si es la misma obra, traída de la nube, se queda)
+    if (!mismaObra) { ultimoRecibo = null; escUltimoRec = null; }
+    ['walls', 'openings', 'symbols', 'texts', 'dims', 'areas', 'wires', 'leaders', 'panels', 'guia', 'huecos', 'inks', 'counts', 'countCats', 'escaneos'].forEach(function (k) {
       state[k] = Array.isArray(o.state[k]) ? o.state[k] : [];
     });
     state.bg = o.state.bg || null;
@@ -23224,6 +28204,26 @@
       state.curSheet = 0;
     }
     if (!(Number.isInteger(state.curSheet) && state.curSheet >= 0 && state.curSheet < state.sheets.length)) state.curSheet = 0;
+    /* (F23, 17/12 · ronda 3, RP5) el overlay que se queda (misma obra) apuntaba a la hoja VIEJA (objeto de antes): borrar
+       su hoja ya no lo cerraba. Pasa a la hoja nueva de la misma posición si tiene overlay, o a la que lo tenga; si
+       ninguna lo tiene, se va (y sueltaPdfs, abajo, cierra su PDF). */
+    if (ovPdf) {
+      var conOverlay = function (i) {
+        if (i === state.curSheet) return !!state.bg2;
+        var shO = state.sheets[i]; if (!shO || typeof shO.data !== 'string') return false;
+        try { return !!(JSON.parse(shO.data) || {}).bg2; } catch (eO) { return false; }
+      };
+      var ovHoja = (ovPos >= 0 && ovPos < state.sheets.length && conOverlay(ovPos)) ? state.sheets[ovPos] : null;
+      if (!ovHoja) state.sheets.some(function (sh, i) { if (conOverlay(i)) { ovHoja = sh; return true; } return false; });
+      if (ovHoja) ovPdf.hojaObj = ovHoja; else ovPdf = null;
+    }
+    // (F23) los PDF que la obra nueva también usa siguen abiertos (en sus hojas); el resto se cierra ya
+    if (hayReusa) state.sheets.forEach(function (sh, i) {
+      var bgN = fondoDeHoja(i);
+      if (bgN && bgN.pdfId && pdfReusa[bgN.pdfId]) pdfLive[i] = { doc: pdfReusa[bgN.pdfId], page: bgN.pdfPage || 1 };
+    });
+    try { sueltaPdfs(pdfsAntes); } catch (e) {}
+    try { olvidaTextosDeOtrasObras(); } catch (e) {}
     if (o.view && typeof o.view === 'object') { Object.assign(view, o.view); view.z = numSeguro(view.z, 1) || 1; view.tx = numSeguro(view.tx, 0); view.ty = numSeguro(view.ty, 0); }
     syncProjectInputs();
     try { migraLinMano(); } catch (e) {}
@@ -23274,36 +28274,11 @@
           abrirArchivoProyecto(o, f.name);
           return;
         }
-        // escaneo de casa: formato MXP Scan o el JSON nativo de Apple RoomPlan
-        if (looksLikeRoomScan(o)) {
-          var nObj = scanFurnCount(o);
-          var doImport = function (withFurn) {
-            pushUndo();
-            reciboDib = []; reciboNota = ''; reciboLimpio = null;
-            var wAntes = state.walls.length;
-            var n = importRoomScan(o, { furniture: withFurn, fileName: f.name });
-            var rec = reciboImport(o, {
-              walls: state.walls.slice(wAntes),
-              doors: n.doors, windows: n.windows
-            });
-            ultimoRecibo = rec.txt; pintaPanelDer();
-            setHint('🏠 Escaneo importado: ' + n.walls + ' paredes, ' + n.doors + ' aberturas, ' +
-              n.windows + ' ventanas' + (n.floors > 1 ? ' en ' + n.floors + ' pisos' : '') +
-              (withFurn && n.furn ? ' + ' + n.furn + ' muebles de referencia' : ' — plano limpio, sin muebles') +
-              (rec.fallas ? ' · ⚠️ el RECIBO marca ' + rec.fallas + ' diferencia(s) — Plano y capas → Casa escaneada → Recibo'
-                          : ' · 📋 recibo: todo llegó completo') +
-              ' · a escala real, en drywall (el block lo pone 🧲 Soldar)');
-            // si algo se perdió, se enseña en la cara: es el punto débil
-            if (rec.fallas) uiAlert(rec.txt);
-            scanNecTips(n.names);
-          };
-          if (nObj > 0) {
-            uiConfirm('El escaneo detectó ' + nObj + ' muebles/equipos (cama, sofá, nevera…).\n\n' +
-              'OK = incluirlos como referencia gris claro (se pueden borrar uno a uno)\n' +
-              'Cancelar = PLANO LIMPIO, solo paredes, puertas y ventanas', doImport);
-          } else doImport(false);
-          return;
-        }
+        // (F36) el SOBRE de MXP Scan (la bruta + la depurada + las huellas): Planos no lo vuelve a procesar
+        if (o && o.formato === 'mxp-sobre') { abreSobre(o, f.name); return; }
+        // escaneo de casa: formato MXP Scan o el JSON nativo de Apple RoomPlan (los de siempre, sin
+        // sobre): se importan como hoy y además dejan su capa 📷 (ver importaEscaneoArchivo, F36)
+        if (looksLikeRoomScan(o)) { importaEscaneoArchivo(o, f.name, null); return; }
         throw new Error('formato');
       } catch (e) {
         uiAlert('Ese archivo no es un proyecto de MXP Planos (.mxp.json) ni un escaneo de casa (RoomPlan/MXP Scan).\n\nSi es un PLANO (PDF o foto), vuelve a elegirlo aquí mismo, que también entran por Abrir.');
@@ -23313,7 +28288,7 @@
   });
 
   /* ---------------- zoom ---------------- */
-  function contentBBox() {
+  function contentBBox(soloMarcas) {     // soloMarcas (F40): sin contar el plano de fondo; null si no hay nada marcado
     var xs = [], ys = [];
     state.walls.forEach(function (w) { xs.push(w.x1, w.x2); ys.push(w.y1, w.y2); });
     state.symbols.forEach(function (s) {
@@ -23335,6 +28310,12 @@
       var offD = d.off == null ? 14 : d.off, lnD = Math.hypot(d.x2 - d.x1, d.y2 - d.y1) || 1;
       var nxD = -(d.y2 - d.y1) / lnD * offD, nyD = (d.x2 - d.x1) / lnD * offD;
       xs.push(d.x1, d.x2, d.x1 + nxD, d.x2 + nxD); ys.push(d.y1, d.y2, d.y1 + nyD, d.y2 + nyD);   // tambien la linea de cota desplazada
+      // (N23) y el número con tamaño propio: uno grande se cortaba en el borde del papel
+      var cN = cajaNumCota(d);
+      if (cN) {
+        var rN = cN.ang * Math.PI / 180, cR = Math.abs(Math.cos(rN)), sR = Math.abs(Math.sin(rN)), gx = cR * cN.hw + sR * cN.hh, gy = sR * cN.hw + cR * cN.hh;
+        xs.push(cN.x - gx, cN.x + gx); ys.push(cN.y - gy, cN.y + gy);
+      }
     });
     state.inks.forEach(function (k) { k.pts.forEach(function (q) { xs.push(q[0]); ys.push(q[1]); }); });
     state.counts.forEach(function (c) { var rC = countR() + 2; xs.push(c.x - rC, c.x + rC); ys.push(c.y - rC, c.y + rC); });
@@ -23351,11 +28332,49 @@
       var cjB = leaderCaja(l);
       xs.push(l.tx, cjB.x, cjB.x + cjB.w); ys.push(l.ty, cjB.y, cjB.y + cjB.h);
     });
-    if (state.bg) { xs.push(state.bg.x, state.bg.x + state.bg.w); ys.push(state.bg.y, state.bg.y + state.bg.h); }
-    if (!xs.length) return { x: -60, y: -60, w: 720, h: 480 };
+    if (state.bg && !soloMarcas) { xs.push(state.bg.x, state.bg.x + state.bg.w); ys.push(state.bg.y, state.bg.y + state.bg.h); }
+    // (F36) la capa 📷 solo cuenta en la caja cuando va al papel (con la casilla): si no, saldría un margen en blanco
+    if (escEnPapel) { try { escCajaMundo(xs, ys); } catch (eF36) { } }
+    /* (revisión F40) para el papel, que ya no lleva 30" de aire, cada marca cuenta con su GRUESO: la punta de 45° y
+       el número de las cotas, medio trazo de la tinta, las paredes y las líneas. Si no, salían mordidas en el borde. */
+    if (soloMarcas) {
+      var gordo = function (x, y, g) { xs.push(x - g, x + g); ys.push(y - g, y + g); };
+      state.dims.forEach(function (d) {
+        var o = d.off == null ? 14 : d.off, ln = Math.hypot(d.x2 - d.x1, d.y2 - d.y1) || 1, nx = -(d.y2 - d.y1) / ln, ny = (d.x2 - d.x1) / ln;
+        var gD = 3 + ((fmtCota(d) || {}).lw || 0) / 2;   // (N23) con el grosor que le pusieron
+        gordo(d.x1 + nx * o, d.y1 + ny * o, gD); gordo(d.x2 + nx * o, d.y2 + ny * o, gD);
+        gordo((d.x1 + d.x2) / 2 + nx * (o + 3.5), (d.y1 + d.y2) / 2 + ny * (o + 3.5), d.meas ? 9 : 5.5);
+      });
+      state.inks.forEach(function (k) { var g = inkLw(k) / 2; k.pts.forEach(function (q) { gordo(q[0], q[1], g); }); });
+      state.walls.forEach(function (w) { var g = (w.t || 0) / 2; gordo(w.x1, w.y1, g); gordo(w.x2, w.y2, g); });
+      state.areas.forEach(function (a) { var g = (a.lw || ((LINE_STYLES[a.lineStyle] || {}).lw) || 0.9) / 2 + 1; a.pts.forEach(function (q) { gordo(q[0], q[1], g); }); });
+    }
+    if (!xs.length) return soloMarcas ? null : { x: -60, y: -60, w: 720, h: 480 };
     var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
     var y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
     return { x: x0 - 30, y: y0 - 30, w: (x1 - x0) + 60, h: (y1 - y0) + 60 };
+  }
+  /* (F40, 22/12) LA CAJA PARA EL PAPEL. Con el plano del ingeniero de fondo, la hoja es SU hoja: la
+     caja es la del plano, sin las 30" de más por lado (que lo achicaban en el papel), y crece solo
+     por el lado donde Edgar marcó algo fuera de él. Sin plano de fondo, la de siempre. */
+  function cajaPapel() {
+    var g = state.bg;
+    if (!g || !(g.w > 0 && g.h > 0)) return contentBBox();
+    var p = conRojo({ x: g.x, y: g.y, w: g.w, h: g.h }), m = contentBBox(true);
+    if (!m) return p;
+    // m trae sus 30" por lado: se quitan, y al lado que se sale del plano se le deja un poco de aire
+    // (12", o 3" si solo asoma el grueso: la punta de una cota de borde a borde)
+    function crece(d) { return d <= 0 ? 0 : d + (d > 3.5 ? 12 : 3); }
+    var iz = crece(p.x - m.x - 30), ar = crece(p.y - m.y - 30), de = crece(m.x + m.w - 30 - p.x - p.w), ab = crece(m.y + m.h - 30 - p.y - p.h);
+    return { x: p.x - iz, y: p.y - ar, w: p.w + iz + de, h: p.h + ar + ab };
+  }
+  /* (revisión F40) «Comparar»: el plano ROJO también cuenta, entero, si se está viendo. Lo que tenía fuera del
+     azul (otro tamaño de papel, o corrido al alinearlo) salía cortado sin aviso. */
+  function conRojo(b) {
+    var r = state.bg2;
+    if (!r || !(r.w > 0 && r.h > 0) || !layerVisible.background) return b;
+    var x0 = Math.min(b.x, r.x), y0 = Math.min(b.y, r.y), x1 = Math.max(b.x + b.w, r.x + r.w), y1 = Math.max(b.y + b.h, r.y + r.h);
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   }
   function zoomFit() {
     var b = contentBBox(), r = svg.getBoundingClientRect();
@@ -23416,6 +28435,16 @@
       if (sts[i].textContent.indexOf('url(#') >= 0) sts[i].textContent = reescribe(sts[i].textContent);
     }
   }
+  /* (F40, 22/12) CON QUÉ FUERZA VA AL PAPEL. El 70 % es el de fábrica, para la pantalla: en el papel, 100 %.
+     Si Edgar lo bajó de ahí con el deslizador fue a propósito y se respeta (con su casilla en el cuadro de
+     Imprimir / PDF para quitarlo). El rojo de «comparar» conserva la suya: al 100 % taparía al azul y no se
+     sabría qué coincide. */
+  var OP_FABRICA = 0.7, tenueEnPapel = true;
+  function fondoTenue(b) { return !!b && b.opacity != null && +b.opacity < OP_FABRICA - 0.005; }
+  function opacidadPapel(b, esRojo) {
+    if (esRojo) return b.opacity == null ? OP_FABRICA : b.opacity;
+    return fondoTenue(b) && tenueEnPapel ? b.opacity : 1;
+  }
   function cleanSvgClone(b) {
     var clone = svg.cloneNode(true);
     clone.removeAttribute('style');
@@ -23428,6 +28457,26 @@
     ['gGridBase', 'gSel', 'gPreview', 'gMeasure', 'gGuia', 'gBusca', 'gVisual', 'bgHires', 'gLinks'].forEach(function (id) {   // gLinks: N7, los enlaces entre hojas son de pantalla
       var n = clone.querySelector('#' + id);
       if (n) n.parentNode.removeChild(n);
+    });
+    /* (F36) la capa 📷 del escaneo es referencia de trabajo: de fábrica NO sale en el papel (PNG,
+       Imprimir, Exportar PDF). Con la casilla del cuadro de Imprimir / Exportar PDF sí, aunque esté
+       apagada en pantalla, y con un grueso fijo en pulgadas del plano (sin vector-effect, que es de
+       pantalla y el PDF no lo entiende). */
+    var gEsc = clone.querySelector('#gEscaneo');
+    if (gEsc) {
+      if (!escEnPapel) gEsc.parentNode.removeChild(gEsc);
+      else {
+        gEsc.style.display = '';
+        [].slice.call(gEsc.querySelectorAll('[data-pw]')).forEach(function (el) {
+          el.removeAttribute('vector-effect'); el.setAttribute('stroke-width', el.getAttribute('data-pw'));
+        });
+      }
+    }
+    /* (F40, 22/12) en pantalla el plano del ingeniero va al 70 % para que se vea lo que dibujas encima;
+       en el papel (Imprimir, PDF y PNG) va al 100 %: su negro es negro. */
+    var imgsF = clone.querySelectorAll('#gBackground image');
+    [state.bg, state.bg2].filter(Boolean).forEach(function (bF, k) {
+      if (imgsF[k]) imgsF[k].setAttribute('opacity', opacidadPapel(bF, bF === state.bg2));
     });
     var world = clone.querySelector('#world');
     world.setAttribute('transform', '');
@@ -23447,7 +28496,7 @@
   }
 
   $('#btnPng').addEventListener('click', function () {
-    var b = contentBBox();
+    var b = conRojo(contentBBox());
     var clone = cleanSvgClone(b);
     var data = new XMLSerializer().serializeToString(clone);
     var img = new Image();
@@ -23482,6 +28531,7 @@
      papel grande no queden como una tarjetita. */
   var PAPELES = {
     carta:    { L: 11, S: 8.5, nom: 'carta', zoom: 1 },
+    legal:    { L: 14, S: 8.5, nom: 'legal', zoom: 1 },
     tabloide: { L: 17, S: 11,  nom: '11×17', zoom: 1.35 },
     archC:    { L: 24, S: 18,  nom: '18×24', zoom: 1.9 },
     archD:    { L: 36, S: 24,  nom: '24×36', zoom: 2.6 }
@@ -23492,22 +28542,38 @@
     return PAPELES[v] ? v : 'carta';
   }
   // el área de dibujo que deja el papel (pulgadas): márgenes, marco y carátula (que crece con el zoom)
-  function utilPapel(vertical) {
+  function utilPapel(vertical, llena) {
     var P = PAPELES[papelActual()];
+    // (F40) solo el plano del ingeniero, sin marco ni carátula: es todo lo que deja el margen de 8 mm
+    if (llena) return { w: (vertical ? P.S : P.L) - 0.64, h: altoHoja(vertical, true) / 25.4 };
     return vertical ? { w: P.S - 0.9, h: P.L - (0.6 + 1.0 * P.zoom) } : { w: P.L - 0.7, h: P.S - (0.6 + 1.7 * P.zoom) };
   }
-  function ponOrientacion(vertical) {
+  // la altura de la hoja, en mm: en carta da los 186 mm (apaisada) y 262 mm (de pie) de siempre. (F40) `llena`:
+  // solo el plano del ingeniero, así que apaisada también usa el papel entero (de los 14 mm de más nadie se servía)
+  function altoHoja(vertical, llena, papel) {
+    var P = PAPELES[papel || papelActual()];
+    // (revisión F40) en el iPad no: no se sabe qué margen pone, y con esos 12 mm la hoja podía pasarse a otra página
+    return vertical ? P.L * 25.4 - 17.4 : P.S * 25.4 - (llena && !esIos() ? 17.4 : 30);
+  }
+  function esIos() { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+  function ponOrientacion(vertical, papel) {
     var st = document.getElementById('printPageCss');
     if (!st) {
       st = document.createElement('style');
       st.id = 'printPageCss';
       document.head.appendChild(st);
     }
-    var P = PAPELES[papelActual()], mm = 25.4;
-    // la altura de la hoja: en carta da los 186 mm (apaisada) y 262 mm (de pie) de siempre
-    var alto = vertical ? (P.L * mm - 17.4) : (P.S * mm - 30);
-    st.textContent = '@media print{@page{size:' + (vertical ? P.S + 'in ' + P.L + 'in' : P.L + 'in ' + P.S + 'in') + ';margin:8mm}}' +
-      '#printSheet .sheetFrame,#printSheet.vert .sheetFrame{height:' + alto.toFixed(1) + 'mm}' +
+    var P = PAPELES[papel || papelActual()], deLado = P.L + 'in ' + P.S + 'in', dePie = P.S + 'in ' + P.L + 'in';
+    /* (F40) un set con hojas apaisadas y de pie: cada una con su página (.mezcla). Antes todas salían en la
+       orientación de la última; el PDF exportado ya lo hacía bien.
+       (revisión F40) y si en el cuadro del navegador hay un margen más grande que el nuestro (Edge se acuerda del
+       último), la hoja se encoge a lo que queda en vez de partirse en dos páginas. Solo en Chrome, Edge y Firefox:
+       ahí 100vh es la página del papel; en Safari no es seguro (podría ser la pantalla). */
+    st.textContent = '@media print{@page{size:' + (vertical ? dePie : deLado) + ';margin:8mm}' +
+      '@page mxpLado{size:' + deLado + ';margin:8mm}@page mxpPie{size:' + dePie + ';margin:8mm}' +
+      '#printSheet.mezcla .pagLado{page:mxpLado}#printSheet.mezcla .pagPie{page:mxpPie}' +
+      (/Chrome\/|Firefox\//.test(navigator.userAgent) ? '#printSheet:not(.mezcla) .sheetFrame{max-height:calc(100vh - 1mm)}' : '') + '}' +
+      '#printSheet .sheetFrame,#printSheet.vert .sheetFrame{height:' + altoHoja(vertical, false, papel).toFixed(1) + 'mm}' +
       (P.zoom !== 1 ? '#printSheet .titleBlock,#printSheet .legend{zoom:' + P.zoom + '}' : '');
     var ps = document.getElementById('printSheet');
     if (ps) ps.classList.toggle('vert', !!vertical);
@@ -23602,13 +28668,14 @@
   }
   /* EL SELLO. Un plano de ingeniero dice para qué sirve: FOR PERMIT, AS-BUILT,
      NOT FOR CONSTRUCTION. Va estampado sobre el dibujo, arriba a la derecha,
-     donde se ve sin tapar el trabajo. */
-  function selloHtml() {
+     donde se ve sin tapar el trabajo. (revisión F40) `abajo`: con el plano del ingeniero de fondo, que
+     llega hasta arriba, tapaba su esquina: va a la franja de la escala gráfica, a la derecha. */
+  function selloHtml(abajo) {
     var sl = $('#pjSello');
     var t = sl ? String(sl.value || '').trim() : '';
     if (!t) return '';
     var rojo = /NOT FOR|REVISION|REVIEW/.test(t);
-    return '<div class="selloPlano' + (rojo ? ' ojo' : '') + '">' + esc(t) + '</div>';
+    return '<div class="selloPlano' + (rojo ? ' ojo' : '') + (abajo ? ' abajo' : '') + '">' + esc(t) + '</div>';
   }
 
 
@@ -23624,6 +28691,15 @@
      vez de enseñar "0 resultados" y que parezca que la palabra no está.
      ================================================================== */
   var buscaCache = {};        // 'pdfId:pagina' → [{txt, x, y, w, h}] en coordenadas 0..1 de la página
+  /* (F23, 17/12) al cambiar de obra, el texto ya leído de los PDF que la obra nueva no usa se suelta (en un
+     set grande son megas por hoja). Si vuelves a esa obra, se vuelve a leer del PDF. */
+  function olvidaTextosDeOtrasObras() {
+    if (!Object.keys(buscaCache).length && !Object.keys(diagCache || {}).length) return;
+    var usa = pdfIdsEnUso();
+    [buscaCache, diagCache].forEach(function (c) {
+      if (c) Object.keys(c).forEach(function (k) { var j = k.lastIndexOf(':'); if (j > 0 && !usa[k.slice(0, j)]) delete c[k]; });
+    });
+  }
   var buscaRes = [];          // resultados vivos
   var buscaIdx = -1;
   var buscaColor = '#c62828';   // con qué color se marcan en el plano
@@ -23648,17 +28724,21 @@
        set grande del iPad las últimas hojas quedaban fuera de «Buscar en todo el set» sin avisar). */
     var yo = { f: cb, hecho: false };
     if (plazo > 0) setTimeout(function () { if (!yo.hecho) { yo.hecho = true; try { yo.f(null); } catch (e) {} } }, plazo);
+    var espera = null;
     if (conLlave) {
       buscaEnCurso = buscaEnCurso || {};
-      if (buscaEnCurso[k]) { buscaEnCurso[k].push(yo); return; }
-      buscaEnCurso[k] = [yo];
+      // (F23, 17/12) solo se suma a la lectura de ESTE documento: la de uno ya cerrado no va a contestar
+      if (buscaEnCurso[k] && buscaEnCurso[k].doc === rec.doc) { buscaEnCurso[k].push(yo); return; }
+      espera = buscaEnCurso[k] = [yo];
+      espera.doc = rec.doc;   // (F23) para soltar a los que esperan si el documento se cierra (sueltaPdfs)
     }
     function fin(v) {
-      var ws = conLlave ? (buscaEnCurso[k] || []) : [yo];
-      if (conLlave) delete buscaEnCurso[k];
+      var ws = conLlave ? espera : [yo];
+      // (F23) la lista es la de esta lectura: si el documento se cerró, ya se soltó y hay otra (o ninguna)
+      if (conLlave && buscaEnCurso[k] === espera) delete buscaEnCurso[k];
       ws.forEach(function (w) { if (!w.hecho) { w.hecho = true; try { w.f(v); } catch (e) {} } });
     }
-    cb = function (v) { if (v && conLlave) buscaCache[k] = v; fin(v); };
+    cb = function (v) { if (v && conLlave && !rec.doc.__mxpCerrado) buscaCache[k] = v; fin(v); };
     rec.doc.getPage(rec.page).then(function (page) {
       var vp = page.getViewport({ scale: 1 });
       return page.getTextContent().then(function (tc) {
@@ -24356,6 +29436,7 @@
       var q1 = ptEn(e.x1, e.y1, e.x2, e.y2, tr[1]);
       copia = JSON.parse(JSON.stringify(e));
       copia.id = uid();
+      if (ref.kind === 'wall') f38Parte(e, copia);
       copia.x1 = Math.round(q1[0]); copia.y1 = Math.round(q1[1]);
       quitadas = repartAberturas(e.id, [
         { d0: 0, d1: L * tr[0], destino: e.id, restar: 0 },
@@ -24469,6 +29550,7 @@
     copia.x1 = qp[0]; copia.y1 = qp[1];
     // las puertas y ventanas pasadas del corte se van con el segundo pedazo
     if (ref.kind === 'wall') {
+      f38Parte(e, copia);
       var corte = L * t;
       state.openings.forEach(function (o) {
         if (o.wallId !== e.id || o.pos <= corte) return;
@@ -24571,7 +29653,8 @@
      estilo. Se hace UNA vez y los dos formatos lo usan; si mañana se arregla
      algo aquí, se arregla en los dos.
      Devuelve por callback piezas { tipo:'poli'|'circ'|'texto', ... }. */
-  var DIBUJO_FUERA = { gGridBase: 1, gSel: 1, gPreview: 1, gMeasure: 1, gGuia: 1, gBusca: 1, gVisual: 1, bgHires: 1, gBackground: 1, gLinks: 1 };
+  // (F36) gEscaneo: la capa 📷 nunca va al DXF ni al «PDF encima del original»; al PDF exportado, solo con la casilla
+  var DIBUJO_FUERA = { gGridBase: 1, gSel: 1, gPreview: 1, gMeasure: 1, gGuia: 1, gBusca: 1, gVisual: 1, bgHires: 1, gBackground: 1, gLinks: 1, gEscaneo: 1 };
   /* N21 (16/12): `raiz` = de dónde se recorre (por defecto el plano vivo; el PDF exportado
      recorre el CLON de la hoja impresa, que es lo que sale en el papel). Con `op.fiel`:
      se saltan las <defs> (los patrones del rayado no son dibujo), lo escondido por su CSS
@@ -24697,7 +29780,7 @@
         if (n2.style && n2.style.display === 'none') { salta = true; break; }
         if (opFiel) {
           if (DEFS_FUERA[String(n2.tagName || '').toLowerCase()]) { salta = true; break; }
-          if (n2.id && DIBUJO_FUERA[String(n2.id).replace(/^x\d+_/, '')]) { salta = true; break; }
+          if (n2.id && DIBUJO_FUERA[String(n2.id).replace(/^x\d+_/, '')] && !(escEnPapel && /^x\d+_gEscaneo$/.test(String(n2.id)))) { salta = true; break; }
           if (op.saltar && op.saltar(n2)) { salta = true; break; }
           if (n2 !== el) { var an = antepasado(n2); if (an.oculto) { salta = true; break; } opAcum *= an.op; }
         }
@@ -24785,12 +29868,14 @@
         var ang = Math.atan2(pw2[0] - pw[0], -(pw2[1] - pw[1])) * 180 / Math.PI;
         var anc = getComputedStyle(el).textAnchor || el.getAttribute('text-anchor') || 'start';
         var pzT = { tipo: 'texto', capa: capa, est: est, p: pw, alto: alto, rot: ang, txt: el.textContent, anchor: anc, ancho: (el.getComputedTextLength ? el.getComputedTextLength() : 0) };
+        // la letra, para los dos PDF (N23: «PDF encima del original» ponía todo en Helvetica normal)
+        var csT = getComputedStyle(el), ffT = String(csT.fontFamily || '');
+        pzT.negrita = csT.fontWeight === 'bold' || (parseInt(csT.fontWeight, 10) || 400) >= 600;
+        pzT.cursiva = csT.fontStyle === 'italic' || csT.fontStyle === 'oblique';
+        pzT.familia = /courier|mono/i.test(ffT) ? 'C' : (/times|georgia/i.test(ffT) || /(^|,)\s*serif\s*(,|$)/i.test(ffT)) ? 'T' : 'H';
+        pzT.anchoM = pzT.ancho * alto / fs;      // lo que ocupa, en pulgadas del plano
         if (opFiel) {
-          // (N21) la letra y cada renglón (<tspan>) donde empieza de verdad, ya alineado
-          var csT = getComputedStyle(el), ffT = String(csT.fontFamily || '');
-          pzT.negrita = csT.fontWeight === 'bold' || (parseInt(csT.fontWeight, 10) || 400) >= 600;
-          pzT.cursiva = csT.fontStyle === 'italic' || csT.fontStyle === 'oblique';
-          pzT.familia = /courier|mono/i.test(ffT) ? 'C' : (/times|georgia/i.test(ffT) || /(^|,)\s*serif\s*(,|$)/i.test(ffT)) ? 'T' : 'H';
+          // (N21) y cada renglón (<tspan>) donde empieza de verdad, ya alineado
           pzT.renglones = [];
           var tsp = el.querySelectorAll('tspan');
           (tsp.length ? Array.prototype.slice.call(tsp) : [el]).forEach(function (tn) {
@@ -25006,76 +30091,121 @@
      usa el PDF de siempre. Un PDF corrupto entregado en un permiso es mucho
      peor que un PDF con el fondo en imagen.
      ================================================================== */
-  function pdfEsc(t) { return String(t).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)'); }
   function pdfNum(v) { return (Math.round(v * 100) / 100).toFixed(2); }
-  function colorPdf(c) {
-    var m = String(c || '').match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/);
-    if (!m) return [0, 0, 0];
-    return [(+m[1]) / 255, (+m[2]) / 255, (+m[3]) / 255];
-  }
   /* El contenido que se estampa: nuestros trazos, en el sistema de la página
-     del PDF (puntos, con la Y hacia arriba). */
-  function contenidoEncima(bg, view, cm) {
+     del PDF (puntos, con la Y hacia arriba).
+     (Revisión N23) Lee el dibujo «fiel», como Exportar PDF: con su opacidad (la cajita de una medida ya no borra lo que
+     el ingeniero tiene debajo), cada renglón en su sitio, los signos (≥, —) que se leen y las puntas de cada raya.
+     (Comprobación N23) Las rayas y el grosor van a la escala de su grupo, y los rellenos con su patrón. `num`: un número
+     que no se repite en ese archivo; va en el nombre de lo que metemos en los recursos: al estampar sobre algo ya
+     estampado, dos «MXPG0» distintos se pisaban y la marca nueva salía con la transparencia de la vieja. */
+  function contenidoEncima(bg, view, cm, num) {
     var vx0 = view[0], vy0 = view[1], pw = view[2] - view[0], ph = view[3] - view[1];
     var kx = pw / bg.w, ky = ph / bg.h;
     function X(wx) { return vx0 + (wx - bg.x) * kx; }
     function Y(wy) { return view[3] - (wy - bg.y) * ky; }
     var esc = (kx + ky) / 2;               // de pulgadas de obra a puntos del papel
-    var out = ['q', '1 J 1 j'], n = 0, hayTexto = false;
+    var out = ['q', '4 M'], n = 0, sinPat = 0;
     if (cm) out.push(cm + ' cm');
-    var ultimo = null;
-    function estilo(e, relleno) {
-      var s2 = '';
-      var col = colorPdf(relleno ? e.relleno : e.trazo);
-      var clave = (relleno ? 'f' : 's') + col.join(',') + '|' + pdfNum(Math.max(e.lw * esc, 0.24)) + '|' + e.op;
-      if (clave === ultimo) return '';
-      ultimo = clave;
-      s2 += pdfNum(col[0]) + ' ' + pdfNum(col[1]) + ' ' + pdfNum(col[2]) + (relleno ? ' rg' : ' RG') + '\n';
-      if (!relleno) s2 += pdfNum(Math.max(e.lw * esc, 0.24)) + ' w\n';
-      return s2;
+    var R = recursosPdf('MXPG' + num + '_', 'MXPP' + num + '_'), st = {};
+    function pon(clave, valor) { if (st[clave] !== valor) { st[clave] = valor; out.push(valor); } }
+    function alfa(ca, CA, mezcla) {
+      if (!mezcla && ca >= 0.995 && CA >= 0.995 && !st.gs) return;     // nada transparente: ni se nombra
+      pon('gs', R.alfa(ca, CA, mezcla));
+    }
+    // la matriz de un patrón va en el sistema de la PÁGINA, no en el nuestro: se le suma el giro o el recorte (cm)
+    var M = cm ? cm.split(' ').map(Number) : [1, 0, 0, 1, 0, 0];
+    function PX(wx, wy) { return M[0] * X(wx) + M[2] * Y(wy) + M[4]; }
+    function PY(wx, wy) { return M[1] * X(wx) + M[3] * Y(wy) + M[5]; }
+    function pinta(e, d) {
+      if (e.patron) {
+        var pn = patronPdf(e, R, PX, PY);
+        if (pn) {
+          alfa(e.opG * e.opR, 1, e.mezcla);
+          out.push('/Pattern cs ' + pn + ' scn\n' + d + (e.parImpar ? 'f*' : 'f'));
+          st.fc = null;                                     // el color de relleno ya no es el de antes
+          n++;
+        } else sinPat++;
+      }
+      var rel = e.relleno && e.opR > 0 ? colorAlfa(e.relleno) : null, tra = e.trazo && e.opT > 0 && e.lw > 0 ? colorAlfa(e.trazo) : null;
+      if (rel && rel.a <= 0) rel = null;
+      if (tra && tra.a <= 0) tra = null;
+      if (!rel && !tra) return;
+      alfa(rel ? e.opG * e.opR * rel.a : 1, tra ? e.opG * e.opT * tra.a : 1, e.mezcla);
+      if (rel) pon('fc', colorOps(rel, true));
+      if (tra) {
+        // el grosor y las rayas (oculto, bajo piso, PVC…), a la escala de su grupo, como en Exportar PDF
+        var kk = (e.k || 1) * esc;
+        pon('sc', colorOps(tra, false));
+        pon('lw', pdfNum(Math.max(e.lw * kk, 0.1)) + ' w');
+        pon('cap', ({ butt: 0, round: 1, square: 2 }[e.punta] || 0) + ' J');
+        pon('join', ({ miter: 0, round: 1, bevel: 2 }[e.union] || 0) + ' j');
+        pon('dash', rayasPdf(e, kk));
+      }
+      out.push(d + (rel && tra ? (e.parImpar ? 'B*' : 'B') : rel ? (e.parImpar ? 'f*' : 'f') : 'S'));
+      n++;
+    }
+    function PT(x, y) { return pdfNum(X(x)) + ' ' + pdfNum(Y(y)); }
+    /* (N23) la letra de cada texto: fuente, negrita y cursiva. Se apuntan en `fuentes` y pdfEncimaDelOriginal las mete
+       en los recursos de la página. */
+    var fuentes = {};
+    function letra(o) {
+      var base = (PDF_FUENTES[o.familia] || PDF_FUENTES.H)[(o.negrita ? 1 : 0) + (o.cursiva ? 2 : 0)];
+      var nom = 'MXPF' + num + '_' + base.replace(/[^A-Za-z]/g, '');
+      fuentes[nom] = base;
+      return nom;
+    }
+    // la «Estrecha» no es una letra de PDF: se aprieta Helvetica hasta lo que ocupa en la hoja (como en Exportar PDF)
+    function ajuste(o, t, largo) {
+      if (o.familia !== 'H' || !(largo > 0) || t.length < 3) return '100.00 Tz\n';
+      var esp = anchoHelv(t, !!o.negrita) / 1000 * o.alto, tz = esp > 0 ? 100 * largo / esp : 100;
+      return pdfNum(Math.abs(tz - 100) < 3 ? 100 : Math.max(50, Math.min(200, tz))) + ' Tz\n';
     }
     recorreDibujo(function (o) {
       var e = o.est;
       if (o.tipo === 'poli') {
-        if (!e.trazo && !e.relleno) return;
         if (o.pts.length < 2) return;
-        var d = pdfNum(X(o.pts[0][0])) + ' ' + pdfNum(Y(o.pts[0][1])) + ' m\n';
-        for (var i = 1; i < o.pts.length; i++) d += pdfNum(X(o.pts[i][0])) + ' ' + pdfNum(Y(o.pts[i][1])) + ' l\n';
-        if (o.cerrado) d += 'h\n';
-        var op = e.relleno && e.trazo ? 'B' : e.relleno ? 'f' : 'S';
-        out.push(estilo(e, !!e.relleno) + (e.relleno && e.trazo ? estilo(e, false) : '') + d + op);
-        n++;
+        var d = PT(o.pts[0][0], o.pts[0][1]) + ' m\n';
+        for (var i = 1; i < o.pts.length; i++) d += PT(o.pts[i][0], o.pts[i][1]) + ' l\n';
+        pinta(e, d + (o.cerrado ? 'h\n' : ''));
       } else if (o.tipo === 'circ') {
-        // círculo con cuatro bézier, que es como se dibuja un círculo en PDF
-        var k = 0.5523, cx = X(o.c[0]), cy = Y(o.c[1]), r = o.r * esc;
-        var d2 = pdfNum(cx + r) + ' ' + pdfNum(cy) + ' m\n';
-        d2 += pdfNum(cx + r) + ' ' + pdfNum(cy + r * k) + ' ' + pdfNum(cx + r * k) + ' ' + pdfNum(cy + r) + ' ' + pdfNum(cx) + ' ' + pdfNum(cy + r) + ' c\n';
-        d2 += pdfNum(cx - r * k) + ' ' + pdfNum(cy + r) + ' ' + pdfNum(cx - r) + ' ' + pdfNum(cy + r * k) + ' ' + pdfNum(cx - r) + ' ' + pdfNum(cy) + ' c\n';
-        d2 += pdfNum(cx - r) + ' ' + pdfNum(cy - r * k) + ' ' + pdfNum(cx - r * k) + ' ' + pdfNum(cy - r) + ' ' + pdfNum(cx) + ' ' + pdfNum(cy - r) + ' c\n';
-        d2 += pdfNum(cx + r * k) + ' ' + pdfNum(cy - r) + ' ' + pdfNum(cx + r) + ' ' + pdfNum(cy - r * k) + ' ' + pdfNum(cx + r) + ' ' + pdfNum(cy) + ' c\n';
-        var op2 = e.relleno && e.trazo ? 'B' : e.relleno ? 'f' : 'S';
-        out.push(estilo(e, !!e.relleno) + (e.relleno && e.trazo ? estilo(e, false) : '') + d2 + op2);
-        n++;
+        if (o.r > 0) pinta(e, circuloPdf(X(o.c[0]), Y(o.c[1]), o.r * esc));
+      } else if (o.tipo === 'trayecto') {
+        var d2 = '';
+        o.subs.forEach(function (sub) {
+          sub.forEach(function (q) {
+            if (q[0] === 'M') d2 += PT(q[1], q[2]) + ' m\n';
+            else if (q[0] === 'L') d2 += PT(q[1], q[2]) + ' l\n';
+            else if (q[0] === 'C') d2 += PT(q[1], q[2]) + ' ' + PT(q[3], q[4]) + ' ' + PT(q[5], q[6]) + ' c\n';
+            else d2 += 'h\n';
+          });
+        });
+        if (d2) pinta(e, d2);
       } else if (o.tipo === 'texto') {
         var t = String(o.txt || '').replace(/\s+/g, ' ').trim();
         if (!t) return;
-        hayTexto = true;
-        var col = colorPdf(e.relleno || e.trazo || 'rgb(20,22,26)');
+        var col = e.opR > 0 ? colorAlfa(e.relleno) : null;
+        if (!col || col.a <= 0) return;                     // un texto sin relleno no se ve
         var h = o.alto * esc;
         var rad = (o.rot || 0) * Math.PI / 180, ca = Math.cos(rad), sa = Math.sin(rad);
-        var px = X(o.p[0]), py = Y(o.p[1]);
-        // la alineación del SVG no existe en PDF: se corrige moviendo el punto
-        var an = (o.ancho || t.length * h * 0.5);
-        if (o.anchor === 'middle') { px -= an / 2 * ca; py += an / 2 * sa; }
-        else if (o.anchor === 'end') { px -= an * ca; py += an * sa; }
-        out.push('BT\n' + pdfNum(col[0]) + ' ' + pdfNum(col[1]) + ' ' + pdfNum(col[2]) + ' rg\n/MXPF ' + pdfNum(h) + ' Tf\n' +
-          pdfNum(ca) + ' ' + pdfNum(-sa) + ' ' + pdfNum(sa) + ' ' + pdfNum(ca) + ' ' + pdfNum(px) + ' ' + pdfNum(py) + ' Tm\n(' + pdfEsc(t) + ') Tj\nET');
-        ultimo = null;
+        var rs = o.renglones && o.renglones.length ? o.renglones : null;
+        if (!rs) {
+          // si el navegador no dijo dónde empieza cada renglón: uno solo, con la alineación hecha a mano
+          var an = (o.anchor === 'middle' ? 0.5 : o.anchor === 'end' ? 1 : 0) * (o.anchoM || t.length * o.alto * 0.5);
+          rs = [{ txt: t, p: [o.p[0] - an * ca, o.p[1] - an * sa], largo: o.anchoM }];
+        }
+        alfa(e.opG * e.opR * col.a, 1);
+        rs.forEach(function (r) {
+          if (r.txt) out.push('BT\n' + colorOps(col, true) + '\n/' + letra(o) + ' ' + pdfNum(h) + ' Tf\n' + ajuste(o, r.txt, r.largo) +
+            pdfNum(ca) + ' ' + pdfNum(-sa) + ' ' + pdfNum(sa) + ' ' + pdfNum(ca) + ' ' + PT(r.p[0], r.p[1]) + ' Tm\n' + pdfTexto(r.txt) + ' Tj\nET');
+        });
+        st.fc = null;                                       // el texto cambió el color de relleno
         n++;
       }
-    });
+    }, null, { fiel: true });
     out.push('Q');
-    return { txt: out.join('\n') + '\n', n: n, hayTexto: hayTexto };
+    var gs = Object.keys(R.gs).map(function (k) { var g = R.gs[k]; return '/' + g.nom + ' << /Type /ExtGState /ca ' + g.ca + ' /CA ' + g.CA + ' /BM /' + g.bm + ' >>'; }).join(' ');
+    return { txt: out.join('\n') + '\n', n: n, fuentes: fuentes, gs: gs, patrones: Object.keys(R.patrones).map(function (k) { return R.patrones[k]; }), sinPat: sinPat };
   }
   /* Busca el objeto "num gen obj … endobj" en el archivo original. Devuelve
      null si no está suelto (estará dentro de un ObjStm comprimido). */
@@ -25138,9 +30268,69 @@
     }
     return filas;
   }
+  /* (Comprobación N23) LEER UN DICCIONARIO DE PDF COMO ES: textos entre paréntesis (con sus barras y sus paréntesis
+     dentro), hexadecimales, listas, diccionarios, nombres y «12 0 R». Con expresiones sueltas, un «]» dentro del /ID
+     dejaba el archivo roto, y no se distinguía lo de la página de lo que lleva dentro. */
+  function pdfBlanco(c) { return c === ' ' || c === '\n' || c === '\r' || c === '\t' || c === '\f' || c === '\0'; }
+  function pdfSalta(s, i) {      // salta espacios y comentarios
+    for (; i < s.length; i++) {
+      if (s[i] === '%') { while (i < s.length && s[i] !== '\n' && s[i] !== '\r') i++; }
+      else if (!pdfBlanco(s[i])) break;
+    }
+    return Math.min(i, s.length);
+  }
+  // dónde acaba el valor que empieza en `i`; -1 si no se entiende
+  function pdfFinValor(s, i) {
+    var c = s[i], f;
+    if (c == null) return -1;
+    if (c === '(') {
+      for (var p = 0; i < s.length; i++) {
+        if (s[i] === '\\') i++;
+        else if (s[i] === '(') p++;
+        else if (s[i] === ')' && !--p) return i + 1;
+      }
+      return -1;
+    }
+    if (c === '[' || (c === '<' && s[i + 1] === '<')) {
+      var cierre = c === '[' ? ']' : '>>';
+      for (i += cierre.length; ;) {
+        i = pdfSalta(s, i);
+        if (s.substr(i, cierre.length) === cierre) return i + cierre.length;
+        i = pdfFinValor(s, i);
+        if (i < 0) return -1;
+      }
+    }
+    if (c === '<') { f = s.indexOf('>', i); return f < 0 ? -1 : f + 1; }
+    if (/[)>\]{}]/.test(c)) return -1;
+    var r = /^\d+[\0\t\n\f\r ]+\d+[\0\t\n\f\r ]+R(?![^\0\t\n\f\r ()<>\[\]{}\/%])/.exec(s.substr(i, 40));
+    if (r) return i + r[0].length;
+    for (i++; i < s.length && !/[\0\t\n\f\r ()<>\[\]{}\/%]/.test(s[i]); i++);
+    return i;
+  }
+  // las claves de un diccionario (solo las suyas, no las de dentro): {k: {clave: {v, vi, vf}}, fin}; null si no se entiende
+  function pdfClaves(d) {
+    var i = pdfSalta(d, 0), k = Object.create(null);
+    if (d.substr(i, 2) !== '<<') return null;
+    for (i += 2; ;) {
+      i = pdfSalta(d, i);
+      if (d.substr(i, 2) === '>>') return { k: k, fin: i + 2 };
+      if (d[i] !== '/') return null;
+      var b = pdfFinValor(d, i), vi = pdfSalta(d, b), vf = pdfFinValor(d, vi);
+      if (vf < 0) return null;
+      k[d.slice(i + 1, b).replace(/#([0-9a-fA-F]{2})/g, function (_, h) { return String.fromCharCode(parseInt(h, 16)); })] = { v: d.slice(vi, vf), vi: vi, vf: vf };
+      i = vf;
+    }
+  }
+  // el diccionario con esa clave cambiada (o añadida)
+  function pdfPon(d, clave, valor) {
+    var c = pdfClaves(d), q = c.k[clave];
+    return q ? d.slice(0, q.vi) + ' ' + valor + d.slice(q.vf) : d.slice(0, c.fin - 2) + ' /' + clave + ' ' + valor + ' ' + d.slice(c.fin - 2);
+  }
   // el diccionario << … >> que empieza en `i` (contando los << >> anidados)
   function pdfDicEn(str, i) {
     var ini = str.indexOf('<<', i); if (ini < 0) return null;
+    var bien = pdfFinValor(str, ini);
+    if (bien > 0) return { ini: ini, fin: bien, txt: str.slice(ini, bien) };
     var prof = 0;
     for (var q = ini; q < str.length - 1; q++) {
       if (str[q] === '<' && str[q + 1] === '<') { prof++; q++; }
@@ -25287,78 +30477,99 @@
         return pdfLeeIndice(str).then(null, function () { return null; }).then(function (ix) {
           if (!ix || !ix.top) { cb({ err: 'El índice de ese PDF no tiene la forma que sé leer. Usa el botón PDF de siempre.' }); return; }
           if (/\/Encrypt\b/.test(ix.top)) { cb({ err: 'Ese PDF está protegido (cifrado): estamparle encima lo dejaría roto. Usa el botón PDF de siempre.' }); return; }
-          var mRoot = ix.top.match(/\/Root\s+(\d+)\s+(\d+)\s+R/);
-          var mSize = [null, pdfNumDe(ix.top, 'Size')];
-          var startxrefViejo = ix.startxref;
-          if (!mRoot || !(mSize[1] > 0)) { cb({ err: 'El final de ese PDF no tiene la forma que sé leer. Usa el botón PDF de siempre.' }); return; }
+          var top = pdfClaves(ix.top), libre = pdfNumDe(ix.top, 'Size'), ES_REF = /^\d+\s+\d+\s+R$/;
+          if (!top || !top.k.Root || !ES_REF.test(top.k.Root.v) || !(libre > 0)) { cb({ err: 'El final de ese PDF no tiene la forma que sé leer. Usa el botón PDF de siempre.' }); return; }
+          // el primer número libre: hay PDF que declaran un /Size más corto que sus objetos, y pisarle uno le cambiaría el plano
+          Object.keys(ix.entradas).forEach(function (k) { libre = Math.max(libre, +k + 1); });
           var cache = {};
+          /* (Comprobación N23) Los recursos de la página (letras, imágenes, transparencias) pueden estar en ella, en otro
+             objeto, o en su carpeta de arriba (/Parent): si se le ponían unos nuevos a la página, los de arriba dejaban de
+             valer y el plano salía sin sus textos ni sus imágenes. Se copian enteros DENTRO de la página y ahí se suma lo
+             nuestro; los de las demás hojas no se tocan. */
+          function resuelve(v, n) {           // «12 0 R» → lo que hay ahí; null si ese objeto no existe
+            var m = /^(\d+)\s+\d+\s+R$/.exec(v || '');
+            if (!m) return Promise.resolve(v && v !== 'null' ? v : null);
+            if (n > 8) throw pdfNo();
+            return pdfObjPorNum(str, ix, +m[1], cache).then(function (o) {
+              var en = ix.entradas[+m[1]];
+              if (!o) { if (en && en.t) throw pdfNo(); return null; }
+              var i5 = pdfSalta(o.cuerpo, 0), f5 = pdfFinValor(o.cuerpo, i5);
+              if (f5 < 0) throw pdfNo();
+              return resuelve(o.cuerpo.slice(i5, f5), (n || 0) + 1);
+            });
+          }
+          function recursosDe(dic, n) {
+            var c = pdfClaves(dic);
+            if (!c || n > 60) throw pdfNo();
+            if (c.k.Resources && c.k.Resources.v !== 'null') return resuelve(c.k.Resources.v).then(function (v) {
+              if (!v || !pdfClaves(v)) throw pdfNo('No pude leer los recursos de esa página.');
+              return v;
+            });
+            if (!c.k.Parent) return Promise.resolve('<< >>');        // no tiene ni ella ni las de arriba
+            return resuelve(c.k.Parent.v).then(function (v) { if (!v) throw pdfNo('No pude leer los recursos de esa página.'); return recursosDe(v, (n || 0) + 1); });
+          }
+          // suma lo nuestro a una lista de los recursos (letras, transparencias, patrones), esté en línea o en otro objeto
+          function suma(res, clave, nuestro) {
+            if (!nuestro) return Promise.resolve(res);
+            var q5 = pdfClaves(res).k[clave];
+            return resuelve(q5 && q5.v).then(function (v) {
+              var c = pdfClaves(v || '<< >>');
+              if (!c) throw pdfNo();
+              return pdfPon(res, clave, (v || '<< >>').slice(0, c.fin - 2) + ' ' + nuestro + ' >>');
+            });
+          }
+          // los trozos del dibujo del ingeniero: uno, una lista, o un objeto que ES la lista
+          function trozosDe(dic) {
+            var c = pdfClaves(dic), v0 = c && c.k.Contents && c.k.Contents.v;
+            if (!v0) throw pdfNo('Esa página no declara su contenido de una forma que sepa ampliar.');
+            return resuelve(v0).then(function (v) {
+              if (!v) throw pdfNo('No pude leer el dibujo de esa página.');
+              if (v[0] !== '[') { if (!ES_REF.test(v0)) throw pdfNo(); return [v0]; }
+              for (var l = [], i5 = pdfSalta(v, 1), f5; v[i5] !== ']'; i5 = pdfSalta(v, f5)) {
+                f5 = pdfFinValor(v, i5);
+                if (f5 < 0 || !ES_REF.test(v.slice(i5, f5))) throw pdfNo();
+                l.push(v.slice(i5, f5));
+              }
+              return l;
+            });
+          }
           return pdfObjPorNum(str, ix, ref.num, cache).then(function (pg) {
-            if (!pg) { cb({ err: 'No pude encontrar la página dentro del PDF. Usa el botón PDF de siempre.' }); return; }
-            var mR0 = pg.cuerpo.match(/\/Resources\s*(\d+)\s+(\d+)\s+R/);
-            return (mR0 ? pdfObjPorNum(str, ix, parseInt(mR0[1], 10), cache) : Promise.resolve(null)).then(function (ro) {
+            if (!pg || !pdfClaves(pg.cuerpo)) throw pdfNo('No pude encontrar la página dentro del PDF.');
+            return Promise.all([recursosDe(pg.cuerpo), trozosDe(pg.cuerpo)]).then(function (suyo) {
 
         /* La página COMO SE VE: con 90 o 270 el ancho y el alto se cambian.
            El dibujo se hace sobre [0,0,Wd,Hd] y la matriz lo coloca. */
         var pwPt = view[2] - view[0], phPt = view[3] - view[1];
         var Wd = (rot % 180) ? phPt : pwPt, Hd = (rot % 180) ? pwPt : phPt;
         var cm = matrizGiro(rot, view);
-        var cont = contenidoEncima(bg, [0, 0, Wd, Hd], cm);
-        if (!cont.n) { cb({ err: 'No hay nada dibujado encima del plano: no hay marcas que estampar.' }); return; }
+        var id = libre;                 // el número que lleva en el nombre todo lo que metemos: crece con cada estampado
+        var cont = contenidoEncima(bg, [0, 0, Wd, Hd], cm, id), MARCA = 'MXPini' + id;
+        if (!cont.n) throw pdfNo('No hay nada dibujado encima del plano: no hay marcas que estampar.', true);
+        var letras = Object.keys(cont.fuentes).map(function (k) { return { nom: k, base: cont.fuentes[k], num: libre++ }; });
+        cont.patrones.forEach(function (q) { q.num = libre++; });
+        var numIni = libre++, numCont = libre++, siguiente0 = libre;
+        function lista(a) { return a.map(function (l) { return '/' + l.nom + ' ' + l.num + ' 0 R'; }).join(' '); }
 
-        var siguiente = parseInt(mSize[1], 10);
-        var numFont = siguiente++, numCont = siguiente++;
-        var nuevos = [];       // { num, txt }
-        var cuerpo = pg.cuerpo;
+        // 1) /Resources: los suyos, enteros, y dentro nuestras letras, transparencias y patrones
+        return suma(suyo[0], 'Font', lista(letras)).then(function (r5) { return suma(r5, 'Pattern', lista(cont.patrones)); }).then(function (r5) {
+          // MXPR…: transparencia a cero, por si hay que empezar sin fiarse de lo que dejó puesto el dibujo (plan.cero)
+          return Promise.all([suma(r5, 'ExtGState', cont.gs), suma(r5, 'ExtGState', cont.gs + ' /MXPR' + id + ' << /Type /ExtGState /ca 1 /CA 1 /BM /Normal /SMask /None >>')]);
+        }).then(function (recursos) {
 
-        // 1) /Contents: se le añade el nuestro al final, sea uno o una lista
-        var mC = cuerpo.match(/\/Contents\s*(\[[^\]]*\]|\d+\s+\d+\s+R)/);
-        if (!mC) { cb({ err: 'Esa página no declara su contenido de una forma que sepa ampliar. Usa el botón PDF de siempre.' }); return; }
-        var nuevoContents = mC[1].charAt(0) === '['
-          ? mC[1].replace(/\]\s*$/, ' ' + numCont + ' 0 R]')
-          : '[' + mC[1] + ' ' + numCont + ' 0 R]';
-        cuerpo = cuerpo.slice(0, mC.index) + '/Contents ' + nuevoContents + cuerpo.slice(mC.index + mC[0].length);
-
-        // 2) /Resources: hace falta meter nuestra fuente. Si están en línea se
-        //    amplían aquí; si son un objeto aparte, se reescribe ese objeto.
-        var resObj = null;
-        var mR = cuerpo.match(/\/Resources\s*(\d+)\s+(\d+)\s+R/);
-        function meteFuente(dic) {
-          var mF = dic.match(/\/Font\s*<</);
-          if (mF) return dic.slice(0, mF.index + mF[0].length) + ' /MXPF ' + numFont + ' 0 R ' + dic.slice(mF.index + mF[0].length);
-          if (/\/Font\s+\d+\s+\d+\s+R/.test(dic)) return null;    // fuentes en otro objeto: no me meto
-          var i2 = dic.indexOf('<<');
-          if (i2 < 0) return null;
-          return dic.slice(0, i2 + 2) + ' /Font << /MXPF ' + numFont + ' 0 R >> ' + dic.slice(i2 + 2);
-        }
-        if (mR) {
-          // (F6) `ro` ya viene del índice: suelto o sacado de su ObjStm
-          if (!ro) { cb({ err: 'No pude leer los recursos de esa página. Usa el botón PDF de siempre.' }); return; }
-          var nd = meteFuente(ro.cuerpo);
-          if (nd == null) { cb({ err: 'Las fuentes de esa página están montadas de una forma que no sé ampliar sin arriesgarme. Usa el botón PDF de siempre.' }); return; }
-          resObj = { num: parseInt(mR[1], 10), gen: parseInt(mR[2], 10), txt: nd };
-        } else {
-          var mRi = cuerpo.match(/\/Resources\s*<</);
-          if (!mRi) {
-            cuerpo = cuerpo.replace(/<</, '<< /Resources << /Font << /MXPF ' + numFont + ' 0 R >> >> ');
-          } else {
-            // se recorta el diccionario de recursos contando << y >>
-            var j = mRi.index + mRi[0].length - 2, prof = 0, fin2 = -1;
-            for (var q = j; q < cuerpo.length - 1; q++) {
-              if (cuerpo[q] === '<' && cuerpo[q + 1] === '<') { prof++; q++; }
-              else if (cuerpo[q] === '>' && cuerpo[q + 1] === '>') { prof--; q++; if (!prof) { fin2 = q + 1; break; } }
-            }
-            if (fin2 < 0) { cb({ err: 'No pude leer los recursos de esa página. Usa el botón PDF de siempre.' }); return; }
-            var dicR = cuerpo.slice(j, fin2);
-            var nd2 = meteFuente(dicR);
-            if (nd2 == null) { cb({ err: 'Las fuentes de esa página están montadas de una forma que no sé ampliar sin arriesgarme. Usa el botón PDF de siempre.' }); return; }
-            cuerpo = cuerpo.slice(0, j) + nd2 + cuerpo.slice(fin2);
-          }
-        }
-
-        nuevos.push({ num: numFont, gen: 0, txt: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>' });
-        nuevos.push({ num: numCont, gen: 0, txt: '<< /Length ' + cont.txt.length + ' >>\nstream\n' + cont.txt + 'endstream' });
-        nuevos.push({ num: ref.num, gen: ref.gen || 0, txt: cuerpo.trim() });
-        if (resObj) nuevos.push(resObj);
+        /* 2) /Contents: el dibujo del ingeniero va entre «q» y «Q», y detrás el nuestro. Sin eso, una escala, un recorte,
+           unas rayas o un «texto invisible» que su dibujo dejara puestos caían sobre nuestras marcas.
+           `plan`: cuántas Q hacen falta y qué más hay que cerrar; lo dice la comprobación de abajo. */
+        function arma(plan) {
+        var siguiente = siguiente0, nuevos = [];       // { num, txt }
+        var flujo = function (num, t) { nuevos.push({ num: num, gen: 0, txt: '<< /Length ' + t.length + ' >>\nstream\n' + t + 'endstream' }); };
+        var txt = '\n/' + MARCA + ' BMC\nEMC\n' + (plan.et ? 'ET\n' : '') + new Array(plan.emc + 1).join('EMC\n') + new Array(plan.Q + 1).join('Q\n') +
+          (plan.cero ? '/MXPR' + id + ' gs\n[] 0 d\nBT 0 Tc 0 Tw 100 Tz 0 TL 0 Ts 0 Tr ET\n' : '') + cont.txt;
+        letras.forEach(function (l) { nuevos.push({ num: l.num, gen: 0, txt: '<< /Type /Font /Subtype /Type1 /BaseFont /' + l.base + ' /Encoding /WinAnsiEncoding >>' }); });
+        cont.patrones.forEach(function (q) { nuevos.push({ num: q.num, gen: 0, txt: dicPatron(q) + '\nstream\n' + q.cont + '\nendstream' }); });
+        if (!plan.cero) flujo(numIni, 'q\n');
+        flujo(numCont, txt);
+        var cuerpo = pdfPon(pg.cuerpo, 'Contents', '[' + (plan.cero ? '' : numIni + ' 0 R ') + suyo[1].concat(numCont + ' 0 R').join(' ') + ']');
+        nuevos.push({ num: ref.num, gen: ref.gen || 0, txt: pdfPon(cuerpo, 'Resources', recursos[plan.cero ? 1 : 0]).trim() });
 
         // 3) se pega todo al final con su xref nuevo, apuntando al viejo
         var salida = str;
@@ -25382,8 +30593,7 @@
           i3 = j3 + 1;
         }
         var extra = '';
-        var mInfo = ix.top.match(/\/Info\s+\d+\s+\d+\s+R/); if (mInfo) extra += ' ' + mInfo[0];
-        var mId = ix.top.match(/\/ID\s*\[[^\]]*\]/); if (mId) extra += ' ' + mId[0];
+        ['Info', 'ID'].forEach(function (k) { if (top.k[k] && top.k[k].v !== 'null') extra += ' /' + k + ' ' + top.k[k].v; });
         if (numXref == null) {
           var xref = 'xref\n';
           tramos.forEach(function (t) {
@@ -25395,7 +30605,7 @@
               xref += off + ' ' + gg + ' n \n';
             }
           });
-          salida += xref + 'trailer\n<< /Size ' + siguiente + ' /Root ' + mRoot[1] + ' ' + mRoot[2] + ' R' + extra + ' /Prev ' + startxrefViejo + ' >>\nstartxref\n' + xrefPos + '\n%%EOF\n';
+          salida += xref + 'trailer\n<< /Size ' + siguiente + ' /Root ' + top.k.Root.v + extra + ' /Prev ' + ix.startxref + ' >>\nstartxref\n' + xrefPos + '\n%%EOF\n';
         } else {
           // cada entrada: tipo 1 (1 byte), dónde empieza (4 bytes), generación (2 bytes)
           var datos = '';
@@ -25405,41 +30615,114 @@
               datos += String.fromCharCode(1, (o3 >>> 24) & 255, (o3 >>> 16) & 255, (o3 >>> 8) & 255, o3 & 255, (g3 >> 8) & 255, g3 & 255);
             }
           });
-          salida += numXref + ' 0 obj\n<< /Type /XRef /Size ' + siguiente + ' /Root ' + mRoot[1] + ' ' + mRoot[2] + ' R' + extra +
-            ' /Prev ' + startxrefViejo + ' /W [1 4 2] /Index [' + tramos.map(function (t) { return t[0] + ' ' + t[1]; }).join(' ') + '] /Length ' + datos.length +
+          salida += numXref + ' 0 obj\n<< /Type /XRef /Size ' + siguiente + ' /Root ' + top.k.Root.v + extra +
+            ' /Prev ' + ix.startxref + ' /W [1 4 2] /Index [' + tramos.map(function (t) { return t[0] + ' ' + t[1]; }).join(' ') + '] /Length ' + datos.length +
             ' >>\nstream\n' + datos + '\nendstream\nendobj\nstartxref\n' + xrefPos + '\n%%EOF\n';
         }
 
         var bin = new Uint8Array(salida.length);
         for (var b2 = 0; b2 < salida.length; b2++) bin[b2] = salida.charCodeAt(b2) & 0xff;
-        cb({ bytes: bin, n: cont.n });
-            });
+        return bin;
+        }
+
+        /* 3) NO se entrega sin comprobarlo: el archivo hecho se vuelve a abrir con pdf.js y el dibujo del ingeniero tiene
+           que salir IGUAL que en el suyo, orden por orden, con las mismas letras y los mismos textos (antes solo se
+           miraba que hubiera texto, y un plano sin sus letras pasaba por bueno). De paso se ve qué dejó sin cerrar:
+           si hace falta cerrar más, se vuelve a armar una vez. */
+        var suyas = Promise.all([page.getOperatorList({ annotationMode: 0 }), page.getTextContent()]);
+        function comprueba(plan, bin) {
+          return pdfjsLib.getDocument({ data: bin.slice(0), isEvalSupported: false }).promise.then(function (doc2) {
+            // (F23, 17/12) el documento de la comprobación se cierra al terminar (antes se quedaba abierto, uno por cada PDF bajado)
+            var cierra2 = function () { try { doc2.destroy(); } catch (e) {} };
+            return doc2.getPage(rec.page).then(function (pg2) {
+              return Promise.all([suyas, pg2.getOperatorList({ annotationMode: 0 }), pg2.getTextContent()]).then(function (a) {
+                var c = pdfCompara(page, a[0][0], pg2, a[1], MARCA, !plan.cero);
+                var letrasDe = function (tc) { return tc.items.map(function (q) { return q.str || ''; }).join('').replace(/\s+/g, ''); };
+                if (c && letrasDe(a[2]).indexOf(letrasDe(a[0][1])) !== 0) c = null;
+                if (c) c.textos = a[0][1].items.filter(function (q) { return (q.str || '').trim(); }).length;
+                return c;
+              });
+            }).then(function (c) { cierra2(); return c; }, function (e) { cierra2(); throw e; });
+          }, function (e) {
+            throw pdfNo('El archivo que salió no se pudo volver a abrir, así que NO se ha bajado nada.\n\nDetalle: ' + (e && e.message || e) + '.');
           });
+        }
+        function hazlo(plan, vuelta) {
+          var bin = arma(plan);
+          return comprueba(plan, bin).then(function (c) {
+            if (!c) throw pdfNo('Al estampar encima, el plano del ingeniero no quedó igual que en su PDF, así que NO se ha bajado nada.');
+            // un «Q» de más cierra el nuestro y le cambiaría el plano: ahí va sin envolver, y solo si no dejó una escala ni un recorte
+            if (c.deMas && c.movido) throw pdfNo();
+            var otro = { cero: c.deMas, Q: c.abiertas + (c.deMas ? 0 : 1), et: c.et, emc: c.emc };
+            if (JSON.stringify(otro) === JSON.stringify(plan)) return { bytes: bin, n: cont.n, textos: c.textos, sinPat: cont.sinPat };
+            if (vuelta) throw pdfNo();
+            return hazlo(otro, 1);
+          });
+        }
+        return hazlo({ cero: false, Q: 1, et: false, emc: 0 }, 0).then(function (r) { try { page.cleanup(); } catch (e) {} return r; });
         });
-      }).catch(function (e) { cb({ err: 'No pude leer esa página del PDF: ' + (e && e.message || e) }); });
+            });
+          }).then(cb);
+        });
+      }).catch(function (e) { cb({ err: e && e.mio ? e.message : 'No pude leer esa página del PDF: ' + (e && e.message || e) }); });
     });
   }
-  /* NO se entrega sin comprobarlo: el archivo hecho se vuelve a abrir con
-     pdf.js y se mira que la página siga ahí y que el texto del ingeniero se
-     siga pudiendo leer. Si algo no cuadra, no se baja nada. */
+  // «no me atrevo con ese PDF»: con su salida (`tal`: el mensaje va solo)
+  function pdfNo(msg, tal) {
+    var e = new Error((msg || 'Esa página está montada de una forma que no sé ampliar sin arriesgarme.') + (tal ? '' : ' Usa el botón PDF de siempre.'));
+    e.mio = true;
+    return e;
+  }
+  /* ¿El dibujo del ingeniero (lO, de su PDF) sale igual en el estampado (lS), hasta nuestra marca? null = no.
+     Si sí, qué dejó sin cerrar: `abiertas` («q» sin su «Q»), `et`, `emc`; `deMas`: trae un «Q» que no cierra nada, y
+     `movido`: si además deja puesta una escala o un recorte. Lo que va dentro de un bloque (Form) no cuenta: se cierra solo. */
+  function pdfCompara(pO, lO, pS, lS, marca, envuelto) {
+    var O = pdfjsLib.OPS, fO = lO.fnArray, fS = lS.fnArray, i = 0, j = 0;
+    // pdf.js manda la lista por tandas y puede partir un trazo en dos donde acaba una: dos trozos seguidos son el mismo
+    function salta(f, k) {
+      for (; k < f.length; k++) {
+        if (f[k] === O.dependency) continue;
+        if (f[k] !== O.constructPath) break;
+        for (var a = k - 1; a >= 0 && f[a] === O.dependency; a--);
+        if (a < 0 || f[a] !== O.constructPath) break;
+      }
+      return k;
+    }
+    function letra(p, nom) { return nom === 'g_font_error' ? '!' : p.commonObjs.has(nom) ? p.commonObjs.get(nom).name : null; }
+    var cur = { mov: false }, pila = [], pisos = [], deMas = false, texto = 0, bloques = 0, raiz = cur;
+    if (envuelto) { j = salta(fS, 0); if (fS[j++] !== O.save) return null; }
+    for (; ; i++, j++) {
+      i = salta(fO, i); j = salta(fS, j);
+      if (j >= fS.length) return null;                      // nuestra marca no llegó: algo cortó el dibujo antes
+      var f = fS[j], aS = lS.argsArray[j];
+      if (f === O.beginMarkedContent && aS && aS[0] && (aS[0].name || aS[0]) === marca) break;
+      if (f !== fO[i]) return null;
+      var aO = lO.argsArray[i];
+      if (f === O.setFont) { var n1 = letra(pO, aO[0]), n2 = letra(pS, aS[0]); if (n1 != null && n2 != null && n1 !== n2) return null; }
+      else if (f === O.showText) { if (aO[0].length !== aS[0].length) return null; }
+      else if (f === O.save) { pila.push(cur); cur = { mov: cur.mov }; }
+      else if (f === O.restore) { if (pila.length > (pisos.length ? pisos[pisos.length - 1] : 0)) cur = pila.pop(); else if (!pisos.length) deMas = true; }
+      else if (f === O.paintFormXObjectBegin) { pila.push(cur); cur = { mov: cur.mov }; pisos.push(pila.length); }
+      else if (f === O.paintFormXObjectEnd) { if (pisos.length) { pila.length = pisos.pop(); cur = pila.pop(); } }
+      else if (f === O.transform || f === O.clip || f === O.eoClip) cur.mov = true;
+      else if (f === O.beginText) { if (!pisos.length) texto = 1; }
+      else if (f === O.endText) { if (!pisos.length) texto = 0; }
+      else if (f === O.beginMarkedContent || f === O.beginMarkedContentProps) bloques++;
+      else if (f === O.endMarkedContent) bloques = Math.max(0, bloques - 1);
+    }
+    // lo que le quede al suyo solo puede ser pdf.js cerrando lo que quedó abierto
+    for (var abiertas = 0; (i = salta(fO, i)) < fO.length; i++) { if (fO[i] !== O.restore) return null; abiertas++; }
+    if (abiertas !== pila.length) return null;
+    return { abiertas: abiertas, deMas: deMas, movido: raiz.mov, et: !!texto, emc: bloques };
+  }
   function exportaPdfEncima() {
     setHint('⏳ Armando el PDF vectorial encima del original…');
     pdfEncimaDelOriginal(function (r) {
       if (r.err) { uiAlert(r.err); setHint(''); return; }
-      pdfjsLib.getDocument({ data: r.bytes.slice(0), isEvalSupported: false }).promise.then(function (doc2) {
-        return doc2.getPage(pdfLive[state.curSheet].page).then(function (pg2) {
-          return pg2.getTextContent().then(function (tc) {
-            var nom = (state.project.name || 'plano') + '_' + ((state.sheets[state.curSheet] || {}).no || 'H1') + '_marcado.pdf';
-            saveFile(nom, r.bytes);
-            setHint('✔ PDF vectorial encima del original: ' + r.n + ' marcas estampadas · el plano del ingeniero sigue nítido y con sus ' +
-              (tc.items || []).length + ' textos buscables');
-          });
-        });
-      }).catch(function (e) {
-        uiAlert('El archivo que salió no se pudo volver a abrir, así que NO se ha bajado nada.\n\n' +
-          'Detalle: ' + (e && e.message || e) + '\n\nUsa el botón PDF de siempre; ese sale seguro.');
-        setHint('');
-      });
+      var nom = (state.project.name || 'plano') + '_' + ((state.sheets[state.curSheet] || {}).no || 'H1') + '_marcado.pdf';
+      saveFile(nom, r.bytes);
+      setHint((r.sinPat ? '⚠ Ojo: ' + r.sinPat + ' relleno(s) salieron sin su dibujo · ' : '✔ ') + 'PDF vectorial encima del original: ' + r.n +
+        ' marcas estampadas · el plano del ingeniero sigue nítido' + (r.textos ? ' y con sus ' + r.textos + ' textos buscables' : ''));
     });
   }
 
@@ -25939,11 +31222,13 @@
     });
   }
 
+  var escSalio = null;     // (revisión F40) la última hoja armada no cupo a la escala pedida: { pide, sale } (sale null = ajustada)
   function buildPrintFrame(container) {
-    var b = contentBBox();
-    ponOrientacion(b.h > b.w * 1.02);
+    var b = cajaPapel(), vert = b.h > b.w * 1.02;
+    ponOrientacion(vert);
     var hojaSel0 = $('#pjSheet');
     var modo0 = hojaSel0 ? hojaSel0.value : 'limpia';
+    var llena = modo0 === 'limpia' && !!state.bg;       // (F40) solo el plano del ingeniero: el papel entero
     /* La escala gráfica va DENTRO del dibujo, así que la hoja tiene que
        crecer para dejarle sitio ANTES de clonar (si no, se le encimaba al
        plano por abajo). */
@@ -25957,15 +31242,35 @@
     var scaleVal = $('#pjScale').value;
     state.printScale = scaleVal;
     var scaleText = 'Graphic / N.T.S.';
+    /* LA HOJA: el recuadro, y con «full» la leyenda y la carátula. Se arma ANTES de decidir la escala (revisión
+       F40): con una leyenda de varias filas queda menos sitio que el calculado, y la regla de la escala salía
+       cortada sin avisar. Aquí se mide el hueco de verdad. */
+    var frame = document.createElement('div');
+    frame.className = 'sheetFrame' + (modo0 === 'limpia' ? ' sinMarco' : '') + (vert ? ' pagPie' : ' pagLado');
+    frame.style.height = altoHoja(vert, llena).toFixed(1) + 'mm';     // (F40) cada hoja la suya: en un set puede haber de pie y apaisadas
+    function ponMarco(esc) {
+      frame.innerHTML = '  <div class="drawArea">' + (modo0 !== 'limpia' ? selloHtml(!!state.bg) : '') + '</div>' +
+        (modo0 === 'full'
+          ? (leyendaHtml() +
+             titleBlockHtml(state.project.sheetNo || 'E-1', state.project.sheetTitle || 'PLANO', esc))
+          : '');
+    }
+    escSalio = null;
     if (scaleVal !== 'fit' && PRINT_SCALES[scaleVal]) {
       var f = parseInt(scaleVal, 10);
       /* (auditoria 31/08, GRAVE) a escala fija el dibujo se salia del papel y
          el overflow:hidden lo RECORTABA en silencio. Se comprueba contra el
          area util de la hoja (Letter menos margenes y caratula) y, si no
          cabe, se baja a la mayor escala estandar que si cabe — y se dice. */
-      var vert = b.h > b.w * 1.02;
       // pulgadas de papel disponibles (F7: del papel elegido; en carta, las de siempre: 10.3×6.2 / 7.6×9.4)
-      var ut = utilPapel(vert), utilW = ut.w, utilH = ut.h, papelNom = PAPELES[papelActual()].nom;
+      var ut = utilPapel(vert, llena), utilW = ut.w, utilH = ut.h, papelNom = PAPELES[papelActual()].nom, pide = PRINT_SCALES[f];
+      if (modo0 === 'full') {
+        ponMarco(pide);
+        container.appendChild(frame);
+        container.style.width = anchoPapelPx(vert).toFixed(3) + 'px';
+        var hueco = interiorDe(frame.querySelector('.drawArea'));
+        if (hueco.b > hueco.t) utilH = Math.min(utilH, (hueco.b - hueco.t) / 96);
+      }
       if (b.w / f > utilW || b.h / f > utilH) {
         var fOk = null;
         Object.keys(PRINT_SCALES).map(Number).sort(function (a2, b2) { return a2 - b2; }).forEach(function (fc) {
@@ -25979,6 +31284,7 @@
           setHint('⚠️ El plano no cabe a ninguna escala estándar en papel ' + papelNom + ': se imprime a escala gráfica (ajustado a la hoja).');
           scaleVal = 'fit';
         }
+        escSalio = { pide: pide, sale: fOk ? PRINT_SCALES[fOk] : null };
       }
     }
     if (scaleVal !== 'fit' && PRINT_SCALES[scaleVal]) {
@@ -26002,13 +31308,7 @@
     state.printSheet = hoja;
     state.printSello = ($('#pjSello') || {}).value || '';
 
-    var frame = document.createElement('div');
-    frame.className = 'sheetFrame' + (hoja === 'limpia' ? ' sinMarco' : '');
-    frame.innerHTML = '  <div class="drawArea">' + (hoja !== 'limpia' ? selloHtml() : '') + '</div>' +
-      (hoja === 'full'
-        ? (leyendaHtml() +
-           titleBlockHtml(state.project.sheetNo || 'E-1', state.project.sheetTitle || 'PLANO', scaleText))
-        : '');
+    ponMarco(scaleText);
     frame.querySelector('.drawArea').appendChild(clone);
     container.appendChild(frame);
   }
@@ -26048,15 +31348,213 @@
       undoG.forEach(function (x) { undoStack.push(x); }); redoG.forEach(function (x) { redoStack.push(x); });
     }
   }
-  // IMPRIMIR: lo de siempre (la hoja armada en #printSheet y el imprimir del navegador)
-  function imprimeHojas(todas) {
-    var ps = $('#printSheet');
-    ps.innerHTML = '';
-    if (todas && state.sheets.length > 1) recorreSet(function () { buildPrintFrame(ps); });
-    else buildPrintFrame(ps);
-    ps.hidden = false;
-    window.print();
-    setTimeout(function () { ps.hidden = true; }, 500);
+  /* ==================================================================
+     F40 (22/12) · IMPRIMIR DE VERDAD
+     A Edgar le salió la hoja EN BLANCO con solo sus medidas: se armaba la hoja y
+     se llamaba a window.print() en el mismo instante, sin esperar a que cargara
+     la imagen del plano. Ahora:
+       1. se arman las hojas (al momento, como siempre);
+       2. el plano del ingeniero de cada una se saca NÍTIDO de su PDF, al tamaño del
+          papel (pintaRaster: la misma imagen que lleva Exportar PDF);
+       3. se espera a que TODAS estén cargadas y decodificadas, y solo entonces se imprime.
+          Si una de verdad no carga, no se imprime en blanco: se dice qué hoja y se pregunta.
+     Sin plano de fondo no hay nada que esperar: se imprime al momento, dentro del toque.
+     ================================================================== */
+  var impresion = null;     // lo que está en #printSheet para el papel: { urls: [blob:…] } y cómo se recoge
+  var impInfo = null;       // (pruebas) lo que se supo de la última impresión
+  window.__impDbg = function () { return impInfo; };
+  function esTactil() { return document.body.classList.contains('touch'); }
+  // «E-2», o «E-2, E-5» (sin repetir)
+  function nomHojas(ids) {
+    return ids.filter(function (h, k) { return ids.indexOf(h) === k; }).map(function (h) { return (state.sheets[h] || {}).no || ('H' + (h + 1)); }).join(', ');
+  }
+  // el plano que no salió de su PDF (sin señal, otro aparato): se imprime con la imagen guardada, y se dice
+  // `noPinto` (N24): el PDF sí estaba, pero no se pudo pintar
+  function avisoVista(ids, noPinto) {
+    return !ids.length ? '' : 'el plano de ' + nomHojas(ids) + ' salió de la imagen guardada (su PDF ' +
+      (noPinto ? 'no se pudo pintar en este aparato' : salida.sinNube ? 'no terminó de bajar de la nube' : 'no está a mano') + '): puede verse borroso';
+  }
+  // (revisión F40) la letra chica se ablanda por debajo de 180 puntos por pulgada: que lo sepa antes de mandarlo a la ciudad
+  function avisoCorta(ppps) {
+    return !ppps.length ? '' : 'el plano sale a ' + Math.min.apply(null, ppps) + ' puntos por pulgada (' +
+      (esTactil() ? 'el iPad no da para más en este papel): para más nitidez, sácalo desde la PC' : 'el set pesa mucho): para más nitidez, sácalo por partes');
+  }
+  /* (N24) en el PDF el plano va por bandas y llega a lo pedido en cualquier aparato; si uno no pudo, se dice.
+     `porPeso`: no fue el aparato, fue que el set entero pesa demasiado (pppDeSet). */
+  function avisoBaja(ids, ppps, pide, porPeso) {
+    // con muchas hojas, cuántas son y no la lista entera
+    var a = Math.min.apply(null, ppps), b = Math.max.apply(null, ppps);
+    return !ids.length ? '' : 'el plano de ' + (ids.length > 5 ? ids.length + ' hojas' : nomHojas(ids)) + ' salió ' + (a === b ? 'a ' + a : 'entre ' + a + ' y ' + b) + ' puntos por pulgada, no a ' + pide +
+      (porPeso ? ' (el set pesa mucho): para más nitidez, sácalo por partes' : ' (este aparato no dio para más): para más nitidez, sácalo desde la PC o por partes');
+  }
+  // (revisión F40) «a 1/4" no cabe en carta: E-1 sale a 3/16"; E-2 sale a 1/8"»
+  function avisoEscala(bajan) {
+    if (!bajan.length) return '';
+    var por = {}, corta = function (t) { return t.replace(/ = .*$/, ''); };
+    bajan.forEach(function (q) { var s = q.sale ? 'a ' + corta(q.sale) : 'ajustada a la hoja'; (por[s] = por[s] || []).push(q.hoja); });
+    return 'a ' + corta(bajan[0].pide) + ' no cabe en papel ' + PAPELES[papelActual()].nom + ': ' +
+      Object.keys(por).map(function (s) { return nomHojas(por[s]) + ' sale ' + s; }).join('; ');
+  }
+  // un plano que no cargó: qué hoja es, y que Edgar decida
+  function preguntaSinPlano(ids, cb) {
+    var una = ids.filter(function (h, k) { return ids.indexOf(h) === k; }).length === 1;
+    uiDialog('No pude cargar el plano de fondo de ' + (una ? 'la hoja ' : 'las hojas ') + nomHojas(ids) + '.\n\nSi sigues, ' +
+      (una ? 'esa hoja sale' : 'esas hojas salen') + ' SIN él: solo con lo que tú marcaste.', { okTxt: 'Seguir sin el plano', cancelTxt: 'Cancelar' }, cb);
+  }
+
+  /* SE RECOGE LA HOJA cuando ya nadie la mira. Antes se escondía a los 500 ms, con el cuadro del
+     navegador todavía abierto. En la PC, al cerrarse ese cuadro (afterprint). En el iPad afterprint
+     llega con el cuadro abierto, así que manda el primer toque en la app (con el cuadro delante la
+     página no recibe toques), y con unos segundos más por si todavía la está mandando a la impresora. */
+  function recogeImpresion() {
+    var im = impresion, ps = $('#printSheet');
+    impresion = null;
+    if (!im) return;
+    clearTimeout(im.reloj);
+    if (im.tras) window.removeEventListener('afterprint', im.tras);
+    if (im.toque) { document.removeEventListener('pointerdown', im.toque, true); document.removeEventListener('keydown', im.toque, true); }
+    ps.hidden = true;
+    if (im.urls.length) { ps.innerHTML = ''; im.urls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) { } }); }
+  }
+  function mandaAlPapel() {
+    var ps = $('#printSheet'), im = impresion = impresion || { urls: [] }, t0 = Date.now(), tactil = esTactil();
+    function recoge(ms) { if (!im.reloj) im.reloj = setTimeout(function () { if (impresion === im) recogeImpresion(); }, ms); }
+    im.tras = function () { if (!tactil) recoge(1000); };
+    im.toque = function () { if (Date.now() - t0 > 1000) recoge(tactil ? 15000 : 1000); };
+    window.addEventListener('afterprint', im.tras);
+    document.addEventListener('pointerdown', im.toque, true); document.addEventListener('keydown', im.toque, true);
+    ps.style.cssText = ''; ps.hidden = false;
+    try { window.print(); } catch (e) { setHint('⚠ El navegador no dejó abrir el cuadro de imprimir. Usa «PDF» y mándalo desde ahí.'); }
+  }
+
+  /* El sitio del plano en la hoja ya armada: se quitan sus imágenes y queda UNA vacía, del tamaño del
+     área de dibujo, que después se llena con la nítida. Va en las unidades del dibujo, así que cae en
+     su sitio aunque el navegador ponga otros márgenes. null = esta hoja no lleva plano. */
+  function sitioDelPlano(ps, frame, iHoja) {
+    var area = frame.querySelector('.drawArea'), clon = area.querySelector('svg');
+    ps.style.width = anchoPapelPx(frame.classList.contains('pagPie')).toFixed(3) + 'px';
+    var ai = interiorDe(area), job = recetaRaster(clon, ai, iHoja, true);
+    var viejas = clon.querySelectorAll('image'), el = null;
+    if (job) {
+      var inv = clon.getScreenCTM().inverse(), pt = svg.createSVGPoint();
+      var aDib = function (x, y) { pt.x = x; pt.y = y; return pt.matrixTransform(inv); }, p0 = aDib(ai.l, ai.t), p1 = aDib(ai.r, ai.b);
+      el = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+      el.setAttribute('x', p0.x); el.setAttribute('y', p0.y); el.setAttribute('width', p1.x - p0.x); el.setAttribute('height', p1.y - p0.y);
+      el.setAttribute('preserveAspectRatio', 'none');
+      viejas[0].parentNode.insertBefore(el, viejas[0]);
+      job.el = el;
+    }
+    Array.prototype.forEach.call(viejas, function (v) { v.parentNode.removeChild(v); });
+    return job;
+  }
+  /* pone la imagen en su sitio y avisa cuando de verdad está: cargada Y decodificada. (revisión F40) En un set grande
+     (`muchas`) basta con cargada: decodificada se queda en la memoria, y 30 hojas eran 450 MB más en el iPad simulado;
+     al imprimir, el navegador las decodifica de una en una. */
+  function ponImagenLista(el, url, muchas) {
+    var cargo = new Promise(function (ok, mal) {
+      el.addEventListener('load', ok); el.addEventListener('error', function () { mal(new Error('la imagen no cargó')); });
+      // por si un navegador no avisa del <image>: la misma imagen, cargada aparte, y un respiro
+      cargaImagen(url).then(function () { setTimeout(ok, 500); }, mal);
+    });
+    el.setAttribute('href', url);
+    return conPlazo(cargo.then(function () { return !muchas && typeof el.decode === 'function' ? el.decode().catch(function () { }) : null; }), 20000);
+  }
+
+  function imprimeHojas(trabajo) {
+    trabajo = trabajoDe(trabajo, 'imprimir');
+    var todas = trabajo.que === 'set', ps = $('#printSheet'), trabajos = [], avisos = [], bajan = [], gen = genProyecto, hint = $('#hint');
+    recogeImpresion();
+    var im = impresion = { urls: [] }, faltan = [], vistas = [], cortas = [], k = 0, pesan = 0, cierraPdfs = function () { };
+    impInfo = { hojas: 0, planos: 0, faltan: faltan, vistas: vistas, ppp: [], impresas: 0, calidad: trabajo.calidad };
+    salida.cancelado = false;
+    function una(i) {
+      var h0 = hint ? hint.textContent : '';
+      buildPrintFrame(ps);
+      if (escSalio) bajan.push({ hoja: i, pide: escSalio.pide, sale: escSalio.sale });
+      if (hint && hint.textContent !== h0 && hint.className === 'aviso' && avisos.indexOf(hint.textContent) < 0) avisos.push(hint.textContent);
+      var j = sitioDelPlano(ps, ps.lastElementChild, i);
+      if (j) trabajos.push(j);
+    }
+    function arma() {
+      // fuera de la pantalla pero con su tamaño: hay que medir dónde cae el plano en el papel
+      ps.innerHTML = ''; ps.hidden = false; ps.style.cssText = 'position:fixed;left:-60000px;top:0;pointer-events:none;';
+      try {
+        if (todas && state.sheets.length > 1) recorreSet(function (i) { una(i); });
+        else una(state.curSheet);
+      } finally { escEnPapel = false; tenueEnPapel = true; ps.style.cssText = ''; }     // (F36) las casillas valen para esta salida, no para la siguiente
+      var mezcla = !!ps.querySelector('.pagPie') && !!ps.querySelector('.pagLado');
+      ps.classList.toggle('mezcla', mezcla);
+      // un navegador que no sabe de páginas distintas en el mismo documento (Safari): todas del alto de la misma página, como antes
+      if (mezcla && !(window.CSS && CSS.supports && CSS.supports('page', 'auto'))) $$('#printSheet .sheetFrame').forEach(function (fr) { fr.style.height = ''; });
+      impInfo.hojas = ps.children.length; impInfo.planos = trabajos.length;
+      cierraPdfs = cierraPdfsDeSalida(trabajos);
+    }
+
+    function termina(msg) { cierraPdfs(); salidaOcupada(false, ''); $('#salidaModal').hidden = true; if (msg != null) setHint(msg); }
+    function noSale(msg) { if (impresion === im) { recogeImpresion(); ps.innerHTML = ''; } termina(msg); }     // vacía: que un Ctrl+P del menú no la saque a medias
+    // lo que hay que decirle de los planos: la imagen guardada, o que bajó la nitidez
+    function ojos() { return [avisoVista(vistas), avisoCorta(cortas)].filter(Boolean); }
+    // y todo, después de imprimir
+    function resumen() { var a = avisos.concat(ojos().map(function (t) { return 'Ojo: ' + t; })); return a.length ? '⚠ ' + a.join(' · ') : ''; }
+    var OTRA = '⚠ La obra se volvió a cargar mientras se preparaba la hoja: no se imprimió nada. Toca Imprimir otra vez.';
+    // (revisión F40) también aquí: con la hoja lista en el iPad, la nube puede traer sola una versión más nueva
+    function sale() { if (gen !== genProyecto) { noSale(OTRA); return; } termina(resumen()); impInfo.impresas++; mandaAlPapel(); }
+    function listas() {
+      cierraPdfs();
+      if (faltan.length) {
+        termina('');
+        preguntaSinPlano(faltan, function (ok) { if (ok && impresion === im) sale(); else noSale('No se imprimió nada.'); });
+        return;
+      }
+      /* en el iPad el cuadro de imprimir tiene que abrirse con un toque de Edgar, y el de «Imprimir» ya
+         se gastó esperando: el cuadro se queda abierto con «Imprimir ahora» (como el PDF listo). */
+      if (esTactil()) {
+        // los avisos van AQUÍ, antes de gastar el papel (después quedan detrás del cuadro del iPad)
+        var av = [avisoEscala(bajan)].concat(ojos()).filter(Boolean), nH = ps.children.length;
+        salidaOcupada(false, '✔ ' + (nH > 1 ? 'Las ' + nH + ' hojas están listas.' : 'La hoja está lista.') + (av.length ? ' Ojo: ' + av.join(' · ') + '.' : '') + ' Toca «Imprimir ahora».');
+        setHint('');
+        salida.hojaLista = sale;
+        $('#salOk').textContent = '🖨 Imprimir ahora';
+        try { $('#salOk').scrollIntoView({ block: 'nearest' }); } catch (e) { }     // en el teléfono acostado, con avisos, quedaba más abajo
+        return;
+      }
+      termina(resumen());
+      // un respiro para que el cuadro se quite de la pantalla antes de que el navegador la congele
+      setTimeout(function () { if (impresion === im) sale(); }, 60);
+    }
+    function sigue() {
+      cierraPdfs(k);
+      if (salida.cancelado) { noSale('Impresión cancelada.'); return; }
+      if (gen !== genProyecto) { noSale(OTRA); return; }
+      if (k >= trabajos.length) { listas(); return; }
+      var tope = topeRaster(trabajos.length, k, pesan), j = trabajos[k++], es = $('#salEstado');
+      if (es && trabajos.length > 1) es.textContent = '⏳ Preparando las hojas… ' + k + ' de ' + trabajos.length;
+      pintaRaster(j, tope, trabajo.ppp).then(function (r) {
+        if (r.sinPlano) faltan.push(j.hoja);
+        if (r.vista) vistas.push(j.hoja);
+        if (r.corta) cortas.push(r.ppp);
+        pesan += r.bytes.length;
+        impInfo.ppp.push(r.ppp);
+        if (r.sinPlano >= j.fondos.length) { j.el.parentNode.removeChild(j.el); return null; }   // no hay nada que poner: que no salga un cuadro roto
+        var u = URL.createObjectURL(new Blob([r.bytes], { type: 'image/jpeg' }));
+        im.urls.push(u);
+        return ponImagenLista(j.el, u, trabajos.length > 4);
+      }).catch(function () { if (!salida.cancelado) faltan.push(j.hoja); }).then(function () { setTimeout(sigue, 0); });
+    }
+    /* Sin plano de fondo no hay nada que esperar: se imprime al momento, dentro del toque. Con plano, primero el
+       aviso y después las hojas (revisión F40: armar un set de 30 congela la app 2 s, y el aviso salía después). */
+    if (!(todas ? state.sheets.map(function (sh, i) { return i; }) : [state.curSheet]).some(function (i) { return !!fondoDeHoja(i); })) {
+      arma(); $('#salidaModal').hidden = true; impInfo.impresas++; mandaAlPapel(); return;
+    }
+    if ($('#salidaModal').hidden) { abreSalida('imprimir'); salida.que = todas ? 'set' : 'hoja'; marcaSalida(); }
+    salidaOcupada(true, todas ? '⏳ Preparando las hojas…' : '⏳ Preparando la hoja…');
+    setHint('⏳ Preparando la hoja…');
+    setTimeout(function () {
+      if (impresion !== im) { termina(null); return; }
+      if (salida.cancelado || gen !== genProyecto) { escEnPapel = false; tenueEnPapel = true; }
+      else try { arma(); } catch (e) { noSale('⚠ No pude armar la hoja (' + (e && e.message || e) + '): no se imprimió nada.'); return; }
+      sigue();
+    }, 40);
   }
 
   /* ---- el diálogo (N21): papel, qué hojas, cómo sale, y el botón ---- */
@@ -26069,19 +31567,97 @@
     var escTxt = (!sc || sc.value === 'fit') ? 'ajustado a la hoja' : 'escala ' + (PRINT_SCALES[sc.value] || sc.value);
     var selloTxt = hoja === 'limpia' ? '' : ' · ' + (sl && sl.value ? 'sello ' + sl.value : 'sin sello');
     var nota = 'Sale: ' + hojaTxt + ' · ' + escTxt + selloTxt + '. Eso se cambia en Proyecto → Imprimir y exportar.';
-    // el plano del ingeniero entra como imagen: si se quiere nítido y buscable, está el otro botón
-    if (salida.modo === 'pdf' && state.bg && state.bg.pdfId) nota += ' El plano del ingeniero va como imagen; para dejarlo nítido, «PDF encima del original» (mismo sitio).';
+    // el plano del ingeniero entra como imagen: si se quiere con su letra buscable, está el otro botón
+    if (salida.modo === 'pdf' && state.bg && state.bg.pdfId) nota += ' El plano del ingeniero va como imagen; para poder buscar en su letra, «PDF encima del original» (mismo sitio).';
     return nota;
+  }
+  /* (F40) la casilla del plano atenuado: solo si Edgar lo bajó con el deslizador en alguna hoja de las
+     que van a salir. De entrada marcada (se respeta); sin ella, el plano va al 100 %. */
+  function pintaTenue() {
+    var fila = $('#salTenueFila'), txt = $('#salTenueTxt'), av = $('#salAviso'); if (!fila || !txt) return;
+    var pc = [], conPlano = false;
+    salida.planos = [];         // (N24) las hojas que salen con plano, y dónde está cada uno: para el peso
+    (salida.que === 'set' ? state.sheets.map(function (sh, i) { return i; }) : [state.curSheet]).forEach(function (i) {
+      var fs = fondosDeHoja(i), b = fs.bg, v = fondoTenue(b) ? Math.round(b.opacity * 100) : null;
+      if (b) { conPlano = true; salida.planos.push({ hoja: i, bg: fondoCorto(b), bg2: fondoCorto(fs.bg2) }); }
+      if (v != null && pc.indexOf(v) < 0) pc.push(v);
+    });
+    // (revisión F40) con la capa apagada sale el papel con solo las medidas: es lo que se pidió, pero se dice antes
+    var sinCapa = conPlano && !layerVisible.background;
+    if (av) { av.hidden = !sinCapa; av.textContent = sinCapa ? '⚠ La capa «Plano de fondo» está apagada: el plano del ingeniero NO va a salir. Se enciende en Capas.' : ''; }
+    fila.hidden = !pc.length || sinCapa;
+    txt.textContent = 'Plano del ingeniero más claro, como en pantalla' + (pc.length === 1 ? ' (' + pc[0] + ' %)' : '') + '. Sin la marca sale negro.';
   }
   function marcaSalida() {
     var pap = papelActual();
     $$('#salPapel button').forEach(function (b) { var on = b.dataset.v === pap; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     $$('#salQue button').forEach(function (b) { var on = b.dataset.v === salida.que; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    $$('#salCal button').forEach(function (b) { var on = b.dataset.v === calidadActual(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     var nt = $('#salNota'); if (nt) nt.textContent = notaSalida();
+    pintaTenue();
+    pintaCalidad();
+  }
+  // los fondos de una hoja, leídos una sola vez; y sus datos sin la imagen (30 hojas con su imagen son muchos megas)
+  function fondosDeHoja(i) {
+    if (i === state.curSheet) return { bg: state.bg, bg2: state.bg2 };
+    try { var o = JSON.parse((state.sheets[i] || {}).data || 'null') || {}; return { bg: o.bg || null, bg2: o.bg2 || null }; } catch (e) { return { bg: null, bg2: null }; }
+  }
+  // (N24-2) se llamaba fondoLigero, como la de «Copia de todo»: la tapaba, y dos planos distintos del mismo largo se daban por iguales
+  function fondoCorto(b) {
+    return b ? { x: b.x, y: b.y, w: b.w, h: b.h, opacity: b.opacity, pdfId: b.pdfId, pdfPage: b.pdfPage, pxW: b.pxW, origUrl: !!b.origUrl, len: String(b.url || '').length } : null;
+  }
+  // el peso del PDF: «6.2 MB», «48 KB»; a ojo (el estimado) sin decimales que prometan de más
+  function pesoPdfTxt(n, aOjo) {
+    var mb = n / 1048576;
+    if (mb < 0.1) return Math.max(1, Math.round(n / 1024)) + ' KB';
+    return (mb < (aOjo ? 3 : 100) ? mb.toFixed(1).replace(/\.0$/, '') : Math.round(mb)) + ' MB';
+  }
+  /* (N24) LA LÍNEA DE LA CALIDAD. En el PDF, cuánto va a pesar (en ámbar si no cabe en un correo). En Imprimir,
+     los puntos por pulgada que DE VERDAD van a salir en este aparato y este papel: no «300» si no llega. */
+  function pintaCalidad() {
+    var el = $('#salCalTxt'); if (!el) return;
+    var c = CALIDADES[calidadActual()], pdf = salida.modo === 'pdf', txt = c.nom + ' · ', ojo = false, cinco = function (v) { return Math.max(5, Math.round(v / 5) * 5); };
+    var jobs = layerVisible.background ? (salida.planos || []).map(jobDePeso).filter(Boolean) : [], n = jobs.length, libre = !salida.ocupado && !salida.listo && !salida.hojaLista;
+    if (!n) txt = 'Sin plano de fondo: tus marcas salen nítidas y pesa muy poco.';
+    else {
+      var esta = jobs.filter(function (j) { return j.hoja === state.curSheet; })[0], fu = esta ? fuenteDe(esta) : { ppp: Infinity }, sale = pdf ? c.ppp : pppQueSale(c.ppp, n);
+      if (fu.ppp < c.ppp * 0.9 && fu.ppp < sale) {
+        // una imagen (foto, captura, o la guardada cuando falta el PDF) no trae más de lo que trae, en ninguna calidad
+        ojo = fu.vista || fu.ppp < 100;
+        txt += (fu.vista ? 'el PDF de este plano ' + (fu.baja ? 'todavía no baja de la nube: si no llega, sale' : 'no está en este aparato: sale') + ' la imagen guardada, a unos ' + cinco(fu.ppp) + ' ppp (puntos por pulgada)'
+          : (n > 1 ? 'esta hoja' : 'el plano') + ' es una imagen y da unos ' + cinco(fu.ppp) + ' ppp (puntos por pulgada)' + (n > 1 ? '' : ' en este papel')) +
+          (n > 1 ? '; las demás, a ' + (sale < c.ppp * 0.97 ? 'unos ' + cinco(sale) : c.ppp) : '');
+      } else if (sale < c.ppp * 0.97) {
+        ojo = true;
+        txt += 'impreso sale a unos ' + cinco(sale) + ' ppp (puntos por pulgada) en este aparato y este papel, no a ' + c.ppp + '. Para ' + c.ppp + ', usa Exportar PDF e imprime ese archivo.';
+      } else txt += c.ppp + ' puntos por pulgada' + (pdf ? ', ' + c.para : c.ppp < 180 ? ': la letra chica puede salir blanda; para papel, mejor Alta' : ', para papel');
+      if (pdf) {
+        var r = resumenDePeso(jobs, c.ppp), cuanto = function (q) { return q.hi > q.lo * 1.3 ? 'entre ' + pesoPdfTxt(q.lo, true).replace(/ MB$/, '') + ' y ' + pesoPdfTxt(q.hi, true) : '≈ ' + pesoPdfTxt((q.lo + q.hi) / 2, true); };
+        if (r.k) {
+          txt += ' · ' + cuanto(r) + (n > 1 ? ' las ' + n + ' hojas' + (r.pend.length ? ' (calculando: voy por la ' + (r.k + 1) + ' de ' + (r.k + r.pend.length) + ')' : r.k < n ? ' (miré ' + r.k + ' de ellas)' : '') : '');
+          if (r.hi > 25 * 1048576 && (r.lo > 25 * 1048576 || !r.pend.length)) {
+            ojo = true;
+            var media = c.ppp > 150 ? resumenDePeso(jobs, 150) : null;
+            txt += '. ' + (r.lo > 25 * 1048576 ? 'No cabe' : 'Puede no caber') + ' en un correo corriente' + (media && media.k ? ': en Media, ' + cuanto(media) : '') + '.';
+            if (esTactil() && !r.pend.length && (r.lo + r.hi) / 2 > 150 * 1048576) txt += ' Es mucho para este aparato: mejor en Media, o menos hojas.';
+          }
+        } else txt += r.pend.length ? ' · calculando el peso…' : ' · el peso se dice al terminar';
+        if (r.pend.length && libre) pideMuestra(r.pend[0], c.ppp, false, r.k ? 30 : 250);
+      } else if (esta && libre && fu.mira) pideMuestra(esta, c.ppp, true, 30);
+    }
+    el.textContent = txt;
+    el.classList.toggle('ojo', ojo);
+  }
+  // los ppp a los que Imprimir (F40, un solo lienzo) puede llegar en este papel con n planos
+  function pppQueSale(ppp, n) {
+    var ut = utilPapel(false, true), px = ut.w * ut.h * ppp * ppp, tope = topeRaster(n, 0, 0);
+    return px > tope ? ppp * Math.sqrt(tope / px) : ppp;
   }
   function salidaOcupada(si, txt) {
     salida.ocupado = !!si;
-    $$('#salPapel button, #salQue button').forEach(function (b) { b.disabled = !!si; });
+    // (revisión F40) las casillas también: tocarlas mientras se prepara no cambiaba nada en el papel
+    $$('#salPapel button, #salQue button, #salCal button, #salEscaneo, #salTenue').forEach(function (b) { b.disabled = !!si; });
+    var ya = $('#salYa'); if (ya) ya.hidden = true;
     var okB = $('#salOk'); if (okB) okB.disabled = !!si;
     var es = $('#salEstado'); if (es) { es.hidden = !txt; es.textContent = txt || ''; }
   }
@@ -26090,21 +31666,30 @@
     quitaListo();
     salida.modo = modo === 'pdf' ? 'pdf' : 'imprimir';
     salida.que = 'hoja';
+    salida.cancelado = false; peso.falla = {};     // (N24) lo cancelado antes no para la muestra del peso
+    // y si un PDF no estaba, se vuelve a mirar: pudo llegar la señal
+    Object.keys(peso.por).forEach(function (h) { if (peso.por[h].vista) delete peso.por[h]; });
     var n = state.sheets.length;
     var noH = state.project.sheetNo || (state.sheets[state.curSheet] || {}).no || ('H' + (state.curSheet + 1));
     $('#salTitulo').textContent = salida.modo === 'pdf' ? 'Exportar PDF' : 'Imprimir';
     $('#salOk').textContent = salida.modo === 'pdf' ? '⬇ Exportar PDF' : '🖨 Imprimir';
     $('#salHoja').textContent = 'Solo esta hoja (' + noH + ')';
     var bs = $('#salSet'); bs.hidden = n < 2; bs.textContent = 'Todo el set (' + n + ' hojas)';
+    // (F36) la casilla de la capa 📷: solo si alguna hoja tiene capa, y cada vez vuelve a «no»
+    var cbE = $('#salEscaneo'), filaE = $('#salEscFila');
+    if (cbE) cbE.checked = false;
+    if (filaE) filaE.hidden = !((state.escaneos && state.escaneos.length) || (state.sheets || []).some(function (sh, i) { return i !== state.curSheet && sh && typeof sh.data === 'string' && sh.data.indexOf('"escaneos":[{') >= 0; }));
+    var cbT = $('#salTenue'); if (cbT) cbT.checked = true;     // (F40)
     salidaOcupada(false, '');
-    marcaSalida();
     $('#salidaModal').hidden = false;
+    marcaSalida();
     salida.abiertoEn = Date.now();
     setTimeout(function () { var ok = $('#salOk'); if (ok && salidaAbierta()) try { ok.focus(); } catch (e) {} }, 30);
   }
   function cierraSalida() {
     if (salida.ocupado) { salida.cancelado = true; return; }   // armando el PDF: Cancelar lo para
     if (salida.listo && salida.listo.compartiendo) return;      // el menú de compartir está saliendo
+    if (salida.hojaLista) { recogeImpresion(); setHint('No se imprimió nada (cerraste el cuadro).'); }   // (F40, iPad)
     if (salida.listo) setHint('El PDF no se mandó ni se guardó (cerraste el cuadro). Toca «PDF» otra vez si lo necesitas.');
     quitaListo();
     $('#salidaModal').hidden = true;
@@ -26123,16 +31708,26 @@
   }
   function quitaListo() {
     salida.listo = null;
+    salida.hojaLista = null;     // (F40) la hoja que esperaba el toque de «Imprimir ahora»
     var m = $('#salidaModal'); if (m) m.classList.remove('listo');
     var l = $('#salListo'); if (l) l.hidden = true;
     var c = $('#salCancel'); if (c) c.textContent = 'Cancelar';
+  }
+  /* (revisión F40, iPad) con la hoja ya lista, cambiar el papel, qué hojas o una casilla no hacía nada (salía la de
+     antes): la preparada se tira y el botón vuelve a «Imprimir», que la prepara como está ahora. */
+  function tiraHojaLista() {
+    if (!salida.hojaLista) return;
+    recogeImpresion(); $('#printSheet').innerHTML = '';
+    quitaListo();
+    salidaOcupada(false, 'Cambiaste algo: toca «Imprimir» y se prepara otra vez.');
+    $('#salOk').textContent = '🖨 Imprimir';
   }
   function muestraListo(file, bytes, nombre, txt) {
     salidaOcupada(false, '');
     salida.listo = { file: file, bytes: bytes, nombre: nombre, txt: txt };
     $('#salidaModal').classList.add('listo');
     $('#salListoTxt').textContent = String(txt).replace(/[.\s]+$/, '') + '. ¿Lo mandas o lo guardas?';
-    var ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var ios = esIos();
     $('#salBajar').textContent = '⬇ Guardar en el ' + (ios ? (/iPhone|iPod/.test(navigator.userAgent) ? 'iPhone' : 'iPad') : 'aparato');
     $('#salListo').hidden = false;
     $('#salCancel').textContent = 'Cerrar';
@@ -26181,28 +31776,51 @@
       if (salida.ocupado) return;
       // el papel es el del proyecto: se cambia en el panel igual que si se tocara allí
       var pp = $('#pjPapel');
-      if (pp && PAPELES[b.dataset.v] && pp.value !== b.dataset.v) { pp.value = b.dataset.v; pp.dispatchEvent(new Event('change')); }
+      if (pp && PAPELES[b.dataset.v] && pp.value !== b.dataset.v) { pp.value = b.dataset.v; pp.dispatchEvent(new Event('change')); tiraHojaLista(); }
       marcaSalida();
     });
   });
   $$('#salQue button').forEach(function (b) {
-    b.addEventListener('click', function () { if (salida.ocupado) return; salida.que = b.dataset.v === 'set' ? 'set' : 'hoja'; marcaSalida(); });
+    b.addEventListener('click', function () {
+      if (salida.ocupado) return;
+      var q = b.dataset.v === 'set' ? 'set' : 'hoja';
+      if (salida.que !== q) { salida.que = q; tiraHojaLista(); }
+      marcaSalida();
+    });
   });
+  $$('#salCal button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (salida.ocupado || !CALIDADES[b.dataset.v]) return;
+      if (calidadActual() !== b.dataset.v) { salida.calidad[salida.modo] = b.dataset.v; tiraHojaLista(); }
+      try { localStorage.setItem('mxp_sal_calidad_' + salida.modo, b.dataset.v); } catch (e) { }
+      marcaSalida();
+    });
+  });
+  /* (revisión N24) Enter sobre una opción la escoge (abajo, en el teclado); pero si se tocó con el ratón, el foco
+     vuelve al botón de aceptar, para que «clic en Media y Enter» siga exportando. */
+  $$('#salidaModal .salOps button').forEach(function (b) { b.addEventListener('click', function (ev) { if (ev.detail > 0 && !salida.ocupado) try { $('#salOk').focus(); } catch (e) { } }); });
   $('#salCancel').addEventListener('click', cierraSalida);
   // tocar el fondo lo cierra, como los otros diálogos, PERO (N21, revisión): no en el primer medio
   // segundo (con un doble toque en el botón, el segundo caía en el fondo y lo cerraba), y nunca
   // mientras se arma el PDF (un toque fuera no lo cancela; Cancelar y Esc, sí)
   $('#salidaModal').addEventListener('click', function (ev) {
     if (ev.target !== this || salida.ocupado) return;
+    if (salida.hojaLista) return;     // (revisión F40, iPad) un toque fuera tiraba el set ya preparado: solo Cancelar o Esc
     if (Date.now() - (salida.abiertoEn || 0) < 500) return;
     cierraSalida();
   });
+  // (revisión F40) con la señal floja: seguir ya, sin esperar a que baje el PDF (lo mira pdfDelPlano)
+  $('#salYa').addEventListener('click', function () { salida.sinNube = true; this.hidden = true; });
+  ['#salEscaneo', '#salTenue'].forEach(function (id) { var c = $(id); if (c) c.addEventListener('change', function () { tiraHojaLista(); pintaCalidad(); }); });
   $('#salOk').addEventListener('click', function () {
     if (salida.ocupado || salida.listo) return;
+    if (salida.hojaLista) { var sale = salida.hojaLista; quitaListo(); sale(); return; }     // (F40, iPad) la hoja ya está lista: se imprime en este toque
+    salida.sinNube = false;
     var todas = salida.que === 'set' && state.sheets.length > 1;
+    escEnPapel = !!($('#salEscaneo') && $('#salEscaneo').checked && !($('#salEscFila') || {}).hidden);   // (F36) con la casilla, la capa 📷 va al papel
+    tenueEnPapel = !($('#salTenue') && !$('#salTenue').checked);                                         // (F40) sin la casilla, el plano atenuado va al 100 %
     if (salida.modo === 'pdf') { exportaPdfHojas(todas); return; }
-    $('#salidaModal').hidden = true;
-    imprimeHojas(todas);       // sin el «¿el set completo?» de antes: ya lo dijo el diálogo
+    imprimeHojas(todas);       // sin el «¿el set completo?» de antes: ya lo dijo el diálogo. (F40) él cierra el cuadro cuando la hoja está lista
   });
   // con el diálogo abierto, el teclado es suyo: Esc cierra, Enter acepta, y nada llega al plano
   window.addEventListener('keydown', function (ev) {
@@ -26211,7 +31829,9 @@
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cierraSalida(); return; }
     // con el PDF listo, Enter es del botón que tiene el foco (Compartir, Guardar o Cerrar)
     if (ev.key === 'Enter' && salida.listo) { ev.stopPropagation(); return; }
-    if (ev.key === 'Enter' && document.activeElement !== $('#salCancel')) { ev.preventDefault(); ev.stopPropagation(); $('#salOk').click(); return; }
+    var ae = document.activeElement;
+    if (ev.key === 'Enter' && ae && ae.closest && ae.closest('.salOps')) { ev.stopPropagation(); return; }     // la opción que tiene el foco: que la escoja
+    if (ev.key === 'Enter' && ae !== $('#salCancel')) { ev.preventDefault(); ev.stopPropagation(); $('#salOk').click(); return; }
     if ((ev.ctrlKey || ev.metaKey) && String(ev.key).toLowerCase() === 'p') ev.preventDefault();
     if (ev.key !== 'Tab') ev.stopPropagation();
   }, true);
@@ -26221,9 +31841,9 @@
      Lo mismo que sale impreso, porque se arma con la MISMA hoja: buildPrintFrame
      la monta fuera de la pantalla, del ancho del papel elegido, y de ahí se
      mide todo (márgenes, marco, área de dibujo, carátula, leyenda, sello).
-       · el plano de fondo va como imagen JPEG (hasta ~300 ppp, sin pasarse en
-         el iPad), y en esa misma imagen los rellenos con patrón (el rayado del
-         bloque, el granito), que en PDF no tienen un equivalente sencillo;
+       · el plano de fondo va como imagen sin pérdida, a 150 o 300 ppp según la
+         calidad (N24, rasterParaPdf), y en esa misma imagen los rellenos con
+         patrón que no se saben pasar a vector;
        · TODAS nuestras marcas van en vector, con recorreDibujo, como el PDF
          encima del original;
        · la carátula, la leyenda y el sello, en vector con texto de verdad
@@ -26242,7 +31862,9 @@
     // parecidos que sí tienen sitio: el guion largo de Unicode, el menos, y la prima de pies/pulgadas
     0x2010: 0x2D, 0x2011: 0x2D, 0x2212: 0x2D, 0x2032: 0x27, 0x2033: 0x22, 0x00A0: 0x20 };
   // (N21, revisión) signos con sentido que no están en WinAnsi: se escriben con lo que sí hay
-  var WIN_ANSI_TXT = { 0x2265: '>=', 0x2264: '<=', 0x2192: '->', 0x2190: '<-', 0x2194: '<->', 0x2260: '!=', 0x2248: '~', 0x2300: '\u00D8', 0x2205: '\u00D8' };
+  var WIN_ANSI_TXT = { 0x2265: '>=', 0x2264: '<=', 0x2192: '->', 0x2190: '<-', 0x2194: '<->', 0x2260: '!=', 0x2248: '~', 0x2300: '\u00D8', 0x2205: '\u00D8',
+    // (N23, comprobación) los signos del electricista salían «?»: ohmios, fases, delta y micro, con letras que sí hay
+    0x03A9: 'ohm', 0x2126: 'ohm', 0x03A6: 'PH', 0x03C6: 'PH', 0x03D5: 'PH', 0x0394: 'delta', 0x2206: 'delta', 0x03BC: '\u00B5' };
   function winAnsiBytes(s) {
     s = String(s == null ? '' : s);
     try { s = s.normalize('NFC'); } catch (e) { }
@@ -26293,7 +31915,7 @@
   var PDF_FUENTES = { H: ['Helvetica', 'Helvetica-Bold', 'Helvetica-Oblique', 'Helvetica-BoldOblique'], T: ['Times-Roman', 'Times-Bold', 'Times-Italic', 'Times-BoldItalic'],
     C: ['Courier', 'Courier-Bold', 'Courier-Oblique', 'Courier-BoldOblique'] };
   // los recursos de una página: qué letras usa y qué transparencias (ExtGState)
-  function recursosPdf() {
+  function recursosPdf(prefGs, prefPat) {      // otro nombre para las transparencias y los patrones, si hay que convivir con los de otro archivo
     var R = { fuentes: {}, gs: {}, nGs: 0 };
     R.fuente = function (fam, negrita, cursiva) {
       var base = (PDF_FUENTES[fam] || PDF_FUENTES.H)[(negrita ? 1 : 0) + (cursiva ? 2 : 0)];
@@ -26307,13 +31929,13 @@
       CA = Math.round(Math.max(0, Math.min(1, CA == null ? 1 : CA)) * 100) / 100;
       var bm = MEZCLAS[mezcla] || 'Normal';
       var k = ca + '|' + CA + '|' + bm;
-      if (!R.gs[k]) R.gs[k] = { nom: 'GS' + (R.nGs++), ca: ca, CA: CA, bm: bm };
+      if (!R.gs[k]) R.gs[k] = { nom: (prefGs || 'GS') + (R.nGs++), ca: ca, CA: CA, bm: bm };
       return '/' + R.gs[k].nom + ' gs';
     };
     // (N21, revisión) los patrones de mosaico de la página: uno por dibujo y matriz
     R.patrones = {}; R.nPat = 0;
     R.patron = function (clave, hazlo) {
-      if (!R.patrones[clave]) { var p = hazlo(); p.nom = 'P' + (R.nPat++); R.patrones[clave] = p; }
+      if (!R.patrones[clave]) { var p = hazlo(); p.nom = (prefPat || 'P') + (R.nPat++); R.patrones[clave] = p; }
       return '/' + R.patrones[clave].nom;
     };
     return R;
@@ -26325,6 +31947,16 @@
     return { r: (+m[1]) / 255, g: (+m[2]) / 255, b: (+m[3]) / 255, a: isFinite(a) ? a : 1 };
   }
   function colorOps(c, relleno) { return pdfNum(c.r) + ' ' + pdfNum(c.g) + ' ' + pdfNum(c.b) + (relleno ? ' rg' : ' RG'); }
+  // la raya discontinua de una pieza (o «continua»), con su escala. Lo usan los dos PDF
+  function rayasPdf(e, kk) {
+    if (!e.rayas || !e.rayas.length) return '[] 0 d';
+    return '[' + (e.rayas.length % 2 ? e.rayas.concat(e.rayas) : e.rayas).map(function (v) { return pdfNum(v * kk); }).join(' ') + '] ' + pdfNum((e.rayasIni || 0) * kk) + ' d';
+  }
+  // el objeto de un patrón de mosaico: el dibujo de una baldosa, y cómo se repite en la página. Lo usan los dos PDF
+  function dicPatron(q) {
+    return '<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 ' + pdfNum5(q.w) + ' ' + pdfNum5(q.h) + '] /XStep ' + pdfNum5(q.w) +
+      ' /YStep ' + pdfNum5(q.h) + ' /Matrix [' + q.mat.map(pdfNum5).join(' ') + '] /Resources << >> /Length ' + q.cont.length + ' >>';
+  }
   // el círculo con cuatro bézier (como en contenidoEncima), ya en puntos del papel
   function circuloPdf(cx, cy, r) {
     var k = 0.5523, s = pdfNum(cx + r) + ' ' + pdfNum(cy) + ' m\n';
@@ -26539,9 +32171,7 @@
           pon('lw', pdfNum(Math.max(e.lw * kk, 0.1)) + ' w');
           pon('cap', ({ butt: 0, round: 1, square: 2 }[e.punta] || 0) + ' J');
           pon('join', ({ miter: 0, round: 1, bevel: 2 }[e.union] || 0) + ' j');
-          pon('dash', e.rayas && e.rayas.length
-            ? '[' + (e.rayas.length % 2 ? e.rayas.concat(e.rayas) : e.rayas).map(function (v) { return pdfNum(v * kk); }).join(' ') + '] ' + pdfNum((e.rayasIni || 0) * kk) + ' d'
-            : '[] 0 d');
+          pon('dash', rayasPdf(e, kk));
         }
         out.push(d + (rel && tra ? (e.parImpar ? 'B*' : 'B') : rel ? (e.parImpar ? 'f*' : 'f') : 'S'));
         n++;
@@ -26762,7 +32392,7 @@
      toma la RECETA (dónde va cada cosa); se pinta después, ya con la hoja de Edgar en su
      sitio, para no tener en memoria los fondos de todas las hojas a la vez. */
   var PDF_FORMAS = { path: 1, rect: 1, polygon: 1, polyline: 1, circle: 1, ellipse: 1, line: 1 };
-  function recetaRaster(clon, ai, iHoja) {
+  function recetaRaster(clon, ai, iHoja, soloFondo) {     // soloFondo (F40): para imprimir, los patrones ya los pinta el navegador
     var fondos = [];
     var urlBg = state.bg ? urlFondoSegura(state.bg.url) : null, urlBg2 = state.bg2 ? urlFondoSegura(state.bg2.url) : null;
     Array.prototype.forEach.call(clon.querySelectorAll('image'), function (im) {
@@ -26779,8 +32409,10 @@
       if (!cual) return;
       var r = im.getBoundingClientRect();
       if (!(r.width > 0 && r.height > 0)) return;
-      fondos.push({ cual: cual, op: op, x: r.left - ai.l, y: r.top - ai.t, w: r.width, h: r.height });
+      var deB = cual === 'bg' ? state.bg : state.bg2.hoja != null ? fondoDeHoja(state.bg2.hoja) : null;     // de qué PDF sale (se usa después, con otra hoja abierta)
+      fondos.push({ cual: cual, op: op, x: r.left - ai.l, y: r.top - ai.t, w: r.width, h: r.height, pdfId: (deB && deB.pdfId) || '' });
     });
+    if (soloFondo) return fondos.length ? { tipo: 'area', hoja: iHoja, fondos: fondos, svg: null, svgRect: null, wpx: ai.r - ai.l, hpx: ai.b - ai.t } : null;
     // los rellenos con patrón: una copia del clon con SOLO ellos (sin trazo), para pintarla encima del fondo
     var lista = clon.querySelectorAll('*'), hay = false, marca = [];
     for (var i = 0; i < lista.length; i++) {
@@ -26816,22 +32448,28 @@
     return { tipo: 'area', hoja: iHoja, fondos: fondos, svg: svgTxt, svgRect: rs ? { x: rs.left - ai.l, y: rs.top - ai.t, w: rs.width, h: rs.height } : null, wpx: ai.r - ai.l, hpx: ai.b - ai.t };
   }
 
+  // el ancho del papel menos sus dos márgenes de 8 mm, en px de CSS (96 por pulgada)
+  function anchoPapelPx(vert) { var P = PAPELES[papelActual()]; return (vert ? P.S : P.L) * 96 - 2 * 8 / 25.4 * 96; }
+  // el área de dibujo por dentro de su borde: lo que la impresión recorta (overflow:hidden)
+  function interiorDe(area) {
+    var ra = area.getBoundingClientRect(), csA = getComputedStyle(area);
+    return { l: ra.left + (parseFloat(csA.borderLeftWidth) || 0), t: ra.top + (parseFloat(csA.borderTopWidth) || 0),
+      r: ra.right - (parseFloat(csA.borderRightWidth) || 0), b: ra.bottom - (parseFloat(csA.borderBottomWidth) || 0) };
+  }
+
   /* LA RECETA DE UNA PÁGINA: con la hoja ya armada por buildPrintFrame dentro de
      #printSheet (fuera de la pantalla), del ancho del papel menos los márgenes. */
   function recetaDeHoja(ps, iHoja) {
     var P = PAPELES[papelActual()], vert = ps.classList.contains('vert');
     var Win = vert ? P.S : P.L, Hin = vert ? P.L : P.S, W = Win * 72, H = Hin * 72;
-    ps.style.width = (Win * 96 - 2 * 8 / 25.4 * 96).toFixed(3) + 'px';
+    ps.style.width = anchoPapelPx(vert).toFixed(3) + 'px';
     var r0 = ps.getBoundingClientRect();
     function X(px) { return PDF_MARGEN + (px - r0.left) * 0.75; }
     function Y(py) { return H - PDF_MARGEN - (py - r0.top) * 0.75; }
     var R = recursosPdf(), ops = [], imgs = [];
     var frame = ps.querySelector('.sheetFrame'), area = frame && frame.querySelector('.drawArea'), clon = area && area.querySelector('svg');
     if (!clon) throw new Error('la hoja no se armó');
-    // el área de dibujo por dentro de su borde: lo que la impresión recorta (overflow:hidden)
-    var ra = area.getBoundingClientRect(), csA = getComputedStyle(area);
-    var ai = { l: ra.left + (parseFloat(csA.borderLeftWidth) || 0), t: ra.top + (parseFloat(csA.borderTopWidth) || 0),
-      r: ra.right - (parseFloat(csA.borderRightWidth) || 0), b: ra.bottom - (parseFloat(csA.borderBottomWidth) || 0) };
+    var ai = interiorDe(area);
     var clip = pdfNum(X(ai.l)) + ' ' + pdfNum(Y(ai.b)) + ' ' + pdfNum((ai.r - ai.l) * 0.75) + ' ' + pdfNum((ai.b - ai.t) * 0.75) + ' re W n';
     // 1) abajo: el fondo y los patrones, en una imagen (se pinta después)
     var ras = recetaRaster(clon, ai, iHoja);
@@ -26853,6 +32491,7 @@
 
   // las recetas de todas las páginas, con la hoja de Edgar devuelta a su sitio al terminar
   function recetasPdf(todas, avisos) {
+    recogeImpresion();       // (F40) si quedaba una hoja impresa en #printSheet, se recoge antes
     var ps = $('#printSheet'), pags = [];
     var css0 = ps.style.cssText, hint = $('#hint');
     ps.innerHTML = ''; ps.hidden = false;
@@ -26871,6 +32510,7 @@
       else una(state.curSheet);
     } finally {
       ps.innerHTML = ''; ps.style.cssText = css0; ps.hidden = true;
+      escEnPapel = false; tenueEnPapel = true;     // (F36) las casillas del cuadro valen para esta salida, no para la siguiente
     }
     return pags;
   }
@@ -26878,9 +32518,9 @@
   /* De dónde sale la imagen del fondo de una hoja. La hoja abierta, del estado; las otras,
      de sus datos guardados (se leen una a una y se sueltan: un set de 30 hojas con su
      plano de 5 MB cada una no cabe entero en la memoria del iPad). */
-  function urlFondoDeHoja(iHoja, cual) {
-    if (iHoja === state.curSheet) return state[cual] ? urlFondoSegura(state[cual].url) : null;
-    try { var o = JSON.parse((state.sheets[iHoja] || {}).data || 'null'); return o && o[cual] ? urlFondoSegura(o[cual].url) : null; } catch (e) { return null; }
+  function fondoGuardado(iHoja, cual) {
+    if (iHoja === state.curSheet) return state[cual] || null;
+    try { var o = JSON.parse((state.sheets[iHoja] || {}).data || 'null'); return (o && o[cual]) || null; } catch (e) { return null; }
   }
   function cargaImagen(src) {
     return new Promise(function (ok, mal) {
@@ -26904,44 +32544,651 @@
       } catch (e) { mal(e); }
     });
   }
-  /* Pinta una imagen de la receta. `tope` = píxeles como mucho (el iPad no aguanta un
-     lienzo de 24×36 a 300 ppp: serían 77 millones). Devuelve {bytes, w, h, falta}. */
-  function pintaRaster(job, tope) {
-    var inW = job.wpx / 96, inH = job.hpx / 96, ims = [], falta = 0;
-    var pasos = (job.fondos || []).map(function (f) {
-      return cargaImagen(urlFondoDeHoja(job.hoja, f.cual)).then(function (im) { ims.push({ f: f, im: im }); }, function () { falta++; });
+  /* ==================================================================
+     F40 (22/12) · EL PLANO DEL INGENIERO, NÍTIDO PARA EL PAPEL
+     Dentro del proyecto cada hoja lleva solo una vista general (2000 px): en el papel
+     salía borrosa. Para Imprimir y para Exportar PDF se saca del PDF del ingeniero
+     (pdf.js), del tamaño justo del papel y a 300 puntos por pulgada. Si el PDF no está
+     a mano (sin señal, otro aparato), sale la vista general, y se dice.
+     ================================================================== */
+  var PAPEL_PPP = 300, PAPEL_JPEG = 0.92;
+  /* (N24, 22/12) LA CALIDAD. Se recuerda en el aparato (es costumbre de quien exporta, no de la obra), y por
+     separado en cada cuadro: sacar un PDF en Media para un correo no baja lo que se imprime después. */
+  var CALIDADES = { media: { nom: 'Media', ppp: 150, para: 'liviano' }, alta: { nom: 'Alta', ppp: 300, para: 'para papel' } };
+  function calidadActual(modo) {
+    modo = modo || salida.modo;
+    var q = salida.calidad = salida.calidad || {};
+    if (!q[modo]) { try { q[modo] = localStorage.getItem('mxp_sal_calidad_' + modo); } catch (e) { } }
+    return CALIDADES[q[modo]] ? q[modo] : 'alta';
+  }
+  /* EL TRABAJO: qué sale, a dónde y con qué calidad. Lo arma el cuadro y lo reciben los dos caminos. El papel, la
+     escala, el tipo de hoja y las casillas se siguen leyendo de donde viven. Las fases siguientes le suman las
+     hojas marcadas y una parte. */
+  function trabajoDe(todas, destino) {
+    if (todas && todas.que) return Object.assign({}, todas, { destino: destino });
+    var set = !!todas && state.sheets.length > 1, c = calidadActual(destino);
+    return { destino: destino, que: set ? 'set' : 'hoja', hojas: set ? state.sheets.map(function (s, i) { return i; }) : [state.curSheet], calidad: c, ppp: CALIDADES[c].ppp };
+  }
+  /* Píxeles como mucho por hoja. El iPad no aguanta un lienzo de 24×36 a 300 ppp (77 millones); la PC sí aguanta
+     40, que en 24×36 son ~220 ppp. En carta caben los 300 en los dos. Para el set entero (n hojas): el iPad
+     reparte 120 millones; la PC da los 40 a todas (revisión F40: con 30 hojas bajaba a 127 ppp) y solo afloja
+     si las `hechas` van pesando tanto que el set pasaría de 250 MB. */
+  function topeRaster(n, hechas, pesan) {
+    if (esTactil()) return Math.max(3e6, Math.min(9e6, 120e6 / Math.max(1, n)));
+    var todo = hechas ? pesan / hechas * n : 0;
+    return Math.max(10e6, 40e6 * Math.min(1, 250e6 / (todo || 1)));
+  }
+  /* Una espera con tope de tiempo, que también se corta con Cancelar. El reloj solo corre con la app a la
+     vista: si Edgar se va a otra ventana, el navegador frena el trabajo y no es que haya fallado. */
+  function conPlazo(pr, ms, alCortar) {
+    return new Promise(function (ok, mal) {
+      var va = 0, t = setInterval(function () {
+        if (!document.hidden) va += 200;
+        if (!salida.cancelado && va < ms) return;
+        clearInterval(t);
+        if (alCortar) try { alCortar(); } catch (e) { }
+        mal(new Error(salida.cancelado ? 'cancelado' : 'tardó demasiado'));
+      }, 200);
+      pr.then(function (v) { clearInterval(t); ok(v); }, function (e) { clearInterval(t); mal(e); });
     });
-    return Promise.all(pasos).then(function () {
-      var dpi = job.tipo === 'svg' ? 300 : 200;
-      if (ims.length) {
-        // con plano de fondo: hasta 300 ppp, pero no más de lo que trae la imagen (subirla no le da detalle)
-        var nat = 0;
-        ims.forEach(function (x) { nat = Math.max(nat, x.im.naturalWidth / (x.f.w / 96)); });
-        dpi = Math.min(300, Math.max(150, nat || 150));
+  }
+  /* El PDF vivo { doc, page } del que salió el plano de esa hoja (se abre, o baja de la nube); null si no está
+     a mano. (revisión F40) CON SEÑAL DÉBIL la bajada se queda colgada: se dice que está bajando, a los 5 s se
+     ofrece seguir ya con la imagen guardada, y a los 30 s se sigue sola. Si una no llegó, las demás de ESTA
+     salida no vuelven a esperar (antes eran 30 s por hoja). El que ya está en el aparato se espera siempre. */
+  function pdfDelPlano(iHoja, f, b) {
+    return new Promise(function (ok, mal) {
+      var va = 0, dijo = false, es = $('#salEstado'), ya = $('#salYa'), txt0 = es ? es.textContent : '';
+      var t = setInterval(function () {
+        if (salida.cancelado) { fin(null, new Error('cancelado')); return; }
+        if (!document.hidden) va += 200;
+        var desde = pdfBajando[f.pdfId];
+        if (va >= 30000) { if (desde) salida.sinNube = true; fin(null); return; }
+        if (!desde) return;
+        if (salida.sinNube) { fin(null); return; }
+        if (!dijo && es) { dijo = true; es.hidden = false; es.textContent = '⬇ Bajando de la nube el PDF del plano…' + (/\d+ de \d+/.exec(txt0) ? ' (' + /\d+ de \d+/.exec(txt0)[0] + ')' : ''); }
+        if (ya && (va >= 5000 || Date.now() - desde > 30000)) { ya.textContent = (salida.modo === 'pdf' ? 'Exportar' : 'Imprimir') + ' ya con la imagen guardada'; ya.hidden = false; }
+      }, 200);
+      function fin(rec, err) {
+        if (!t) return;
+        clearInterval(t); t = null;
+        if (dijo) { es.textContent = txt0; if (ya) ya.hidden = true; }
+        if (err) mal(err); else ok(rec && rec.doc && !rec.doc.__mxpCerrado ? rec : null);
       }
-      var px = inW * dpi * inH * dpi;
-      if (px > tope) dpi *= Math.sqrt(tope / px);
-      var cw = Math.max(1, Math.round(inW * dpi)), ch = Math.max(1, Math.round(inH * dpi)), s = dpi / 96;
-      var cv = document.createElement('canvas');
-      cv.width = cw; cv.height = ch;
-      var ctx = cv.getContext('2d');
-      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cw, ch);
-      try { ctx.imageSmoothingQuality = 'high'; } catch (e) { }
-      ims.forEach(function (x) {
-        ctx.globalAlpha = Math.max(0, Math.min(1, x.f.op));
-        ctx.drawImage(x.im, x.f.x * s, x.f.y * s, x.f.w * s, x.f.h * s);
-        x.im.src = '';
+      function pide(h) {
+        if (!salida.sinNube || pdfLive[h]) { pdfDeFondo(h, fin); return; }
+        // la nube ya falló en esta salida: ni se le pide (bajarían todos los del set a la vez, por detrás)
+        idbGet(f.pdfId, function (hay) { if (hay) pdfDeFondo(h, fin); else fin(null); });
+      }
+      if (f.cual === 'bg') pide(iHoja);
+      else if (ovPdf && ovPdf.doc && ovPdf.hojaObj === state.sheets[iHoja]) fin(ovPdf);
+      else if (b.hoja != null && state.sheets[b.hoja]) pide(b.hoja); else fin(null);
+    });
+  }
+  /* (revisión F40) LOS PDF QUE ABRE UNA SALIDA SE CIERRAN. En un set de PDF sueltos se quedaban abiertos los 30
+     (1.4 GB en el iPad simulado: la app se recarga sola). Se apunta cuáles había antes, y los que abrió esta
+     salida se cierran en cuanto ninguna hoja que falte los usa. Se quedan el de la hoja que se ve y el de
+     «Comparar». Devuelve la función que los cierra: con k = cuántas hojas van ya; sin k, se acabó. */
+  function cierraPdfsDeSalida(trabajos) {
+    var antes = docsVivos().filter(function (d) { return !d.__mxpMuestra; }), gen = genProyecto;     // (N24) los que abrió la muestra del peso también se recogen
+    return function (k) {
+      if (buscaAbriendo || gen !== genProyecto) return;       // «Buscar en todo el set» los está abriendo para él; y al cambiar de obra ya se cierran allí
+      var falta = {}, quedan = [pdfLive[state.curSheet], state.bg2 && pdfLive[state.bg2.hoja]].map(function (r) { return r && r.doc; });
+      (k == null ? [] : trabajos.slice(k)).forEach(function (j) { j.fondos.forEach(function (f) { if (f.pdfId) falta[f.pdfId] = 1; }); });
+      var fuera = docsVivos().filter(function (d) { return antes.indexOf(d) < 0 && quedan.indexOf(d) < 0 && !falta[d.__mxpId]; });
+      Object.keys(pdfLive).forEach(function (h) { if (pdfLive[h] && fuera.indexOf(pdfLive[h].doc) >= 0) delete pdfLive[h]; });
+      sueltaPdfs(fuera);
+    };
+  }
+  /* «Solo líneas» y «Comparar» guardan el plano TEÑIDO: la tinta de un solo color y lo claro
+     transparente. El color se lee de la imagen que se ve; null = no está teñido. */
+  function colorDeTinta(im) {
+    var k = Math.min(1, 500 / Math.max(im.naturalWidth, im.naturalHeight, 1)), cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(im.naturalWidth * k)); cv.height = Math.max(1, Math.round(im.naturalHeight * k));
+    var ctx = cv.getContext('2d'); ctx.drawImage(im, 0, 0, cv.width, cv.height);
+    var px = ctx.getImageData(0, 0, cv.width, cv.height).data, claros = 0, r = 0, g = 0, b = 0, a = 0;
+    for (var i = 0; i < px.length; i += 4) {
+      if (px[i + 3] < 250) claros++;
+      if (px[i + 3] > 40) { r += px[i] * px[i + 3]; g += px[i + 1] * px[i + 3]; b += px[i + 2] * px[i + 3]; a += px[i + 3]; }
+    }
+    cv.width = 1;
+    return claros && a ? [Math.round(r / a), Math.round(g / a), Math.round(b / a)] : null;
+  }
+  // tiñe un lienzo entero, por franjas (un plano a 300 ppp de un golpe serían cientos de megas)
+  function tineLienzo(cv, col) {
+    var ctx = cv.getContext('2d'), FR = 512;
+    for (var y = 0; y < cv.height; y += FR) {
+      var d = ctx.getImageData(0, y, cv.width, Math.min(FR, cv.height - y));
+      tineTinta(d.data, col[0], col[1], col[2]);
+      ctx.putImageData(d, 0, y);
+    }
+  }
+  /* ¿El PDF que se encontró para el ROJO es de verdad el que se ve? Se guarda como «la hoja 3 del set», y si
+     Edgar borró una hoja ese número ya es de otra. Se comparan las tintas en chiquito: si no, la imagen. */
+  function mismaTinta(cvA, im, f, s) {
+    var k = 200 / Math.max(cvA.width, cvA.height), w = Math.max(1, Math.round(cvA.width * k)), h = Math.max(1, Math.round(cvA.height * k));
+    function tintas(pinta) {
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      var x = c.getContext('2d'); try { x.imageSmoothingQuality = 'high'; } catch (e) { }
+      pinta(x);
+      var d = x.getImageData(0, 0, w, h).data, v = [];
+      for (var i = 3; i < d.length; i += 4) v.push(d[i]);
+      return v;
+    }
+    var A = tintas(function (x) { x.drawImage(cvA, 0, 0, w, h); });
+    var B = tintas(function (x) { x.drawImage(im, f.x * s * k, f.y * s * k, f.w * s * k, f.h * s * k); });
+    var n = A.length, ma = 0, mb = 0, ab = 0, aa = 0, bb = 0, i;
+    for (i = 0; i < n; i++) { ma += A[i]; mb += B[i]; }
+    ma /= n; mb /= n;
+    for (i = 0; i < n; i++) { ab += (A[i] - ma) * (B[i] - mb); aa += (A[i] - ma) * (A[i] - ma); bb += (B[i] - mb) * (B[i] - mb); }
+    if (!aa || !bb) return aa === bb;           // los dos vacíos
+    return ab / Math.sqrt(aa * bb) > 0.5;
+  }
+  // suelta lo que pdf.js guardó de una página (sus imágenes), si no es la de la hoja que se ve
+  function sueltaPagina(rec) {
+    var a = pdfLive[state.curSheet];
+    if (rec && !(a && a.doc === rec.doc && a.page === rec.page)) rec.doc.getPage(rec.page || 1).then(function (page) { page.cleanup(); }).catch(function () { });
+  }
+  /* La página del PDF, dibujada en su sitio del lienzo (x, y, w, h en px), recortada a la hoja. `deja` (N24): va
+     por bandas, así que la página no se suelta aquí sino al terminar la hoja; soltarla en cada banda obligaba a
+     descifrar el escaneo entero otra vez (12 veces más lento). */
+  /* (revisión N24) SUAVIZADO SIEMPRE. pdf.js lo apaga al agrandar una imagen más de 1.33 veces lo de la pantalla:
+     un escaneo de 200 ppp llevado a 300 salía con las letras en escalera, y según el monitor. Aquí no se deja
+     apagar, ni en el lienzo ni en los que pdf.js saca aparte (los escaneos que vienen como máscara). Devuelve
+     cómo dejarlo como estaba. */
+  function suaviza(ctx, page) {
+    function pon(c) {
+      try {
+        c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+        Object.defineProperty(c, 'imageSmoothingEnabled', { configurable: true, get: function () { return true; }, set: function () { } });
+      } catch (e) { }
+      return c;
+    }
+    pon(ctx);
+    var fab = page._transport && page._transport.canvasFactory, crea = fab && fab.create;
+    function creaSuave() { var r = crea.apply(fab, arguments); if (r && r.context) pon(r.context); return r; }
+    if (crea) fab.create = creaSuave;
+    return function () {
+      try { delete ctx.imageSmoothingEnabled; if (crea && fab.create === creaSuave) fab.create = crea; } catch (e) { }
+    };
+  }
+  function pintaPaginaPdf(ctx, rec, x, y, w, h, deja) {
+    return rec.doc.getPage(rec.page || 1).then(function (page) {
+      var comoEstaba = suaviza(ctx, page), vp = page.getViewport({ scale: w / page.getViewport({ scale: 1 }).width }), W = ctx.canvas.width, H = ctx.canvas.height;
+      var task = page.render({ canvasContext: ctx, viewport: vp, transform: [1, 0, 0, h / vp.height, x, y] });
+      task.onContinue = function (sigue) { setTimeout(sigue, 0); };      // sin esto va a un trozo por cuadro de pantalla: el doble de lento
+      function suelta() { comoEstaba(); if (!deja) sueltaPagina(rec); }
+      return conPlazo(task.promise, 60000, function () { task.cancel(); }).then(function () {
+        suelta();
+        /* lo que el PDF dibuja más allá de su hoja se borra: alrededor va papel blanco. Se borra después y no
+           con un clip() antes, porque con el clip puesto pdf.js dejaba la página entera en blanco (medido). */
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, W, Math.round(y)); ctx.fillRect(0, Math.round(y + h), W, H);
+        ctx.fillRect(0, 0, Math.round(x), H); ctx.fillRect(Math.round(x + w), 0, W, H);
+      }, function (e) { suelta(); throw e; });
+    });
+  }
+  /* Un plano de fondo en el lienzo. `solo` = es el primero: se dibuja directo (sin gastar otro lienzo igual
+     de grande). Deja en x lo que pasó: noHay (no hay nada que poner) o vista (salió la imagen guardada).
+     (N24) con x.entera la hoja va por bandas: si el PDF falla, no se tapa solo esta banda con la imagen borrosa,
+     se avisa (e.fondo) y quien pinta repite la hoja ENTERA. */
+  function pintaFondo(cv, f, x, s, solo) {
+    var ctx = cv.getContext('2d'), op = Math.max(0, Math.min(1, f.op));
+    function blanco() { ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.globalCompositeOperation = 'source-over'; }
+    function conImagen() {
+      if (x.noHay) return Promise.resolve();
+      return (x.im ? Promise.resolve(x.im) : conPlazo(cargaImagen(x.url), 20000)).then(function (im) {
+        x.im = im;                 // (N24) las demás bandas la vuelven a usar
+        ctx.globalAlpha = op; ctx.drawImage(im, f.x * s, f.y * s, f.w * s, f.h * s); ctx.globalAlpha = 1;
+        // tenía que salir de su PDF y no salió: se dice, si a este papel la imagen guardada se queda corta
+        if (x.debia && im.naturalWidth / (f.w / 96) < Math.min(200, x.pide)) x.vista = true;
+      }, function (e) { if (salida.cancelado) throw e; x.noHay = true; });
+    }
+    if (!x.rec) return conImagen();
+    var cv2 = cv;
+    if (!solo) { cv2 = document.createElement('canvas'); cv2.width = cv.width; cv2.height = cv.height; }
+    return pintaPaginaPdf(cv2.getContext('2d'), x.rec, f.x * s, f.y * s, f.w * s, f.h * s, x.entera).then(function () {
+      if (x.tinta) tineLienzo(cv2, x.tinta);
+      if (f.cual === 'bg2' && !x.entera && !mismaTinta(cv2, x.im, f, s)) throw new Error('es otra hoja');     // por bandas ya se miró antes (revisaRojo)
+      if (solo) {
+        if (op < 1) { ctx.globalCompositeOperation = 'destination-in'; ctx.fillStyle = 'rgba(0,0,0,' + op + ')'; ctx.fillRect(0, 0, cv.width, cv.height); }
+        blanco();
+      } else { ctx.globalAlpha = op; ctx.drawImage(cv2, 0, 0); ctx.globalAlpha = 1; cv2.width = 1; cv2.height = 1; }
+    }).catch(function (e) {
+      if (salida.cancelado) throw e;
+      if (x.entera) { if (!solo) { cv2.width = 1; cv2.height = 1; } var ef = new Error('el PDF no se pudo pintar: ' + (e && e.message || e)); ef.fondo = x; throw ef; }
+      if (solo) { ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height); } else { cv2.width = 1; cv2.height = 1; }
+      return conImagen();
+    });
+  }
+  /* (N24, 22/12) PINTAR Y GUARDAR, POR SEPARADO. Una imagen de la receta se pinta con tres piezas (preparaFondos:
+     de dónde sale cada plano; pppDeFondos: a cuántos puntos; pintaTrozo: un pedazo del dibujo en un lienzo), y se
+     guarda de dos maneras: pintaRaster, un JPEG en un solo lienzo (Imprimir y los dibujitos de la leyenda), y
+     rasterParaPdf, sin pérdida y por bandas (Exportar PDF). */
+  // `ligero`: para la muestra del peso, solo con lo que ya está abierto (no abre ni baja otros PDF)
+  function preparaFondos(job, ppp, ligero) {
+    // de dónde sale cada plano: su PDF si está a mano; si no, la imagen que lleva el proyecto
+    return Promise.all((job.fondos || []).map(function (f) {
+      var b = fondoGuardado(job.hoja, f.cual), x = { rec: null, im: null, tinta: null, pide: ppp, url: b && urlFondoSegura(b.url), debia: !!(b && (b.pdfId || b.hoja != null)) };
+      if (!b) return Promise.resolve(x);
+      x.clave = claveDeFondo(f.cual, b, f.op);
+      var abierto = f.cual === 'bg' ? pdfLive[job.hoja] : ovPdf && ovPdf.doc && ovPdf.hojaObj === state.sheets[job.hoja] ? ovPdf : pdfLive[b.hoja];
+      return (ligero ? Promise.resolve(abierto || null) : pdfDelPlano(job.hoja, f, b)).then(function (rec) {
+        x.rec = rec;
+        if (rec && f.cual === 'bg' && !b.origUrl) return x;       // tal cual está en el PDF: su imagen ni hace falta cargarla
+        return conPlazo(cargaImagen(x.url), 20000).then(function (im) {
+          x.im = im; if (rec) x.tinta = colorDeTinta(im);
+        }, function (e) { if (salida.cancelado) throw e; }).then(function () {
+          if (f.cual === 'bg2' && !x.tinta) x.rec = null;      // sin su tinta roja no se sabe si es esa hoja, y taparía al azul: la imagen
+          return x;
+        });
       });
-      ctx.globalAlpha = 1;
-      var svgTxt = job.svg, rr = job.tipo === 'svg' ? { x: 0, y: 0, w: job.wpx, h: job.hpx } : job.svgRect;
-      var capa = svgTxt ? cargaImagen('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgTxt)).then(function (im) {
-        ctx.drawImage(im, rr.x * s, rr.y * s, rr.w * s, rr.h * s);
-      }, function () { falta++; }) : Promise.resolve();
-      return capa.then(function () { return lienzoAJpeg(cv, 0.85); }).then(function (bytes) {
-        cv.width = 1; cv.height = 1;
-        return { bytes: bytes, w: cw, h: ch, falta: falta };
+    }));
+  }
+  function sueltaImagen(x) { if (x.im) { x.im.src = ''; x.im = null; } }
+  // con plano de fondo: los ppp pedidos si sale del PDF; si es una imagen, hasta lo que trae (subirla no le da detalle)
+  function pppDeFondos(job, xs, ppp) {
+    var nat = 0;
+    xs.forEach(function (x, k) { nat = Math.max(nat, x.rec ? ppp : x.im ? x.im.naturalWidth / (job.fondos[k].w / 96) : 0); });
+    return Math.min(ppp, Math.max(150, nat || 150));
+  }
+  // los rellenos con patrón (o el dibujito de la leyenda), como imagen; null si no hay o no cargó (se apunta en r)
+  function cargaSvgDeJob(job, r) {
+    return job.svg ? cargaImagen('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(job.svg)).catch(function () { r.falta++; return null; }) : Promise.resolve(null);
+  }
+  /* Pinta en el lienzo el pedazo del dibujo que empieza en (x0, y0) px: los planos y, encima, los patrones. Con
+     (0, 0) y un lienzo entero es la hoja de una vez; por bandas, lo mismo con todo corrido hacia arriba. */
+  function pintaTrozo(cv, job, xs, svgIm, s, x0, y0, alPintar) {
+    var ctx = cv.getContext('2d'), cadena = Promise.resolve();
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height);
+    try { ctx.imageSmoothingQuality = 'high'; } catch (e) { }
+    xs.forEach(function (x, k) {
+      var f = job.fondos[k], f2 = { cual: f.cual, op: f.op, x: f.x - x0 / s, y: f.y - y0 / s, w: f.w, h: f.h };
+      cadena = cadena.then(function () { return pintaFondo(cv, f2, x, s, k === 0); }).then(function () { if (alPintar) alPintar(x); });
+    });
+    return cadena.then(function () {
+      var rr = job.tipo === 'svg' ? { x: 0, y: 0, w: job.wpx, h: job.hpx } : job.svgRect;
+      if (svgIm) ctx.drawImage(svgIm, rr.x * s - x0, rr.y * s - y0, rr.w * s, rr.h * s);
+    });
+  }
+  // lo que pasó con los planos de la hoja, contado UNA vez por plano aunque fueran 13 bandas
+  function cuentaFondos(xs, r) {
+    r.sinPlano = xs.filter(function (x) { return x.noHay; }).length;
+    r.vista = xs.filter(function (x) { return x.vista && !x.noHay; }).length;
+    r.falta += r.sinPlano;
+  }
+  /* Una imagen de la receta en UN lienzo y JPEG (Imprimir). `tope` = píxeles como mucho (topeRaster).
+     `ppp` = los de la calidad escogida. Devuelve {bytes, w, h, ppp, falta, sinPlano, vista, corta}. */
+  function pintaRaster(job, tope, ppp) {
+    var inW = job.wpx / 96, inH = job.hpx / 96, r = { falta: 0, sinPlano: 0, vista: 0 };
+    ppp = ppp || PAPEL_PPP;
+    return preparaFondos(job, ppp).then(function (xs) {
+      return cargaSvgDeJob(job, r).then(function (svgIm) {
+        var dpi = xs.length ? pppDeFondos(job, xs, ppp) : job.tipo === 'svg' ? 300 : 200, px = inW * dpi * inH * dpi;
+        if (px > tope) { dpi *= Math.sqrt(tope / px); r.corta = xs.length && dpi < 179.5; }     // la letra chica se ablanda: se dice (avisoCorta)
+        var cv = document.createElement('canvas');
+        r.w = cv.width = Math.max(1, Math.round(inW * dpi)); r.h = cv.height = Math.max(1, Math.round(inH * dpi)); r.ppp = Math.round(dpi);
+        return pintaTrozo(cv, job, xs, svgIm, dpi / 96, 0, 0, sueltaImagen).then(function () {
+          cuentaFondos(xs, r);
+          return lienzoAJpeg(cv, xs.length ? PAPEL_JPEG : 0.85);
+        }).then(function (bytes) { r.bytes = bytes; return r; }).finally(function () { cv.width = 1; cv.height = 1; });
       });
     });
+  }
+
+  /* ==================================================================
+     N24-1 (22/12) · EL PLANO PARA EXPORTAR PDF: SIN PÉRDIDA Y POR BANDAS
+     Edgar: «que me permita abrir el PDF y no se distorsionen las letras o números».
+     Un 24×36 a 300 ppp son 77 millones de píxeles: ningún iPad deja un lienzo así, y por eso
+     salía a unos 100. Ahora se pinta por bandas del ancho de la hoja, y cada una se va
+     comprimiendo según sale: en la memoria nunca hay más que una banda.
+       · plano de líneas: gris de 8 bits sin pérdida (Flate). Pesa la mitad que el JPEG;
+       · con color: RGB sin pérdida;
+       · foto, render o escaneo con sombras: JPEG, que ahí sin pérdida pesa de más.
+     ================================================================== */
+  var BANDA_PC = 16e6, BANDA_TACTIL = 6e6, FOTO_JPEG = 0.9, FOTO_VECES = 1.2;
+  /* El que comprime sin pérdida, por trozos: { mete(bytes), fin() → todo, tira() }. null si el navegador no trae
+     (Safari antes de 16.4): entonces todo va en JPEG, como antes. */
+  function compresor() {
+    if (typeof CompressionStream !== 'function') return null;
+    try {
+      var cs = new CompressionStream('deflate'), w = cs.writable.getWriter();
+      var sale = new Response(cs.readable).arrayBuffer().then(function (ab) { return new Uint8Array(ab); });
+      sale.catch(function () { });
+      return { mete: function (u) { return w.write(u); }, fin: function () { return w.close().then(function () { return sale; }); },
+        tira: function () { try { w.abort().catch(function () { }); } catch (e) { } } };
+    } catch (e) { return null; }
+  }
+  /* Pone el lienzo a su tamaño y mira que sirva: el iPad, cuando un lienzo es demasiado grande, no da error, lo
+     deja vacío. Se pinta de blanco y se lee la última esquina. */
+  function ponLienzo(cv, w, h) {
+    if (cv.width !== w) cv.width = w;
+    if (cv.height !== h) cv.height = h;
+    var ctx = cv.getContext('2d', { willReadFrequently: true });
+    if (ctx) { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); }
+    if (!ctx || !lienzoVivo(ctx, w, h)) throw new Error('este aparato no da un lienzo de ' + w + '×' + h);
+  }
+  function lienzoVivo(ctx, w, h) { return ctx.getImageData(w - 1, h - 1, 1, 1).data[3] === 255 && ctx.getImageData(0, 0, 1, 1).data[3] === 255; }
+  /* de RGBA a 1 o 3 bytes por píxel, en su sitio de la franja (ancho W, desde la columna x0). Suma en `cu` los píxeles
+     con color (col) y los de tinte muy claro (claro: una zona pintada de celeste o crema) */
+  function pasaPixeles(d, w, h, franja, W, x0, n, cu) {
+    var col = 0, claro = 0;
+    for (var y = 0, i = 0; y < h; y++) {
+      var j = (y * W + x0) * n;
+      for (var x = 0; x < w; x++, i += 4) {
+        var r = d[i], g = d[i + 1], b = d[i + 2];
+        if (r !== g || g !== b) { var df = Math.max(r, g, b) - Math.min(r, g, b); if (df > 24) col++; else if (df > 8) claro++; }
+        if (n === 1) franja[j++] = (77 * r + 150 * g + 29 * b) >> 8;
+        else { franja[j++] = r; franja[j++] = g; franja[j++] = b; }
+      }
+    }
+    if (cu) { cu.col += col; cu.claro += claro; }
+  }
+  var CLARO_ES_COLOR = 0.005;      // un tinte claro cuenta como color si cubre más de esta parte (medio por ciento)
+  /* Una franja de la hoja, del ancho entero, guardada de cada manera (`solo` = solo de esa). Devuelve los bytes POR
+     PÍXEL de cada una, cuánto color hay, y qué parte de la hoja ocupa (a, b: de 0 a 1). */
+  function pesaFranja(job, xs, svgIm, ppp, centro, solo, sigue) {
+    if (sigue && !sigue()) return Promise.reject(new Error('ya no hace falta'));
+    var s = ppp / 96, W = Math.max(1, Math.round(job.wpx * s)), H = Math.max(1, Math.round(job.hpx * s)), h = Math.max(1, Math.min(ppp > 200 ? 480 : 360, Math.floor(H / 3)));
+    var cv = document.createElement('canvas'), y0 = Math.max(0, Math.min(H - h, Math.round(H * centro - h / 2))), f = { a: y0 / H, b: (y0 + h) / H, col: 0, claro: 0, px: W * h, gris: 0, rgb: 0, foto: 0 };
+    return Promise.resolve().then(function () { ponLienzo(cv, W, h); return pintaTrozo(cv, job, xs, svgIm, s, 0, y0); }).then(function () {
+      var d = cv.getContext('2d').getImageData(0, 0, W, h).data;
+      function sinPerdida(tipo, n) {
+        if (solo && solo !== tipo) return null;
+        var u = new Uint8Array(W * h * n); pasaPixeles(d, W, h, u, W, 0, n, n === 1 || solo ? f : null);
+        return pdfComprime(u).then(function (z) { f[tipo] = z ? z.length / f.px : 0; });
+      }
+      return Promise.all([sinPerdida('gris', 1), sinPerdida('rgb', 3), !solo || solo === 'foto' ? lienzoAJpeg(cv, FOTO_JPEG).then(function (u) { f.foto = u.length / f.px; }) : null]);
+    }).then(function () { return f; }).finally(function () { cv.width = 1; cv.height = 1; });
+  }
+  /* (revisión N24) LA HOJA ENTERA EN CHICO (40 ppp). Las franjas no ven un render ni una palabra roja que caiga entre
+     ellas: esto dice si hay color en cualquier sitio y cuánto carga cada parte de la hoja. */
+  function mapaDeFondo(job, xs, svgIm) {
+    var s = Math.min(40 / 96, Math.sqrt(1.5e6 / (job.wpx * job.hpx))), W = Math.max(1, Math.round(job.wpx * s)), H = Math.max(1, Math.round(job.hpx * s)), cv = document.createElement('canvas');
+    return Promise.resolve().then(function () { ponLienzo(cv, W, H); return pintaTrozo(cv, job, xs, svgIm, s, 0, 0); }).then(function () {
+      var cu = { col: 0, claro: 0 }, u = new Uint8Array(W * H * 3);
+      pasaPixeles(cv.getContext('2d').getImageData(0, 0, W, H).data, W, H, u, W, 0, 3, cu);
+      return { color: cu.col > 3 || cu.claro > W * H * CLARO_ES_COLOR, carga: function (a, b) {
+        var y0 = Math.max(0, Math.min(H - 1, Math.round(a * H))), y1 = Math.max(y0 + 1, Math.min(H, Math.round(b * H)));
+        return pdfComprime(u.slice(y0 * W * 3, y1 * W * 3)).then(function (z) { return z ? z.length / ((y1 - y0) * W) : 0; });
+      } };
+    }).finally(function () { cv.width = 1; cv.height = 1; });
+  }
+  // en serie, uno detrás de otro (en la memoria, una sola franja a la vez)
+  function deUnoEnUno(lista, haz) { return lista.reduce(function (c, v) { return c.then(function () { return haz(v); }); }, Promise.resolve()); }
+  /* LA MUESTRA: qué formato le toca a la hoja. Tres franjas a 150 ppp, guardadas de cada manera: si el gris sin
+     pérdida pesa más de 1.2 veces lo que el JPEG, es foto; si no, RGB si hay color, y gris si no. */
+  function muestraDeFondo(job, xs, svgIm, sigue) {
+    var m = { franjas: [], t: Date.now() }, cu = { col: 0, claro: 0, px: 0, gris: 0, foto: 0 };
+    return mapaDeFondo(job, xs, svgIm).then(function (mapa) {
+      m.mapa = mapa; m.t = Date.now() - m.t;
+      return deUnoEnUno([0.2, 0.5, 0.8], function (c) { return pesaFranja(job, xs, svgIm, 150, c, null, sigue).then(function (f) { m.franjas.push(f); }); });
+    }).then(function () {
+      m.franjas.forEach(function (f) { Object.keys(cu).forEach(function (k) { cu[k] += f[k]; }); });
+      m.color = m.mapa.color || cu.col > 10 || cu.claro > cu.px * CLARO_ES_COLOR;
+      m.tipo = !cu.gris || cu.gris > FOTO_VECES * cu.foto ? 'foto' : m.color ? 'rgb' : 'gris';
+      return m;
+    });
+  }
+  /* CUÁNTO VA A PESAR la hoja, con esa muestra: llena m.p[150] y m.p[ppp] (bytes) y devuelve m. La hoja se mira en
+     diez partes: lo que carga cada una en chico dice cuánto pesará en grande, comparada con las franjas ya pesadas.
+     Si hay una parte que no se parece a ninguna (el render entre dos franjas), se pesa también. */
+  function pesaHoja(job, xs, m, ppp, sigue) {
+    var N = 10, pt = [{ w: 0.004, b: 0.001 }], cargas = [], p = m.p, area = job.wpx * job.hpx / 9216;       // pt[0] = papel en blanco; area en pulgadas cuadradas
+    function apunta(f) { return m.mapa.carga(f.a, f.b).then(function (w) { f.w = w; pt.push({ w: w, b: f[m.tipo] }); }); }
+    function cuanto(w) {
+      pt.sort(function (q, r) { return q.w - r.w; });
+      var z = pt[pt.length - 1];
+      if (w >= z.w) return z.b * (z.w ? w / z.w : 1);
+      for (var i = 1; i < pt.length; i++) if (w <= pt[i].w) { var q = pt[i - 1], r = pt[i]; return q.b + (r.b - q.b) * Math.max(0, w - q.w) / ((r.w - q.w) || 1); }
+    }
+    function rara() {      // la parte que más se aparta de lo ya pesado
+      var peor = -1, dif = 0;
+      cargas.forEach(function (w, i) {
+        var d = Math.min.apply(null, pt.map(function (q) { return Math.abs(q.w - w); }));
+        if (d > dif && d > 0.3 * w) { dif = d; peor = i; }
+      });
+      return peor;
+    }
+    function otra(quedan) {
+      var i = rara();
+      if (!quedan || i < 0 || m.t > 2000) return null;      // un plano pesadísimo tarda segundos en cada pintada: no se insiste
+      return pesaFranja(job, xs, null, 150, (i + 0.5) / N, m.tipo, sigue).then(function (f) { m.franjas.push(f); return apunta(f); }).then(function () { return otra(quedan - 1); });
+    }
+    function en150() {
+      return Promise.all(m.franjas.map(apunta)).then(function () {
+        return Promise.all(Array.apply(null, Array(N)).map(function (_, i) { return m.mapa.carga(i / N, (i + 1) / N); }));
+      }).then(function (c) { cargas = c; return otra(2); }).then(function () {
+        p[150] = cargas.reduce(function (s, w) { return s + cuanto(w); }, 0) / N * area * 22500;
+        m.mapa = null;        // ya no hace falta, y son 4 MB por hoja
+      });
+    }
+    return (p[150] ? Promise.resolve() : en150()).then(function () {
+      var real = pppDeFondos(job, xs, ppp);          // una imagen guardada no llega a los 300
+      if (p[ppp]) return m;
+      if (real <= 151) { p[ppp] = p[150]; return m; }
+      /* a los ppp de verdad: de 150 a 300 un escaneo casi no crece y un plano de líneas pesa 2.5 veces más. Se miden
+         dos franjas, la más cargada y la de en medio */
+      var fs = m.franjas.slice().sort(function (q, r) { return r[m.tipo] - q[m.tipo]; }), dos = [fs[0], fs[Math.floor(fs.length / 2)]], a = 0, b = 0;
+      return deUnoEnUno(dos, function (f) { return pesaFranja(job, xs, null, real, (f.a + f.b) / 2, m.tipo, sigue).then(function (g) { a += f[m.tipo]; b += g[m.tipo]; }); }).then(function () {
+        p[ppp] = p[150] * (a ? b / a : 1) * real * real / 22500; return m;
+      }, function (e) { if (sigue && !sigue()) throw e; p[ppp] = p[150] * Math.pow(real / 150, 1.3); return m; });
+    });
+  }
+  /* «Comparar» sacado de otra hoja: ¿ese PDF es el que se ve? Se mira UNA vez con la hoja entera en chico (una
+     banda suelta puede estar vacía y no diría nada). Si no lo es, sale la imagen. */
+  function revisaRojo(job, xs) {
+    return Promise.all(xs.map(function (x, k) {
+      if (!x.rec || job.fondos[k].cual !== 'bg2') return null;
+      var f = job.fondos[k], s = 2000 / Math.max(job.wpx, job.hpx), cv = document.createElement('canvas');
+      cv.width = Math.round(job.wpx * s); cv.height = Math.round(job.hpx * s);
+      return pintaPaginaPdf(cv.getContext('2d'), x.rec, f.x * s, f.y * s, f.w * s, f.h * s, true).then(function () {
+        tineLienzo(cv, x.tinta);
+        if (!mismaTinta(cv, x.im, f, s)) x.rec = null;
+      }).catch(function (e) { if (salida.cancelado) throw e; x.rec = null; }).finally(function () { cv.width = 1; cv.height = 1; });
+    }));
+  }
+  /* La hoja entera, por bandas, a los ppp y con el formato de `fo` { dpi, tipo, cols, area }. Con cols > 1 cada
+     banda se parte a lo ancho y se cosen las filas. Un fallo lleva escrito de qué es: e.fondo (el PDF), e.color
+     (salió color en una hoja que se creía gris); los demás son del lienzo o la memoria. */
+  function pintaPorBandas(job, xs, svgIm, fo, alPaso) {
+    var s = fo.dpi / 96, W = Math.max(1, Math.round(job.wpx * s)), H = Math.max(1, Math.round(job.hpx * s));
+    var comp = fo.tipo === 'foto' ? null : compresor();
+    if (!comp) fo.tipo = 'foto';         // sin quien comprima no hay sin pérdida: JPEG, nunca una hoja sin su plano
+    var foto = fo.tipo === 'foto', n = fo.tipo === 'rgb' ? 3 : 1, wc = Math.ceil(W / fo.cols), hb = Math.max(16, Math.floor(fo.area / wc)) - (foto ? 2 : 0);
+    var cv = document.createElement('canvas'), imgs = [], y = 0, bandas = 0, cu = { col: 0, claro: 0 };
+    function banda() {
+      if (salida.cancelado) throw new Error('cancelado');
+      var h = Math.min(hb, H - y), franja = foto ? null : new Uint8Array(W * h * n), x0 = 0;
+      function trozo() {
+        // en JPEG cada pedazo es una imagen: se pinta 2 px de más y el siguiente lo pisa, para que no se vea la junta
+        var w = Math.min(wc, W - x0), wp = Math.min(w + (foto ? 2 : 0), W - x0), hp = Math.min(h + (foto ? 2 : 0), H - y);
+        ponLienzo(cv, wp, hp);
+        return pintaTrozo(cv, job, xs, svgIm, s, x0, y).then(function () {
+          var ctx = cv.getContext('2d');
+          if (!lienzoVivo(ctx, wp, hp)) throw new Error('el lienzo se vació');
+          if (foto) return lienzoAJpeg(cv, FOTO_JPEG).then(function (u) { imgs.push({ bytes: u, pw: wp, ph: hp, x: x0 / W, y: y / H, w: wp / W, h: hp / H, dct: true }); });
+          pasaPixeles(ctx.getImageData(0, 0, wp, hp).data, wp, hp, franja, W, x0, n, cu);
+          if (n === 1 && (cu.col > 50 || cu.claro > W * H * CLARO_ES_COLOR)) { var ec = new Error('hay color'); ec.color = true; throw ec; }     // la nube roja en una esquina que la muestra no vio
+        }).then(function () { x0 += w; if (x0 < W) return trozo(); });
+      }
+      return Promise.resolve().then(trozo).then(function () { return comp && comp.mete(franja); }).then(function () {
+        y += h; bandas++;
+        if (alPaso) alPaso(y / H);
+        return new Promise(function (ok) { setTimeout(ok, 0); });
+      }).then(function () { if (y < H) return banda(); });
+    }
+    return Promise.resolve().then(banda).then(function () { return comp && comp.fin(); }).then(function (z) {
+      if (z) imgs.push({ bytes: z, pw: W, ph: H, x: 0, y: 0, w: 1, h: 1, cs: n === 3 ? 'DeviceRGB' : 'DeviceGray' });
+      return { imgs: imgs, w: W, h: H, bandas: bandas };
+    }).catch(function (e) { if (comp) comp.tira(); throw e; }).finally(function () { cv.width = 1; cv.height = 1; });
+  }
+  /* Si el aparato no puede: primero la banda en mitades, luego en cuartos, y solo después menos puntos por
+     pulgada (y eso se dice). false = ya no hay más que probar. */
+  function bajaPeldano(fo) {
+    if (fo.cols < 4) { fo.cols *= 2; fo.area /= 2; return true; }
+    if (fo.dpi <= 80) return false;
+    fo.dpi = Math.max(75, fo.dpi * 0.7); fo.area *= 0.5;      // y lienzos más chicos, no solo menos filas
+    return true;
+  }
+  /* EL PLANO DE UNA PÁGINA, para el PDF. Devuelve { imgs: [{ bytes, pw, ph, x, y, w, h (fracción del área), cs | dct }],
+     w, h, ppp, tipo, bandas, cols, vueltas, falta, sinPlano, vista, corta }. */
+  function rasterParaPdf(job, ppp, alPaso) {
+    var r = { falta: 0, sinPlano: 0, vista: 0, vueltas: 0 }, usados = [], xs = [];
+    return preparaFondos(job, ppp).then(function (q) {
+      xs = q;
+      xs.forEach(function (x) { x.entera = true; if (x.rec) usados.push(x.rec); });
+      return Promise.all([revisaRojo(job, xs), cargaSvgDeJob(job, r)]);
+    }).then(function (z) {
+      var svgIm = z[1], clave = xs.map(function (x) { return x.clave || ''; }).join('#'), fo = { cols: 1, area: esTactil() ? BANDA_TACTIL : BANDA_PC, dpi: 0, tipo: null }, baja = 1;
+      function pppAhora() { return (xs.length ? pppDeFondos(job, xs, ppp) : ppp) * baja; }
+      function decide() {
+        fo.dpi = pppAhora();
+        var ya = xs.length && registroDe(job.hoja, clave, job.fondos[0].w);
+        // si ni la muestra se puede pintar, sin pérdida: lo seguro para las letras
+        return ya && ya.tipo && !!ya.vista === !!(xs[0].debia && !xs[0].rec) ? Promise.resolve(ya) : muestraDeFondo(job, xs, svgIm).catch(function (e) { if (salida.cancelado || e.fondo) throw e; return { tipo: typeof CompressionStream === 'function' ? 'gris' : 'foto' }; });
+      }
+      function intenta() {
+        r.vueltas++;
+        return (fo.tipo ? Promise.resolve() : decide().then(function (m) { fo.tipo = m.tipo; })).then(function () { return pintaPorBandas(job, xs, svgIm, fo, alPaso); }).catch(function (e) {
+          if (salida.cancelado) throw e;
+          if (e.color) { fo.tipo = 'rgb'; return intenta(); }
+          if (e.fondo) {
+            // LA FUENTE ES PARA LA HOJA ENTERA: si una banda no salió de su PDF, toda la hoja va con la imagen guardada
+            var x = e.fondo; x.rec = null; fo.tipo = null; r.noPinto = true;
+            return (x.im ? Promise.resolve(x.im) : conPlazo(cargaImagen(x.url), 20000)).then(function (im) { x.im = im; }, function (e2) { if (salida.cancelado) throw e2; x.noHay = true; }).then(intenta);
+          }
+          var antes = fo.dpi;
+          if (!bajaPeldano(fo)) throw e;
+          if (fo.dpi && fo.dpi < antes) baja *= fo.dpi / antes;
+          return intenta();
+        });
+      }
+      return intenta().then(function (s) {
+        cuentaFondos(xs, r);
+        r.imgs = s.imgs; r.w = s.w; r.h = s.h; r.bandas = s.bandas; r.cols = fo.cols; r.tipo = fo.tipo; r.ppp = Math.round(fo.dpi);
+        r.corta = baja < 1; r.clave = clave;
+        return r;
+      });
+    }).finally(function () { xs.forEach(sueltaImagen); usados.forEach(sueltaPagina); });     // al terminar la hoja, no en cada banda
+  }
+
+  /* EL PESO, ANTES DE EXPORTAR: la muestra de las hojas que van a salir, a tamaño de papel, de una en una, con el
+     cuadro ya abierto y sin frenarlo; quien exporta aprovecha las mismas muestras.
+     por[hoja] = { clave, w, tipo, p: { ppp: bytes dichos }, real: { ppp: bytes que pesó de verdad }, vista, natW, baja }.
+     (revisión N24) antes era la hoja abierta por el número de hojas: con una portada o un escaneo en el set, fallaba 4 a 7 veces. */
+  var peso = { por: {}, gen: -1, anda: false, reloj: null, falla: {} };     // falla = las que no se pudieron mirar (no se insiste)
+  // con qué plano y con qué fuerza se midió, para no usar el peso de otro
+  function claveDeFondo(cual, b, op) { return [cual, b.pdfId || '', b.pdfPage || '', b.len == null ? String(b.url || '').length : b.len, b.origUrl ? 1 : 0, op.toFixed(2)].join('|'); }
+  function claveDeJob(job) { return job.fondos.map(function (f) { return f.clave; }).join('#'); }
+  function claveFalla(job) { return job.hoja + '#' + claveDeJob(job) + '#' + Math.round(job.fondos[0].w); }
+  function registroDe(hoja, clave, w) {
+    if (peso.gen !== genProyecto) { peso.gen = genProyecto; peso.por = {}; peso.falla = {}; }
+    var m = peso.por[hoja];
+    // el que se midió con la imagen guardada no vale si el PDF ya llegó
+    return m && m.clave === clave && Math.abs(m.w / w - 1) < 0.03 && !(m.vista && pdfLive[hoja]) ? m : null;
+  }
+  function registroDeJob(job) { return registroDe(job.hoja, claveDeJob(job), job.fondos[0].w); }
+  // ya exportada: lo que pesó de verdad, para la próxima vez
+  function apuntaPeso(job, r, ppp, bytes) {
+    if (r.sinPlano || r.vista || r.corta) return;
+    var w = job.fondos[0].w, m = registroDe(job.hoja, r.clave, w) || (peso.por[job.hoja] = { clave: r.clave, w: w, tipo: r.tipo, p: {} });
+    (m.real = m.real || {})[ppp] = bytes;
+  }
+  /* de dónde sale el plano de la hoja abierta: { ppp que da en este papel (Infinity si sale de su PDF), vista (la
+     imagen guardada, porque falta el PDF), baja (viene de la nube), mira (todavía no se sabe) } */
+  function fuenteDe(job) {
+    var f = job.fondos[0], ancho = f.w / 96, m;
+    if (f.cual !== 'bg') return { ppp: Infinity };
+    if (!f.pdfId) return { ppp: f.pxW > 0 ? f.pxW / ancho : Infinity };
+    if (pdfLive[job.hoja]) return { ppp: Infinity };
+    m = registroDeJob(job);
+    return m && m.vista && m.natW ? { ppp: m.natW / ancho, vista: true, baja: m.baja } : { ppp: Infinity, mira: !m && !peso.falla[claveFalla(job)] };
+  }
+  /* Lo que pesan todas juntas: { k: cuántas se miraron, lo, hi: entre cuánto y cuánto, pend: las que falta mirar }.
+     En un set grande se miran unas cuantas repartidas, y las demás se cuentan como ellas, con su margen. */
+  function resumenDePeso(jobs, ppp) {
+    var n = jobs.length, max = esTactil() ? 6 : 12, orden = jobs.slice(), v = [];
+    if (n > max) {
+      // repartidas sin ritmo fijo: los sets repiten (planta, luces, fuerza…) y de tres en tres saldrían todas iguales
+      orden = jobs.filter(function (j) { return j.hoja === state.curSheet; });
+      for (var q = 1; orden.length < max && q < 20 * n; q++) { var j = jobs[Math.floor(q * 0.6180339887 % 1 * n)]; if (orden.indexOf(j) < 0) orden.push(j); }
+    } else orden.sort(function (a, b) { return (b.hoja === state.curSheet) - (a.hoja === state.curSheet); });
+    function bytes(j) { var m = registroDeJob(j); return m ? (m.real && m.real[ppp]) || m.p[ppp] || 0 : 0; }
+    var k = 0, suma = 0, sin = [];
+    jobs.forEach(function (j) { var b = bytes(j); if (!b) return; k++; suma += b; if (j.hoja !== state.curSheet) sin.push(b); else v.push(b); });
+    // cómo son las que no se miraron: como las repartidas; la abierta no se escogió al azar (puede ser justo la portada)
+    if (sin.length > 2 || !v.length) v = sin; else v = v.concat(sin);
+    var c = v.length, medio = c ? v.reduce(function (a, b) { return a + b; }, 0) / c : 0;
+    var aire = c > 1 ? 1.5 * Math.sqrt(v.reduce(function (a, b) { return a + (b - medio) * (b - medio); }, 0) / (c - 1) / c) : 0;
+    return { k: k, lo: suma + (n - k) * Math.max(0, medio - aire), hi: suma + (n - k) * (medio + aire), pend: orden.filter(function (j) { return !bytes(j) && !peso.falla[claveFalla(j)]; }) };
+  }
+  /* Dónde cae el plano de una hoja en el papel escogido, sin armar la hoja (eso tarda y mueve cosas): la misma
+     cuenta de buildPrintFrame. `q` = { hoja, bg, bg2 } (pintaTenue). En las que no están abiertas no se cuentan las
+     marcas que se salen del plano. null = esta hoja no lleva plano. */
+  function jobDePeso(q0) {
+    var g0 = q0.bg, r0 = q0.bg2;
+    if (!g0 || !(g0.w > 0 && g0.h > 0)) return null;
+    var b = { x: g0.x, y: g0.y, w: g0.w, h: g0.h };
+    if (q0.hoja === state.curSheet) b = cajaPapel();
+    else if (r0 && r0.w > 0 && r0.h > 0) { b.x = Math.min(g0.x, r0.x); b.y = Math.min(g0.y, r0.y); b.w = Math.max(g0.x + g0.w, r0.x + r0.w) - b.x; b.h = Math.max(g0.y + g0.h, r0.y + r0.h) - b.y; }
+    var vert = b.h > b.w * 1.02, hs = $('#pjSheet'), ut = utilPapel(vert, !hs || hs.value === 'limpia'), W = ut.w * 96, H = ut.h * 96;
+    var k = Math.min(W / b.w, H / b.h), sv = ($('#pjScale') || {}).value;
+    if (PRINT_SCALES[sv]) {
+      // la escala pedida, o la mayor que quepa
+      var f = Object.keys(PRINT_SCALES).map(Number).filter(function (q) { return q >= +sv && 96 / q <= k * 1.0001; }).sort(function (p, q) { return p - q; })[0];
+      if (f) k = 96 / f;
+    }
+    var ox = (W - b.w * k) / 2 - b.x * k, oy = (H - b.h * k) / 2 - b.y * k, casilla = $('#salTenue');
+    var fondos = [['bg', g0], ['bg2', r0]].filter(function (q) { return q[1] && q[1].w > 0; }).map(function (q) {
+      var g = q[1], op = q[0] === 'bg' && casilla && !casilla.checked ? 1 : +opacidadPapel(g, q[0] === 'bg2');
+      return { cual: q[0], op: op, x: g.x * k + ox, y: g.y * k + oy, w: g.w * k, h: g.h * k, pdfId: g.pdfId || '', pxW: g.pxW, clave: claveDeFondo(q[0], g, op) };
+    }).filter(function (f2) { return f2.op > 0; });
+    return fondos.length ? { tipo: 'area', hoja: q0.hoja, fondos: fondos, svg: null, svgRect: null, wpx: W, hpx: H } : null;
+  }
+  /* El PDF de esa hoja, abierto. El de la que se ve, también de la nube (sin esperar más de 8 s: con la nube colgada
+     se dice lo que hay); los de las demás, solo si están en el aparato: por un peso a ojo no se baja nada. */
+  function traePdf(job) {
+    var h = job.hoja, id = job.fondos[0].cual === 'bg' && job.fondos[0].pdfId;
+    if (!id || pdfLive[h]) return Promise.resolve(true);
+    return new Promise(function (ok) {
+      var va = 0, tarde = false, t = setInterval(function () { va += 200; if (va < (pdfBajando[id] ? 8000 : 20000)) return; clearInterval(t); tarde = true; ok(false); }, 200);
+      function trae() { pdfDeFondo(h, function (r) { clearInterval(t); ok(!!r); if (r && tarde && salidaAbierta() && !salida.ocupado) pintaCalidad(); }); }
+      if (h === state.curSheet) trae();
+      else idbGet(id, function (hay) { if (hay) trae(); else { clearInterval(t); ok(false); } });
+    });
+  }
+  // mira una hoja y apunta su peso. `soloFuente` (Imprimir): solo si su PDF está o sale la imagen guardada
+  function pideMuestra(job, ppp, soloFuente, espera) {
+    clearTimeout(peso.reloj);
+    if (peso.anda) return;           // al terminar la que va se vuelve a mirar
+    peso.reloj = setTimeout(function () {
+      if (!salidaAbierta() || salida.ocupado || salida.listo || salida.hojaLista) return;
+      peso.anda = true;
+      var gen = genProyecto, hoja = job.hoja, abierta = state.curSheet, papel = papelActual(), modo = salida.modo, xs = [], cierra = cierraPdfsDeSalida([]), habia = docsVivos();
+      function sigue() {
+        return salidaAbierta() && !salida.ocupado && !salida.listo && !salida.hojaLista && gen === genProyecto && abierta === state.curSheet && papel === papelActual() && modo === salida.modo &&
+          (hoja === abierta || salida.que === 'set');
+      }
+      traePdf(job).then(function (hay) {
+        // si se exporta ahora mismo, el que abrió la muestra lo cierra la salida (cierraPdfsDeSalida)
+        if (hoja !== abierta) docsVivos().forEach(function (d) { if (habia.indexOf(d) < 0) d.__mxpMuestra = true; });
+        if (!sigue() || (!hay && hoja !== abierta)) throw new Error('ya no hace falta, o su PDF no está aquí');
+        return preparaFondos(job, ppp, true);
+      }).then(function (q) {
+        xs = q; xs.forEach(function (x) { x.entera = true; });       // la página no se suelta entre franjas
+        var m = registroDeJob(job) || { clave: claveDeJob(job), w: job.fondos[0].w, p: {} }, x0 = xs[0];
+        m.vista = !!(x0 && x0.debia && !x0.rec && x0.im && job.fondos[0].cual === 'bg');
+        if (m.vista) { m.natW = x0.im.naturalWidth; m.baja = !!pdfBajando[job.fondos[0].pdfId]; }
+        if (soloFuente) { if (!m.vista && !pdfLive[hoja]) throw new Error('ni su PDF ni su imagen'); return m.vista ? m : null; }
+        return (m.franjas ? Promise.resolve(m) : muestraDeFondo(job, xs, null, sigue).then(function (z) { return Object.assign(m, z); })).then(function () { return pesaHoja(job, xs, m, ppp, sigue); });
+      }).then(function (m) { if (m && gen === genProyecto) peso.por[hoja] = m; }).catch(function () { if (sigue()) peso.falla[claveFalla(job)] = 1; }).then(function () {
+        xs.forEach(sueltaImagen);
+        if (!salida.ocupado) { xs.forEach(function (x) { if (x.rec) sueltaPagina(x.rec); }); cierra(); }
+        peso.anda = false;
+        if (salidaAbierta() && !salida.ocupado && !salida.listo) pintaCalidad();
+      });
+    }, espera);
   }
   // FlateDecode con lo que trae el navegador (Chrome, Edge, Safari 16.4+); si no hay, sin comprimir
   function pdfComprime(u8) {
@@ -26951,7 +33198,8 @@
         .then(function (ab) { return new Uint8Array(ab); }, function () { return null; });
     } catch (e) { return Promise.resolve(null); }
   }
-  /* EL ARCHIVO: objetos, xref con los desplazamientos de verdad, y trailer. */
+  /* EL ARCHIVO: objetos, xref con los desplazamientos de verdad, y trailer. (N24) Devuelve un Blob: un set en Alta
+     pasa de 200 MB, y así no está tres veces en la memoria. */
   function escribePdf(pags, titulo) {
     var partes = [], pos = 0, offs = [], nObj = 3;
     function mete(x) { var u = typeof x === 'string' ? pdfBytesDe(x) : x; partes.push(u); pos += u.length; }
@@ -26984,18 +33232,17 @@
       var xo = p.listas.map(function (im) { return '/' + im.nom + ' ' + im.num + ' 0 R'; }).join(' ');
       var pats = p.R.patrones || {};
       var pt = Object.keys(pats).map(function (k) { return '/' + pats[k].nom + ' ' + pats[k].num + ' 0 R'; }).join(' ');
-      obj(p.numPag, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pdfNum(p.W) + ' ' + pdfNum(p.H) + '] /Resources << /ProcSet [/PDF /Text /ImageC]' +
+      obj(p.numPag, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pdfNum(p.W) + ' ' + pdfNum(p.H) + '] /Resources << /ProcSet [/PDF /Text /ImageB /ImageC]' +
         (fz ? ' /Font << ' + fz + ' >>' : '') + (gs ? ' /ExtGState << ' + gs + ' >>' : '') + (xo ? ' /XObject << ' + xo + ' >>' : '') +
         (pt ? ' /Pattern << ' + pt + ' >>' : '') + ' >> /Contents ' + p.numCont + ' 0 R >>');
       obj(p.numCont, '<< /Length ' + p.cont.length + (p.contFlate ? ' /Filter /FlateDecode' : '') + ' >>', p.cont);
       p.listas.forEach(function (im) {
-        obj(im.num, '<< /Type /XObject /Subtype /Image /Width ' + im.pw + ' /Height ' + im.ph + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + im.bytes.length + ' >>', im.bytes);
+        // (N24) `cs`: sin pérdida (gris o RGB, Flate); sin él, un JPEG
+        obj(im.num, '<< /Type /XObject /Subtype /Image /Width ' + im.pw + ' /Height ' + im.ph + ' /ColorSpace /' + (im.cs || 'DeviceRGB') + ' /BitsPerComponent 8 /Filter /' + (im.cs ? 'FlateDecode' : 'DCTDecode') + ' /Length ' + im.bytes.length + ' >>', im.bytes);
       });
       // (N21, revisión) los patrones de mosaico: el dibujo de una baldosa, y cómo se repite en la página
       Object.keys(pats).forEach(function (k) {
-        var q = pats[k], u = pdfBytesDe(q.cont);
-        obj(q.num, '<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 ' + pdfNum5(q.w) + ' ' + pdfNum5(q.h) + '] /XStep ' + pdfNum5(q.w) +
-          ' /YStep ' + pdfNum5(q.h) + ' /Matrix [' + q.mat.map(pdfNum5).join(' ') + '] /Resources << >> /Length ' + u.length + ' >>', u);
+        obj(pats[k].num, dicPatron(pats[k]), pdfBytesDe(pats[k].cont));
       });
     });
     var xref = pos, n = nObj + 1, s = 'xref\n0 ' + n + '\n0000000000 65535 f \n';
@@ -27003,9 +33250,7 @@
     var id = '';
     for (var k = 0; k < 16; k++) id += ('0' + Math.floor(Math.random() * 256).toString(16)).slice(-2);
     mete(s + 'trailer\n<< /Size ' + n + ' /Root 1 0 R /Info 3 0 R /ID [<' + id + '> <' + id + '>] >>\nstartxref\n' + xref + '\n%%EOF\n');
-    var todo = new Uint8Array(pos), at = 0;
-    partes.forEach(function (u) { todo.set(u, at); at += u.length; });
-    return todo;
+    return new Blob(partes, { type: 'application/pdf' });
   }
   /* El nombre del archivo, saneado: sin / \ : * ? " < > |, y sin acentos ni ñ («Casa Peña» →
      «Casa Pena»): hay portales de permisos que rechazan esos nombres, y Chrome cambiaba el
@@ -27024,60 +33269,110 @@
   // gancho de prueba: los bytes del último PDF armado (y lo que se sabe de él)
   window.__pdfExpDbg = function () { return pdfExpUltimo; };
   window.__pdfExpDbg.info = function () { return pdfExpInfo; };
+  window.__pdfExpDbg.peso = function () { return peso.por[state.curSheet]; };
+  window.__pdfExpDbg.pppDeSet = function (ppp, n, pesos, va) { pesos.va = va; return pppDeSet(ppp, n, pesos); };
+  window.__pdfExpDbg.pesoTxt = function (n) { return pesoTxt(n); };      // el de los avisos del proyecto, que no se debe pisar
+  window.__pdfExpDbg.avisoBaja = avisoBaja;
 
-  function exportaPdfHojas(todas) {
+  /* (N24) Un set que ya va pesando demasiado para tenerlo entero en la memoria afloja las hojas que faltan (nunca
+     por debajo de Media), y se dice. Un set normal no llega: 30 hojas de líneas en Alta son unos 160 a 300 MB.
+     `pesos` = lo que pesó cada una de las hechas, llevado a los ppp pedidos (y .va = lo que llevan de verdad).
+     (revisión N24) Se cuenta lo hecho más las que faltan a lo que pesa una hoja corriente (la de en medio): con el
+     promedio, una portada al principio bajaba los planos que seguían sin que hiciera falta. Y no antes de tener
+     cinco, salvo que ya se lleve medio tope. De 25 en 25, y nada si es menos de un 5 %. */
+  function pppDeSet(ppp, n, pesos) {
+    var lim = esTactil() ? 200e6 : 800e6, k = pesos.length, va = pesos.va || 0;
+    if (ppp <= 150 || !k || (k < 5 && va < lim / 2)) return ppp;
+    var falta = (n - k) * pesos.slice().sort(function (a, b) { return a - b; })[k >> 1], cabe = Math.max(0, lim - va);
+    var q = falta > cabe ? Math.pow(cabe / falta, 1 / 1.3) : 1;       // el peso crece con los ppp a la 1.3, más o menos
+    return q > 0.95 ? ppp : Math.max(150, Math.floor(ppp * q / 25) * 25);
+  }
+  function exportaPdfHojas(todas) { exportaPdf(trabajoDe(todas, 'pdf')); }      // el nombre de antes
+  function exportaPdf(trabajo) {
+    var todas = trabajo.que === 'set';
     salida.cancelado = false;
     salidaOcupada(true, '⏳ Armando el PDF…');
     setHint('⏳ Armando el PDF…');
     var avisos = [], pags = null, nombre = nombrePdf(todas), papel = PAPELES[papelActual()].nom;
-    function termina(msg) { salidaOcupada(false, ''); $('#salidaModal').hidden = true; if (msg != null) setHint(msg); }
+    var gen = genProyecto, conEsc = escEnPapel, conTenue = tenueEnPapel, sinPlano = [], vistas = [], noPinto = [], cortas = { ids: [], ppp: [] }, flojas = { ids: [], ppp: [] }, planos = [];
+    var cierraPdfs = function () { };
+    var OTRA = '⚠ La obra se volvió a cargar mientras se armaba el PDF: no se bajó nada. Toca PDF otra vez.';
+    function termina(msg) { cierraPdfs(); salidaOcupada(false, ''); $('#salidaModal').hidden = true; if (msg != null) setHint(msg); }
     function falla(detalle) {
       termina('');
       uiDialog('No pude armar el PDF bien, así que NO se bajó nada.\n\nDetalle: ' + detalle +
         '\n\n¿Lo imprimes en su lugar? (en el imprimir también se puede «Guardar como PDF»)', { okTxt: 'Imprimir', cancelTxt: 'Cerrar' },
-        function (ok) { if (ok) imprimeHojas(todas); });
+        function (ok) { if (ok) { escEnPapel = conEsc; tenueEnPapel = conTenue; imprimeHojas(trabajo); } });     // con las mismas casillas
     }
     // un respiro para que se pinte el aviso antes del trabajo pesado
     setTimeout(function () {
       try { pags = recetasPdf(todas, avisos); }
       catch (e) { falla(e && e.message || String(e)); return; }
-      var touch = document.body.classList.contains('touch');
-      // la memoria: por página hasta 9 M de píxeles en el iPad (16 M en la PC), y el set entero con tope
-      var tope = Math.max(3e6, Math.min(touch ? 9e6 : 16e6, (touch ? 120e6 : 400e6) / Math.max(1, pags.length)));
-      var faltan = 0, iPag = 0;
+      var faltan = 0, iPag = 0, ppps = [], pesos = [];
+      pesos.va = 0;
+      cierraPdfs = cierraPdfsDeSalida(pags.map(function (p) { return { fondos: [].concat.apply([], p.imgs.map(function (j) { return j.fondos || []; })) }; }));
       function siguiente() {
+        cierraPdfs(iPag);
         if (salida.cancelado) { termina('Exportar PDF cancelado: no se bajó nada.'); return; }
-        if (iPag >= pags.length) { cierra(); return; }
-        var p = pags[iPag];
-        var es = $('#salEstado'); if (es && pags.length > 1) es.textContent = '⏳ Armando el PDF… página ' + (iPag + 1) + ' de ' + pags.length;
+        if (gen !== genProyecto) { termina(OTRA); return; }
+        if (iPag >= pags.length) {
+          // (F40) un plano que no cargó: igual que al imprimir, se pregunta antes de entregar una hoja sin él
+          if (!sinPlano.length) { cierra(); return; }
+          termina('');
+          preguntaSinPlano(sinPlano, function (ok) {
+            if (!ok) { termina('Exportar PDF cancelado: no se bajó nada.'); return; }
+            if (gen !== genProyecto) { termina(OTRA); return; }
+            salida.cancelado = false; salidaOcupada(true, '⏳ Armando el PDF…'); $('#salidaModal').hidden = false;
+            cierra();
+          });
+          return;
+        }
+        var p = pags[iPag], ppp = pppDeSet(trabajo.ppp, pags.length, pesos), pesa = 0;
+        var es = $('#salEstado'), voy = '⏳ Armando el PDF…' + (pags.length > 1 ? ' página ' + (iPag + 1) + ' de ' + pags.length : ''); if (es) es.textContent = voy;
+        var alPaso = function (x) { if (es && x < 1 && !salida.cancelado) es.textContent = voy + ' · ' + Math.round(x * 100) + ' %'; };
         p.listas = [];
         var cabeza = [], dibPat = '';
         var cadena = Promise.resolve();
         p.imgs.forEach(function (job, k) {
-          cadena = cadena.then(function () { return pintaRaster(job, job.tipo === 'svg' ? 4e5 : tope); }).then(function (r) {
+          var area = job.tipo === 'area', t0 = Date.now();
+          cadena = cadena.then(function () { return area ? rasterParaPdf(job, ppp, alPaso) : pintaRaster(job, 4e5); }).then(function (r) {
             faltan += r.falta || 0;
-            var nom = 'Im' + k;
-            p.listas.push({ nom: nom, bytes: r.bytes, pw: r.w, ph: r.h });
-            var pone = pdfNum(job.w) + ' 0 0 ' + pdfNum(job.h) + ' ' + pdfNum(job.x) + ' ' + pdfNum(job.y) + ' cm\n/' + nom + ' Do';
-            if (job.tipo === 'area') dibPat = pone;        // la misma imagen, otra vez, en el turno de cada patrón
-            var dib = 'q\n' + pone + '\nQ';
+            if (r.sinPlano) sinPlano.push(p.hoja);
+            if (r.vista) (r.noPinto ? noPinto : vistas).push(p.hoja);
+            var baja = r.corta ? cortas : ppp < trabajo.ppp && r.ppp === ppp ? flojas : null;      // una imagen que no trae más no se cuenta
+            if (baja) { baja.ids.push(p.hoja); baja.ppp.push(r.ppp); }
+            if (area && job.fondos.length) { ppps.push(r.ppp); planos.push({ hoja: p.hoja, ppp: r.ppp, tipo: r.tipo, w: r.w, h: r.h, bandas: r.bandas, cols: r.cols, vueltas: r.vueltas, ms: Date.now() - t0 }); }
+            // una imagen por plano; si es foto, una por banda (cada una en su sitio, y la siguiente pisa la junta)
+            var dib = (r.imgs || [{ bytes: r.bytes, pw: r.w, ph: r.h, x: 0, y: 0, w: 1, h: 1 }]).map(function (im, q) {
+              var nom = 'Im' + k + (q ? 'b' + q : '');
+              pesa += im.bytes.length;
+              p.listas.push({ nom: nom, bytes: im.bytes, pw: im.pw, ph: im.ph, cs: im.cs });
+              return 'q\n' + pdfNum(job.w * im.w) + ' 0 0 ' + pdfNum(job.h * im.h) + ' ' + pdfNum(job.x + job.w * im.x) + ' ' + pdfNum(job.y + job.h * (1 - im.y - im.h)) + ' cm\n/' + nom + ' Do\nQ';
+            }).join('\n');
+            if (area && job.fondos.length && ppp === trabajo.ppp) apuntaPeso(job, r, ppp, pesa);
+            if (area) dibPat = dib;        // la misma imagen, otra vez, en el turno de cada patrón
             cabeza.push(job.clip ? 'q\n' + job.clip + '\n' + dib + '\nQ' : dib);
-          }, function () { faltan++; });
+          }, function () { faltan++; if (job.tipo === 'area' && job.fondos.length && !salida.cancelado) sinPlano.push(p.hoja); });
         });
         cadena.then(function () {
           // el fondo, debajo de todo; encima, el dibujo (con cada patrón en su turno) y lo demás
           var u8 = pdfBytesDe(cabeza.join('\n') + '\n' + p.ops.split(PDF_PATRON).join(dibPat) + '\n');
           return pdfComprime(u8).then(function (z) { p.cont = z || u8; p.contFlate = !!z; });
-        }).then(function () { iPag++; setTimeout(siguiente, 0); }, function (e) { falla(e && e.message || String(e)); });
+        }).then(function () { pesos.va += pesa; pesos.push(pesa * Math.pow(trabajo.ppp / ppp, 1.3)); iPag++; setTimeout(siguiente, 0); }, function (e) { falla(e && e.message || String(e)); });
       }
       function cierra() {
-        var bytes;
-        try { bytes = escribePdf(pags, nombre.replace(/\.pdf$/, '')); }
+        var archivo;
+        try { archivo = escribePdf(pags, nombre.replace(/\.pdf$/, '')); }
         catch (e) { falla(e && e.message || String(e)); return; }
         pags.forEach(function (p) { p.listas = null; p.cont = null; });
         if (typeof pdfjsLib === 'undefined') { falla('no está pdf.js para comprobar el archivo'); return; }
-        // NO se entrega sin comprobarlo: se vuelve a abrir y se cuentan las páginas
-        pdfjsLib.getDocument({ data: bytes.slice(0), isEvalSupported: false }).promise.then(function (doc) {
+        /* NO se entrega sin comprobarlo: se vuelve a abrir y se cuentan las páginas. Por bytes: por una dirección
+           blob: lo bloquea la seguridad de la página (connect-src), y no se bajaría ningún PDF. */
+        archivo.arrayBuffer().then(function (ab) {
+          var u8 = new Uint8Array(ab);
+          pdfExpUltimo = u8.length <= 40e6 ? u8.slice(0) : null;
+          return pdfjsLib.getDocument({ data: u8, isEvalSupported: false }).promise;
+        }).then(function (doc) {
           var nP = doc.numPages;
           return doc.getPage(nP).then(function () {
             try { doc.destroy(); } catch (e) { }
@@ -27085,15 +33380,17 @@
           });
         }).then(function () {
           if (salida.cancelado) { termina('Exportar PDF cancelado: no se bajó nada.'); return; }
-          pdfExpUltimo = bytes.length <= 40e6 ? bytes : null;
-          pdfExpInfo = { paginas: pags.length, papel: papel, nombre: nombre, bytes: bytes.length, tamanos: pags.map(function (p) { return [p.W, p.H]; }), avisos: avisos.slice(), faltan: faltan };
-          var txt = 'PDF listo: ' + pags.length + ' página(s), papel ' + papel;
-          if (faltan) txt += ' · ojo: ' + faltan + ' imagen(es) de fondo no se pudieron meter';
-          var fin = (avisos.length || faltan ? '⚠ ' : '✔ ') + txt + (avisos.length ? ' · ' + avisos.join(' · ') : '');
+          pdfExpInfo = { paginas: pags.length, papel: papel, nombre: nombre, bytes: archivo.size, tamanos: pags.map(function (p) { return [p.W, p.H]; }), avisos: avisos.slice(), faltan: faltan, vistas: vistas.concat(noPinto), ppp: ppps,
+            calidad: trabajo.calidad, planos: planos };
+          var txt = 'PDF listo: ' + pags.length + (pags.length === 1 ? ' página' : ' páginas') + ' · ' + pesoPdfTxt(archivo.size) + ' · papel ' + papel;
+          var ojos = [faltan ? faltan + ' imagen(es) de fondo no se pudieron meter' : '', avisoVista(vistas), avisoVista(noPinto, true),
+            avisoBaja(cortas.ids, cortas.ppp, trabajo.ppp), avisoBaja(flojas.ids, flojas.ppp, trabajo.ppp, true)].filter(Boolean);
+          ojos.forEach(function (o) { txt += ' · ojo: ' + o; });
+          var fin = (avisos.length || ojos.length ? '⚠ ' : '✔ ') + txt + (avisos.length ? ' · ' + avisos.join(' · ') : '');
           // (17/12) en el iPad: Compartir o Guardar, con un toque; en la PC se baja directo
-          var fl = archivoParaCompartir(bytes, nombre);
-          if (fl) { setHint(fin); muestraListo(fl, bytes, nombre, fin); return; }
-          saveFile(nombre, bytes);
+          var fl = archivoParaCompartir(archivo, nombre);
+          if (fl) { setHint(fin); muestraListo(fl, archivo, nombre, fin); return; }
+          saveFile(nombre, archivo);
           termina(fin);
         }).catch(function (e) { falla(e && e.message || String(e)); });
       }
@@ -27354,13 +33651,14 @@
       '<tr><td><b>CALCULATED DEMAND</b></td><td class="n"><b>' + fmtVa(d.demand) + ' VA</b></td></tr>' +
       '<tr><td><b>DEMAND CURRENT @ 240V, 1Ø</b></td><td class="n"><b>' + d.amps.toFixed(1) + ' A</b></td></tr></table>';
 
+    recogeImpresion();
     var ps = $('#printSheet');
+    ponOrientacion(true, 'carta');       // (revisión F40) la E-2 va siempre en carta de pie: salía en el papel de lo último impreso (24×36…)
+    ps.classList.remove('mezcla');
     ps.innerHTML = '<div class="sheetFrame"><div class="drawArea e2Area">' + html + '</div>' +
       titleBlockHtml('E-2', 'PANEL "' + p.name + '" SCHEDULE & LOAD CALCULATION') + '</div>';
     $('#panelModal').hidden = true;
-    ps.hidden = false;
-    window.print();
-    setTimeout(function () { ps.hidden = true; }, 500);
+    mandaAlPapel();       // (F40) no se esconde a los 500 ms: cuando se cierra el cuadro del navegador
   });
 
   /* ---------------- buscador de propiedad / lote ---------------- */
@@ -27727,8 +34025,19 @@
         } else { sel = null; selGroup = null; measure = null; renderSel(); renderAnnot(); showProps(); }
         break;
       case 'Delete': case 'Backspace':
-        if (selGroup) { ev.preventDefault(); deleteGroup(); }
-        else if (sel) { ev.preventDefault(); deleteSelected(); }
+        if (selGroup || sel) {
+          ev.preventDefault();
+          var iN = !selGroup && HERR_COTA[tool] ? cotasNuevas.indexOf(sel.id) : -1;
+          selGroup ? deleteGroup() : deleteSelected();
+          /* (comprobación N23) este borrado es el último paso: otro Supr, sin nada escogido, lo DESHACÍA y la pieza volvía.
+             Y si era una cota recién dibujada, queda escogida la de antes, para irlas quitando de la última a la primera. */
+          ultimoPushT = 0;
+          if (iN >= 0) {
+            cotasNuevas.length = iN;
+            while (cotasNuevas.length && !entityOf({ kind: 'dim', id: cotasNuevas[cotasNuevas.length - 1] })) cotasNuevas.pop();
+            if (cotasNuevas.length) { sel = { kind: 'dim', id: cotasNuevas[cotasNuevas.length - 1] }; renderSel(); showProps(); }
+          }
+        }
         else if (tool !== 'select' && tool !== 'pan') {
           // recien dibujaste una pared/medida/etc y sigues en la
           // herramienta: Delete la quita al instante (deshace lo ultimo).
@@ -27747,6 +34056,7 @@
         break;
       case 'r': case 'R':
         if (tool === 'place') { placingRot = (placingRot + 45) % 360; }
+        else if (HERR_COTA[tool]) { if (sel) setHint('Para girarla, pasa a Seleccionar (V) y pulsa R'); }   // dibujando cotas, la R no gira la recién hecha
         else if (sel && sel.kind === 'symbol') { var e = findSel(); pushUndo(); e.rot = ((e.rot || 0) + 45) % 360; refresh(); }
         else if (sel) { pushUndo(); rotateRefs([sel], 45); refresh(); renderSel(); }
         else if (selGroup) { rotateGroup(90); }
@@ -27853,6 +34163,7 @@
     tam: 'normales',    // chicas · normales · grandes (E7b)
     panelW: null,       // ancho del panel derecho en px (200-460); null = el de la hoja de estilos
     modo: 'simple',     // simple = solo lo de siempre · todo = todas las herramientas (v34.G)
+    opcSegun: true,     // (D4) la fila 1 enseña solo los ajustes de la herramienta encendida; false = la barra de antes
     tocadas: []         // las que se pueden esconder pero Edgar ya usó alguna vez
   };
   /* LO DE SIEMPRE (v34.G, 18/09). Edgar: «hay muchas informaciones, muchas
@@ -27987,6 +34298,7 @@
     L.tocadas = (Array.isArray(g.tocadas) ? g.tocadas : []).filter(function (id) { return !!defDe(id); });
     var pw = +g.panelW; L.panelW = (isFinite(pw) && pw >= PANEL_W_MIN && pw <= PANEL_W_MAX) ? Math.round(pw) : null;
     L.palOculta = !!g.palOculta; L.rpOculta = !!g.rpOculta;
+    L.opcSegun = g.opcSegun !== false;   // (D4) un mxp_barras viejo, sin el campo, vale «encendido»
     L.plegadas = Array.isArray(g.plegadas) ? g.plegadas.filter(function (x) { return typeof x === 'string'; }) : [];
     L.prGrupos = { herr: !(g.prGrupos && g.prGrupos.herr === false), aspecto: !!(g.prGrupos && g.prGrupos.aspecto) };
     // (v36.C) los desplegables del panel derecho: solo claves conocidas, solo «abierto»
@@ -28179,6 +34491,7 @@
       layout.docks[d].forEach(function (id) { if (barraVisible(id)) el.appendChild(elBarra(id, d)); });
     });
     marcaBarras(tool);
+    pintaOpciones(tool);   // (D4) al arrancar y al restablecer las barras
     actualizaMas();
     chatEsquiva();
   }
@@ -28197,6 +34510,99 @@
       b.classList.toggle('active', b.dataset.grp === g);
     });
     $$('#toolMenu .tmTool').forEach(function (it) { it.classList.toggle('cur', it.dataset.tool === t); });
+  }
+  /* ---------- D4 · LA FILA 1 SEGÚN LA HERRAMIENTA (17/12) ----------
+     El grupo de ajustes (90°, Imanes, tipo de pared, tamaño de puerta) enseña
+     solo lo que le sirve a la herramienta encendida, y el botón #optTool dice
+     la opción actual de esa herramienta («Contando: Receptáculos ▾») y abre su
+     menú de siempre. NO se guarda nada en la obra: lo escondido conserva su
+     valor (F8 sigue mandando en el 90°) y el interruptor es del aparato
+     (layout.opcSegun, en ⋮⋮ Barras). */
+  // con estas, 90° e Imanes no hacen nada (reciben el toque crudo). Mover vista NO está: Seleccionar ↔ Mover es el
+  // cambio más frecuente y la barra no debe brincar. En la duda se enseña: lo que no esté aquí ve 90° e Imanes.
+  var OPC_SIN = { count: 1, text: 1, door: 1, window: 1, place: 1, pen: 1, hi: 1, erase: 1, match: 1, trim: 1, vsearch: 1, leyenda: 1, cuenta: 1, notas: 1 };
+  var OPC_FORMA = { rect: 'Rectángulo', poly3: 'Triángulo', poly5: 'Pentágono', poly6: 'Hexágono', poly8: 'Octágono', poly12: 'Dodecágono' };
+  var OPC_PUNTA = { arrow: 'flecha', arrowSlim: 'flecha fina', arrowOpen: 'flecha abierta', dot: 'punto', circle: 'círculo', diamond: 'rombo' };
+  // los nombres de los menús traen su explicación entre paréntesis: en el botón va solo el nombre
+  function opcCorto(s) { return String(s || '').replace(/\s*\([^)]*\)\s*$/, '').replace(/\s+—.*$/, ''); }
+  /* El texto del botón. SOLO LEE: nunca catActivaSegura(), rutaActivaSegura() ni circDefaults(), que crean o
+     rellenan cosas en la obra (pintar la barra no puede dejar un «Conteo 1» ni marcar la obra como cambiada). */
+  function opcTxt(t) {
+    if (t === 'count') {
+      // lo mismo que hará catActivaSegura() con el primer toque (la activa, o la primera que no sea un ⚡ PANEL), pero sin crear nada
+      var c = catCount(catActiva);
+      if (!c || c.tablero) c = catsCount().filter(function (k) { return !k.tablero; })[0] || null;
+      // (D4-2) solo el nombre: con «Contando: » delante, en el iPad dos categorías parecidas se cortaban igual
+      return c ? c.nom : 'Elegir qué contar';
+    }
+    if (t === 'ruta') { var r = rutaTipo(rutaActiva) || rutaTipo('Branch Circuits|Branch Circuit|EMT') || rutaTipos()[0]; return r ? r.nom : 'Elegir tubo'; }
+    if (t === 'homerun') {
+      // (D4-4) sin número guardado dice el que pondrá nuevoCirc() a la primera corrida (el 1), sin crear circDefaults
+      var dH = state.circDefaults || {}, nH = (Array.isArray(dH.nums) && +dH.nums[0] > 0) ? +dH.nums[0] : (+dH.num || 1);
+      var cH = {}; for (var kH in dH) cH[kH] = dH[kH];
+      cH.num = nH;
+      return 'Ckt ' + rotuloNums(cH);
+    }
+    if (t === 'area') return pendingAreaLabel ? 'Midiendo área' : opcCorto((AREA_PATTERNS[curAreaPattern] || {}).name || curAreaPattern);
+    if (t === 'pline') return pendingAreaLabel ? 'Midiendo perímetro' : opcCorto((LINE_STYLES[curLineStyle] || {}).name || curLineStyle);
+    if (t === 'line') return opcCorto((LINE_STYLES[curLineStyle] || {}).name || curLineStyle) + (OPC_PUNTA[curLineCap] ? ' · ' + OPC_PUNTA[curLineCap] : '');
+    if (t === 'measure') return 'Distancia';
+    if (t === 'door') return curDoorType === 'door' ? 'Puerta sencilla' : (OPEN_NAMES[curDoorType] || curDoorType) + (curDoorW ? ' ' + fmtFtIn(curDoorW) : '');
+    if (t === 'window') return OPEN_NAMES[curWinType] || curWinType;
+    if (t === 'rect') return OPC_FORMA[curShapeKind] || curShapeKind;
+    if (t === 'cloud') return opcCorto((CLOUD_ARCS[curCloudArc] || {}).name || curCloudArc);
+    if (t === 'trim') return TRIM_NOM[trimModo] || 'Recortar';
+    if (t === 'match') return formatoClip ? 'Formato: ' + formatoClip.nom : 'Sin formato';
+    if (t === 'calibrate') return 'Escala';
+    return '';
+  }
+  // qué menú abre el botón: el de la herramienta; midiendo área o perímetro, el de Medir (de ahí se vino)
+  function opcMenu(t) {
+    var d = defDe(t) || {};
+    if (pendingAreaLabel && (t === 'area' || t === 'pline')) return 'measure';
+    if (t === 'wall') return '';                       // Pared ya tiene su desplegable al lado: sería lo mismo dos veces
+    if (t === 'calibrate') return state.bg ? 'calibrate' : '';
+    return d.menu || '';
+  }
+  // el tipo de pared como lo dice la barra («Drywall 4½"»): para los «Convertir en pared(es)» de Propiedades
+  function nomParedBarra() {
+    var s = $('#wallType'), o = s && s.options[s.selectedIndex];
+    return o ? o.textContent : ((WALL_TYPES[s && s.value] || {}).name || '');
+  }
+  /* (D4-1) el tipo de pared cambió: con algo escogido, Propiedades vuelve a decir «Convertir en paredes (tipo)».
+     Lo llaman el «change» del desplegable y los dos sitios que le ponen el valor a mano, que no lo disparan:
+     el menú ▾ de Pared y Mi cofre. */
+  function paredCambiada() { if (sel || selGroup) showProps(); }
+  function pintaOpciones(t) {
+    if (!layout || !OPC_SIN) return;                   // setTool vive mucho antes que las barras
+    var g = $('#grpAjustes'), bO = $('#btnOrtho'), bI = $('#btnImanes'), wt = $('#wallType'), ds = $('#doorSize'), op = $('#optTool');
+    if (!g || !bO || !bI || !wt || !ds) return;
+    if (layout.opcSegun === false) {                   // la barra de antes: los cuatro a la vista, sin botón
+      bO.hidden = bI.hidden = wt.hidden = ds.hidden = false;
+      if (op) op.hidden = true;
+      g.hidden = false;
+      return;
+    }
+    var sin = !!OPC_SIN[t];
+    bO.hidden = sin; bI.hidden = sin;
+    wt.hidden = t !== 'wall';
+    ds.hidden = t !== 'door';
+    var k = '';
+    try { k = opcMenu(t); } catch (e) { k = ''; }
+    if (op) {
+      var txt = '';
+      if (k) { try { txt = opcTxt(t); } catch (e2) { txt = ''; } }
+      op.hidden = !(k && txt);
+      if (!op.hidden) {
+        var sp = op.querySelector('.oTxt');            // el botón no se recrea: es el ancla del menú abierto
+        if (sp && sp.textContent !== txt) sp.textContent = txt;
+        var tip = (t === 'count' && txt !== 'Elegir qué contar' ? 'Contando: ' : '') + txt + ' — toca para cambiarlo';
+        // (D4-2) sin 90°, Imanes ni desplegables al lado, el botón puede usar el sitio que ellos dejan libre
+        op.classList.toggle('oAncho', sin && wt.hidden && ds.hidden);
+        if (op.title !== tip) op.title = tip;
+      }
+    }
+    g.hidden = sin && wt.hidden && ds.hidden && (!op || op.hidden);
   }
   function cuentaUso(id) { if (!defDe(id)) return; layout.uso[id] = (layout.uso[id] || 0) + 1; guardaLayoutLuego(); }
   /* Elegir una herramienta desde una barra o un desplegable. Devuelve true si
@@ -28236,6 +34642,7 @@
     tm.style.left = x + 'px'; tm.style.top = y + 'px';
     tm.dataset.grp = grp || '';
     $$('.dock .grpBtn').forEach(function (b) { b.classList.toggle('abierto', !!grp && b === anchor); });
+    pintaOpciones(tool);   // (D4) un menú que se repinta sin cerrarse (el ckt de la corrida) también pone el botón al día
   }
   function itemTool(d) {
     var esFav = layout.favs.indexOf(d.id) >= 0;
@@ -28483,6 +34890,8 @@
     html += '<div class="bpRow bpTam">' + TAM_BARRAS.map(function (t) {
       return '<button data-bp="tam" data-t="' + t + '"' + ((layout.tam || 'normales') === t ? ' class="cur"' : '') + ' title="Cajitas, iconos y letra al ' + (t === 'chicas' ? '85' : t === 'grandes' ? '125' : '100') + ' %">' + TAM_NOM[t] + '</button>';
     }).join('') + '</div>';
+    // (D4) el interruptor de la fila 1: encendido de fábrica; apagado vuelve la barra de antes (los cuatro ajustes siempre a la vista)
+    html += '<div class="bpRow"><label class="nm" title="Encendido: arriba salen solo los ajustes que sirven a la herramienta que tienes (90°, Imanes, tipo de pared, tamaño de puerta) y un botón con su opción actual. Apagado: los cuatro siempre a la vista, como antes."><input type="checkbox" data-bp="opc"' + (layout.opcSegun !== false ? ' checked' : '') + '>Opciones según la herramienta</label></div>';
     html += '<div class="bpSec">Panel derecho — ancho</div>';
     var pwAct = layout.panelW || Math.round(($('#rightPanel') || { getBoundingClientRect: function () { return { width: 258 }; } }).getBoundingClientRect().width) || 258;
     html += '<div class="bpRow"><input type="range" data-bp="pw" min="' + PANEL_W_MIN + '" max="' + PANEL_W_MAX + '" step="10" value="' + pwAct + '" style="flex:1" title="Ancho del panel de la derecha. También se arrastra por su borde izquierdo."><span class="nm" style="flex:none;width:44px;text-align:right">' + pwAct + ' px</span></div>';
@@ -28588,6 +34997,13 @@
     var t = ev.target.closest && ev.target.closest('[data-bp]');
     if (!t) return;
     var bp = t.dataset.bp, fila = t.closest('.bpRow');
+    if (bp === 'opc') {
+      layout.opcSegun = !!t.checked;
+      cierraToolMenu();   // un menú colgado del botón que se esconde se quedaría sin ancla
+      guardaLayout(); pintaOpciones(tool);
+      setHint(layout.opcSegun ? 'Arriba salen solo las opciones de la herramienta que tienes' : 'La barra de antes: 90°, Imanes, pared y puerta siempre a la vista');
+      return;
+    }
     if (bp === 'ver' && fila) {
       var id = fila.dataset.barra, k = layout.ocultas.indexOf(id);
       if (t.checked && k >= 0) layout.ocultas.splice(k, 1);
@@ -28598,6 +35014,28 @@
     if (bp === 'fadd' && t.value) { togglePin(t.value); pintaPanelBarras(); return; }
   });
   pintaBarras();
+  /* (D4) el botón de la opción actual: abre el menú de siempre de la herramienta, colgado de él; con un menú
+     abierto (del tipo que sea, también un submenú) el toque lo cierra. */
+  (function () {
+    var op = $('#optTool'), tm = $('#toolMenu');
+    if (!op || !tm) return;
+    op.addEventListener('click', function () {
+      /* (D4-3) el botón no se queda con el foco: si no, el Enter o el Espacio de terminar un trazo lo «tocan»
+         y abren el menú otra vez (el teclado sigue llegando al documento, que es quien traza). */
+      if (document.activeElement === op) op.blur();
+      if (!tm.hidden) { cierraToolMenu(); return; }
+      var k = opcMenu(tool);
+      if (k) showToolMenu(k, op);
+    });
+    /* El texto al día: casi todos los menús cambian su opción DESPUÉS de setTool (el ckt de la corrida, el paso
+       a «Midiendo área») y cierran con tm.hidden = true en 28 sitios. Se mira solo ese atributo; pintaOpciones
+       no toca el menú, así que no puede entrar en bucle. */
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(function () { pintaOpciones(tool); }).observe(tm, { attributes: true, attributeFilter: ['hidden'] });
+    }
+    // el desplegable de pared también lo cambian el menú de Pared y Mi cofre: Propiedades dice el tipo al convertir
+    $('#wallType').addEventListener('change', paredCambiada);
+  })();
 
   /* --- flyout: elegir tipo de pared / superficie desde el botón de la herramienta --- */
   function patternSwatch(k) {
@@ -28654,6 +35092,8 @@
     if (Math.abs(sx - 1) < 1e-9 && Math.abs(sy - 1) < 1e-9 && v.x === n.x && v.y === n.y) return 0;
     var X = function (x) { return Math.round((n.x + (x - v.x) * sx) * 100) / 100; }, Y = function (y) { return Math.round((n.y + (y - v.y) * sy) * 100) / 100; };
     var cnt = 0;
+    // (F36 · G8) la capa 📷 se escala igual que lo demás (antes de mover las paredes: su sitio sale de ellas)
+    try { escReencaja(function (x) { return n.x + (x - v.x) * sx; }, function (y) { return n.y + (y - v.y) * sy; }, sx, sy); } catch (eF36) { }
     var mueve = function (e) {
       if (!e || typeof e !== 'object') return;
       if (Array.isArray(e.pts)) { e.pts = e.pts.map(function (q) { return [X(q[0]), Y(q[1])]; }); cnt++; return; }
@@ -29080,6 +35520,7 @@
         if (kind === 'wall') {
           $('#wallType').value = k;
           setTool('wall');
+          paredCambiada();   // (D4-1) poner .value a mano no dispara «change»
           setHint('Pared: ' + WALL_TYPES[k].name + ' — haz clic para empezar a dibujar');
         } else if (kind === 'area') {
           curAreaPattern = k;
@@ -29254,7 +35695,7 @@
   }
   document.addEventListener('pointerdown', function (ev) {
     var tm = $('#toolMenu'), c = ev.target.closest ? function (s) { return ev.target.closest(s); } : function () { return null; };
-    if (!tm.hidden && !tm.contains(ev.target) && !c('.dd') && !c('[data-tool="calibrate"]') && !c('.grpBtn')) cierraToolMenu();
+    if (!tm.hidden && !tm.contains(ev.target) && !c('.dd') && !c('[data-tool="calibrate"]') && !c('.grpBtn') && !c('#optTool')) cierraToolMenu();
     var bp = $('#barrasPanel');
     if (bp && !bp.hidden && !bp.contains(ev.target) && !c('#btnBarras') && !c('[data-act="barras"]')) bp.hidden = true;
   });
@@ -29327,9 +35768,11 @@
   window.__mxpRefreshCounts = refreshCounts;
   window.__conteoCsvDbg = conteoCsvTexto;
   window.__toolMenuDbg = function (kind) { showToolMenu(kind, document.querySelector('.dock .grpBtn') || document.body); };
+  window.__opcDbg = { tool: function () { return tool; }, set: function (t) { setTool(t); }, txt: function (t) { return opcTxt(t || tool); }, menu: function (t) { return opcMenu(t || tool); }, defs: function () { return TOOL_DEFS.map(function (d) { return d.id; }); } };   // gancho de pruebas (D4)
   window.__mxpView = view;      // gancho de pruebas (mundo -> pantalla)
   window.__mxpAngle = refsAngle;
   window.__mxpRect = rectificarYcerrar;   // gancho de pruebas
+  window.__scanGiroDbg = function () { return { ultimo: giroUltimo, dudosos: reciboGiro.slice() }; };   // gancho de pruebas (F28)
   window.__guiaDbg = function (p, desde, ev) { var r = guiaAjusta(p, desde, ev || {}); return { p: r, guias: guiasVivas.length }; };
   window.__snapDbg = snapWallPt;
   window.__hitDbg = hitTest;            // gancho de pruebas: que agarra un clic
@@ -29484,13 +35927,30 @@
       '<button id="avisoVersionOk" style="background:#fff;color:#1f6f3f;border:0;border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer">Actualizar</button>' +
       '<button id="avisoVersionNo" title="Luego" style="background:transparent;color:#fff;border:0;font-size:18px;cursor:pointer">×</button>';
     document.getElementById('avisoVersionNo').onclick = function () { d.remove(); };
+    /* (F44, 22/12) Antes mandaba guardar y recargaba sin esperar la respuesta: en una obra grande el último cambio
+       se perdía a veces (4 de 12 en el iPad simulado). Ahora espera a que quede guardado. Si hay un trazo a medias, o
+       no se pudo guardar, lo dice y no recarga; el segundo toque recarga de todas formas (que nadie se quede atrapado). */
+    var insiste = false, corriendo = false;
     document.getElementById('avisoVersionOk').onclick = function () {
-      d.querySelector('span').textContent = 'Guardando y actualizando…';
+      if (corriendo) return;
+      var dice = function (t) { d.querySelector('span').textContent = t; };
+      if (drawing && !insiste) { insiste = true; dice('Termina o cancela lo que estás dibujando y vuelve a tocar Actualizar (lo que está a medias no se guarda).'); return; }
+      corriendo = true; dice('Guardando y actualizando…');
       var fin = function () { location.reload(); };
-      Promise.resolve().then(function () { try { return doAutosave(); } catch (e) {} })
-        .then(function () { return navigator.serviceWorker && navigator.serviceWorker.getRegistration ? navigator.serviceWorker.getRegistration() : null; })
-        .then(function (reg) { return reg && reg.update ? reg.update() : null; })
-        .then(fin, fin);
+      new Promise(function (listo) {
+        setTimeout(listo, 15000);   // si el aparato no contesta, no se queda colgado: abajo se ve que no terminó
+        try { doAutosave(); } catch (e) {}
+        if (autosaveEnVuelo) esperaAutosave.push(listo); else listo();
+      }).then(function () {
+        if ((sucio || autosaveEnVuelo) && !insiste) {
+          insiste = true; corriendo = false;
+          dice('⚠️ No se pudo guardar lo último en este aparato. Usa 💾 Guardar para bajar tu archivo y vuelve a tocar Actualizar.');
+          return;
+        }
+        Promise.resolve(navigator.serviceWorker && navigator.serviceWorker.getRegistration ? navigator.serviceWorker.getRegistration() : null)
+          .then(function (reg) { return reg && reg.update ? reg.update() : null; })
+          .then(fin, fin);
+      });
     };
   }
   // solo en la app PUBLICADA: en la copia local no hay version.json (y el 404

@@ -122,6 +122,14 @@ body.touch #grpAjustes select { max-width: 108px; }
 #grpAjustes { gap: 3px; }
 #grpAjustes button { flex-direction: column !important; gap: 0 !important; min-width: 46px; height: 44px; padding: 3px 7px !important; font-size: 15px !important; }
 #grpAjustes button label { font-size: 9px; margin-top: 2px; }
+/* D4 (17/12): el botón de la opción actual va en UNA línea y con letra chica; las reglas de arriba (y la de
+   #grpArchivo/#grpAjustes más abajo) lo pondrían en columna y a 15 px, de ahí los !important */
+#grpAjustes #optTool { flex-direction: row !important; gap: 4px !important; font-size: 12px !important; max-width: 170px; white-space: nowrap; align-items: center; }
+#optTool .oTxt { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* D4-2 (18/12): con Count y las demás que esconden 90° e Imanes, el botón usa el sitio que ellos dejan (dos
+   botones de 46 px y sus huecos): el grupo nunca pasa del ancho que ya tiene con Ruta, y la barra no crece */
+#grpAjustes #optTool.oAncho { max-width: 266px; }
+#optTool .oDd { flex: none; opacity: .75; }
 #grpArchivo button { flex-direction: column !important; gap: 0 !important; min-width: 50px; height: 44px; padding: 3px 7px !important; font-size: 15px !important; }
 #grpArchivo button label { font-size: 9px; margin-top: 2px; }
 #btnPng { font-weight: 650; font-size: 12.5px !important; letter-spacing: .02em; }
@@ -338,6 +346,19 @@ body.touch .pbody .txtBar button { width: 32px !important; height: 32px !importa
 body.touch .pbody .txtBar .sw { width: 22px !important; height: 22px !important; }
 body.touch .pbody .txtBar select { height: 32px !important; width: 86px !important; font-size: 13px !important; }
 body.touch .pbody .txtBar input.n { height: 32px !important; width: 50px !important; font-size: 13px !important; }
+/* (N23) el formato de una cota o una medida: color, grosor, letra y tamaño del número */
+.cotaFmt { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--mp-line); padding-top: 6px; margin-top: 2px; }
+.cotaFmt .swRow { align-items: center; }
+.cotaFmt input[type=color], #prMasColorOtro { width: 30px; height: 22px; padding: 1px; flex: none; border: 1px solid rgba(0, 0, 0, .25); border-radius: 4px; background: #fff; cursor: pointer; }
+.cotaFmt input[type=color].cur, #prMasColorOtro.cur { outline: 2px solid var(--mp-blue); outline-offset: 1px; }
+.cotaFmt .row select { flex: 1; }
+.cotaFmt .cotaNum { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
+.pbody .cotaFmt .cotaNum button { flex: 1 1 24px; min-width: 24px; padding: 5px 1px; }
+.pbody .cotaFmt .cotaNum button.on { background: var(--mp-navy); border-color: var(--mp-navy); color: #F4FBFF; }
+.pbody .cotaFmt .cotaNum input { flex: 1 1 36px; width: 36px; min-width: 36px; text-align: center; padding-left: 2px; padding-right: 2px; }
+body.touch .cotaFmt .sw { width: 36px; height: 36px; }
+body.touch .pbody .cotaFmt input[type=color], body.touch .pbody #prMasColorOtro { width: 48px; height: 36px; min-height: 36px; }
+body.touch .pbody .cotaFmt .cotaNum button { flex: 1 1 36px; min-width: 36px; padding: 8px 2px !important; }
 
 /* pestañas de hojas (multi-hoja, estilo Bluebeam sets) */
 #sheetTabs { position: absolute; left: 10px; bottom: 10px; z-index: 40; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; max-width: min(70%, calc(100% - 210px)); } /* deja sitio a «Al lado» y a la burbuja 💬 */
@@ -729,6 +750,12 @@ body.sumandoSel #btnSumar { background: rgba(140,240,106,.18); color: var(--mp-l
   /* la orientación la pone el JS en #printPageCss según la forma del plano */
 }
 #printSheet { background: #fff; color: #14161a; font-family: Arial, sans-serif; }
+/* (F40, 22/12) en pantalla la hoja que va al papel vive fuera de la vista: ahora se queda ahí hasta que se
+   cierra el cuadro de imprimir (antes, medio segundo) y no puede estorbar ni dejar que la página se corra */
+@media screen { #printSheet { position: fixed; left: -60000px; top: 0; pointer-events: none; } }
+/* los fondos de color de la carátula salen en el papel igual que en el PDF exportado, sin tener que marcar
+   «Gráficos de fondo» en el cuadro del navegador */
+#printSheet { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 #printSheet .sheetFrame { border: 2px solid #14161a; padding: 4px; height: 186mm; display: flex; flex-direction: column; page-break-after: always; }
 /* la hoja de pie: una casa mas alta que ancha aprovecha el papel entero */
 #printSheet.vert .sheetFrame { height: 262mm; }   /* Letter portrait con 8mm de margen deja 263.4mm: 265 no cabia */
@@ -766,6 +793,7 @@ body.sumandoSel #btnSumar { background: rgba(140,240,106,.18); color: var(--mp-l
   background: rgba(255,255,255,.82);
 }
 #printSheet .selloPlano.ojo { border-color: #b3383b; color: #b3383b; }
+#printSheet .selloPlano.abajo { top: auto; bottom: 6px; }   /* (F40) con plano de fondo: junto a la escala gráfica, sin tapar su esquina */
 #printSheet .legend .it { display: flex; align-items: center; gap: 3px; }
 
 /* E-2 print tables */
@@ -838,6 +866,15 @@ body.touch #grpHist button, body.touch #grpArchivo button, body.touch #grpAjuste
 body.touch #grpArchivo button, body.touch #grpAjustes button { min-width: 45px; padding: 3px 3px !important; }
 body.touch #grpHist button { min-width: 34px; padding: 3px 4px !important; }
 body.touch #grpArchivo button label, body.touch #grpAjustes button label { font-size: 8.5px; }
+body.touch #grpAjustes #optTool { max-width: 140px; padding: 3px 7px !important; }
+body.touch #grpAjustes #optTool.oAncho { max-width: 236px; }
+/* D4: en el iPad vertical el grupo no cabía en la primera línea con Pared, Puerta o Ruta y sí con las demás: la
+   barra subía y bajaba 49 px (y el plano con ella) al cambiar de herramienta. Aquí el grupo guarda siempre el
+   mismo sitio —también escondido—, así la barra mide lo mismo que antes de D4 con cualquier herramienta. */
+@media (max-width: 900px) {
+  body.touch #grpAjustes { min-width: 300px; }
+  body.touch #grpAjustes[hidden] { display: flex !important; visibility: hidden; }
+}
 /* en el iPad la fila 1 cabe en una línea: solo el logo, sin el nombre escrito */
 body.touch .brand b, body.touch .brand span { display: none; }
 body.touch #toolbar .tgroup #btnPal, body.touch #toolbar .tgroup #btnProps, body.touch #toolbar .tgroup #btnBarras { min-width: 46px; height: 50px; padding: 3px; }
@@ -1655,10 +1692,34 @@ svg.mxp:not(.tool-select):not(.tool-pan) #gLinks .hojaLink { fill: rgba(46, 98, 
   border: 1.5px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink);
   border-radius: 10px; font: inherit; font-size: 14px; white-space: nowrap;
 }
+#salidaModal #salPapel button { padding: 8px 7px; }   /* los cinco papeles en una fila */
 #salidaModal .salOps button.on { border-color: var(--mp-blue); background: var(--mp-sky-2); font-weight: 650; box-shadow: inset 0 0 0 1px var(--mp-blue); }
 #salidaModal .salOps button[hidden] { display: none; }
+/* (N24) la línea de la calidad: el peso o los ppp de verdad; en ámbar si no cabe en un correo o no llega */
+.salCalTxt { font-size: 13px; color: var(--mp-ink); line-height: 1.4; margin: -2px 0 0 60px; }
+.salCalTxt.ojo { color: #7a4b00; background: #fff4dc; border: 1px solid #ecc36f; border-radius: 10px; padding: 6px 10px; }
+#salidaModal.listo .salCalTxt { display: none; }
 .salNota { font-size: 12px; color: var(--mp-ink-2); line-height: 1.45; margin: 10px 0 2px; }
+/* (F36) la casilla de la capa 📷 del escaneo en Imprimir / Exportar PDF */
+.salEsc { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 10px 0 0; min-height: 36px; cursor: pointer; }
+.salEsc[hidden], #salidaModal.listo .salEsc { display: none; }
+.salEsc input { width: 18px; height: 18px; }
+/* (F36) la lista de cuartos escaneados (Plano y capas → Casa escaneada) */
+.escLista { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.escLista[hidden] { display: none; }
+.escLista .escTit { font-size: 11px; color: var(--mp-ink-2); }
+.escLista .escFila { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--mp-line); border-radius: 8px; background: var(--mp-card); }
+.escLista .escNom { font-size: 12px; font-weight: 650; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.escLista .escEst { font-size: 11px; color: var(--mp-ink-2); flex: 1 1 100%; }
+.escLista .escBtns { display: flex; gap: 4px; }
+.escLista .escBtns button { min-height: 30px; padding: 2px 8px; font-size: 12px; }
+body.touch .escLista .escBtns button { min-height: 40px; padding: 4px 12px; font-size: 14px; }
 .salEstado { font-size: 13px; font-weight: 600; color: var(--mp-ink); margin-top: 8px; }
+/* (F40) la capa del plano apagada, dicho antes de gastar el papel; y seguir sin esperar a la nube */
+.salAviso { font-size: 13px; font-weight: 650; color: #7a4b00; background: #fff4dc; border: 1px solid #ecc36f; border-radius: 10px; padding: 8px 10px; margin: 10px 0 2px; line-height: 1.4; }
+.salAviso[hidden], #salidaModal.listo .salAviso { display: none; }
+#salidaModal #salYa { width: 100%; min-height: 44px; margin-top: 8px; padding: 8px 12px; border: 1.5px solid var(--mp-blue); background: var(--mp-card); color: var(--mp-ink); border-radius: 10px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+#salidaModal #salYa[hidden] { display: none; }
 .salBtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 #salidaModal .salBtns button { min-height: 44px; padding: 8px 16px; border-radius: 10px; font: inherit; font-size: 14px; cursor: pointer; }
 #salCancel { border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); }

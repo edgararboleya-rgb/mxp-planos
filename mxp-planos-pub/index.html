@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#071A2E">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/app.css?v=v36.L">
 </head>
 <body>
 <div id="app">
@@ -60,7 +60,7 @@
         <option value="pony42">Half Wall 42" (barra)</option>
         <option value="screen">Screen / Malla 2" (lanai)</option>
       </select>
-      <select id="doorSize" title="Tamaño de la puerta/ventana al colocar. Se ve siempre: lo que dice aquí es lo que se coloca.">
+      <select id="doorSize" title="Tamaño de la puerta/ventana al colocar. Lo que dice aquí es lo que se coloca. Sale al encender Puerta.">
         <option value="0">Puerta: auto</option>
         <option value="18">Puerta 1'6" (pantry)</option>
         <option value="24">Puerta 2'0"</option>
@@ -69,6 +69,8 @@
         <option value="32">Puerta 2'8"</option>
         <option value="36">Puerta 3'0"</option>
       </select>
+      <!-- D4 (17/12): la opción actual de la herramienta encendida («Contando: Receptáculos ▾»); abre su menú de siempre -->
+      <button id="optTool" hidden><span class="oTxt"></span><span class="oDd">▾</span></button>
     </div>
 
 
@@ -171,6 +173,7 @@
         <g id="world">
           <g id="gGridBase"></g>
           <g id="gBackground"></g>
+          <g id="gEscaneo" pointer-events="none"></g>
           <g id="gLinks"></g>
           <g id="gAreas"></g>
           <g id="gFurniture"></g>
@@ -245,6 +248,7 @@
               <label class="lay"><input type="checkbox" data-layer="electrical" checked> Eléctrico</label>
               <label class="lay subLay" title="Esconde el nombre impreso en el equipo del riser (PANEL, DISC, ATS, METER). El dibujo se queda igual."><input type="checkbox" id="cbEqName" checked> Nombres en el equipo del riser</label>
               <label class="lay"><input type="checkbox" data-layer="background" checked> Plano de fondo</label>
+              <label class="lay" title="Lo que trajo el escaneo de MXP Scan, tal cual, en gris debajo de las paredes. Es referencia para dibujar encima: no cuenta en materiales, no se agarra y no sale en el papel (salvo con la casilla de Imprimir / Exportar PDF)."><input type="checkbox" data-layer="escaneo" checked> 📷 Escaneo (referencia gris, no cuenta)</label>
               <label class="lay"><input type="checkbox" data-layer="architecture" checked> Paredes</label>
               <label class="lay"><input type="checkbox" data-layer="annotation" checked> Cotas y textos</label>
               <label class="lay"><input type="checkbox" data-layer="areas" checked> Áreas y techos</label>
@@ -283,6 +287,7 @@
               <button id="btnWeld" title="Después de arrastrar cada cuarto a su sitio: fusiona las paredes dobladas del empate, suelda esquinas y re-tipa solo (calle=block, interior=drywall)" data-ico="magnet">Soldar las piezas del escaneo</button>
               <button id="btnGuiaDel" title="Borrar el contorno de guía calcado del survey (las piezas se quedan donde están)" data-ico="brujula" hidden>Borrar la guía del survey</button>
               <button id="btnRecibo" title="Compara lo que trae el archivo de MXP Scan con lo que se dibujó aquí" data-ico="recibo" hidden>Recibo del último escaneo</button>
+              <div id="escLista" class="escLista" hidden></div>
               <button id="btnPlanoIA" title="El cerebro lee la imagen del plano (el fondo, o una foto que escojas) y arma los cuartos como piezas editables" data-ico="varita">IA: plano desde una imagen</button>
             </div>
           </details>
@@ -334,6 +339,7 @@
               <div class="row"><label>Papel</label>
                 <select id="pjPapel" style="flex:1" title="Tamaño del papel al imprimir o exportar el PDF (también se elige al tocar Imprimir o PDF arriba). La ciudad y los GC suelen pedir 11×17 o 24×36.">
                   <option value="carta" selected>Carta 8.5×11</option>
+                  <option value="legal">Legal 8.5×14</option>
                   <option value="tabloide">Tabloide 11×17</option>
                   <option value="archC">ARCH C 18×24</option>
                   <option value="archD">ARCH D 24×36</option>
@@ -668,6 +674,7 @@
     <div class="salFila"><span class="salLbl">Papel</span>
       <div class="salOps" id="salPapel">
         <button type="button" data-v="carta">Carta</button>
+        <button type="button" data-v="legal">Legal</button>
         <button type="button" data-v="tabloide">11×17</button>
         <button type="button" data-v="archC">18×24</button>
         <button type="button" data-v="archD">24×36</button>
@@ -679,8 +686,21 @@
         <button type="button" data-v="set" id="salSet">Todo el set</button>
       </div>
     </div>
+    <!-- (N24, 22/12) la calidad del plano del ingeniero, con lo que va a pesar (PDF) o a qué va a salir (Imprimir) -->
+    <div class="salFila"><span class="salLbl">Calidad</span>
+      <div class="salOps" id="salCal">
+        <button type="button" data-v="media" title="150 puntos por pulgada: liviano, para mandar">Media</button>
+        <button type="button" data-v="alta" title="300 puntos por pulgada: para papel">Alta</button>
+      </div>
+    </div>
+    <div class="salCalTxt" id="salCalTxt"></div>
+    <label class="salEsc" id="salEscFila" hidden title="La capa gris 📷 del escaneo (lo que trajo MXP Scan, tal cual). De fábrica no sale en el papel."><input type="checkbox" id="salEscaneo"> 📷 Incluir la capa del escaneo (gris)</label>
+    <label class="salEsc" id="salTenueFila" hidden title="Le bajaste la opacidad al plano con el deslizador (Plano y capas → Plano del ingeniero). En el papel se respeta; quita la marca para que salga al 100 %."><input type="checkbox" id="salTenue" checked> <span id="salTenueTxt"></span></label>
+    <div class="salAviso" id="salAviso" hidden></div>
     <div class="salNota" id="salNota"></div>
     <div class="salEstado" id="salEstado" hidden></div>
+    <!-- (F40) con señal floja, mientras baja el PDF de la nube: seguir sin esperarlo -->
+    <button type="button" id="salYa" hidden></button>
     <!-- (17/12) en el iPad, con el PDF ya listo: mandarlo o guardarlo -->
     <div class="salListo" id="salListo" hidden>
       <div class="salListoTxt" id="salListoTxt"></div>
@@ -766,13 +786,13 @@
 <!-- ======= HOJA DE IMPRESIÓN ======= -->
 <div id="printSheet" hidden></div>
 
-<script src="js/icons.js"></script>
-<script src="js/vendor/pdf.min.js"></script>
-<script src="js/logo.js"></script>
-<script src="js/config.js"></script>
-<script src="js/symbols.js"></script>
-<script src="js/takeoff-lib.js"></script>
-  <script src="js/nec.js"></script>
-<script src="js/app.js"></script>
+<script src="js/icons.js?v=v36.L"></script>
+<script src="js/vendor/pdf.min.js?v=v36.L"></script>
+<script src="js/logo.js?v=v36.L"></script>
+<script src="js/config.js?v=v36.L"></script>
+<script src="js/symbols.js?v=v36.L"></script>
+<script src="js/takeoff-lib.js?v=v36.L"></script>
+  <script src="js/nec.js?v=v36.L"></script>
+<script src="js/app.js?v=v36.L"></script>
 </body>
 </html>
