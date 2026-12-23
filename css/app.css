@@ -50,9 +50,9 @@ body {
 /* la fila 1 es fija: si no cabe, se parte en dos líneas (nunca se corta ni se desliza) */
 .tbRow1 { min-height: 46px; flex-wrap: wrap; row-gap: 2px; }
 /* ===== BARRAS MOVIBLES (v30.O, estilo Bluebeam) =====
-   Tres barras — Mis herramientas, Grupos, Navegar y zoom — que viven en uno
-   de cuatro "muelles" (docks): arriba (bajo la fila 1), abajo (sobre la barra
-   de estado), izquierda o derecha del lienzo (verticales). El JS las pinta
+   Tres barras — Mis herramientas, Grupos, Mi cofre — que viven en uno de
+   cinco "muelles" (docks): la fila del menú (D12, #dockMenu), arriba (bajo la
+   fila 1), abajo (sobre la barra de estado), izquierda o derecha del lienzo (verticales). El JS las pinta
    según el orden guardado; aquí solo está el aspecto. */
 .dock { display: flex; background: var(--mp-deep); color: #E8F3FA; flex: none; }
 .dock.horiz { flex-wrap: wrap; align-items: stretch; padding: 0 6px; border-top: 1px solid rgba(255,255,255,.09); }
@@ -134,8 +134,9 @@ body.touch #grpAjustes select { max-width: 108px; }
 #grpHist button { flex-direction: column !important; min-width: 40px; height: 44px; padding: 3px 8px !important; font-size: 16px !important; }
 #grpArchivo { gap: 3px; }
 #grpAjustes { gap: 3px; }
-#grpAjustes button { flex-direction: column !important; gap: 0 !important; min-width: 46px; height: 44px; padding: 3px 7px !important; font-size: 15px !important; }
-#grpAjustes button label { font-size: 9px; margin-top: 2px; }
+/* > y no «dentro de»: en este grupo vive también el muelle del menú (D12), que tiene sus medidas */
+:is(#grpAjustes, #grpOpc, #segMedir) > button { flex-direction: column !important; gap: 0 !important; min-width: 46px; height: 44px; padding: 3px 7px !important; font-size: 15px !important; }
+:is(#grpAjustes, #segMedir) > button label { font-size: 9px; margin-top: 2px; }
 /* D4 (17/12): el botón de la opción actual va en UNA línea y con letra chica; las reglas de arriba (y la de
    #grpArchivo/#grpAjustes más abajo) lo pondrían en columna y a 15 px, de ahí los !important */
 #grpAjustes #optTool { flex-direction: row !important; gap: 4px !important; font-size: 12px !important; max-width: 170px; white-space: nowrap; align-items: center; }
@@ -176,7 +177,7 @@ body[data-barras="grandes"] { --tb: 1.25; }
   box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 5px 12px rgba(0,0,0,.4);
 }
 /* botones de acción (no-herramienta) también como cajitas */
-#toolbar .tgroup button:not(.tool) {
+#toolbar .tgroup button:not(.tool):where(:not(.dock *)) {   /* los del muelle del menú (D12) no: van dentro de un grupo y tienen las suyas */
   background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.12);
   flex-direction: row; gap: 6px; font-size: 13px; height: 38px; padding: 4px 12px;
 }
@@ -205,7 +206,7 @@ body[data-barras="grandes"] { --tb: 1.25; }
 #btnVisor label { cursor: pointer; }
 body.touch #btnVisor { font-size: 14px; padding: 9px 16px; min-height: 44px; right: 88px; bottom: 26px; }
 #toolbar .tgroup #btnBarras svg.ico, #toolbar .tgroup #btnPal svg.ico, #toolbar .tgroup #btnProps svg.ico { width: 16px; height: 16px; }
-#toolbar .tgroup button:not(.tool):hover {
+#toolbar .tgroup button:not(.tool):where(:not(.dock *)):hover {
   background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.22); transform: translateY(-1px);
 }
 #toolbar label.tbtn {
@@ -321,6 +322,7 @@ body.touch #toolMenu .tmForm select, body.touch #toolMenu .tmForm input { font-s
 #barrasPanel .bpRow .nm { flex: 1; font-weight: 600; display: flex; align-items: center; gap: 8px; cursor: pointer; }
 #barrasPanel .bpRow .ico { width: 24px; flex: none; display: flex; align-items: center; justify-content: center; }
 #barrasPanel .bpRow select { font-size: 12px; padding: 4px 6px; border: 1px solid var(--mp-line); border-radius: 8px; background: #fff; color: var(--mp-ink); }
+#barrasPanel .bpRow[data-barra] select { flex: 0 1 auto; min-width: 0; }
 #barrasPanel .bpRow input[type=checkbox] { width: 17px; height: 17px; flex: none; accent-color: var(--mp-navy); }
 #barrasPanel .bpRow button, #barrasPanel .bpBtns button, #barrasPanel .bpSug button {
   background: linear-gradient(180deg, #FFFFFF 0%, #F2F9FD 100%); color: var(--mp-navy);
@@ -673,10 +675,10 @@ svg.ico { width: 18px; height: 18px; flex: none; display: block; pointer-events:
 #toolMenu .tIco svg.ico { width: 19px; height: 19px; margin: 0 auto; }
 .pbody button svg.ico, #layersBody button svg.ico, .mbtns button svg.ico, .panel h3 button svg.ico { width: 15px; height: 15px; }
 /* los botones con icono + texto los ponen en fila, con aire entre medias */
-#catTabs .cat, .pbody button, #layersBody button, .mbtns button, .panel h3 button, #grpArchivo button, #grpAjustes button, #grpHist button {
+#catTabs .cat, .pbody button, #layersBody button, .mbtns button, .panel h3 button, #grpArchivo button, :is(#grpAjustes, #grpOpc, #segMedir) > button, #grpHist button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
 }
-#grpArchivo button, #grpAjustes button, #grpHist button { flex-direction: column !important; gap: 1px !important; }
+#grpArchivo button, :is(#grpAjustes, #grpOpc, #segMedir) > button, #grpHist button { flex-direction: column !important; gap: 1px !important; }
 body.touch svg.ico { width: 20px; height: 20px; }
 body.touch .barra button.tool svg.ico { width: 24px; height: 24px; }
 body.touch #catTabs .cat svg.ico { width: 17px; height: 17px; }
@@ -859,6 +861,64 @@ body.sumandoSel #btnSumar { background: rgba(140,240,106,.18); color: var(--mp-l
   body[data-barras="grandes"]:not(.touch) .dock.horiz .barra.conFam button.tool:has(.dd) { min-width: calc(56px * var(--tb)); }
 }
 
+/* ═══ D12 (23/12) · UNA BARRA EN LA FILA DEL MENÚ (#dockMenu) ═══
+   El quinto muelle, dentro de la fila 1, pegado a la derecha de 90° e Imanes. Lleva también la clase «abajo»: una sola línea, sin
+   rótulos. Sus botones miden lo que las cajitas de archivo de al lado. El :is() con el id es para ganarle a los anchos
+   de los muelles de siempre, también en el fantasma del arrastre (que copia las clases y no el id). */
+.dock.enMenu { flex-wrap: nowrap; align-items: center; padding: 0 0 0 3px; border-top: none; border-left: 1px solid rgba(255,255,255,.14); background: transparent; }
+:is(#dockMenu, .dock.enMenu) .barra { flex: none; max-width: none; padding: 0; column-gap: 3px; }
+:is(#dockMenu, .dock.enMenu) .barra + .barra { margin-left: 7px; padding-left: 6px; }
+:is(#dockMenu, .dock.enMenu) .barra .bBtns, :is(#dockMenu, .dock.enMenu) .barra .famB { flex-wrap: nowrap; }
+:is(#dockMenu, .dock.enMenu) .barra .bBtns button {
+  min-width: calc(46px * var(--tb)); height: min(44px, calc(40px * var(--tb))); min-height: 0; padding: 2px 3px !important;
+}
+/* la cajita de sus vecinas de la fila (en el muelle de arriba, #toolbar les quita el fondo) */
+#toolbar #dockMenu button:not(.active) { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.12); }
+#toolbar #dockMenu button:not(.active):hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.22); }
+#toolbar #dockMenu button.abierto:not(.active) { background: rgba(255,255,255,.18); border-color: rgba(255,255,255,.35); }
+:is(#dockMenu, .dock.enMenu) .barra .bBtns button label { font-size: clamp(8.5px, calc(9px * var(--tb)), 10.5px); margin-top: 2px; letter-spacing: 0; max-width: none; line-height: 1.1; }
+:is(#dockMenu, .dock.enMenu) .barra .bBtns button svg.ico { width: min(22px, calc(19px * var(--tb))); height: min(22px, calc(19px * var(--tb))); }
+:is(#dockMenu, .dock.enMenu) .barra .tool .dd, :is(#dockMenu, .dock.enMenu) .barra button.grpBtn::after { width: 14px; }
+/* con una barra en la fila, el grupo de ajustes va del botón 90° hasta la nube: 90° e Imanes (siempre a la vista: apagados si la
+   herramienta no los usa), la barra pegada a ellos, y las opciones de la herramienta en lo que queda. Lo de la izquierda no se
+   estira ni se encoge, así que nada se mueve al cambiar de herramienta. El ancho de base (para partir la fila en el iPad de pie)
+   lo pone ponEnFila */
+.tbRow1.conBarra #grpAjustes { flex: 1 1 auto; min-width: 0; }
+.tbRow1.conBarra #grpAjustes > button, .tbRow1.conBarra #dockMenu { flex: none; }
+.tbRow1.conBarra #dockMenu { border-left: none; padding-left: 0; }
+.tbRow1.conBarra #grpAjustes > button:disabled { opacity: .38; cursor: default; transform: none; box-shadow: none; }
+/* las opciones: lo que no cabe acaba en «…» y se lee entero al pasar el ratón. Con Puerta cede primero la lista («Puerta: auto»)
+   y del botón cede el nombre, nunca la medida («Garage… 16'-0"»). La raya solo se ve si hay algo detrás */
+#grpOpc { display: contents; }
+.tbRow1.conBarra #grpOpc { display: flex; align-items: center; gap: 3px; flex: 1 1 0; min-width: 0; padding-left: 4px; border-left: 1px solid transparent; }
+.tbRow1.conBarra #grpOpc:has(> :not([hidden])) { border-left-color: rgba(255,255,255,.14); }
+.tbRow1.conBarra #grpOpc > select { flex: 0 1 auto; min-width: 64px; max-width: 100%; text-overflow: ellipsis; }
+.tbRow1.conBarra #grpOpc > #optTool { flex: none; min-width: 44px; max-width: 100%; padding: 3px 5px !important; }
+.tbRow1.conBarra #grpOpc { --lista: 104px; }   /* lo que pide «Puerta: auto»; si no lo hay, la lista se va (pintaOpciones) */
+body.touch .tbRow1.conBarra #grpOpc { --lista: 125px; }
+.tbRow1.conBarra #grpOpc > #doorSize { min-width: var(--lista); }
+.tbRow1.conBarra #grpOpc > #doorSize:not([hidden]) ~ #optTool { max-width: calc(100% - var(--lista) - 3px); }
+#optTool .oTxt:has(.oMed) { display: flex; }
+#optTool .oNom { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#optTool .oMed { flex: none; white-space: pre; }
+/* y si iba en una línea, no se parte */
+.tbRow1.unaLinea { flex-wrap: nowrap; }
+.tbRow1.unaLinea > * { flex: none; }
+/* iPad en ventana muy estrecha (un tercio de pantalla): 90°, Imanes y la barra en su línea, y las opciones en la de abajo */
+.tbRow1.suelta #grpAjustes { display: contents; }
+.tbRow1.suelta #grpOpc { flex: 1 1 105px; }
+/* lo que se va cediendo, de a poco y solo si hace falta (acomodaMenu): «PLANOS» del logo, las cajitas de archivo un pelo más
+   estrechas (como ya van por debajo de 1200 px), «max power» (queda el logo) y, al final, los nombres de la barra */
+.tbRow1.ced1 .brand span, .tbRow1.ced3 .brand b { display: none; }
+.tbRow1.ced2 #grpArchivo button { min-width: 46px; padding: 3px 5px !important; }
+body:not(.touch) .tbRow1.ced4 #dockMenu .barra .bBtns button { min-width: calc(36px * var(--tb)); }
+.tbRow1.ced4 #dockMenu .barra .bBtns button label { display: none; }
+/* mientras se arrastra una barra se enciende la fila entera, también vacía, sin mover ningún botón */
+body.moviendoBarra #dockMenu { outline: none; background: transparent; }
+body.moviendoBarra #dockMenu:empty { display: none; }
+body.moviendoBarra .tbRow1 { outline: 2px dashed rgba(34,232,224,.35); outline-offset: -3px; }
+body.moviendoBarra .tbRow1:has(#dockMenu.drop) { outline-color: var(--mp-cyan); background: rgba(34,232,224,.08); }
+
 /* Mobile / tablet adjustments */
 @media (max-width: 900px) {
   #palette { width: 168px; }
@@ -891,10 +951,10 @@ body.touch input, body.touch select, body.touch textarea, #askInput { font-size:
 
 /* barra: botones de dedo (mín 44pt) */
 body.touch .tbRow1 { min-height: 52px; }
-body.touch #grpHist button, body.touch #grpArchivo button, body.touch #grpAjustes button { height: 50px; }
-body.touch #grpArchivo button, body.touch #grpAjustes button { min-width: 45px; padding: 3px 3px !important; }
+body.touch #grpHist button, body.touch #grpArchivo button, body.touch :is(#grpAjustes, #grpOpc, #segMedir) > button { height: 50px; }
+body.touch #grpArchivo button, body.touch :is(#grpAjustes, #grpOpc, #segMedir) > button { min-width: 45px; padding: 3px 3px !important; }
 body.touch #grpHist button { min-width: 34px; padding: 3px 4px !important; }
-body.touch #grpArchivo button label, body.touch #grpAjustes button label { font-size: 8.5px; }
+body.touch #grpArchivo button label, body.touch :is(#grpAjustes, #segMedir) > button label { font-size: 8.5px; }
 body.touch #grpAjustes #optTool { max-width: 140px; padding: 3px 7px !important; }
 body.touch #grpAjustes #optTool.oAncho { max-width: 236px; }
 /* D4: en el iPad vertical el grupo no cabía en la primera línea con Pared, Puerta o Ruta y sí con las demás: la
@@ -934,7 +994,20 @@ body.touch .dock.horiz .barra .famB { gap: 2px; }
 body.touch .dock.horiz:has(.conFam):has([data-barra="cofre"]) .barra.conFam button.tool { min-width: 48px; }
 body.touch .dock.horiz:has(.conFam):has([data-barra="cofre"]) .barra.conFam button.tool:has(.dd) { min-width: 58px; }
 body.touch .dock.horiz:has(.conFam):has([data-barra="cofre"]) .barra button.grpBtn { min-width: 56px; padding-left: 3px; padding-right: 3px; }
+/* (D12) en la fila del menú: como las cajitas de archivo, sin bajar de 44 × 46 para el dedo */
+body.touch :is(#dockMenu, .dock.enMenu) .barra .bBtns { gap: 2px; }
+body.touch :is(#dockMenu, .dock.enMenu) .barra .bBtns button { min-width: 44px; height: 46px; padding: 2px !important; }
+body.touch :is(#dockMenu, .dock.enMenu) .barra .bBtns button label { font-size: 8.5px; }
+body.touch :is(#dockMenu, .dock.enMenu) .barra .grip { width: 24px; }
+body.touch #dockMenu .barra:first-child .grip { width: 22px; margin-left: -3px; }   /* justo lo que hay entre Imanes y el primer botón: el ⋮⋮ en medio */
+@media (min-width: 1121px) {   /* más estrecho ya van apretadas de siempre (N21) */
+  body.touch .tbRow1.ced2 #grpArchivo button { min-width: 44px; padding: 3px 2px !important; }
+  body.touch .tbRow1.ced2 #grpArchivo button label { font-size: 8px; letter-spacing: .1px; }
+  body.touch #toolbar .tbRow1.ced2 #btnPal { padding-left: 4px; padding-right: 4px; }
+  body.touch #toolbar .tbRow1.ced2 #btnPal label { font-size: 9px; }
+}
 body.touch .dock.vert { width: 74px; }
+body.touch .dock.vert .barra { grid-template-rows: 28px auto; }   /* la fila del asa mide lo que el asa: con 14, el primer botón le tapaba la mitad de abajo y ahí no se podía coger */
 body.touch .dock.vert .barra .grip { width: 58px; height: 28px; }
 body.touch .dock.vert .barra button.tool, body.touch .dock.vert .barra button.grpBtn, body.touch .dock.vert .barra button.act { width: 58px; min-width: 58px; height: 58px; }
 body.touch .dock.vert .barra button.tool label, body.touch .dock.vert .barra button.grpBtn label, body.touch .dock.vert .barra button.act label { font-size: 9px; max-width: 54px; }
@@ -952,9 +1025,10 @@ body.touch #toolMenu .tKey { display: none; }
 body.touch #barrasPanel .bpRow { padding: 6px 6px; font-size: 15px; }
 body.touch #barrasPanel .bpRow button, body.touch #barrasPanel .bpBtns button, body.touch #barrasPanel .bpSug button { min-width: 44px; min-height: 44px; padding: 8px 12px; font-size: 15px; }
 body.touch #barrasPanel .bpRow select { min-height: 44px; font-size: 16px; }
+body.touch #barrasPanel { width: min(500px, 96vw); }   /* (D12) «En el menú de arriba» es más larga que «Izquierda»: con 420 el ▶ se salía */
 body.touch #barrasPanel .bpRow input[type=checkbox] { width: 26px; height: 26px; }
 body.touch #barrasPanel h4 .x { min-width: 44px; min-height: 44px; }
-body.touch #toolbar .tgroup button:not(.tool) { height: 46px; font-size: 14px; padding: 4px 14px; }
+body.touch #toolbar .tgroup button:not(.tool):where(:not(.dock *)) { height: 46px; font-size: 14px; padding: 4px 14px; }
 body.touch #toolbar label.tbtn { height: 46px; }
 body.touch #toolbar button label { font-size: 10.5px; }
 
@@ -1845,3 +1919,245 @@ body.touch .escLista .escBtns button { min-height: 40px; padding: 4px 12px; font
 @media (min-width: 1341px) and (max-width: 1420px) {
   .brand span { display: none; }
 }
+
+/* ===== N5 (22/12/2026): ZONAS CON NOMBRE =====
+   El panel: en el PC flota como los demás; en el iPad va pegado abajo del plano, encima de las pestañas de las hojas
+   (lo pone ahí zonasColoca). Mientras se marca un recuadro (.marcando) se encoge a una tira. */
+#zonasBox {
+  position: fixed; right: 276px; top: 126px; z-index: 61; width: 400px; max-width: calc(100vw - 16px);
+  display: flex; flex-direction: column; max-height: calc(100vh - 176px);
+  background: var(--mp-card); border: 1px solid var(--mp-line); border-radius: 14px;
+  box-shadow: 0 2px 6px rgba(7,26,46,.05), 0 20px 44px -14px rgba(7,26,46,.35); overflow: hidden;
+}
+#zonasBox.oculto { display: none; }
+#zonasCab { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 9px; background: var(--mp-sky-2); border-bottom: 1px solid var(--mp-line); cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; }
+#zonasTit { font-weight: 600; font-size: 12px; flex: 1; letter-spacing: .1em; color: var(--mp-ink); }
+#zonasCab button { border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); border-radius: 7px; width: 26px; height: 26px; cursor: pointer; padding: 0; display: flex; align-items: center; justify-content: center; }
+#zonasCuerpo { padding: 9px 10px 12px; display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; overflow: auto; color: var(--mp-ink); }
+#zonasCuerpo > * { flex: none; }
+#zonasCuerpo button, #zonaEnvioModal button { font: inherit; font-weight: 600; color: var(--mp-navy); background: linear-gradient(180deg, #FFFFFF 0%, #F2F9FD 100%); border: 1px solid rgba(27,60,140,.18); border-radius: 9px; padding: 6px 9px; min-height: 32px; cursor: pointer; }
+#zonasCuerpo button.pri { background: linear-gradient(180deg, #2A5BD7 0%, #1B3C8C 100%); color: #fff; border-color: transparent; }
+#zonasCuerpo button.on { border-color: var(--mp-blue); background: var(--mp-sky-3); }
+#zonasCuerpo button.danger { color: var(--mp-danger); }
+#zonasCuerpo .ayudaQ { min-height: 0; padding: 0; font-weight: 700; border-radius: 50%; }
+#zonasCuerpo select, #zonasCuerpo input:not([type=checkbox]) { font: inherit; padding: 5px 7px; border: 1px solid var(--mp-line); border-radius: 8px; background: #fff; color: var(--mp-ink); min-width: 0; }
+.znFrase { font-size: 13.5px; line-height: 1.5; }
+.znNueva { display: flex; gap: 6px; }
+.znNueva input { flex: 1 1 120px; }
+.znNueva button { flex: none; }
+.znFila { border: 1px solid var(--mp-line); border-radius: 10px; overflow: hidden; }
+.znFila.on { border-color: var(--mp-blue); }
+.znFila.sin { border-style: dashed; }
+#zonasCuerpo .znCab, #zonaEnvioLista button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 7px 10px; text-align: left; border: 0; border-radius: 0; background: var(--mp-card); color: var(--mp-ink); font-weight: 400; }
+#zonasCuerpo .znCab:hover:not([disabled]) { background: var(--mp-sky-2); }
+#zonasCuerpo .znCab[disabled] { cursor: default; }
+.znFila .cntChip, #zonaEnvioLista .cntChip, .znMarca .cntChip { width: 14px; height: 14px; margin: 0; }
+.znNom { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+.znNom small { display: block; font-size: 11px; color: var(--mp-ink-2); }
+.znJunto { white-space: nowrap; }
+.znCuanto { flex: 0 1 auto; max-width: 58%; text-align: right; font-variant-numeric: tabular-nums; line-height: 1.3; color: var(--mp-ink-2); }
+.znDet { padding: 8px 10px 10px; border-top: 1px solid var(--mp-line); background: var(--mp-sky-1); display: flex; flex-direction: column; gap: 7px; }
+.znDonde { line-height: 1.4; }
+.znBots { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.znBots.fin { justify-content: space-between; }
+.znRect { display: flex; align-items: stretch; gap: 6px; }
+#zonasCuerpo .znVa { flex: 1 1 0; min-width: 0; text-align: left; font-weight: 400; color: var(--mp-ink); }
+#zonasCuerpo .znRect [data-a=cerebro] { flex: 0 1 auto; }
+#zonasCuerpo .znX { flex: none; min-width: 34px; color: var(--mp-ink-2); }
+.znNota { font-size: 11.5px; line-height: 1.4; color: var(--mp-ink-2); }
+.znVer { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.znMarca { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.znMarca select { flex: 0 1 150px; }
+.znMarca button { flex: none; white-space: nowrap; }
+.znMarca .znDi { flex: 1 1 130px; line-height: 1.3; }
+.znAsoma { font-size: 12.5px; line-height: 1.45; }
+.znAsoma button { margin-left: 4px; }
+.znFila.sin .znDet { background: var(--mp-card); }
+/* marcando: arriba del plano, sin cabecera, y los clics la atraviesan salvo en sus botones (como la barra de «una parte»). En la PC tapaba
+   la esquina de arriba a la derecha del plano y se comía el clic */
+#zonasBox.marcando { pointer-events: none; width: max-content; }
+#zonasBox.marcando button, #zonasBox.marcando select { pointer-events: auto; }
+#zonasBox.marcando #zonasCab { display: none; }
+body:not(.touch) #zonasBox.marcando { left: var(--zx, 50%) !important; top: var(--zy, 126px) !important; right: auto; transform: translateX(-50%); max-width: var(--zw, calc(100vw - 16px)); }
+body:not(.touch) #zonasBox.marcando #zonasCuerpo { padding: 5px 7px 5px 12px; overflow: hidden; }
+body:not(.touch) #zonasBox.marcando .znMarca { flex-wrap: nowrap; }
+body:not(.touch) #zonasBox.marcando .znDi { flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.touch #zonasBox { position: absolute; left: 50%; right: auto; top: auto; transform: translateX(-50%); width: min(660px, calc(100% - 16px)); max-width: none; max-height: 54%; }
+body.touch #zonasBox.marcando { top: 8px; bottom: auto; width: max-content; max-width: calc(100% - 16px); }
+body.touch #zonasBox.marcando #zonasCuerpo { padding: 6px 8px 6px 12px; }
+body.touch #zonasCab { cursor: default; padding: 4px 6px 4px 12px; }
+body.touch #zonasCab button { width: 44px; height: 40px; }
+body.touch #zonasCuerpo { font-size: 14px; -webkit-overflow-scrolling: touch; }
+body.touch #zonasCuerpo button, body.touch #zonasCuerpo select, body.touch #zonasCuerpo input:not([type=checkbox]) { min-height: 44px; font-size: 14px; }
+body.touch #zonasCuerpo .ayudaQ { min-height: 0; width: 36px; height: 36px; min-width: 36px; font-size: 15px; }
+body.touch .znAsoma { font-size: 14px; }
+body.touch #zonasCuerpo .znX { min-width: 44px; }
+body.touch .znNom small, body.touch .znNota { font-size: 12.5px; }
+body.touch .znVer { min-height: 44px; font-size: 14px; }
+/* ver Materiales de una sola zona. En el iPad es una fila que se desliza con el dedo; con ratón, en renglones (deslizar de lado con la rueda no se le ocurre a nadie) */
+#zonasFila { display: flex; flex-wrap: wrap; gap: 5px; max-height: 132px; overflow: auto; padding: 2px 10px 7px; }
+body.touch #zonasFila { flex-wrap: nowrap; max-height: none; -webkit-overflow-scrolling: touch; }
+#zonasFila[hidden] { display: none; }
+#zonasFila button { flex: none; display: inline-flex; align-items: center; font: inherit; font-size: 12px; font-weight: 600; max-width: 180px; padding: 4px 10px; min-height: 28px; border: 1px solid var(--mp-line); border-radius: 14px; background: #fff; color: var(--mp-ink); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#zonasFila button.on { background: var(--mp-deep); color: #fff; border-color: var(--mp-deep); }
+body.touch #zonasFila button { min-height: 44px; font-size: 14px; padding: 6px 14px; border-radius: 22px; }
+/* el punto de la zona en la pestaña de cada hoja: lleno = la hoja entera; hueco = tiene recuadros de esa zona */
+.zPuntos { display: inline-flex; gap: 3px; align-items: center; }
+.zPuntos i { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(255,255,255,.75); }
+.zPuntos i.hueco { width: 5px; height: 5px; border: 2px solid; background: #fff; }
+#gZonas text { user-select: none; -webkit-user-select: none; }
+svg.tool-zonaRect { cursor: crosshair; }
+/* Al estimador, con zonas */
+/* solo se desliza la lista: con 12 zonas, «Cancelar» quedaba fuera de la pantalla */
+#zonaEnvioModal .modalBox { display: flex; flex-direction: column; overflow: hidden; max-height: min(92vh, 100%); }
+#zonaEnvioModal .modalBox > * { flex: none; }
+#zonaEnvioModal #zonaEnvioLista { flex: 0 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--mp-line); border-radius: 12px; margin: 4px 0 10px; }
+#zonaEnvioLista button { min-height: 50px; border-bottom: 1px solid var(--mp-line); font-size: 13.5px; }
+#zonaEnvioLista button:last-child { border-bottom: 0; }
+#zonaEnvioLista button:hover:not([disabled]), #zonaEnvioLista button:focus-visible { background: var(--mp-sky-2); }
+#zonaEnvioLista button[disabled] { opacity: .5; cursor: default; }
+/* (N1) faltan recuadros en alguna hoja: en el panel y arriba del cuadro del envío. Con muchas hojas se desliza, y la lista de zonas sigue a la vista */
+.znPerdio { padding: 7px 9px; border-radius: 9px; background: #FFF4DE; color: #5A3B00; }
+#zonaEnvioOjo { max-height: 28vh; overflow: auto; margin-top: 4px; }
+body.touch #zonaEnvioOjo button { min-height: 44px; }
+.znEnvioPie { display: flex; justify-content: flex-end; margin-top: 10px; }
+#zonaEnvioModal #zonaEnvioNo { min-height: 44px; padding: 8px 18px; font-size: 14px; }
+
+/* ============================================================
+   D10 (22/12/2026) · MEDIR, LA ESCALA Y EL CARTEL
+   La maqueta aprobada: docs/d10-maqueta/. Lo que hace cada cosa, en js/app.js («D10 · MEDIR…»).
+   ============================================================ */
+/* 1 · las tres maneras de medir, a la vista en la fila 1 (donde salía «Distancia ▾») */
+#segMedir { display: flex; border: 1px solid rgba(34,232,224,.35); border-radius: 12px; overflow: hidden; background: rgba(34,232,224,.05); margin-left: 3px; }
+#segMedir[hidden] { display: none; }
+#toolbar #grpAjustes #segMedir button { border: 0 !important; border-radius: 0 !important; background: transparent; box-shadow: none !important; min-width: 56px; height: 42px; padding: 3px 9px !important; transform: none !important; }
+#toolbar #grpAjustes #segMedir button + button { border-left: 1px solid rgba(34,232,224,.22) !important; }
+#toolbar #grpAjustes #segMedir button:hover { background: rgba(255,255,255,.08); }
+#toolbar #grpAjustes #segMedir button.on { background: rgba(34,232,224,.18) !important; color: var(--mp-cyan); }
+#grpAjustes #segMedir button.on label { opacity: 1; }
+#toolbar #segMedir button label { display: block; }   /* de pie se esconden los nombres de la fila 1; estos no */
+body.touch #toolbar #grpAjustes #segMedir button { min-width: 56px; height: 48px; padding: 3px 7px !important; }
+@media (max-width: 1120px) { body.touch #toolbar #grpAjustes #segMedir button { min-width: 48px; padding: 3px 5px !important; } }
+/* con Grupos en la fila del menú (D12) tienen el sitio que quede hasta la nube: apretados caben los tres con su nombre (pintaOpciones) */
+.tbRow1.conBarra #grpOpc > #segMedir { flex: none; margin-left: 0; }
+#toolbar .tbRow1 #grpAjustes #segMedir.junto button { min-width: 34px; padding: 3px 3px !important; }
+body.touch #toolbar .tbRow1 #grpAjustes #segMedir.junto button { min-width: 48px; padding: 3px 2px !important; }
+/* y en el iPad en un tercio de pantalla, sin Grupos ahí: con su aire, la barra crecía una fila al ponerse a medir */
+@media (max-width: 600px) { body.touch #toolbar .tbRow1 #grpAjustes #segMedir button { min-width: 48px; padding: 3px 3px !important; } }
+
+/* 2 · el cartel: el número grande y qué toca ahora.
+   El texto y el número dejan pasar el toque al plano; solo los botones lo reciben. */
+#cartel {
+  position: absolute; left: 0; top: 10px; z-index: 58; pointer-events: none;
+  display: flex; align-items: center; gap: 10px; width: max-content; max-width: calc(100% - 12px);
+  background: var(--mp-deep); color: #E8F3FA; border: 1px solid rgba(255,255,255,.16); border-radius: 16px;
+  padding: 8px 10px 8px 14px; box-shadow: 0 8px 22px rgba(7,26,46,.35); min-height: 54px; white-space: nowrap; box-sizing: border-box;
+  -webkit-user-select: none; user-select: none;
+}
+#cartel[hidden] { display: none; }
+#cartel button { pointer-events: auto; }
+#cartel .cNum { font-size: 27px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.05; color: #fff; }
+#cartel .cTxt { display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; font-weight: 650; line-height: 1.2; }
+#cartel .cTxt small { font-size: 11.5px; font-weight: 400; color: #9FC2D8; white-space: normal; max-width: 54ch; }
+#cartel .cPunto { width: 9px; height: 9px; border-radius: 50%; background: var(--mp-cyan); box-shadow: 0 0 9px rgba(34,232,224,.8); flex: none; }
+#cartel .cBtns { display: flex; align-items: center; gap: 5px; margin-left: 4px; }
+#cartel button {
+  height: 38px; min-width: 38px; padding: 0 11px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); cursor: pointer;
+  background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.035)); color: #E8F3FA; font: inherit; font-size: 13px; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
+}
+#cartel button:hover { background: rgba(255,255,255,.17); }
+#cartel button.pri { background: var(--mp-cyan); border-color: var(--mp-cyan); color: #04202A; font-weight: 750; padding: 0 18px; }
+#cartel button:disabled { opacity: .38; cursor: default; }   /* apagado también se queda con el toque: si lo deja pasar, pone un punto en el plano */
+#cartel .cHueco { width: 26px; flex: none; }   /* Cancelar, lejos de Quitar último */
+#cartel button.mal { color: #FFB3B0; border-color: rgba(255,130,120,.4); }
+#cartel button.on { border-color: rgba(34,232,224,.75); box-shadow: 0 0 0 1px rgba(34,232,224,.35); background: rgba(34,232,224,.14); }
+#cartel .cRaya { width: 1px; align-self: stretch; background: rgba(255,255,255,.14); margin: 2px 3px; }
+#cartel button.muestra { padding: 0 9px 0 6px; gap: 7px; }
+#cartel button svg.ico { width: 20px; height: 20px; }
+/* sin escala: en ámbar, y con el arreglo al lado */
+#cartel.ojo { background: #4A3300; border-color: rgba(255,200,60,.7); }
+#cartel.ojo .cTxt small { color: #FFE9B0; }
+#cartel.ojo .cNum { color: #FFE08A; }
+#cartel.ojo .cPunto { background: #FFC83C; box-shadow: 0 0 9px rgba(255,200,60,.8); }
+#cartel.bien { background: #0F4A2A; border-color: rgba(110,220,120,.6); }
+#cartel.bien .cPunto { background: #8CF06A; box-shadow: 0 0 9px rgba(140,240,106,.8); }
+#cartel.bien .cTxt small { color: #C9F3C2; }
+body:not(.touch) #cartel { gap: 8px; padding-left: 12px; }
+body:not(.touch) #cartel .cBtns { gap: 4px; margin-left: 2px; }
+body:not(.touch) #cartel button:not(.pri):not(.muestra) { padding: 0 9px; min-width: 34px; }
+body:not(.touch) #cartel .cNum { font-size: 25px; }
+#cartel.corre .cNum { min-width: 5.3em; }
+#cartel.corre.area .cTxt { min-width: 165px; }   /* en un área el texto también cambia al pasar el ratón («la vuelta», «se cruza»): si se acorta, «Terminar» se corre */
+body.touch #cartel { min-height: 60px; }
+body.touch #cartel button { height: 44px; min-width: 44px; font-size: 14px; }
+/* si con todos sus botones no cabe en un renglón, los botones bajan al de abajo. Lo que cuenta es el ancho del plano, no el de la
+   pantalla: en la PC con los paneles, o con «Al lado» abierto, los últimos quedaban encima de otra cosa y le quitaban el toque */
+#cartel, #cartel .cBtns { flex-wrap: wrap; }
+#cartel { row-gap: 6px; }
+@media (max-width: 900px) { #cartel .cTxt small { max-width: 40ch; } }
+@media print { #cartel { display: none !important; } }
+/* una pregunta con cuidado (cambiar la escala con medidas hechas): resalta la respuesta que no toca nada. (Los botones llevan su estilo en el HTML.) */
+#askCancel.cuida { background: #1e2530 !important; border-color: #1e2530 !important; color: #fff !important; font-weight: 700; }
+#askOk.cuida { background: #fff !important; border: 1px solid #c9c9c3 !important; color: #1e2530 !important; font-weight: 400 !important; }
+
+/* 3 · la muestra del número, dibujada como va a salir */
+.mu { display: inline-flex; align-items: center; justify-content: center; background: #f5f4ef; border-radius: 5px; width: 38px; height: 26px; position: relative; font-family: Arial, sans-serif; line-height: 1; flex: none; }
+.mu::before { content: ''; position: absolute; left: 3px; right: 3px; }
+.mu.chico::before { top: 12.5px; height: 1.5px; background: #1c5fa8; }
+.mu.chico i { position: relative; background: #fff; color: #1c5fa8; font-weight: 700; font-style: normal; font-size: 11px; padding: 1px 3px; }
+.mu.grande::before { bottom: 3.5px; height: 1px; background: #8a2f2f; }
+.mu.grande i { position: relative; color: #8a2f2f; font-style: normal; font-size: 18px; padding-bottom: 5px; }
+.numDos { display: flex; gap: 5px; flex: 1; min-width: 0; }
+.pbody .numDos button { flex: 1; min-width: 0; padding: 4px 2px !important; gap: 3px; font-size: 11px; }
+body.touch .pbody .numDos button { font-size: 13px; gap: 4px; }
+.pbody .numDos button.on { border-color: var(--mp-blue) !important; box-shadow: 0 0 0 1px var(--mp-blue); }
+.numDos .mu { width: 26px; height: 22px; }
+.numDos .mu.chico::before { top: 10.5px; }
+.numDos .mu.chico i { font-size: 10px; padding: 1px 1px; }
+.numDos .mu.grande i { font-size: 14px; }
+body.touch .pbody .numDos button { min-height: 40px; }
+
+/* 4 · los menús de Medir, de Escala y de una medida («Cambiar ▾»): el nombre, y debajo para qué sirve.
+   Solo esos tres: los demás menús de ▾ siguen como estaban. */
+#toolMenu:is([data-kind="measure"],[data-kind="calibrate"],[data-kind="medida"]) { max-height: 72vh; }
+#toolMenu .tNom:has(> .tPor) { display: flex; flex-direction: column; font-weight: 600; line-height: 1.25; }
+#toolMenu .tPor { font-size: 11px; font-weight: 400; color: var(--mp-ink-2); }
+#toolMenu .cur .tPor { color: #A9C6DA; }
+#toolMenu:is([data-kind="measure"],[data-kind="calibrate"],[data-kind="medida"]) .tNom { flex: 1; font-weight: 600; }
+#toolMenu:is([data-kind="measure"],[data-kind="calibrate"]) .tIco { width: 26px; text-align: center; flex: none; }
+#toolMenu:is([data-kind="measure"],[data-kind="calibrate"],[data-kind="medida"]) .tmItem svg.ico { border: 0; background: none; border-radius: 0; }
+#toolMenu[data-kind="measure"] .cur .tIco svg.ico { color: var(--mp-cyan); }
+#toolMenu .tmItem > .tKey { margin-left: auto; font-size: 10px; opacity: .55; border: 1px solid var(--mp-line); border-radius: 4px; padding: 0 4px; min-width: 14px; text-align: center; }
+#toolMenu .tmItem.link { color: var(--mp-blue); font-weight: 600; }
+#toolMenu .tmItem.ojo { background: #FFF4DC; color: #7A4B00; font-weight: 600; }
+#toolMenu .tmItem.ojo .tPor { color: #7A4B00; }
+#toolMenu .tmItem.mal { color: #B3383B; font-weight: 650; }
+#toolMenu .tmSep { height: 1px; background: var(--mp-line); margin: 5px 6px; }
+#toolMenu .tmAhora { font-size: 12px; color: var(--mp-ink-2); padding: 4px 8px 6px; }
+#toolMenu .tmGrid { display: grid; grid-template-columns: 1fr 1fr; }
+#toolMenu[data-kind="calibrate"] { width: 224px; min-width: 0; }
+#toolMenu[data-kind="calibrate"] :is(.tNom,.tPor,.tmAhora) { white-space: normal; }
+#toolMenu[data-kind="medida"] { width: 336px; }
+#toolMenu .tmFila { display: flex; align-items: center; gap: 6px; padding: 5px 8px; font-size: 12.5px; }
+#toolMenu .tmFila > label { width: 62px; font-size: 11.5px; color: var(--mp-ink-2); flex: none; }
+#toolMenu .tmFila button, #toolMenu .tmFila select { border: 1px solid var(--mp-line); background: #fff; border-radius: 8px; min-height: 30px; min-width: 32px; padding: 3px 9px; font: inherit; font-size: 12.5px; color: var(--mp-ink); cursor: pointer; }
+#toolMenu .tmFila button.on { background: var(--mp-navy); color: #fff; border-color: var(--mp-navy); }
+#toolMenu .tmFila button.mGr { flex: 1; display: flex; align-items: center; justify-content: center; gap: 7px; font-weight: 600; padding: 4px 6px; white-space: nowrap; }
+#toolMenu .tmFila button.mGr.on { background: #EAF3FF; color: var(--mp-navy); border-color: var(--mp-blue); box-shadow: 0 0 0 1px var(--mp-blue); }
+#toolMenu .mu { border: 1px solid var(--mp-line); }
+#toolMenu .tmVal { min-width: 40px; text-align: center; font-weight: 600; }
+#toolMenu .tmNota { font-size: 12px; color: var(--mp-ink-2); padding: 0 8px 4px; }
+#toolMenu .tmAcc { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; padding: 3px 6px; }
+#toolMenu .tmAcc button { border: 1px solid var(--mp-line); background: #fff; border-radius: 9px; padding: 6px 2px; font: inherit; font-size: 11px; font-weight: 600; color: var(--mp-navy); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 3px; line-height: 1.15; min-height: 46px; }
+#toolMenu .tmAcc svg.ico { width: 19px; height: 19px; }
+body.touch #toolMenu[data-kind="calibrate"] { width: 236px; }
+body.touch #toolMenu[data-kind="medida"] { width: 398px; }   /* los ocho colores, de 36 px, en un renglón */
+body.touch #toolMenu .tPor { font-size: 12.5px; }
+body.touch #toolMenu .tmItem:has(.tPor) { padding: 5px 10px; min-height: 46px; }
+body.touch #toolMenu:is([data-kind="measure"],[data-kind="calibrate"],[data-kind="medida"]) .tmItem { min-height: 44px; }
+body.touch #toolMenu .tmFila button, body.touch #toolMenu .tmFila select { min-height: 40px; min-width: 42px; }
+body.touch #toolMenu .tmFila .sw { width: 36px; height: 36px; }
+body.touch #toolMenu .tmFila .swRow { gap: 3px; }
+body.touch #toolMenu .tmFila > label { width: 50px; }
+body.touch #toolMenu .tmAcc button { min-height: 54px; font-size: 12px; }

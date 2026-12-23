@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#071A2E">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=v36.M">
+<link rel="stylesheet" href="css/app.css?v=v36.N">
 </head>
 <body>
 <div id="app">
@@ -46,6 +46,13 @@
     <div class="tgroup" id="grpAjustes">
       <button id="btnOrtho" title="ORTHO 90°: dibuja Y arrastra siempre recto, sin apretar Shift (F8). En el iPad déjalo encendido." data-ico="ortho"><label>90°</label></button>
       <button id="btnImanes" class="active" title="IMANES: cuando están encendidos, el punto se pega a las esquinas y ejes de lo ya dibujado. Apágalos si quieres poner la línea EXACTAMENTE donde tú tocas — las guías verdes se siguen viendo como referencia." data-ico="magnet"><label>Imanes</label></button>
+      <!-- D12 (23/12) · un muelle más, DENTRO de la fila 1 y dentro de este grupo: aquí va «Grupos» de fábrica, pegada a Imanes.
+           Edgar, con la foto: «prefiero que esté pegada a la parte de los imanes, no me gusta ese espacio vacío». Las opciones de
+           cada herramienta (D4) salen a su derecha, en #grpOpc: lo último de la fila, donde pueden crecer y menguar sin mover
+           nada. «abajo» = una sola línea, sin rótulos, como el muelle de abajo. Vacío no ocupa nada, y #grpOpc tampoco es una caja
+           (display: contents): sin barra aquí, el grupo es el de siempre. -->
+      <div class="dock horiz abajo enMenu" id="dockMenu"></div>
+      <div id="grpOpc">
       <select id="wallType" title="Tipo de pared al dibujar (drywall por defecto: en una casa solo el contorno es de bloque)">
         <option value="drywall" selected>Drywall 4½"</option>
         <option value="furr15">Furring 1½" (forro)</option>
@@ -69,16 +76,22 @@
         <option value="32">Puerta 2'8"</option>
         <option value="36">Puerta 3'0"</option>
       </select>
+      <!-- D10 (22/12): midiendo, sus tres maneras a la vista. Los pinta pintaOpciones() y pasan por ponMedir() -->
+      <div id="segMedir" role="group" aria-label="Qué vas a medir" hidden>
+        <button data-m="dist" title="Entre 2 puntos: de aquí a allá" data-ico="dim"><label>2 puntos</label></button>
+        <button data-m="rec" title="Recorrido: varios tramos seguidos, suma todo" data-ico="pline"><label>Recorrido</label></button>
+        <button data-m="area" title="Área: los pies cuadrados" data-ico="area"><label>Área</label></button>
+      </div>
       <!-- D4 (17/12): la opción actual de la herramienta encendida («Contando: Receptáculos ▾»); abre su menú de siempre -->
       <button id="optTool" hidden><span class="oTxt"></span><span class="oDd">▾</span></button>
+      </div>
     </div>
-
 
     <div class="tgroup right">
       <!-- D1 (09/12): la nube a la vista, como píldora de color; tocarla = subir ahora (o entrar / poner el código) -->
       <button id="nubePill" class="gris" title="La nube de tus planos" hidden></button>
       <button id="btnProps" class="touch-only" title="Abrir / cerrar propiedades y capas" data-ico="props"><label>Panel</label></button>
-      <button id="btnBarras" title="Organizar las barras: cuáles ves, dónde van (arriba, abajo, a un lado) y qué herramientas tienes a mano" data-ico="bars">⋮⋮<label>Barras</label></button>
+      <button id="btnBarras" title="Organizar las barras: cuáles ves, dónde van (en el menú de arriba, arriba, abajo, a un lado) y qué herramientas tienes a mano" data-ico="bars">⋮⋮<label>Barras</label></button>
     </div>
     </div>
     <div class="dock horiz" id="dockTop"></div>
@@ -175,6 +188,7 @@
           <g id="gBackground"></g>
           <g id="gEscaneo" pointer-events="none"></g>
           <g id="gLinks"></g>
+          <g id="gZonas" pointer-events="none"></g>
           <g id="gAreas"></g>
           <g id="gFurniture"></g>
           <g id="gWalls"></g>
@@ -192,6 +206,8 @@
       <div id="sheetTabs"></div>
       <!-- N1 (09/12): pantalla dividida, otra hoja (o la leyenda) a la vista mientras se dibuja -->
       <button id="btnVisor" title="Al lado: ver otra hoja (o la leyenda de esta) junto al plano mientras dibujas o cuentas" data-ico="split"><label>Al lado</label></button>
+      <!-- D10 (22/12): el cartel. Qué toca ahora y el número en grande. Lo pinta pintaCartel() -->
+      <div id="cartel" hidden></div>
     </div>
     <!-- N1 (09/12): el visor de al lado (solo mirar: arrastrar para moverse, rueda o dos dedos para acercar) -->
     <div id="visor" hidden>
@@ -399,6 +415,7 @@
             <button id="btnChk" title="Checklist del set con IA: el cerebro lee los PDF del proyecto enteros y arma el checklist para estimar (leyenda, demolición, circuitos, rutas, walk-thru, preguntas y alcance). Solo para ver: no cambia el takeoff" data-ico="ok">Checklist IA</button>
             <button id="btnCuadre" title="Cuadre: lo que trazaste y contaste contra lo que dice el panel schedule o el documento — circuitos por panel, breakers y conteo, con la diferencia en rojo" data-ico="ok">Cuadre</button>
             <button id="btnScope" title="Estimado desde el scope of work: el cerebro propone recetas e ítems con cantidades, el código calcula, tú apruebas fila a fila (E10)" data-ico="chat">Desde el scope</button>
+            <button id="btnZonas" title="Zonas: ponle nombre a un pedazo de la obra (Unidad A, Piso 2, Fase 1) y la app te dice cuánto va en cada uno. El total no cambia" data-ico="mapa">Zonas</button>
           </div>
           <div class="mbGrupo"><span class="mbTit">3 · Sacar</span>
             <button id="btnEst" class="pri" title="Enviar el takeoff al estimador de Max Power (crea un estimado BORRADOR)" data-ico="upload">Al estimador</button>
@@ -413,6 +430,8 @@
             </details>
           </div>
         </div>
+        <!-- (N5) con zonas en la obra: ver Materiales de una sola zona. La llena pintaZonasFila; sin zonas, no sale -->
+        <div id="zonasFila" role="group" aria-label="Ver Materiales por zona" hidden></div>
         <div class="pbody" id="countsBody"><span class="muted">Sin elementos aún</span></div>
       </section>
     </aside>
@@ -443,6 +462,15 @@
       <button id="cuentaCerrar" title="Cerrar" data-ico="close"></button>
     </div>
     <div id="cuentaCuerpo"></div>
+  </div>
+
+  <!-- ======= ZONAS CON NOMBRE (N5, 22/12/2026): «Unidad A», «Piso 2», «Fase 1» ======= -->
+  <div id="zonasBox" class="oculto">
+    <div id="zonasCab">
+      <span id="zonasTit">ZONAS</span>
+      <button id="zonasCerrar" title="Cerrar" data-ico="close"></button>
+    </div>
+    <div id="zonasCuerpo"></div>
   </div>
 
   <!-- ======= PROPÓN LA RUTA (E30, 20/09): paneles, circuitos y el camino del tubo ======= -->
@@ -669,6 +697,17 @@
   </div>
 </div>
 
+<!-- ======= N5 (22/12/2026): AL ESTIMADOR, con zonas en la obra — todo junto, o una sola ======= -->
+<div id="zonaEnvioModal" class="modal" hidden style="z-index:79">
+  <div class="modalBox" role="dialog" aria-modal="true" aria-labelledby="zonaEnvioTit" style="width:min(460px,94vw)">
+    <div class="modalHead"><b id="zonaEnvioTit">¿Qué mando al estimador?</b></div>
+    <div id="zonaEnvioOjo" hidden></div>
+    <div id="zonaEnvioLista"></div>
+    <div class="znNota" id="zonaEnvioNota"></div>
+    <div class="znEnvioPie"><button type="button" id="zonaEnvioNo">Cancelar</button></div>
+  </div>
+</div>
+
 <!-- ======= N21 (16/12): IMPRIMIR / EXPORTAR PDF — el papel y qué hojas ======= -->
 <div id="salidaModal" class="modal" hidden style="z-index:79">
   <div class="modalBox salBox" role="dialog" aria-modal="true" aria-labelledby="salTitulo">
@@ -802,13 +841,13 @@
 <!-- ======= HOJA DE IMPRESIÓN ======= -->
 <div id="printSheet" hidden></div>
 
-<script src="js/icons.js?v=v36.M"></script>
-<script src="js/vendor/pdf.min.js?v=v36.M"></script>
-<script src="js/logo.js?v=v36.M"></script>
-<script src="js/config.js?v=v36.M"></script>
-<script src="js/symbols.js?v=v36.M"></script>
-<script src="js/takeoff-lib.js?v=v36.M"></script>
-  <script src="js/nec.js?v=v36.M"></script>
-<script src="js/app.js?v=v36.M"></script>
+<script src="js/icons.js?v=v36.N"></script>
+<script src="js/vendor/pdf.min.js?v=v36.N"></script>
+<script src="js/logo.js?v=v36.N"></script>
+<script src="js/config.js?v=v36.N"></script>
+<script src="js/symbols.js?v=v36.N"></script>
+<script src="js/takeoff-lib.js?v=v36.N"></script>
+  <script src="js/nec.js?v=v36.N"></script>
+<script src="js/app.js?v=v36.N"></script>
 </body>
 </html>
