@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#071A2E">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=v36.L">
+<link rel="stylesheet" href="css/app.css?v=v36.M">
 </head>
 <body>
 <div id="app">
@@ -186,6 +186,7 @@
           <g id="gMeasure"></g>
           <g id="gPreview"></g>
           <g id="gSel"></g>
+          <g id="gParte" pointer-events="none"></g>
         </g>
       </svg>
       <div id="sheetTabs"></div>
@@ -364,6 +365,7 @@
               </div>
               <input id="pjSheetTitle" placeholder="Título de esta hoja (POWER RISER DIAGRAM)">
               <input id="pjDrawn" placeholder="Dibujado por" value="">
+              <input id="pjCodigo" placeholder="Código" title="El código que sale en el cajetín. Vacío: el vigente el día que imprimes. Escríbelo si el permiso entró con la edición de antes o si la ciudad pide otra.">
               <div class="rpSub">Otros archivos</div>
               <button id="btnPdfVec" title="PDF vectorial ENCIMA del original: el plano del ingeniero no se convierte en imagen. Solo funciona si esta hoja tiene un PDF de fondo." data-ico="pdf" hidden>PDF encima del original</button>
               <div class="row" title="DXF: el formato con el que se habla con AutoCAD y Revit sin pasar por PDF">
@@ -673,6 +675,7 @@
     <div class="modalHead"><b id="salTitulo">Imprimir</b></div>
     <div class="salFila"><span class="salLbl">Papel</span>
       <div class="salOps" id="salPapel">
+        <button type="button" data-v="original" id="salOriginal" hidden title="La página mide lo mismo que el plano del ingeniero (o que la parte): impresa al 100 %, la escala del plano sigue siendo verdad">Original</button>
         <button type="button" data-v="carta">Carta</button>
         <button type="button" data-v="legal">Legal</button>
         <button type="button" data-v="tabloide">11×17</button>
@@ -683,8 +686,21 @@
     <div class="salFila"><span class="salLbl">Qué</span>
       <div class="salOps" id="salQue">
         <button type="button" data-v="hoja" id="salHoja">Solo esta hoja</button>
+        <button type="button" data-v="hojas" id="salHojas" hidden title="Marca en la lista las hojas que quieres: salen solo esas, en el orden del set">Hojas…</button>
+        <button type="button" data-v="parte" id="salParte" title="Marca con dos toques la parte de la hoja que quieres: sale solo eso">Una parte…</button>
         <button type="button" data-v="set" id="salSet">Todo el set</button>
       </div>
+    </div>
+    <!-- (N24-3) «Hojas…»: la lista del set, con casillas y el rango. La llena pintaHojas -->
+    <div class="salHojas" id="salHojasCaja" hidden>
+      <div class="salHojasTop">
+        <button type="button" id="salTodas">Todas</button>
+        <button type="button" id="salNinguna">Ninguna</button>
+        <label for="salRango">Rango</label>
+        <input type="text" id="salRango" placeholder="1-5, 8 o E-2, E-5" maxlength="300" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-describedby="salHojasTxt">
+      </div>
+      <div class="salHojasTxt" id="salHojasTxt" role="status"></div>
+      <div class="salHojasLista" id="salHojasLista" role="group" aria-label="Hojas del set"></div>
     </div>
     <!-- (N24, 22/12) la calidad del plano del ingeniero, con lo que va a pesar (PDF) o a qué va a salir (Imprimir) -->
     <div class="salFila"><span class="salLbl">Calidad</span>
@@ -786,13 +802,13 @@
 <!-- ======= HOJA DE IMPRESIÓN ======= -->
 <div id="printSheet" hidden></div>
 
-<script src="js/icons.js?v=v36.L"></script>
-<script src="js/vendor/pdf.min.js?v=v36.L"></script>
-<script src="js/logo.js?v=v36.L"></script>
-<script src="js/config.js?v=v36.L"></script>
-<script src="js/symbols.js?v=v36.L"></script>
-<script src="js/takeoff-lib.js?v=v36.L"></script>
-  <script src="js/nec.js?v=v36.L"></script>
-<script src="js/app.js?v=v36.L"></script>
+<script src="js/icons.js?v=v36.M"></script>
+<script src="js/vendor/pdf.min.js?v=v36.M"></script>
+<script src="js/logo.js?v=v36.M"></script>
+<script src="js/config.js?v=v36.M"></script>
+<script src="js/symbols.js?v=v36.M"></script>
+<script src="js/takeoff-lib.js?v=v36.M"></script>
+  <script src="js/nec.js?v=v36.M"></script>
+<script src="js/app.js?v=v36.M"></script>
 </body>
 </html>

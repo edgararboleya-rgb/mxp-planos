@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v36.L';
+  var APP_VERSION = 'v36.M';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -84,14 +84,14 @@
   function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
   /* --------- diálogos propios (el visor de artifacts bloquea prompt/confirm/alert) --------- */
-  var askCb = null, askCola = [];
+  var askCb = null, askCola = [], askEsc = false;      // askEsc: lo que contesta la tecla Esc (opts.esc; si no se dice, lo mismo que Cancelar)
   function uiDialog(title, opts, cb) {
     opts = opts || {};
     // (auditoría robustez 03/09) dos diálogos seguidos se pisaban: el segundo
     // borraba el primero y su callback no corría nunca (el recibo de la
     // importación quedaba tapado por los tips NEC). Ahora se encolan.
     if (!document.getElementById('askModal').hidden) { askCola.push([title, opts, cb]); return; }
-    askCb = cb || function () { };
+    askCb = cb || function () { }; askEsc = !!opts.esc;
     document.getElementById('askTitle').textContent = title;
     var inp = document.getElementById('askInput');
     var ar = document.getElementById('askArea');
@@ -295,6 +295,9 @@
     curSheet: 0,
     project: { name: '', client: '', address: '', job: '', sheetNo: '', sheetTitle: '', drawn: '' }
   };
+  /* (N24-2, 22/12/2026) state.parte: el último marco de «Una parte» de la hoja abierta (ver parteMundo). No es dibujo:
+     va dentro de los datos de su hoja, como el zoom, y nunca arriba del todo del archivo (por eso no se enumera). */
+  Object.defineProperty(state, 'parte', { value: null, writable: true, enumerable: false });
   window.__mxpState = state;
   // ganchos SOLO para las pruebas automáticas (no los usa la app)
   window.__zf = function () { try { zoomFit(); } catch (e) {} };
@@ -432,10 +435,276 @@
       inks: state.inks,
       counts: state.counts, countCats: state.countCats,
       linMano: (state.project && state.project.linMano) || [],
-      bgMeta: state.bg ? { x: state.bg.x, y: state.bg.y, w: state.bg.w, h: state.bg.h, opacity: state.bg.opacity } : null,
-      bg2Meta: state.bg2 ? { x: state.bg2.x, y: state.bg2.y, w: state.bg2.w, h: state.bg2.h, opacity: state.bg2.opacity } : null,
+      bgMeta: fondoDePaso(state.bg, senaDeFondo(state.bg)),
+      bg2Meta: fondoDePaso(state.bg2, state.bg2 && state.bg2.sena),
+      marco: marcoAntes || undefined,
       precImp: precImp || undefined      // siempre el último (precDeSnap lo lee del final)
     });
+  }
+  /* (F49, 22/12/2026) EL FONDO EN CADA PASO. Deshacer no guarda la imagen del plano (pesa megas), solo su tamaño, su sitio y
+     su escala, y se los daba al que hubiera puesto: con otro plano importado encima, Ctrl+Z lo dejaba estirado al tamaño del
+     de antes y lo que se midiera mentía. Ahora cada paso apunta de qué plano son (sena) y solo vuelven a ese; si es otro, el
+     fondo se queda como está y se dice. La seña sale de la imagen, no del pdfId: el mismo archivo importado otra vez trae
+     otro pdfId y es el mismo plano (así recupera su escala). En un PDF, también su papel: el mismo dibujo a media hoja, no. */
+  function senaDeImagen(u) {
+    u = String(u || '');
+    // un carácter de cada tantos (unos 4000): dos imágenes distintas no coinciden en el largo y en todos ellos
+    for (var s = [u.length], p = Math.max(1, Math.floor(u.length / 4000)), i = 0; i < u.length; i += p) s.push(u.charCodeAt(i));
+    return huella(s.join());
+  }
+  // la imagen sin teñir: «Solo líneas» y «Comparar» la cambian para verla. (El segundo fondo no guarda la suya: su seña se apunta al ponerlo.)
+  function senaDeFondo(b) { return b ? (b.pdfId ? (b.paperW || 0) + 'x' + (b.paperH || 0) + '|' : '') + senaDeImagen(b.origUrl || b.url) : ''; }
+  function fondoDePaso(b, sena) { return b ? { x: b.x, y: b.y, w: b.w, h: b.h, opacity: b.opacity, cal: b.cal, sf: b.scaleFactor, sena: sena, paperW: b.paperW, paperH: b.paperH, papel: b.papel, uu: b.uu, pdf: b.pdfId, plano: b.plano } : null; }
+  // ¿ese paso es del plano que está puesto? El mismo dibujo con otro /UserUnit es otra hoja, más grande (si no es el mismo PDF: al viejo se le apunta después)
+  function esDeEstePlano(m, sena) { var b = state.bg; return (m ? m.sena : '') === sena && (!m || !b || (+m.uu || 1) === (+b.uu || 1) || !!m.pdf && m.pdf === b.pdfId); }
+  function vuelveFondo(b, m) {
+    b.x = m.x; b.y = m.y; b.w = m.w; b.h = m.h; b.opacity = m.opacity;
+    if (m.cal) b.cal = m.cal; else delete b.cal;                    // deshecha la escala, el plano ya no está a escala
+    if (m.sf) b.scaleFactor = m.sf; else delete b.scaleFactor;
+    ponPlano(b, m.plano);                                           // (F52) el segundo fondo: de qué plano era
+    // (F53) y el papel que se le dijo a la imagen, que va en el mismo paso que la escala
+    if (esImagen(b)) ['paperW', 'paperH', 'papel'].forEach(function (k) { if (m[k]) b[k] = m[k]; else delete b[k]; });
+  }
+  /* (F49 y F52, 22/12/2026) LO DIBUJADO Y EL PLANO DE ANTES. Lo que se dibujó sobre un plano a escala, o en una hoja sin plano,
+     ya tiene sus pies buenos. Si entra otro plano, eso NO se mueve ni cambia de largo con él: al ponerle la escala, el plano
+     nuevo se pone donde estaba el de antes, y lo dibujado se queda quieto. (Antes crecía con el plano: una ruta de 20' pasaba
+     a 57.6', y la app lo olvidaba al cambiar de hoja.) marcoAntes = el sitio, el tamaño y la escala del plano de antes, si algo
+     dibujado era suyo. Va en cada paso de deshacer y se guarda con la hoja (`marco`; la v36.L no lo mira).
+     DE QUIÉN ES CADA PIEZA lo dice ella misma, en `plano` (cierre de F52, 22/12/2026). Antes era una lista de ids en el marco, y
+     se perdía al quitar el plano, al deshacer, al copiar, al partir y al importar un escaneo. En la pieza viaja sola con cada
+     copia, con Ctrl+Z, de hoja en hoja y al guardar (la v36.L tampoco lo mira):
+       sin nada    es de lo que hay puesto en la hoja: el plano, o la hoja en blanco. Casi todas
+       PL_ANTES    es del plano de antes, con sus pies. Si el nuevo cae en el mismo sitio, pasa a ser de este
+       PL_NINGUNO  trae pies de verdad y no es de ningún plano: lo dibujado en una hoja en blanco, un escaneo, un DXF, lo pegado
+                   de otra hoja a escala en un plano que todavía no la tiene. Nunca crece con el plano
+       PL_PEND     es de un plano sin escala que se quitó: todavía no tiene pies, y va con el próximo plano
+     Se apunta solo cuando cambia el plano o cuando entra algo de fuera; lo que se dibuja no lleva nada.
+     (repaso del 22/12) Y `ancla`, si algo que ya traía sus pies se pegó o se arrastró encima del plano: su largo no cambia, pero
+     su sitio va con el plano, por el centro de lo que se puso junto (las que llevan la misma ancla no se separan): acomoda. */
+  var marcoAntes = null, PL_PEND = 0, PL_ANTES = 1, PL_NINGUNO = 2;
+  var DIBUJADO = ['walls', 'symbols', 'texts', 'dims', 'areas', 'wires', 'leaders', 'inks', 'counts'];
+  function ponPlano(e, p, ancla) { if (p == null) { delete e.plano; delete e.ancla; } else { e.plano = p; if (ancla) e.ancla = ancla; } return e; }
+  // cada cosa de la hoja que lleva su `plano`. (La puerta va con su pared, y la capa 📷 con las de su cuarto: planoDe)
+  function cadaPieza(f) {
+    DIBUJADO.concat('guia', 'huecos').forEach(function (k) { (state[k] || []).forEach(function (e) { if (e && typeof e === 'object') f(e, k); }); });
+    catsCount().forEach(function (c) { if (c.moldeRect && (c.moldeHoja == null || c.moldeHoja === state.curSheet)) f(c.moldeRect, 'molde'); });
+    if (state.bg2) f(state.bg2, 'bg2');
+  }
+  function marcaPlano(de, a) { cadaPieza(function (e) { if (e.plano === de) ponPlano(e, a); }); }      // lo que era de `de` pasa a ser de `a`
+  // LA pregunta: ¿esta pieza todavía no tiene pies buenos?
+  function sinPies(e) { return e.plano === PL_PEND || e.plano === undefined && planoSinEscala(); }
+  function planoSinEscala() { return !!state.bg && !aEscala(state.bg); }
+  // unir una que ya tiene sus pies con otra que no daría un largo que no es de nadie (al soldar, o al dibujar una encima)
+  function mezclaPies(a, b) { return sinPies(a) !== sinPies(b); }
+  function paredesDe() { var r = {}; state.walls.forEach(function (w) { r[w.id] = w; }); return r; }
+  function planoDe(k, e, pared) {
+    if (k === 'openings') return (pared[e.wallId] || e).plano;
+    if (k === 'countCats') return e.moldeRect ? e.moldeRect.plano : undefined;
+    if (k === 'escaneos') { var id = (e.ids || []).filter(function (x) { return pared[x]; })[0]; return id ? pared[id].plano : PL_NINGUNO; }
+    return e.plano;
+  }
+  // cuántas cosas dibujadas no van con este plano: ya tienen sus pies (`cual`: solo las de ese)
+  function conSusPies(cual) {
+    var pared = paredesDe(), n = 0;
+    DIBUJADO.concat('openings').forEach(function (k) { (state[k] || []).forEach(function (e) { var p = planoDe(k, e, pared); if (cual ? p === cual : p > 0) n++; }); });
+    return n;
+  }
+  function haySueltas() { return DIBUJADO.some(function (k) { return (state[k] || []).some(function (e) { return e.plano === undefined; }); }); }      // ¿hay algo que sí es de este plano?
+  function parecido(a, b, tol) { return a > 0 && b > 0 && Math.abs(a / b - 1) <= tol; }
+  function mismaForma(m, b) { return parecido(m.w / m.h, b.w / b.h, 0.01); }
+  // un marco (o un plano) con la escala puesta. `sf` o `scaleFactor` sin `cal`: una obra de antes
+  function aEscala(m) { return !!m && !!(m.cal || m.sf || m.scaleFactor); }
+  function mismoSitio(m, b) { return m.w > 0 && Math.abs(m.x - b.x) < 0.02 && Math.abs(m.y - b.y) < 0.02 && parecido(m.w, b.w, 0.01) && mismaForma(m, b); }
+  // la misma escala en un papel casi igual: cambió el margen, no el tamaño (una media hoja a la misma escala, en cambio, está mal puesta)
+  function otroMargen(m, b) { return parecido(m.w / papelAncho(m), b.w / papelAncho(b), 0.005) && parecido(papelAncho(m), papelAncho(b), 0.1); }
+  /* Cambió el plano de la hoja (entró otro, se quitó, o Ctrl+Z trajo lo dibujado sobre otro). `era` = el fondoDePaso del que
+     había (null = no había). Aquí se apunta de quién es lo que no lo decía. */
+  function ponDueno(era) {
+    var b = state.bg, tenia = aEscala(era);
+    if (era) piesDeParedes();
+    // lo que se midió sobre un plano sin escala vale mientras el que entra sea la misma hoja (o su media hoja): en otro papel, no
+    otroPapel = era && b && !tenia && papelAncho(era) && papelAncho(b) && !mismaForma(era, b) ? conLargoSinPies(era.w / era.h) : 0;
+    if (tenia) {
+      cadaPieza(function (e) { delete e.ancla; });                  // ya está donde va
+      marcaPlano(undefined, PL_ANTES);
+      marcoAntes = DIBUJADO.concat('guia').some(function (k) { return (state[k] || []).length > 0; }) ? era : null;
+    } else if (era && !b) { if (papelAncho(era)) conLargoSinPies(era.w / era.h); marcaPlano(undefined, PL_PEND); }      // de un plano sin escala, que se quita (y se recuerda en qué papel se dibujó)
+    else if (!era && b) { marcaPlano(undefined, PL_NINGUNO); marcaPlano(PL_PEND); }      // lo de la hoja en blanco tiene sus pies; lo que esperaba plano va con este
+    if (!b || !aEscala(b)) return;
+    // (al deshacer) el plano de ahora ya está a escala: lo que todavía no tenía pies toma los que le tocan, como si se le pusiera ahora
+    if (!tenia) { var v = era || { x: 0, y: 0, w: 600, h: 600 }, n = { x: b.x, y: b.y, w: b.w, h: v.h * b.w / v.w }; reencajaParte(v, n); vaPorSuCentro(v, n); }
+    caeEnSuSitio(b);
+  }
+  var otroPapel = 0;               // cuántas cosas con largo venían de un plano sin escala de otro papel (preguntaRevision lo dice)
+  // y cuáles son: id → la forma del papel en que se dibujó. Se repite al poner la escala mientras sigan ahí, si el plano no es de esa forma
+  var porMedir = {};
+  function cadaLargo(f) { ['walls', 'areas', 'dims', 'wires'].forEach(function (k) { (state[k] || []).forEach(f); }); }
+  function conLargoSinPies(forma) { var n = 0; cadaLargo(function (e) { if (e.plano === undefined || e.plano === PL_PEND) { n++; porMedir[e.id] = porMedir[e.id] || forma; } }); return n; }
+  function faltaMedir() { var n = 0, b = state.bg; cadaLargo(function (e) { if (porMedir[e.id] && e.plano === undefined && !parecido(porMedir[e.id], b.w / b.h, esImagen(b) ? 0.03 : 0.01)) n++; }); return n; }
+  function midelaOtraVez(n) { return n ? 'Mide otra vez ' + n + ' cosa(s): se dibujaron sin escala sobre otro tamaño de papel' : ''; }
+  function cambioDePlano(era) { cruceDicho = null; ponDueno(era); }
+  // el plano quedó donde el de antes, y a su tamaño: desde aquí todo es de este plano
+  function caeEnSuSitio(b) {
+    if (!marcoAntes || !mismoSitio(marcoAntes, b)) return false;
+    marcaPlano(PL_ANTES); marcoAntes = null; return true;
+  }
+  /* Lo que ya tiene sus pies aunque no lo diga: las paredes de un escaneo de una obra de antes, con su nombre y sus SQ FT (si una
+     versión vieja no las escaló con el plano: e.esc), y la cota que va de esquina a esquina de paredes que ya los tienen. */
+  function piesDeParedes() {
+    var de = {}, nom = {}, caja = [Infinity, Infinity, -Infinity, -Infinity], P = [];
+    (state.escaneos || []).forEach(function (e) { if (!e.esc) nom[e.nombre] = 1; (e.ids || []).forEach(function (id) { if (id) de[id] = !e.esc; }); });
+    state.walls.forEach(function (w) {
+      if (w.plano === undefined && (w.id in de ? de[w.id] : Array.isArray(w.f38))) {
+        w.plano = PL_NINGUNO;
+        caja = [Math.min(caja[0], w.x1, w.x2), Math.min(caja[1], w.y1, w.y2), Math.max(caja[2], w.x1, w.x2), Math.max(caja[3], w.y1, w.y2)];
+      }
+      if (w.plano > 0) P.push([w.x1, w.y1, w], [w.x2, w.y2, w]);
+    });
+    if (caja[2] > caja[0]) state.texts.forEach(function (t) {
+      if (t.plano === undefined && (nom[t.text] || / SQ FT$/.test(t.text)) && t.x > caja[0] && t.x < caja[2] && t.y > caja[1] && t.y < caja[3]) t.plano = PL_NINGUNO;
+    });
+    var punta = function (x, y) { return P.filter(function (q) { return Math.hypot(q[0] - x, q[1] - y) <= 0.75 * (q[2].t || 4.5) + 0.5; })[0]; };
+    if (P.length) state.dims.forEach(function (d) { var a = d.plano === undefined && punta(d.x1, d.y1), c = a && punta(d.x2, d.y2); if (c) d.plano = Math.min(a[2].plano, c[2].plano); });
+  }
+  /* Lo que entra con pies de verdad (un escaneo, un DXF, un plano leído de una foto) no es del plano que haya puesto: se apunta
+     al terminar, y también si la importación cambia de hoja (varios pisos: syncSheet). En una hoja sin plano no hace falta. */
+  var entrando = null;
+  function apuntaEntrando() { if (entrando && (state.bg || marcoAntes)) cadaPieza(function (e) { if (!entrando.has(e) && e.plano === undefined) e.plano = PL_NINGUNO; }); }
+  function conPiesDeVerdad(f) {
+    if (entrando) return f();
+    entrando = new Set(); cadaPieza(function (e) { entrando.add(e); });
+    try { return f(); } finally { apuntaEntrando(); entrando = null; }
+  }
+  // el marco guardado con la hoja: solo números y textos cortos
+  function saneaMarco(m) {
+    var r = {}; if (!m || typeof m !== 'object') return null;
+    ['x', 'y', 'w', 'h', 'opacity', 'cal', 'sf', 'paperW', 'paperH', 'uu'].forEach(function (k) { if (m[k] != null && isFinite(+m[k])) r[k] = +m[k]; });
+    ['sena', 'papel', 'pdf'].forEach(function (k) { if (typeof m[k] === 'string') r[k] = m[k].slice(0, 80); });
+    return aEscala(r) && r.w > 0 && r.h > 0 && isFinite(r.x) && isFinite(r.y) ? r : null;
+  }
+  // reencajaAlFondo, pero solo con lo que es de `cual` (sin él, lo de este plano). Se aparta lo demás y luego vuelve a su orden
+  function reencajaParte(v, n, cual) {
+    var todo = {}, pared = paredesDe(), rojo = state.bg2, K = DIBUJADO.concat(['openings', 'panels', 'guia', 'huecos', 'escaneos', 'countCats']), cnt;
+    K.forEach(function (k) { todo[k] = state[k]; state[k] = (state[k] || []).filter(function (e) { return e && planoDe(k, e, pared) === cual; }); });
+    if (rojo && rojo.plano !== cual) state.bg2 = null;
+    try { cnt = reencajaAlFondo(v, n); } finally { K.forEach(function (k) { state[k] = todo[k]; }); state.bg2 = rojo; invalidaOps(); }
+    return cnt;
+  }
+  /* El plano acaba de cambiar de tamaño (del marco v al de ahora) al ponerle la escala o calibrarlo. Lo suyo va con él, y lo que
+     ya tenía sus pies se queda quieto. Devuelve cuántas cosas fueron y cuántas se quedaron, qué avisar, y si es la misma hoja en
+     otro papel, en `otra` la escala que le toca (este es el chico) o en `mal` cuántas cosas pueden tener mal los pies (el chico era el
+     de antes). El cajetín dice la escala de la hoja grande, y en la chica sigue diciendo la misma: la que miente es la chica. */
+  function llevaLoDibujado(v, estaba) {
+    piesDeParedes();
+    var b = state.bg, quedan = conSusPies(), van, con, quietas, ojo = '', otra = null, mal = 0, m = marcoAntes = quedan ? marcoAntes : null;
+    if (m) { b.x = m.x; b.y = m.y; }
+    van = reencajaParte(v, b); con = vaPorSuCentro(v, b); quietas = quedan - con;
+    if (m && !caeEnSuSitio(b) && mismaForma(m, b) && !otroMargen(m, b)) {
+      // (Calibrada con dos puntos, manda la medida, no el cajetín. Si es la grande y mide lo mismo que dice el cajetín de la chica, la que miente es la chica)
+      var f = escritaDe(b), fm = escritaDe(m), pm = papelAncho(m), pb = papelAncho(b), k = ' ×' + +(b.w / m.w).toFixed(3);
+      if (f && pb < pm * 0.99) otra = BG_SCALES.filter(function (s) { return parecido(s[0], m.w / pb, 0.01); })[0] || null;
+      else if (fm && pb > pm * 1.01 && (f ? f === fm : parecido(b.w / pb, fm, 0.01))) mal = conSusPies(PL_ANTES);
+      ojo = '⚠ ' + (mal ? 'Lo de antes (' + mal + ') puede estar ' + vecesMal(m.w / b.w) + ', si es la misma hoja: el cajetín vale para la grande, que es esta. Este plano quedó' + k + ' del de antes'
+        : (otra ? '¿La misma hoja? Es ' + escalaCorta(otra[0]) + ', no ' + escalaCorta(f) + ': cambió el papel. Quedó' : 'Este plano quedó') + k + ' del de antes. Lo dibujado (' + quedan + ') se quedó con sus pies.' + (otra ? '' : ' Mira que caiga bien'));
+    }
+    if (estaba && van && !otra && !mal) ojo = ojoLargo(v, b, quedan) || ojo;
+    var falta = midelaOtraVez(faltaMedir()); if (falta) ojo = '⚠ ' + falta + (ojo ? '. ' + ojo.slice(2) : '');
+    return { van: van, quedan: quedan, ojo: ojo, otra: otra, mal: mal, deAntes: m, txt: (quietas ? ' Lo dibujado (' + quietas + ') se quedó en su sitio, con sus pies: mira que caiga bien sobre este plano.' : '') +
+      (van ? quedan ? ' Lo puesto sobre este plano (' + van + ') se movió con él.' : ' Lo dibujado (' + van + ') se movió con el plano.' : '') + (con ? ' Lo que pegaste o arrastraste (' + con + ') fue con él, con los mismos pies.' : '') };
+  }
+  // la escala escrita de un plano (o de un marco), si todavía es la que manda: calibrado después con dos puntos, ya no (0)
+  function escritaDe(q) { var f = q.scaleFactor || q.sf, p = papelAncho(q); return f > 0 && p > 0 && parecido(q.w / p, f, 0.005) ? f : 0; }
+  function vecesMal(k) { return parecido(k, 0.5, 0.01) ? 'a la mitad' : '×' + +k.toFixed(3); }
+  /* (repaso de F52, 22/12/2026) LO QUE SE PONE ENCIMA DEL PLANO Y YA TRAÍA SUS PIES. Se pegó (de otra hoja), o se arrastró hasta ahí (lo
+     de antes): donde se ve es donde va, y si luego cambia la escala tiene que seguir en ese punto del plano. Se quedaba quieto, y al
+     ponerle la escala las marcas se iban a la esquina.
+       · Una marca, un símbolo, un texto o una nota no tienen largo: desde ahora son de este plano.
+       · Una ruta o una medida sí: no cambia de largo, y va con el plano por el centro de lo que se puso junto (vaPorSuCentro).
+     `lejos` = cuánto se corrió. Un roce no cuenta (menos de la vigésima parte del plano), ni lo que cae fuera de él, ni lo que está
+     con paredes que ya tienen sus pies (el cuarto de un escaneo y lo suyo no se separan). */
+  function acomoda(refs, lejos) {
+    var b = state.bg, conPiesYa = function (e) { return !!e && e.plano > 0; };
+    if (!b || !(lejos * 20 > b.w) || refs.some(function (r) { return r.kind === 'wall'; })) return;
+    var P = refs.map(entityOf).filter(conPiesYa), c = cajaDePiezas(P), hoja = [b.x, b.y, b.x + b.w, b.y + b.h], cx = c && (c[0] + c[2]) / 2, cy = c && (c[1] + c[3]) / 2;
+    if (!c || !dentroDe(hoja, cx, cy) || dentroDe(cajaDePiezas(state.walls.filter(conPiesYa)), cx, cy)) return;
+    // (un conteo más grande que el plano viene a escala y todavía no cabe: ese no se separa)
+    var sinLargo = P.every(function (e) { return !e.pts && e.x1 == null; }) && dentroDe(hoja, c[0], c[1]) && dentroDe(hoja, c[2], c[3]), g = uid();
+    P.forEach(function (e) { if (sinLargo) ponPlano(e); else e.ancla = g; });
+  }
+  function puntosDePieza(e) { return e.pts || (e.x1 != null ? [[e.x1, e.y1], [e.x2, e.y2]] : e.x == null ? [] : e.tx == null ? [[e.x, e.y]] : [[e.x, e.y], [e.tx, e.ty]]); }
+  function cajaDePiezas(L) {
+    var c = [Infinity, Infinity, -Infinity, -Infinity];
+    L.forEach(function (e) { puntosDePieza(e).forEach(function (q) { c = [Math.min(c[0], q[0]), Math.min(c[1], q[1]), Math.max(c[2], q[0]), Math.max(c[3], q[1])]; }); });
+    return c[2] >= c[0] ? c : null;
+  }
+  function dentroDe(c, x, y) { return !!c && x >= c[0] && x <= c[2] && y >= c[1] && y <= c[3]; }
+  function corridaDe(o, e) { var a = puntosDePieza(o)[0], b = e && puntosDePieza(e)[0]; return a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0; }
+  function correPieza(e, dx, dy) {
+    if (e.pts) e.pts = e.pts.map(function (q) { return [q[0] + dx, q[1] + dy]; });
+    else if (e.x1 != null) { e.x1 += dx; e.y1 += dy; e.x2 += dx; e.y2 += dy; }
+    else if (e.x != null) { e.x += dx; e.y += dy; if (e.tx != null) { e.tx += dx; e.ty += dy; } }
+  }
+  // el plano pasó del marco v al n: lo que se acomodó encima con sus pies va con él, cada grupo entero y sin estirarse. Devuelve cuántas cosas
+  function vaPorSuCentro(v, n) {
+    var G = {}, cnt = 0;
+    cadaPieza(function (e) { if (e.ancla && e.plano > 0) { (G[e.ancla] = G[e.ancla] || []).push(e); cnt++; } });
+    Object.keys(G).forEach(function (g) {
+      var c = cajaDePiezas(G[g]); if (!c) return;
+      var va = function (q, a, l, a2, l2) { return Math.round((a2 + (q - a) * l2 / l - q) * 100) / 100; }, dx = va((c[0] + c[2]) / 2, v.x, v.w, n.x, n.w), dy = va((c[1] + c[3]) / 2, v.y, v.h, n.y, n.h);
+      G[g].forEach(function (e) { correPieza(e, dx, dy); });
+    });
+    return cnt;
+  }
+  /* (repaso de F52) Se estiró una pieza que ya traía sus pies, y el plano todavía no tiene escala: medía 8' con la escala de antes
+     y 24' sobre este dibujo, y se quedaba con los 8' sin decir nada. Va con el plano, que es donde se está ajustando; y se
+     pregunta, por si lo bueno es el número que marca. (comprobación de la v36.M) Con el plano ya a escala no hay nada que preguntar: el
+     número sale de este dibujo y es de este plano, y si la escala estaba mal cambia con él. Esc no es «Son 8'»: va con el plano. */
+  function preguntaEstirada(e) {
+    if (e) delete porMedir[e.id];
+    if (!e || !(e.plano > 0) || !state.bg) return;
+    var b = state.bg, p = e.plano, g = e.ancla, mide = e.pts && !e.open ? (areaDe(e) / 144).toFixed(1) + ' sq ft' : fmtFtIn(e.pts ? perimDe(e) : state.wires.indexOf(e) >= 0 ? wireLen(e) : Math.hypot(e.x2 - e.x1, e.y2 - e.y1));
+    ponPlano(e); piesDeParedes();
+    if (e.plano > 0) { if (g) e.ancla = g; return; }         // la pared de un escaneo, o una cota de esquina a esquina: sus pies son de verdad
+    if (aEscala(b)) return;
+    uiDialog('Este plano todavía no tiene escala\n\nLo que estiraste ya traía sus pies, y ahora marca ' + mide + '.\n\n«Va con el plano»: lo ajustaste a este dibujo. Sus pies salen cuando le pongas la escala.\n«Son ' + mide + '»: ese es el largo bueno, y no cambia.\n\nDeshacer (Ctrl+Z) lo deja como estaba.', { okTxt: 'Va con el plano', cancelTxt: 'Son ' + mide, esc: true }, function (si) {
+      if (si || state.bg !== b) return;
+      e.plano = p; if (g) e.ancla = g; scheduleAutosave(); showProps();
+    });
+  }
+  // r va pegado a lo que se movió del marco v al n
+  function vaCon(r, v, n) {
+    if (v.x === n.x && v.y === n.y && v.w === n.w && v.h === n.h) return;
+    var sx = n.w / v.w, sy = n.h / v.h, c = function (q) { return Math.round(q * 100) / 100; };
+    r.x = c(n.x + (r.x - v.x) * sx); r.y = c(n.y + (r.y - v.y) * sy); r.w = r.w * sx; r.h = r.h * sy;
+  }
+  // y el segundo fondo también, pero sin perder su forma: el azul puede ser una foto que cambió más a lo alto que a lo ancho (F53)
+  function vaRojo(v, n) { var r = state.bg2; if (r && r.w > 0) { var f = r.h / r.w; vaCon(r, v, n); r.h = r.w * f; } }
+  /* Se acaba de importar un plano encima de otro que estaba a escala, con cosas dibujadas. Si mide lo mismo, casi siempre es
+     la revisión de la misma hoja: se ofrece dejarla en su sitio y a su escala. Todo va en el mismo paso de Ctrl+Z que la
+     importación. */
+  var cbRevision = null;
+  function preguntaRevision() {
+    if (cbRevision && askCb === cbRevision) askClose(false);     // entró otro plano con la pregunta del anterior abierta: esa ya no vale
+    var m = marcoAntes, b = state.bg, ojo = haySueltas() ? '⚠ Ponle la escala a este plano: lo que no tenía escala va con él, y lo demás se queda con sus pies' : '⚠ Lo dibujado no se mueve: se queda con sus pies. Ponle la escala a este plano';
+    // (repaso de F52) 6" de un papel no son 6" del otro: con la escala puesta salía 28' donde eran 24', sin decir nada
+    var repite = midelaOtraVez(otroPapel);
+    if (!b || !m && !conSusPies()) { if (b && repite) setHint('⚠ ' + repite); return; }
+    if (repite) ojo = '⚠ ' + repite + '. ' + ojo.slice(2);
+    // (F53) la foto de una hoja no tiene la forma exacta del papel: hasta un 3 %, como noCuadraPapel
+    if (!(m && parecido(papelAncho(m), papelAncho(b), 0.005) && parecido(m.paperH / m.paperW, b.paperH / b.paperW, m.papel ? 0.03 : 0.005))) { setHint(ojo); return; }
+    var esta = cbRevision = function (si) {
+      if (cbRevision === esta) cbRevision = null;
+      if (state.bg !== b || marcoAntes !== m) { if (si) setHint('⚠ Ese plano ya cambió: ábrelo otra vez'); return; }
+      if (!si) { setHint(ojo); return; }
+      var v = { x: b.x, y: b.y, w: b.w, h: b.h };
+      vuelveFondo(b, m); b.cal = 1;
+      if (!m.pdf) b.h = b.w * b.paperH / b.paperW;       // (F53) el de antes era una foto: el alto, el de este papel (el de la foto no es exacto)
+      var van = reencajaParte(v, b) + vaPorSuCentro(v, b); marcaPlano(PL_ANTES); marcoAntes = null;       // lo que se puso sobre un plano sin escala, entre los dos, va con este
+      setTool('select'); refresh(); refreshCounts(); zoomFit(); scheduleAutosave();
+      // (la medida de prueba queda dibujada: si el plano no era a esa escala, se quedaba ahí con un número falso)
+      setHint((repite ? '⚠ ' + repite + '. ' : '✔ ') + 'Mismo sitio y misma escala. Mide algo conocido y borra esa medida. Si no da, o las marcas no caen bien, ábrelo otra vez y contesta «No».' + (van ? ' Lo puesto sin escala (' + van + ') se movió con él.' : ''));
+    };
+    uiDialog('¿Este plano es una revisión del que había?\n\nMide lo mismo que el de antes, que ya estaba a escala.\n\n«Sí»: queda en el mismo sitio y a la misma escala, y lo que dibujaste sigue donde estaba. Después mide algo conocido para comprobarlo, y borra esa medida.\n«No»: entra sin escala. Lo que dibujaste tampoco se mueve: se queda con los mismos pies.', { okTxt: 'Sí, es una revisión', cancelTxt: 'No, es otro plano' }, cbRevision);
   }
   /* (G11 · S9 · E7, 22/12/2026) importar un escaneo pasa la obra de 1/4" a 1/8" (f37Precision) y Ctrl+Z quitaba las
      paredes, pero la dejaba en 1/8". El paso de ESA importación lleva [antes, después]: deshacer lo devuelve y rehacer
@@ -1804,8 +2073,21 @@
     state.guia = o.guia || [];
     state.huecos = o.huecos || [];
     state.escaneos = o.escaneos || [];
-    if (state.bg && o.bgMeta) { state.bg.x = o.bgMeta.x; state.bg.y = o.bgMeta.y; state.bg.w = o.bgMeta.w; state.bg.h = o.bgMeta.h; state.bg.opacity = o.bgMeta.opacity; }
-    if (state.bg2 && o.bg2Meta) { state.bg2.x = o.bg2Meta.x; state.bg2.y = o.bg2Meta.y; state.bg2.w = o.bg2Meta.w; state.bg2.h = o.bg2Meta.h; state.bg2.opacity = o.bg2Meta.opacity; }
+    // (F49) el tamaño, el sitio y la escala, solo al plano del que son
+    var senaB = senaDeFondo(state.bg), senaP = o.bgMeta ? o.bgMeta.sena : '', cruza = '', suyo = esDeEstePlano(o.bgMeta, senaB), era = state.bg && { x: state.bg.x, y: state.bg.y, w: state.bg.w, h: state.bg.h };
+    if (suyo) { if (state.bg) vuelveFondo(state.bg, o.bgMeta); cruceDicho = null; }
+    else {
+      // se dice al cruzar el cambio, no en cada paso (lo principal delante: en el iPad de pie se ven unas 35 letras)
+      if (senaP && cruceDicho !== senaB + '>' + senaP) cruza = 'Deshecho. El plano de antes no vuelve: ábrelo otra vez';
+      else if (!senaP && !cruceDicho) cruza = 'Deshecho. Así no se quita el plano: Plano y capas → «Quitar el plano de fondo»';
+      cruceDicho = senaB + '>' + senaP;
+    }
+    marcoAntes = o.marco || null;
+    var rojo = state.bg2, rojoYa = rojo && o.bg2Meta && o.bg2Meta.sena === rojo.sena;
+    if (rojoYa) vuelveFondo(rojo, o.bg2Meta);
+    else if (rojo && suyo && era && era.w > 0) vaRojo(era, state.bg);    // el rojo se puso después de ese paso: sigue al azul
+    // lo dibujado de ese paso es del plano de ese paso (el rojo puesto después, no)
+    if (!suyo) { if (!rojoYa) state.bg2 = null; try { ponDueno(o.bgMeta); } finally { state.bg2 = rojo; } }
     limpiaHuerfanas();      // aberturas cuya pared ya no existe
     // (auditoría texto 03/09) la selección sobrevive si la pieza sigue ahí:
     // Ctrl+Z escribiendo en Propiedades te sacaba del cuadro y había que
@@ -1814,15 +2096,19 @@
     sel = keepSel; selGroup = null;
     refresh();
     scheduleAutosave();            // (auditoria 31/08) deshacer tambien es un cambio que hay que guardar
+    return cruza;
   }
+  var cruceDicho = null;           // de qué cambio de plano ya se avisó («el de ahora>el de antes»)
   function undo() {
+    if (parteEd) { setHint(PARTE_SIN_DESHACER); return; }      // (N24-2) lo cambiaba por detrás del marco de «una parte», y el plano se corría
     if (!undoStack.length) return;
     var s = undoStack.pop(), pr = precDeSnap(s);
     redoStack.push(snapshot(pr));
     if (pr) precSalta(pr[1], pr[0]);
-    applySnap(s); setHint('Deshecho');
+    setHint(applySnap(s) || 'Deshecho');
   }
   function redo() {
+    if (parteEd) { setHint(PARTE_SIN_DESHACER); return; }
     if (!redoStack.length) return;
     var s = redoStack.pop(), pr = precDeSnap(s);
     undoStack.push(snapshot(pr));
@@ -1892,12 +2178,13 @@
   // hoja (PDF). Sin fondo, 100% = como antes (pulgadas reales de la obra).
   function zoomPct() {
     var bg = state.bg;
-    if (bg && bg.paperW && bg.w) return Math.round(view.z * bg.w / bg.paperW / 96 * 100);
+    if (papelAncho(bg) && bg.w) return Math.round(view.z * bg.w / papelAncho(bg) / 96 * 100);
     return Math.round(view.z * 100);
   }
   function applyView() {
     G.world.setAttribute('transform', 'translate(' + view.tx + ' ' + view.ty + ') scale(' + view.z + ')');
     if (typeof pintaFlot === 'function') pintaFlot();
+    if (parteEd) pintaParte();
     var zl = $('#zoomLabel'); if (zl) zl.textContent = zoomPct() + '%';
     if (typeof scheduleHires === 'function') scheduleHires();
   }
@@ -2059,7 +2346,7 @@
     var mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2;
     for (var i = 0; i < state.walls.length; i++) {
       var h = state.walls[i];
-      if (h === w || famTipo(h.type) !== famW) continue;
+      if (h === w || famTipo(h.type) !== famW || mezclaPies(h, w)) continue;
       var hL = Math.hypot(h.x2 - h.x1, h.y2 - h.y1);
       if (hL < 6) continue;
       var hx = (h.x2 - h.x1) / hL, hy = (h.y2 - h.y1) / hL;
@@ -3418,12 +3705,13 @@
   var bImanes = $('#btnImanes');
   if (bImanes) bImanes.addEventListener('click', function () { setImanes(!imanesOn); });
   function wantOrtho(ev) { return orthoOn || (ev && ev.shiftKey); }
-  // medir/cotas/calibrar: si la línea va CASI recta, se endereza sola (como
+  // medir/cotas: si la línea va CASI recta, se endereza sola (como
   // Bluebeam) — con ORTHO o Shift el candado es total
   function autoStraight(p, ev) {
     if (!(drawing && drawing.mode === 'twopoint')) return p;
     if (wantOrtho(ev)) return orthoLock(drawing.a, p);
-    if (drawing.kind === 'measure' || drawing.kind === 'dim' || drawing.kind === 'calibrate') {
+    // (22/12/2026) al calibrar, no: la distancia es entre los dos puntos que tocó. En una foto un poco girada, enderezar metía hasta un 1.3 %
+    if (drawing.kind === 'measure' || drawing.kind === 'dim') {
       return orthoSnap(drawing.a, p);
     }
     return p;
@@ -6291,6 +6579,7 @@
     var tok = ++hiresTok;
     var b = state.bg, rec = pdfLive[state.curSheet];
     if (b && !rec && b.pdfId) loadPdfLive(b);
+    mideRec(rec);      // (F50) una vez por hoja que se ve: su /UserUnit, por si a un plano viejo se le pone la escala escrita
     if (!b || !rec || b.origUrl) return hiresClear();  // sin PDF vivo o con "Solo líneas"
     var basePx = b.pxW || 4096;
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -6531,6 +6820,7 @@
     refreshCounts(); showProps();
     if (typeof renderMarcas === 'function') renderMarcas();   // la Lista de marcas, si está abierta
     if (typeof pintaRutasSiAbierto === 'function') pintaRutasSiAbierto();   // el panel Rutas, si está abierto
+    if (parteEd) pintaParte();
   }
 
   /* ---------------- hit testing ---------------- */
@@ -6780,7 +7070,7 @@
     ruta: 'RUTA DE CONDUIT: clic en cada quiebre del recorrido · doble clic o Enter para terminar · el ▾ elige el tipo de tubo',
     line: 'LÍNEA: clic en el inicio y clic en el final · SHIFT = recta a 0/45/90 · el tipo de línea y la punta se eligen en el ▾ o en Propiedades',
     homerun: 'CORRIDA: clic donde empieza y sigue marcando por donde va el tubo · doble clic o Enter termina · sale con el MISMO ckt que la anterior; el número se cambia en el ▾ o en Propiedades',
-    cloud: 'NUBE DE REVISIÓN: clic en una esquina y clic en la opuesta · combínala con Callout para la nota',
+    cloud: 'NUBE DE REVISIÓN: clic en una esquina y clic en la opuesta · combínala con Nota (L) para escribirle al lado',
     wire: 'CABLEADO / TUBERÍA: elige el material arriba en Propiedades (EMT, PVC, underground, recta o en L) y luego clic en el primer equipo y clic en el segundo',
     leader: 'NOTA: clic donde apunta la flecha · clic donde va el texto · escribe la nota (ej: GFI, Fridge Outlet)',
     door: 'Toca una pared para colocar la puerta · luego ajusta ancho y abatimiento en Propiedades',
@@ -6793,9 +7083,10 @@
     leyenda: 'LEER LA LEYENDA: encierra con dos toques la TABLA DE SÍMBOLOS del ingeniero (solo la tabla) y el cerebro te saca las categorías del Count ya nombradas',
     cuenta: 'CUÉNTAME LOS DEVICES: encierra con dos toques la zona del plano (esquina y esquina) y el cerebro marca cada símbolo de tus categorías · Esc para salir',
     notas: 'LEE LAS NOTAS: encierra con dos toques el bloque de notas del ingeniero (esquina y esquina) y el cerebro las transcribe y saca los «cuidado con esto» · Esc para salir',
+    parte: 'UNA PARTE: toca una esquina y luego la de enfrente · con el marco puesto, ajústalo con sus puntos · Esc vuelve al cuadro',
     count: 'COUNT: toca cada pieza para contarla — el ▾ del botón elige QUÉ cuentas · Esc para salir',
     text: 'Clic donde quieras colocar el texto',
-    calibrate: 'CALIBRAR: clic en dos puntos del plano de fondo cuya distancia real conozcas',
+    calibrate: 'ESCALA: clic en dos puntos del plano de fondo cuya distancia real conozcas',
     place: 'Clic para colocar · R para rotar 45° · Esc para terminar'
   };
   /* La barra de abajo dice cómo va la cosa. La guía de la casa pide punto de
@@ -6823,14 +7114,19 @@
   }
 
   function setTool(t) {
+    /* (N24-2) con el marco de «una parte» a medias, la manita mueve el plano sin perderlo y la flecha vuelve a marcar.
+       Cualquier otra herramienta lo deja, sin volver al cuadro. */
+    if (parteEd && t === 'select' && tool === 'pan') t = 'parte';
+    if (parteEd && t !== 'parte' && t !== 'pan') parteDeja();
     if (typeof sumandoSel !== 'undefined' && sumandoSel && t !== 'select') ponSumando(false);
     // por aquí pasan TODAS: barras, desplegables, atajos de teclado, Mi cofre
     if (typeof marcaTocada === 'function') marcaTocada(t);
     /* (comprobación N23) la cota o la medida recién dibujada queda escogida: al pasar a otra herramienta de dibujar se
        suelta, para que salga el panel de esa (la lista de materiales de Cable). Con Seleccionar, Mover, el pincel, o
        entre Cota y Medir, sigue escogida. */
-    if (HERR_COTA[tool] && !HERR_COTA[t] && t !== 'select' && t !== 'pan' && t !== 'match' && sel && sel.kind === 'dim') { sel = null; renderSel(); }
-    if (!HERR_COTA[t]) cotasNuevas = [];
+    // (y con el marco de «una parte», que devuelve la herramienta al acabar)
+    if (HERR_COTA[tool] && !HERR_COTA[t] && t !== 'select' && t !== 'pan' && t !== 'match' && t !== 'parte' && sel && sel.kind === 'dim') { sel = null; renderSel(); }
+    if (!HERR_COTA[t] && t !== 'parte') cotasNuevas = [];
     cotaTocada = null;
     tool = t;
     if (t !== 'place') placingKey = null;
@@ -6842,7 +7138,7 @@
     svg.className.baseVal = 'mxp tool-' + t + (eqNameOff ? ' sinEqName' : '');
     if (!sel && !selGroup) showProps();   // Cable muestra su lista de materiales
     setHint(HINTS[t] || '');
-    if (t === 'calibrate' && !state.bg) setHint('CALIBRAR: primero importa un plano de fondo con el botón «Abrir»');
+    if (t === 'calibrate' && !state.bg) setHint('ESCALA: primero importa un plano de fondo con el botón «Abrir»');
     /* MATCHPROP como en AutoCAD: si ya tienes una marca escogida, entrar al
        pincel COGE SU FORMATO — no te hace tocarla otra vez. */
     if (t !== 'match') pincelCogeOrigen = false;
@@ -6863,7 +7159,8 @@
         setHint('Pincel cargado con el formato de ' + formatoClip.nom + ' — toca las que quieras dejar iguales · SHIFT+toque cambia el origen');
       }
     }
-    if (typeof pintaFlot === 'function') pintaFlot();   // con Cota o Medir no sale; al volver a Seleccionar, sí
+    if (typeof pintaFlot === 'function') pintaFlot();   // con una herramienta de dibujar no sale; al volver a Seleccionar, sí
+    if (parteEd) pintaParte();
   }
   var HERR_COTA = { dim: 1, measure: 1 };
   var cotasNuevas = [];    // las dibujadas desde que se puso Cota o Medir, en orden: Supr las va quitando de la última a la primera
@@ -6893,7 +7190,11 @@
       pinch = { d: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y), mx: (a[0].x + a[1].x) / 2, my: (a[0].y + a[1].y) / 2, view: { tx: view.tx, ty: view.ty, z: view.z } };
       // la polilínea/pared a medio trazar sobrevive al zoom (antes se perdían
       // todos los vértices al pellizcar)
-      if (drawing && drawing.mode !== 'wallchain' && drawing.mode !== 'areachain') drawing = null;
+      // (N24-2) la primera esquina de «una parte» también: se acerca el plano para atinar en la segunda
+      if (drawing && drawing.mode === 'parte' && drawing.puesta) { drawing.abajo = false; drawing.b = null; }
+      else if (drawing && drawing.mode !== 'wallchain' && drawing.mode !== 'areachain') drawing = null;
+      if (drag && drag.mode === 'parte' && parteEd) parteEd.r = drag.r0;     // el marco que se movió con el primer dedo vuelve a su sitio
+      if (parteEd) pintaParte();
       // un arrastre a medias se CIERRA (queda en el historial), no se abandona
       if (drag) onDragEnd();
       drag = null; G.prev.innerHTML = '';
@@ -6998,6 +7299,7 @@
     dragPend = null;
     ptrs.delete(ev.pointerId);
     if (ptrs.size < 2) pinch = null;
+    if (drawing && drawing.mode === 'parte' && drawing.abajo) parteUp(ev);
     if (drag) { onDragEnd(); }
     svg.classList.remove('panning');
   }
@@ -7036,6 +7338,7 @@
   svg.addEventListener('dblclick', function (ev) {
     if (drawing && drawing.mode === 'wallchain') { finishWallChain(); return; }
     if (drawing && drawing.mode === 'areachain') { finishAreaChain(); return; }
+    if (tool === 'parte') return;
     var p = screenToWorld(ev.clientX, ev.clientY);
     var h = hitTest(p);
     if (h && h.kind === 'text') {
@@ -7069,6 +7372,7 @@
   /* ---------------- lógica por herramienta ---------------- */
   function onToolDown(p, ev) {
     var rawP = p;   // el toque SIN imán: para detectar qué tocó el dedo de verdad
+    if (tool === 'parte') return parteDown(rawP, ev);      // (N24-2) el marco de «una parte»
     if (SNAP_TOOLS[tool]) {
       var so = applyOsnap(p);
       if (so.sn) p = so.p;   // el snap gana sobre el ortho
@@ -7145,6 +7449,7 @@
 
   function onToolMove(p, ev) {
     if (drawing && drawing.mode === 'mover') { moverPreview(p); return; }
+    if (tool === 'parte') { parteMove(p); return; }
     var snapMark = '';
     if (SNAP_TOOLS[tool]) {
       var so = applyOsnap(p);
@@ -7486,6 +7791,10 @@
       : lista.length + ' elementos seleccionados — arrastra cualquiera para mover el grupo · Supr los borra');
     return lista.length;
   }
+  /* (F43) En el iPad la barra flotante solo sale con Seleccionar o la manita: lo que se escoge desde un PANEL (la lista de
+     marcas, «Los parecidos», las filas de «Cuéntame» y de Rutas) con una herramienta de dibujar puesta pasa a Seleccionar,
+     como ya hace tocar una fila de la lista. En la PC no hace falta: su panel de Propiedades está a la vista. */
+  function escogeDesdePanel() { if (isTouch && tool !== 'select' && tool !== 'pan') setTool('select'); }
   function rectDe(a, b) {
     return { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) };
   }
@@ -7618,6 +7927,7 @@
       setHint('⚠ La capa de eso está apagada — enciéndela en Plano y capas → Capas y vuelve a intentarlo'); abreGrupo('capas');
       return;
     }
+    escogeDesdePanel();
     var antes = base.length, n = ponSel(todos.length ? todos : base);
     var lista = Object.keys(nombres).join(', ');
     setHint(n <= antes
@@ -7680,6 +7990,7 @@
   }
 
   function onDragMove(p, ev) {
+    if (drag.mode === 'parte') { parteArrastra(p); return; }
     if (drag.mode === 'marquee') {
       drag.cur = p;
       // no se pinta hasta que el arrastre sea de verdad: así lo que se ve
@@ -8030,6 +8341,7 @@
   function onDragEnd() {
     setTimeout(pintaFlot, 0);   // el arrastre la escondía: vuelve donde quedó la pieza
     if (drag.mode === 'ink') { inkEnd(); drag = null; return; }
+    if (drag.mode === 'parte') { drag = null; pintaParte(); return; }
     if (drag.mode === 'erase') { if (drag.borrados) { pushUndo(drag.snap); refresh(); setHint('🧽 ' + drag.borrados + ' trazo(s) borrados · Ctrl+Z los devuelve'); } drag = null; return; }
     if (drag.mode === 'marquee') {
       G.prev.innerHTML = '';
@@ -8060,6 +8372,7 @@
         refresh();
       }
       pushUndo(drag.snap);
+      acomoda(drag.refs, corridaDe(drag.items[0].orig, drag.items[0].e));
       refreshCounts();
     }
     if (drag.mode === 'areaVtx') G.prev.innerHTML = '';
@@ -8083,11 +8396,13 @@
         });
         if (fueraE) { cambioE = true; setHint(fueraE + ' abertura(s) ya no cabían en la pared acortada: se quitaron'); }
       }
-      if (cambioE) { pushUndo(drag.snap); drag = null; refresh(); return; }
+      if (cambioE) { pushUndo(drag.snap); drag = null; refresh(); if (gE.len >= 2) preguntaEstirada(wE); return; }
     }
     if (drag.mode === 'move' && drag.kind === 'symbol' && drag.moved) renderSymbols();   // la capa completa, una vez, al soltar
     if ((drag.mode === 'move' || drag.mode === 'endpoint' || drag.mode === 'openJamb' || drag.mode === 'dimEnd' || drag.mode === 'wireEnd' || drag.mode === 'wireBul' || drag.mode === 'symResize' || drag.mode === 'areaVtx' || drag.mode === 'areaBul') && drag.moved) {
       pushUndo(drag.snap);
+      if (drag.mode === 'move') { if (drag.kind !== 'leader') acomoda([{ kind: drag.kind, id: drag.e.id }], corridaDe(drag.orig, drag.e)); }      // (de una nota solo se corre el texto: la punta sigue en lo que señala)
+      else if (/^(endpoint|dimEnd|wireEnd|areaVtx)$/.test(drag.mode)) preguntaEstirada(drag.wall || drag.dim || drag.wire || drag.e);
       refreshCounts(); showProps();
     }
     drag = null;
@@ -8422,22 +8737,30 @@
         if (input === null) return;
         var real = parseDist(input);
         if (!real || real <= 0) { setHint('No entendí esa medida — intenta de nuevo (ej: 4\' 6")'); return; }
-        var f = real / len;
+        // (F53) una foto que una versión de antes dejó estirada vuelve a su forma, y la distancia se cuenta ya sin estirar
+        var kAlto = sinEstirar(state.bg), estaba = !!(state.bg.cal || state.bg.scaleFactor);
+        var f = real / (kAlto === 1 ? len : Math.hypot(p[0] - a[0], (p[1] - a[1]) * kAlto));
         pushUndo();
         var viejoBg = { x: state.bg.x, y: state.bg.y, w: state.bg.w, h: state.bg.h };
+        // (F53) un pedazo de plano no mide lo que el papel que se le dijo: se olvida (las marcas del Count salían 7 veces más chicas)
+        if (esImagen(state.bg) && noCuadraPapel(state.bg)) ['paperW', 'paperH', 'papel', 'scaleFactor'].forEach(function (k) { delete state.bg[k]; });
+        // y si cuadra, su alto es el de la imagen: con el del papel, «Original» salía hasta un 1.9 % más alto
+        else if (esImagen(state.bg) && state.bg.paperW) { state.bg.papel = papelDicho(state.bg); state.bg.paperH = state.bg.paperW * formaImagen(state.bg); }
         // escala el fondo alrededor del primer punto para que la distancia coincida
-        state.bg.w *= f; state.bg.h *= f;
+        state.bg.w *= f; state.bg.h *= f * kAlto;
         state.bg.x = a[0] + (state.bg.x - a[0]) * f;
-        state.bg.y = a[1] + (state.bg.y - a[1]) * f;
-        // (v35.S) y todo lo dibujado encima —marcas, símbolos, rutas— se mueve con él
-        var nMov = reencajaAlFondo(viejoBg, state.bg);
+        state.bg.y = a[1] + (state.bg.y - a[1]) * f * kAlto;
         // queda constancia de que ESTA hoja está a escala: el takeoff lineal
         // (Rutas, E5) no vale nada sobre un plano sin calibrar, y hasta ahora
         // no había forma de saber si lo estaba
         state.bg.cal = 1;
-        renderBg(); refresh(); refreshCounts();
-        setHint('✔ Plano calibrado: esa distancia ahora mide ' + fmtFtIn(real) + '. Todo el plano quedó a escala.' + (nMov ? ' Lo dibujado (' + nMov + ') se movió con el plano.' : ''));
+        // (v35.S) y lo dibujado sobre él —marcas, símbolos, rutas— se mueve con él
+        var lleva = llevaLoDibujado(viejoBg, estaba);
+        renderBg(); refresh(); refreshCounts(); if (lleva.quedan) zoomFit();      // el plano se fue al sitio del de antes
+        setHint('✔ Plano calibrado: esa distancia ahora mide ' + fmtFtIn(real) + '. Todo el plano quedó a escala.' + lleva.txt);
         setTool('measure');
+        if (lleva.ojo || lleva.quedan) setHint(lleva.ojo || '✔ Plano calibrado.' + lleva.txt);          // (Medir pone su texto encima)
+        preguntaLaDeAntes(lleva);
       });
     }
   }
@@ -8596,13 +8919,34 @@
     if (!items.length) return;
     clipboard = {
       items: items,
-      ref: [Math.min.apply(null, xs), Math.min.apply(null, ys)]
+      ref: [Math.min.apply(null, xs), Math.min.apply(null, ys)],
+      hoja: state.sheets && state.sheets[state.curSheet], fondo: fondoDePaso(state.bg, senaDeFondo(state.bg))      // (F52) sobre qué se copió: piesDePegado
     };
     setHint('✔ ' + items.length + ' elemento(s) copiados — Ctrl+V pega donde esté el cursor');
+  }
+  /* (cierre de F52) LO PEGADO Y SUS PIES. d = la copia; `mismo` = se pega en la misma hoja, con el mismo plano que había al copiar.
+     · Si al copiarlo todavía no tenía pies (estaba en un plano sin escala), toma los que le tocan en el plano de esta hoja.
+     · Si los tenía, los conserva. En un plano que ya tiene escala queda de ese plano, como lo dibujado ahí: si la escala estaba mal y se
+       corrige, cambian los dos (comprobación de la v36.M: la pegada se quedaba en 20' y la de al lado pasaba a 40'). Sin escala, o si no
+       venía de ningún plano (una hoja en blanco, un escaneo, un DXF), queda como lo que no es de ningún plano.
+     · En el mismo plano va con él: si entre copiar y pegar se le cambió la escala, la copia cambia igual que el original. */
+  function piesDePegado(d, mismo) {
+    var b = state.bg, f = clipboard.fondo, p = d.plano, k = 1, X, Y;
+    if (p === PL_PEND || p === undefined && f && !aEscala(f)) { ponPlano(d, b ? undefined : PL_PEND); if (aEscala(b)) k = b.w / (f ? f.w : 600); }
+    else if (!mismo) ponPlano(d, aEscala(b) && (p === PL_ANTES || p === undefined && f) ? undefined : b || marcoAntes ? PL_NINGUNO : undefined);
+    else if (p === undefined) k = b ? b.w / f.w : 1;
+    else if (p === PL_ANTES && !marcoAntes) delete d.plano;
+    if (parecido(k, 1, 1e-6)) return;
+    X = function (x) { return Math.round((clipboard.ref[0] + (x - clipboard.ref[0]) * k) * 100) / 100; }; Y = function (y) { return Math.round((clipboard.ref[1] + (y - clipboard.ref[1]) * k) * 100) / 100; };
+    if (d.pts) d.pts = d.pts.map(function (q) { return [X(q[0]), Y(q[1])]; });
+    if (d.pos != null) d.pos = Math.round(d.pos * k * 100) / 100;
+    ['x', 'x1', 'x2', 'tx'].forEach(function (c) { if (d[c] != null) d[c] = X(d[c]); }); ['y', 'y1', 'y2', 'ty'].forEach(function (c) { if (d[c] != null) d[c] = Y(d[c]); });
   }
   function pasteClip(at, forceOffset, sinUndo) {
     if (!clipboard) return;
     if (!sinUndo) pushUndo();
+    // el mismo plano: no otro igual que se abrió después (el mismo archivo trae otro pdfId)
+    var fC = clipboard.fondo, bP = state.bg, mismo = !!clipboard.hoja && clipboard.hoja === (state.sheets || [])[state.curSheet] && (fC ? !!bP && (fC.pdf || '') === (bP.pdfId || '') && esDeEstePlano(fC, senaDeFondo(bP)) : !bP), paredes = {};
     var dx, dy;
     if (Array.isArray(forceOffset)) { dx = forceOffset[0]; dy = forceOffset[1]; }
     else { dx = forceOffset != null ? forceOffset : Math.round(at[0] - clipboard.ref[0]); dy = forceOffset != null ? forceOffset : Math.round(at[1] - clipboard.ref[1]); }
@@ -8612,6 +8956,11 @@
       var d = JSON.parse(JSON.stringify(it.data));
       var oldId = d.id;
       d.id = uid();
+      if (it.kind === 'opening') d.plano = paredes[d.wallId];        // va con su pared: con los pies que tenía ella
+      else if (it.kind === 'wall') paredes[oldId] = d.plano;
+      piesDePegado(d, mismo);
+      if (!mismo) delete d.ancla;
+      if (it.kind === 'opening') delete d.plano;
       if (it.kind === 'wall') {
         wallMap[oldId] = d.id;
         d.x1 += dx; d.y1 += dy; d.x2 += dx; d.y2 += dy;
@@ -8648,6 +8997,8 @@
         state.areas.push(d); newRefs.push({ kind: 'area', id: d.id });
       }
     });
+    // (repaso de F52) con Ctrl+V se pone donde se señala; duplicar, repetir y «Copiar desde» cuentan desde el original, y se quedan con él
+    if (forceOffset == null) acomoda(newRefs, mismo ? Math.hypot(dx, dy) : Infinity);
     sel = null;
     selGroup = newRefs.length > 1 ? newRefs : null;
     if (newRefs.length === 1) sel = newRefs[0];
@@ -8841,12 +9192,7 @@
         e.pos = Math.max(e.w / 2, Math.min(g.len - e.w / 2, e.pos + t));
         return;
       }
-      if (e.pts) e.pts = e.pts.map(function (q) { return [q[0] + dx, q[1] + dy]; });
-      else if (e.x1 != null) { e.x1 += dx; e.y1 += dy; e.x2 += dx; e.y2 += dy; }
-      else if (e.x != null) {
-        e.x += dx; e.y += dy;
-        if (e.tx != null) { e.tx += dx; e.ty += dy; }
-      }
+      correPieza(e, dx, dy);
     });
   }
   function nudgeSel(dx, dy, step) {
@@ -9045,7 +9391,7 @@
     G.prev.innerHTML = '';
     setHint((modo === 'copy' ? '⧉ COPIAR' : '⤢ MOVER') + ': clic en el punto BASE (con imán: esquina, centro, punta) · Esc cancela');
   }
-  function moverDown(p) {
+  function moverDown(p, tecleado) {
     var so = applyOsnap(p); if (so && so.sn) p = so.p;
     var d = drawing;
     if (!d.base) {
@@ -9059,6 +9405,7 @@
       pushUndo();
       var items = d.refs.map(function (r) { var e = entityOf(r); return e ? { ref: r, e: e, orig: JSON.parse(JSON.stringify(e)) } : null; }).filter(Boolean);
       applyGroupDelta(items, dx, dy);
+      if (!tecleado) acomoda(d.refs, Math.hypot(dx, dy));      // (6' tecleados son pies de verdad, contados desde donde estaba)
       drawing = null; G.prev.innerHTML = '';
       refresh();
       setHint('⤢ Movido ' + fmtFtIn(Math.hypot(dx, dy)) + ' · Ctrl+Z deshace');
@@ -9069,6 +9416,7 @@
     selGroup = d.refs.length > 1 ? d.refs.slice() : null; sel = d.refs.length === 1 ? d.refs[0] : null;
     copySel();
     pasteClip(null, [dx, dy]);
+    if (!tecleado) acomoda(selRefs(), Math.hypot(dx, dy));
     d.copias++;
     // la selección vuelve al ORIGINAL para que la próxima copia salga de ahí
     sel = selAntes.sel; selGroup = selAntes.grupo; renderSel(); showProps();
@@ -9375,7 +9723,7 @@
     var mover = state.walls.filter(function (w) { return ids[w.id]; });
     if (!mover.length) { setHint('🧭 Lo seleccionado no tiene paredes'); return; }
     pushUndo();
-    mover.forEach(function (w) { state.guia.push({ x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 }); });
+    mover.forEach(function (w) { state.guia.push(ponPlano({ x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 }, w.plano)); });
     state.walls = state.walls.filter(function (w) { return !ids[w.id]; });
     limpiaHuerfanas();
     selGroup = null; sel = null;
@@ -10044,7 +10392,7 @@
         html += '<div class="row"><label>× Unidades</label><input id="prRutaMult" type="number" min="1" step="1" value="' + Math.max(1, (+r.mult) || 1) + '" title="El mismo recorrido repetido: 3 pisos iguales = 3. Como el # of Units del Excel"></div>';
         html += filasRutaNEC(e);
         html += '<div class="muted small">' + (tR ? 'Va al takeoff como <b>' + esc(tR.nom) + '</b>, ' + Math.ceil(largoRuta(e) / 12) + ' ft, partida ' + esc(tR.codigo) + '.' : 'Sin tipo no entra al takeoff: elígelo arriba.') +
-          (state.bg && !state.bg.cal ? ' <b>Este plano no está calibrado</b>: los pies son los del dibujo, no los de la obra.' : '') + '</div>';
+          (sinPies(e) ? ' <b>' + (state.bg ? 'Este plano no está calibrado' : 'Se dibujó sobre un plano sin escala') + '</b>: los pies son los del dibujo, no los de la obra.' : '') + '</div>';
       } else if (e.open) {
         html += '<div><b>Length: ' + fmtFtIn(perimDe(e)) + '</b></div>';
         html += '<button id="prToCirc" style="width:100%;margin:4px 0 6px" title="Esta línea es un homerun: le pone panel, circuito, cable, breaker y drop, y entra al takeoff de cable">' + ICO.svg('homerun') + ' Convertir en corrida de conduit</button>';
@@ -10468,10 +10816,10 @@
       pushUndo();
       var wt = $('#wallType').value;
       for (var i = 0; i < e.pts.length - 1; i++) {
-        state.walls.push({
+        state.walls.push(ponPlano({
           id: uid(), x1: e.pts[i][0], y1: e.pts[i][1], x2: e.pts[i + 1][0], y2: e.pts[i + 1][1],
           type: wt, t: WALL_TYPES[wt].t
-        });
+        }, e.plano, e.ancla));
       }
       state.areas = state.areas.filter(function (x) { return x.id !== e.id; });
       sel = null;
@@ -10623,7 +10971,7 @@
     on('prWireToWall', 'click', function () {
       pushUndo();
       var wt = $('#wallType').value;
-      state.walls.push({ id: uid(), x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, type: wt, t: WALL_TYPES[wt].t });
+      state.walls.push(ponPlano({ id: uid(), x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, type: wt, t: WALL_TYPES[wt].t }, e.plano, e.ancla));
       state.wires = state.wires.filter(function (x) { return x.id !== e.id; });
       sel = null;
       refresh();
@@ -10633,7 +10981,7 @@
 
   function recuerdaHueco(w) {
     state.huecos = state.huecos || [];
-    state.huecos.push({ x: Math.round((w.x1 + w.x2) / 2), y: Math.round((w.y1 + w.y2) / 2) });
+    state.huecos.push(ponPlano({ x: Math.round((w.x1 + w.x2) / 2), y: Math.round((w.y1 + w.y2) / 2) }, w.plano));
     if (state.huecos.length > 60) state.huecos = state.huecos.slice(-60);
   }
   // ¿este punto cae donde Edgar borró pared a propósito?
@@ -10695,7 +11043,7 @@
      mide un receptáculo dibujado a cualquier escala. Sin papel, como antes. */
   function countR() {
     var bg = state.bg, base = 9;
-    if (bg && +bg.paperW > 0 && +bg.w > 0) base = 0.1 * bg.w / bg.paperW;
+    if (papelAncho(bg) && +bg.w > 0) base = 0.1 * bg.w / papelAncho(bg);
     return base * ((state.symEsc || 0.5) / 0.5) * escCnt();
   }
 
@@ -12276,7 +12624,7 @@
       });
       if (set.sinTipo) h += '<tr><td colspan="2" style="color:#a33">' + set.sinTipo + ' ruta(s) sin tipo: no entran al total. Selecciónalas y elige el tipo en Propiedades.</td></tr>';
       if (set.rotas) h += '<tr><td colspan="2" style="color:#a33">' + set.rotas + ' hoja(s) con datos dañados no entran en el total del set</td></tr>';
-      if (!state.bg || !state.bg.cal) h += '<tr><td colspan="2" class="muted small">Ojo: este plano no está calibrado, así que los pies son los del dibujo, no los de la obra. Calíbralo con la herramienta Calibrate.</td></tr>';
+      if (!state.bg || !state.bg.cal) h += '<tr><td colspan="2" class="muted small">Ojo: este plano no está calibrado, así que los pies son los del dibujo, no los de la obra. Ponle la escala con el botón «Escala» (K).</td></tr>';
     }
     h += '<tr><td colspan="2" style="padding-top:6px">' +
       '<button id="rtNueva" style="width:100%" title="Elegir el tipo de tubo o cable y empezar a trazar">Trazar una ruta</button>' +
@@ -12362,6 +12710,7 @@
     pintaPanelDer: function () { pintaPanelDer(); }, abreGrupo: function (k) { abreGrupo(k); },
     dock: function (id, d) { DOCKS.forEach(function (k) { layout.docks[k] = layout.docks[k].filter(function (x) { return x !== id; }); }); layout.docks[d].push(id); guardaLayout(); pintaBarras(); },
     abre: abrePanelBarras,
+    defs: function () { return { tools: TOOL_DEFS.map(function (d) { return { id: d.id, grp: d.grp, key: d.key || '', nom: nomTool(d) }; }), grupos: JSON.parse(JSON.stringify(GRUPOS)) }; },
     visible: function (id) { return toolVisible(id); },
     escondidas: function () { return nomEscondidas(); },
     usada: function (id) { return toolUsada(id); }
@@ -12429,7 +12778,7 @@
     if (!q) { cb(null, 'El marco salió vacío o fuera del plano. Encierra la tabla de la leyenda.'); return; }
     // una hoja ARCH D entera son 36": a 1568 px la letra de la leyenda sale de
     // 5 px y no se lee. Se pide la TABLA, no la hoja.
-    var pulgPapel = bg.paperW && bg.w ? Math.max(q.W, q.H) * (bg.paperW / bg.w) : null;
+    var pulgPapel = papelAncho(bg) && bg.w ? Math.max(q.W, q.H) * (papelAncho(bg) / bg.w) : null;
     if (pulgPapel !== null && pulgPapel > 26) {
       cb(null, 'Ese marco abarca ' + Math.round(pulgPapel) + '" de papel: es la hoja casi entera y la letra saldría ilegible. Encierra SOLO la tabla de la leyenda (suele medir 6" a 12").');
       return;
@@ -13445,7 +13794,7 @@
         '</div></div>';
     });
     h += '</div>';
-    if (ley.lineas.length) h += '<div class="muted small">Tipos de línea que trae la leyenda (no se cuentan; van por Rutas o por Homerun): ' + esc(ley.lineas.join(' · ')) + '</div>';
+    if (ley.lineas.length) h += '<div class="muted small">Tipos de línea que trae la leyenda (no se cuentan; van por Ruta o por Corrida): ' + esc(ley.lineas.join(' · ')) + '</div>';
     if (ley.notas) h += '<div class="muted small">Notas del cerebro: ' + esc(ley.notas) + '</div>';
     var conMolde = vivas.filter(function (f) { return f.moldeRect; }).length;
     h += '<button id="leyCrear" style="width:100%;margin-top:6px"' + (vivas.length ? '' : ' disabled') + '>Crear ' + (vivas.length === 1 ? 'la categoría' : 'las ' + vivas.length + ' categorías') + '</button>';
@@ -13677,7 +14026,7 @@
     var bg = state.bg; if (!bg || !bg.url) return null;
     var q = rectEnFondo(r); if (!q) return null;
     var pulg = pulgOpc || CUENTA_LOSA_PULG;
-    var ppu = bg.paperW && bg.w ? bg.paperW / bg.w : null;   // pulgadas de papel por unidad de mundo
+    var ppu = papelAncho(bg) && bg.w ? papelAncho(bg) / bg.w : null;   // pulgadas de papel por unidad de mundo
     var lado = ppu ? pulg / ppu : Math.max(bg.w, bg.h) / (pulgOpc ? 4.5 : 4);
     lado = Math.max(40, Math.min(lado, Math.max(q.W, q.H)));
     function ejes(a, L) {
@@ -13698,7 +14047,7 @@
   /* Radio de «es la misma pieza»: 0,3" de papel (un receptáculo dibujado mide
      ~0,2"). Sin papel, el 2 % de la losa. */
   function cuentaRadio() {
-    var bg = state.bg, ppu = bg && bg.paperW && bg.w ? bg.paperW / bg.w : null;
+    var bg = state.bg, ppu = papelAncho(bg) && bg.w ? papelAncho(bg) / bg.w : null;
     if (ppu) return 0.3 / ppu;
     var L = cuenta && cuenta.losas && cuenta.losas[0];
     return L ? (L.x1 - L.x0) * 0.02 : 6;
@@ -14111,7 +14460,7 @@
       if (bx) { cuentaQuitaUna(bx.dataset.x); return; }
       var fila = ev.target.closest && ev.target.closest('.vFila'); if (!fila) return;
       var q = null; state.counts.forEach(function (m) { if (m.id === fila.dataset.id) q = m; });
-      if (q) { centraEn(q.x, q.y); sel = { kind: 'count', id: q.id }; selGroup = null; renderSel(); }
+      if (q) { escogeDesdePanel(); centraEn(q.x, q.y); sel = { kind: 'count', id: q.id }; selGroup = null; renderSel(); }
     });
   }
   function cuentaFin(a, b) {
@@ -14784,7 +15133,7 @@
     var xs = [t.marca.x], ys = [t.marca.y];
     t.ckts.forEach(function (k) { k.devs.forEach(function (d) { xs.push(d.x); ys.push(d.y); }); });
     var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
-    var bg = state.bg, ppu = (bg && bg.paperW && bg.w) ? bg.paperW / bg.w : null;
+    var bg = state.bg, ppu = (papelAncho(bg) && bg.w) ? papelAncho(bg) / bg.w : null;
     var minM = ppu ? 6 / ppu : Math.max(hoja.x1 - hoja.x0, hoja.y1 - hoja.y0) * 0.1;
     var m = Math.max(minM, (x1 - x0) * 0.2, (y1 - y0) * 0.2);
     var rt = { x0: Math.max(hoja.x0, x0 - m), y0: Math.max(hoja.y0, y0 - m), x1: Math.min(hoja.x1, x1 + m), y1: Math.min(hoja.y1, y1 + m) };
@@ -14996,7 +15345,7 @@
       if (t && t.dataset.x != null) { rutaQuita(t.dataset.x); return; }
       var fila = ev.target.closest && ev.target.closest('.vFila'); if (!fila) return;
       var a = (state.areas || []).filter(function (q) { return q.id === fila.dataset.id; })[0];
-      if (a && a.pts && a.pts.length) { var m = a.pts[Math.floor(a.pts.length / 2)]; centraEn(m[0], m[1]); sel = { kind: 'area', id: a.id }; selGroup = null; renderSel(); showProps(); }
+      if (a && a.pts && a.pts.length) { var m = a.pts[Math.floor(a.pts.length / 2)]; escogeDesdePanel(); centraEn(m[0], m[1]); sel = { kind: 'area', id: a.id }; selGroup = null; renderSel(); showProps(); }
     });
   }
   /* El panel Rutas se repinta con el plano cuando está abierto y no hay pasada
@@ -15706,10 +16055,12 @@
     if (!isTouch) return;
     var el = creaFlot(); if (!el) return;
     var refs = selRefs();
-    /* (comprobación N23) Con Cota o Medir puesto, la barra caía justo donde va la próxima (filas hacia arriba): el dedo
-       daba en la papelera y se borraban las cotas. Ahí solo sale si Edgar tocó una medida para escogerla. */
-    var midiendo = HERR_COTA[tool] && !(sel && sel.kind === 'dim' && sel.id === cotaTocada);
-    if (!refs.length || drawing || drag || midiendo) { el.hidden = true; return; }
+    /* (comprobación N23 · F43, 22/12/2026) Con una herramienta puesta, la barra de lo recién dibujado caía justo donde va el
+       próximo trazo (filas hacia arriba): el dedo daba en la papelera y se borraba. Pasaba con Cota y Medir, y con todas las
+       que dejan escogido lo que dibujan (de 4 cables quedaban 2). Solo sale con Seleccionar o con la manita; y con Medir, si
+       se tocó una medida para escogerla. Lo último dibujado sigue escogido: al pasar a Seleccionar, su barra sale. */
+    var dibujando = tool !== 'select' && tool !== 'pan' && !(HERR_COTA[tool] && sel && sel.kind === 'dim' && sel.id === cotaTocada);
+    if (!refs.length || drawing || drag || dibujando || parteEd) { el.hidden = true; return; }     // (N24-2) no tapa el marco de «una parte» ni sus puntos
     var acts = accionesFlot();
     if (!acts.length) { el.hidden = true; return; }
     var firma = acts.map(function (a) { return a.id; }).join(',');
@@ -16138,6 +16489,7 @@
         : 'No hay nada que marcar con ese filtro');
       return;
     }
+    escogeDesdePanel();
     var n = ponSel(refs);
     var extra = apagadas ? ' · ' + apagadas + ' no: su capa está apagada' : '';
     if (puertas) extra += ' · las puertas y ventanas se cambian una por una';
@@ -17096,7 +17448,7 @@
       var q = null;
       state.counts.forEach(function (m) { if (!q && pr.id != null && m && m.id === pr.id) q = m; });
       if (!q && state.counts[pr.k] && state.counts[pr.k].ia != null) q = state.counts[pr.k];
-      if (q) { centraEn(q.x, q.y); if (q.id != null) { sel = { kind: 'count', id: q.id }; selGroup = null; renderSel(); } }
+      if (q) { escogeDesdePanel(); centraEn(q.x, q.y); if (q.id != null) { sel = { kind: 'count', id: q.id }; selGroup = null; renderSel(); } }
       /* (P1, 17/12 · arreglo P16-revisar-sin-botones) El panel del cerebro solo
          ofrece «Quitar las dudosas / Darlas por buenas» para las marcas de la
          pasada que enseña (cuenta.nuevas), y «Quedan N dudosa(s) en esta hoja»
@@ -17118,6 +17470,7 @@
     var a = (state.areas || []).filter(function (x) { return x && x.id === pr.id; })[0];
     if (a && Array.isArray(a.pts) && a.pts.length) {
       var m = a.pts[Math.floor(a.pts.length / 2)];
+      escogeDesdePanel();
       if (Array.isArray(m)) centraEn(m[0], m[1]); else if (m) centraEn(m.x, m.y);
       sel = { kind: 'area', id: a.id }; selGroup = null; renderSel(); showProps();
     }
@@ -18295,7 +18648,8 @@
       '. Esto NO se puede deshacer: si lo vas a necesitar, guarda una copia del proyecto primero.',
       function (ok) {
         if (!ok) return;              // uiConfirm llama SIEMPRE: sin esto, Cancelar tambien borraba
-        state.bg = null; state.bg2 = null;
+        var era = fondoDePaso(state.bg);
+        state.bg = null; state.bg2 = null; cambioDePlano(era);
         var pdfsAntes = docsVivos();
         pdfLive = {}; ovPdf = null; scheduleAutosave();   // (auditoria 31/08) sin esto el fondo volvia al recargar
         sueltaPdfs(pdfsAntes);   // (F23, 17/12) y el PDF que ya nadie usa se cierra (se volvía a abrir al pasar por las otras hojas)
@@ -18303,7 +18657,8 @@
         if (cb) { cb.checked = true; layerVisible.background = true; G.bg.style.display = ''; }
         updateBgLinesBtn();
         refresh();
-        setHint('Plano de fondo quitado — en el plano queda solo lo que dibujaste');
+        var sinE = era ? conLargoSinPies() : 0;       // (repaso de F52) sin plano, nada decía que esos pies no valen, y salían en el takeoff
+        setHint(sinE ? '⚠ Plano quitado. ' + sinE + ' cosa(s) se dibujaron sin escala: sus pies no valen hasta que lo abras otra vez y le pongas la escala' : 'Plano de fondo quitado — en el plano queda solo lo que dibujaste');
       });
   });
   $('#btnBgLines').addEventListener('click', function () {
@@ -18423,6 +18778,7 @@
     };
     img.src = url;
   }
+  // `pdf`: { doc, page, uu } del archivo; de otra hoja del set, solo su { uu }
   function setBg2(url, pxW, pxH, paperW, paperH, pdf, hoja) {
     var base = state.bg, pdfsAntes = docsVivos();
     ovPdf = pdf && pdf.doc ? pdf : null;   // (26/09) para alinear por los ejes
@@ -18430,9 +18786,11 @@
     sueltaPdfs(pdfsAntes);   // (F23, 17/12) el PDF del overlay anterior se cierra (si no es el de una hoja)
     var w = base ? base.w : 600;
     // si el base ya tiene escala y el overlay sabe su tamaño de papel, entran a la MISMA escala
-    if (paperW && base && base.scaleFactor) w = paperW * base.scaleFactor;
-    state.bg2 = { url: url, x: base ? base.x : 0, y: base ? base.y : 0, w: w, h: w * pxH / pxW, opacity: 0.7 };
-    if (paperW) { state.bg2.paperW = paperW; state.bg2.paperH = paperH; }
+    // (F50) pulgada de papel por pulgada de papel, contando el /UserUnit de cada uno
+    var nuevo = { paperW: paperW, uu: pdf && pdf.uu };
+    if (paperW && base && (base.scaleFactor || base.cal) && base.paperW) w = papelAncho(nuevo) * base.w / papelAncho(base);
+    state.bg2 = { url: url, x: base ? base.x : 0, y: base ? base.y : 0, w: w, h: w * pxH / pxW, opacity: 0.7, sena: senaDeImagen(url) };     // sena: la de la imagen sin teñir (F49)
+    if (paperW) { state.bg2.paperW = paperW; state.bg2.paperH = paperH; if (+nuevo.uu > 0 && +nuevo.uu !== 1) state.bg2.uu = +nuevo.uu; }
     if (hoja !== undefined && hoja !== null) state.bg2.hoja = hoja;   // salió de otra hoja del set
     // teñir: base AZUL, overlay ROJO
     if (base && !base.origUrl) {
@@ -18899,7 +19257,7 @@
       });
       av.push({
         sev: 2, tit: anon.length + ' cuarto(s) sin nombre — lo que creo que son',
-        txt: lineas.join('\n') + '\n\nSe ponen con la herramienta Text encima de cada uno; el nombre sale en el permit.',
+        txt: lineas.join('\n') + '\n\nSe ponen con la herramienta Texto (T) encima de cada uno; el nombre sale en el permit.',
         accion: 'Escribir estos nombres', refs: null,
         fix: function () {
           pushUndo();
@@ -19427,7 +19785,7 @@
     if (!A || !B) {
       var falta = !A ? nomA : nomB;
       return { err: 'No encuentro ninguna pieza que se llame "' + falta + '".' +
-        (vistos.length ? ' Los rótulos que veo: ' + vistos.join(', ') + '.' : ' Ninguna pieza tiene rótulo — ponles nombre con la herramienta Text.') };
+        (vistos.length ? ' Los rótulos que veo: ' + vistos.join(', ') + '.' : ' Ninguna pieza tiene rótulo — ponles nombre con la herramienta Texto (T).') };
     }
     if (A === B) return { err: '"' + nomA + '" y "' + nomB + '" son la misma pieza — ya están unidas.' };
     // la grande se queda quieta; la chica viene
@@ -19693,7 +20051,7 @@
       nAb++;
       return true;
     }
-    listos.forEach(function (c) {
+    conPiesDeVerdad(function () { listos.forEach(function (c) {
       var ty = 'drywall', tt = WALL_TYPES.drywall.t;
       if (/porch|pool/.test(c.tipo)) { ty = 'screen'; tt = WALL_TYPES.screen.t; }
       else if (/garage/.test(c.tipo)) { ty = 'block'; tt = WALL_TYPES.block.t; }
@@ -19788,7 +20146,7 @@
         var ls = sqft < 120 ? 7 : 10;
         state.texts.push({ id: uid(), x: Math.round((x1 + x2) / 2 - String(c.nombre).length * ls * 0.29), y: Math.round((y1 + y2) / 2), text: c.nombre, size: ls });
       }
-    });
+    }); });
     refresh(); zoomFit();
     setHint('✔ ' + listos.length + ' cuartos' + (nAb ? ' + ' + nAb + ' puertas/ventanas' : '') +
       ' del plano — ajusta y suelda las piezas' +
@@ -20463,7 +20821,7 @@
       var k = parseInt(v, 10);
       if (!(k >= 1 && k <= otras.length)) { $('#fileBg2').click(); return; }
       var i = otras[k - 1], bg = fondoDeHoja(i);
-      setBg2(bg.url, bg.w, bg.h, bg.paperW, bg.paperH, null, i);
+      setBg2(bg.url, 1, esImagen(bg) ? formaImagen(bg) : bg.h / bg.w, bg.paperW, bg.paperH, { uu: bg.uu }, i);      // (F53) si es una foto que se guardó estirada, con su forma
       pdfDeFondo(i, function () {});   // se va abriendo su PDF para cuando toque alinear
     });
   });
@@ -20734,7 +21092,7 @@
           B0.x = A0.x + r.tx * kA; B0.y = A0.y + r.ty * (A0.h / d[0].H);
           renderBg(); scheduleAutosave();
           var cal = !!A0.scaleFactor || !!state.scaleSet, errMundo = r.max * kA;
-          var err = cal ? (errMundo < 1 ? '< 1"' : fmtFtIn(errMundo)) + ' en obra' : (r.max / 72).toFixed(3) + '" de papel';
+          var err = cal ? (errMundo < 1 ? '< 1"' : fmtFtIn(errMundo)) + ' en obra' : (r.max / 72 * (+A0.uu || 1)).toFixed(3) + '" de papel';
           var msg = '✔ Alineado por los ejes: ' + nomEjes(r.parV) + ' y ' + nomEjes(r.parH) + ' — ' + r.cruces + ' cruces, el peor se aparta ' + err + '.' +
             (r.quitados.length ? ' ⚠ El eje ' + r.quitados.join(', ') + ' NO cuadra con los demás: se dejó fuera (¿se movió o se renombró entre hojas?).' : '');
           setHint(msg);
@@ -21188,7 +21546,7 @@
       Object.keys(sh0).forEach(function (k) { if (k.charAt(0) !== '_' && k !== 'dataRoto') sh[k] = sh0[k]; });
       if (typeof sh.data !== 'string') return sh;
       var d = null; try { d = JSON.parse(sh.data); } catch (e) {}
-      if (d && typeof d === 'object') { delete d.view; d.bg = fondoLigero(d.bg); d.bg2 = fondoLigero(d.bg2); sh.data = d; }
+      if (d && typeof d === 'object') { delete d.view; delete d.parte; d.bg = fondoLigero(d.bg); d.bg2 = fondoLigero(d.bg2); sh.data = d; }
       else sh.data = 'h:' + huella(sh.data.replace(/"view":\{[^{}]*\}/g, ''));
       return sh;
     });
@@ -21460,7 +21818,7 @@
   })();
   window.__copiaDbg = { nota: function () { copiaNota(); return ($('#pjCopiaNota') || {}).textContent; }, ocupada: function () { return copiaOcupada; },
     contenido: function () { return huella(contenidoDe(normPj(JSON.parse(payloadProyecto()).state))); } };
-  var PJ_FIELDS = { pjName: 'name', pjClient: 'client', pjAddress: 'address', pjJob: 'job', pjSheetNo: 'sheetNo', pjSheetTitle: 'sheetTitle', pjDrawn: 'drawn' };
+  var PJ_FIELDS = { pjName: 'name', pjClient: 'client', pjAddress: 'address', pjJob: 'job', pjSheetNo: 'sheetNo', pjSheetTitle: 'sheetTitle', pjDrawn: 'drawn', pjCodigo: 'codigo' };
   Object.keys(PJ_FIELDS).forEach(function (id) {
     $('#' + id).addEventListener('input', function () {
       state.project[PJ_FIELDS[id]] = this.value;
@@ -21481,7 +21839,11 @@
     Object.keys(PJ_FIELDS).forEach(function (id) {
       $('#' + id).value = state.project[PJ_FIELDS[id]] || '';
     });
+    ejemploCodigo();
   }
+  function ejemploCodigo() { $('#pjCodigo').placeholder = 'Código (vacío: ' + codigoVigente() + ')'; }   // (F57) lo que saldrá si no se escribe nada
+  ejemploCodigo();   // también en una obra nueva, que no pasa por aquí arriba
+  $('#pjCodigo').addEventListener('focus', ejemploCodigo);   // y si la página lleva abierta desde ayer
 
   /* ---------------- multi-hoja: pestañas E-1, E-2… (como los sets de Bluebeam) ---------------- */
   function sheetData() {
@@ -21492,6 +21854,8 @@
       guia: state.guia, huecos: state.huecos, inks: state.inks, counts: state.counts,
       // (F36) solo si la hoja tiene capa 📷: las hojas de siempre se guardan letra por letra igual que antes
       escaneos: (state.escaneos && state.escaneos.length) ? state.escaneos : undefined,
+      parte: state.parte || undefined,      // (N24-2) el último marco de «Una parte»; la v36.J no lo mira
+      marco: marcoAntes || undefined,       // (F52) lo dibujado que es de un plano de antes, con sus pies; la v36.L no lo mira
       view: { tx: view.tx, ty: view.ty, z: view.z }
     });
   }
@@ -21504,6 +21868,7 @@
       else return;
     }
     if (sh._corrupto) { if (!hayContenido()) return; delete sh._corrupto; }
+    apuntaEntrando();        // (F52) un escaneo de varios pisos cambia de hoja a media importación
     sh.no = state.project.sheetNo || sh.no;
     sh.title = state.project.sheetTitle || sh.title;
     sh.data = sheetData();
@@ -21555,7 +21920,7 @@
       if (o.tablero) { o.tablero = true; o.panel = String(o.panel || o.nom).replace(/^⚡ (PANEL|XFMR|CUARTO) /, '').slice(0, 24); if (o.tipo && /^(switchboard|transformador|cuarto_electrico|otro)$/.test(String(o.tipo))) o.tipo = String(o.tipo); else delete o.tipo; } else { delete o.tablero; delete o.panel; delete o.tipo; }
       var mn = parseInt(o.manual, 10); if (mn > 0) o.manual = mn; else delete o.manual;
       // el molde para buscar el símbolo en el plano (17/09): cuatro números o nada
-      if (o.moldeRect && typeof o.moldeRect === 'object') { var mr = o.moldeRect, ok = ['x0', 'y0', 'x1', 'y1'].every(function (k) { return isFinite(N(mr[k], NaN)); }); if (ok) o.moldeRect = { x0: N(mr.x0, 0), y0: N(mr.y0, 0), x1: N(mr.x1, 0), y1: N(mr.y1, 0) }; else delete o.moldeRect; } else delete o.moldeRect;
+      if (o.moldeRect && typeof o.moldeRect === 'object') { var mr = o.moldeRect, ok = ['x0', 'y0', 'x1', 'y1'].every(function (k) { return isFinite(N(mr[k], NaN)); }); if (ok) o.moldeRect = ponPlano({ x0: N(mr.x0, 0), y0: N(mr.y0, 0), x1: N(mr.x1, 0), y1: N(mr.y1, 0) }, mr.plano); else delete o.moldeRect; } else delete o.moldeRect;
       if (o.moldeRect) { var mh = parseInt(o.moldeHoja, 10); if (mh >= 0) o.moldeHoja = mh; else delete o.moldeHoja; } else delete o.moldeHoja;
     });
     // el cuadre (17/09): paneles y categorías esperados con enteros ≥ 0, nada más
@@ -21592,7 +21957,11 @@
       var b = state[k]; if (!b || typeof b !== 'object') { state[k] = null; return; }
       if (!urlFondoSegura(b.url)) { state[k] = null; return; }
       nums(b, ['x', 'y', 'w', 'h', 'opacity']);
+      if (b.uu != null && !(+b.uu > 0 && +b.uu <= 1000)) delete b.uu;     // (N24-2) el /UserUnit de su página
+      if (b.sena != null) b.sena = String(b.sena).slice(0, 60);           // (F49) la seña del segundo fondo
     });
+    cadaPieza(function (e) { if (e.plano !== undefined && e.plano !== PL_PEND && e.plano !== PL_ANTES && e.plano !== PL_NINGUNO) delete e.plano; if (e.ancla !== undefined && !(typeof e.ancla === 'string' && e.ancla.length < 40 && e.plano > 0)) delete e.ancla; });      // (F52)
+    state.parte = saneaParte(state.parte);
     /* (15/09) Los circuitos de un plano GUARDADO: se les pone el tipo
        (sin tipo = homerun, como siempre) y se les rellenan los números de
        los circuitos que van en el tubo. Sin esto, un tubo de 2 ckts
@@ -21622,10 +21991,12 @@
     state.bg2 = o.bg2 || null;
     state.guia = o.guia || []; state.huecos = o.huecos || [];
     state.escaneos = o.escaneos || [];
+    if (parteEd) parteDeja();       // (N24-2) cambió de hoja con el marco a medias
+    state.parte = o.parte || null;
     saneaState();
     if (o.view) { Object.assign(view, o.view); view.z = numSeguro(view.z, 1) || 1; view.tx = numSeguro(view.tx, 0); view.ty = numSeguro(view.ty, 0); }
     sel = null; selGroup = null; measure = null; drawing = null;
-    undoStack.length = 0; redoStack.length = 0;
+    undoStack.length = 0; redoStack.length = 0; marcoAntes = saneaMarco(o.marco); cruceDicho = null;
     applyView(); refresh(); updateBgLinesBtn(); updateOvUI();
   }
   function activateSheet(i) {
@@ -21818,7 +22189,11 @@
   function saveFile(filename, data) {
     // (auditoría seguridad 03/09) el nombre del proyecto se sanea SIEMPRE, no
     // solo en el .mxp.json: sin / \\ : * ? " < > | ni caracteres de control
-    filename = String(filename || 'archivo').replace(/[\x00-\x1f\/\\:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'archivo';
+    filename = String(filename || 'archivo').replace(/[\x00-\x1f\/\\:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim() || 'archivo';
+    /* (22/12/2026) 120 letras como mucho, pero se recorta el nombre de la obra y nunca el final: sin «.csv» o «.mxp.json» el
+       archivo no abre, y sin «_conteo» o «_E-2» no se sabe cuál es. */
+    var fin = (/(_[^_]{1,14}){0,2}(\.mxp)?\.[a-z0-9]{1,10}$/i.exec(filename) || [''])[0];
+    if (filename.length > 120) filename = filename.slice(0, 120 - fin.length).trim() + fin;
     function fallback() {
       var a = document.createElement('a');
       var blob = data instanceof Blob ? data : new Blob([data]);
@@ -21860,6 +22235,7 @@
         delete pdfLive[state.curSheet];
         insertBackground(rd.result, img.width, img.height);
         sueltaPdfs(pdfsAntes);
+        preguntaRevision();
       };
       img.onerror = function () { uiAlert('No se pudo leer esa imagen (formato no soportado o archivo dañado).\n\nPrueba con JPG o PNG, o una captura de pantalla del plano.'); setHint(''); };
       rd.onerror = function () { uiAlert('No se pudo leer el archivo de la imagen.'); setHint(''); };
@@ -21891,15 +22267,17 @@
 
   function insertBackground(url, pxW, pxH, paperW, paperH) {
     pushUndo();
-    var w = 600; // se inserta a 50 pies de ancho; luego se pone a escala o se calibra
-    state.bg = { url: url, x: 0, y: 0, w: w, h: w * pxH / pxW, pxW: pxW, pxH: pxH, opacity: ($('#bgOpacity').value / 100) };
-    if (paperW) { state.bg.paperW = paperW; state.bg.paperH = paperH; }
+    var w = 600, era = fondoDePaso(state.bg); // se inserta a 50 pies de ancho; luego se pone a escala o se calibra
+    // (F52) junto: entró con una versión que mueve lo dibujado con el plano (v35.S en adelante): «Reencajar» no tiene nada que adivinar
+    state.bg = { url: url, x: 0, y: 0, w: w, h: w * pxH / pxW, pxW: pxW, pxH: pxH, opacity: ($('#bgOpacity').value / 100), junto: 1 };
+    if (paperW) { state.bg.paperW = paperW; state.bg.paperH = paperH; state.bg.dePdf = 1; }       // (F53) dePdf: el papel lo dice el PDF (el de una imagen se pregunta)
+    cambioDePlano(era);
     renderBg();
     zoomFit();
     updateBgLinesBtn();
     setHint(paperW
-      ? 'Plano importado. Usa Plano y capas → Plano del ingeniero → «Escala escrita en el plano» si el plano trae su escala (ej: 1/4" = 1\'-0"), o calibra (⌖) con una medida conocida.'
-      : 'Plano importado. Usa "📐 Escala del plano" si conoces la escala y el tamaño de hoja, o CALIBRAR (⌖) con una medida conocida.');
+      ? 'Plano importado. Usa Plano y capas → Plano del ingeniero → «Escala escrita en el plano» si el plano trae su escala (ej: 1/4" = 1\'-0"), o toca «Escala» (K) y mide una distancia conocida.'
+      : 'Plano importado. Toca «Escala» (K): escoge la escala si la sabes, o mide una distancia conocida.');
     setTool('calibrate');
   }
 
@@ -22035,7 +22413,7 @@
             var n = pg++;
             doc.getPage(n).then(function (page) {
               var vp1 = page.getViewport({ scale: 1 });
-              var papel = SET_PAPEL(vp1.width / 72, vp1.height / 72);
+              var uP = +page.userUnit > 0 ? +page.userUnit : 1, papel = SET_PAPEL(vp1.width / 72 * uP, vp1.height / 72 * uP);     // (F50)
               return numeroDeCajetin(page, vp1).then(function (num) {
                 S.paginas.push({ ai: ai, pg: n, num: num, papel: papel, marcada: true });   // (22/09, Edgar) marcadas TODAS de entrada: quitar las que sobran es un toque, marcar 25 son 25
                 if (n % 8 === 0) pintaSet();
@@ -22081,10 +22459,20 @@
   function bgDePagina(url, pxW, pxH, paperW, paperH, pdfId, pdfPage, vista) {
     var w = 600;
     var bg = { url: url, x: 0, y: 0, w: w, h: w * pxH / pxW, pxW: pxW, pxH: pxH,
-               opacity: (+($('#bgOpacity') || {}).value || 100) / 100 };
-    if (paperW) { bg.paperW = paperW; bg.paperH = paperH; }
+               opacity: (+($('#bgOpacity') || {}).value || 100) / 100, junto: 1 };
+    if (paperW) { bg.paperW = paperW; bg.paperH = paperH; bg.dePdf = 1; }
     if (pdfId) { bg.pdfId = pdfId; bg.pdfPage = pdfPage; if (vista) bg.vista = 1; }
     return bg;
+  }
+  // (N24-2) el /UserUnit de la página (hojas de más de 200", rarísimo): pdf.js no lo cuenta en su tamaño, y «Original» lo necesita
+  function conUserUnit(bg, page) { var u = +page.userUnit; if (bg && u > 0 && u !== 1) bg.uu = u; return bg; }
+  /* (F50, 22/12/2026) EL ANCHO DEL PAPEL DE VERDAD, en pulgadas (0 = no se sabe). `paperW` y `paperH` están en las unidades de
+     la página, sin su /UserUnit: tomados por pulgadas, la «Escala escrita» de un PDF con /UserUnit 2 salía a la mitad. */
+  function papelAncho(b) { return b && +b.paperW > 0 ? b.paperW * (+b.uu > 0 ? +b.uu : 1) : 0; }
+  // un plano puesto antes de la N24-2 no lo tiene apuntado: se lee de su PDF, si está abierto (mideRec)
+  function completaUserUnit(b) {
+    var rec = pdfLive[state.curSheet], m = rec && rec.mide;
+    if (b.pdfId && !b.uu && m && m.uu !== 1 && rec.page === (b.pdfPage || 1)) b.uu = m.uu;
   }
   /* Lo que va a pesar lo marcado: medido de verdad sobre hojas ARCH D (1,5 MB
      en el PC, 0,85 en el iPad). Es lo que decide si cabe, no un número fijo. */
@@ -22197,12 +22585,13 @@
             syncProjectInputs();
             insertBackground(url, Math.round(vp.width), Math.round(vp.height), vp1.width / 72, vp1.height / 72);
             pdfLive[state.curSheet] = { doc: ar.doc, page: q.pg };
+            conUserUnit(state.bg, page);
             if (ar.pdfKey) { state.bg.pdfId = ar.pdfKey; state.bg.pdfPage = q.pg; if (vista) state.bg.vista = 1; }
             pintaPanelDer();   // (v36.C) el «PDF encima del original» aparece en cuanto hay pdfId
             pintaLinksHojas();   // N7: el PDF nuevo de esta hoja trae sus propios números de hoja
           } else {
             // las demás se arman enteras, sin activarlas: así no se pierde el undo
-            S.nuevas.push({ hoja: hojaConFondo(nom, bgDePagina(url, Math.round(vp.width), Math.round(vp.height), vp1.width / 72, vp1.height / 72, ar.pdfKey, q.pg, vista)), doc: ar.doc, pg: q.pg });
+            S.nuevas.push({ hoja: hojaConFondo(nom, conUserUnit(bgDePagina(url, Math.round(vp.width), Math.round(vp.height), vp1.width / 72, vp1.height / 72, ar.pdfKey, q.pg, vista), page)), doc: ar.doc, pg: q.pg });
           }
           S.puestas++; S.hechas++;
           pintaSet();
@@ -22411,12 +22800,13 @@
               : 'No se puso el plano: cambiaste de hoja mientras se abría (ábrelo otra vez en la hoja que quieras)');
             return;
           }
-          if (cb) cb(url, Math.round(vp.width), Math.round(vp.height), vp1.width / 72, vp1.height / 72, { doc: doc, page: pageNum });
+          if (cb) cb(url, Math.round(vp.width), Math.round(vp.height), vp1.width / 72, vp1.height / 72, { doc: doc, page: pageNum, uu: page.userUnit });
           else {
             insertBackground(url, Math.round(vp.width), Math.round(vp.height), vp1.width / 72, vp1.height / 72);
             var pdfsAntes = docsVivos();
             pdfLive[state.curSheet] = { doc: doc, page: pageNum };
             sueltaPdfs(pdfsAntes);   // (F23, 17/12) el PDF del fondo que este reemplaza se cierra (si ninguna otra hoja lo usa)
+            conUserUnit(state.bg, page);     // también en un PDF con clave, que no se guarda y se queda sin pdfId
             if (pdfKey) { state.bg.pdfId = pdfKey; state.bg.pdfPage = pageNum; if (vista) state.bg.vista = 1; encolaPdfNube(pdfKey); delete pdfEnCamino[pdfKey]; }   // (R1) ya lo tiene la hoja
             pintaPanelDer();   // (v36.C) el «PDF encima del original» aparece en cuanto hay pdfId
             pintaLinksHojas();   // N7: el PDF nuevo de esta hoja trae sus propios números de hoja
@@ -22426,6 +22816,7 @@
               syncProjectInputs(); renderSheetTabs(); refreshCounts();   // D6: el aviso del conteo con el nombre nuevo
             }
             scheduleHires();
+            preguntaRevision();
           }
         });
       }).catch(function (err) {
@@ -23709,7 +24100,7 @@
         var b = walls[j];
         if (!b || b._dead || a._o !== b._o) continue;
         // un screen pegado a un block NO es la misma pared (auditoría 31/08)
-        if (famTipo(a.type) !== famTipo(b.type)) continue;
+        if (famTipo(a.type) !== famTipo(b.type) || mezclaPies(a, b)) continue;
         var H = a._o === 'H';
         var axA = H ? a.y1 : a.x1, axB = H ? b.y1 : b.x1;
         if (Math.abs(axA - axB) > GAP) continue;
@@ -23820,7 +24211,7 @@
       if (!a || a._dead || a._o !== 'D') continue;
       for (j = i + 1; j < walls.length; j++) {
         var b = walls[j];
-        if (!b || b._dead || b._o !== 'D') continue;
+        if (!b || b._dead || b._o !== 'D' || mezclaPies(a, b)) continue;
         var aa = Math.atan2(a.y2 - a.y1, a.x2 - a.x1) * 180 / Math.PI;
         var ab = Math.atan2(b.y2 - b.y1, b.x2 - b.x1) * 180 / Math.PI;
         var da = Math.abs(aa - ab) % 180;
@@ -23956,7 +24347,7 @@
         var a = walls[i];
         for (var j = i + 1; j < walls.length && !cambio; j++) {
           var b = walls[j];
-          if (a.type !== b.type) continue;
+          if (a.type !== b.type || mezclaPies(a, b)) continue;
           var aa = Math.atan2(a.y2 - a.y1, a.x2 - a.x1) * 180 / Math.PI;
           var ab = Math.atan2(b.y2 - b.y1, b.x2 - b.x1) * 180 / Math.PI;
           var da = Math.abs(aa - ab) % 180;
@@ -24314,7 +24705,7 @@
         for (j = i + 1; j < walls.length; j++) {
           var b = walls[j];
           if (!b || b._dead || a._o !== b._o) continue;
-          if (famTipo(a.type) !== famTipo(b.type)) continue;
+          if (famTipo(a.type) !== famTipo(b.type) || mezclaPies(a, b)) continue;
           var H = a._o === 'H';
           var axA = H ? a.y1 : a.x1, axB = H ? b.y1 : b.x1;
           if (Math.abs(axA - axB) > AXTOL) continue;
@@ -26365,7 +26756,9 @@
      X, Y = la misma cuenta que reencajaAlFondo hace con cada punta (sin redondear). Con una escala
      pareja (sx ≈ sy) la pose pasa por X/Y, la referencia se escala y la capa lleva su escala
      (e.esc): sigue encima de las paredes escaladas. Con una dispareja no es un movimiento del
-     cuarto: la capa se queda y el Recibo lo dice. */
+     cuarto: la capa se queda y el Recibo lo dice.
+     (cierre de F52) Un escaneo trae sus pies y ya no crece con el plano (PL_NINGUNO): esto queda para una obra que una
+     versión de antes ya escaló con él. */
   function escReencaja(X, Y, sx, sy) {
     var L = state.escaneos || []; if (!L.length) return;
     var vivas = escVivas(), parejo = Math.abs(sx - sy) <= 0.002 * Math.max(Math.abs(sx), Math.abs(sy)), s = (sx + sy) / 2;
@@ -26684,7 +27077,7 @@
       escImport = { archivo: nombreArchivo, lista: [], cerradas: [], sobre: sobre || null, cuarto: null, antesW: antesW,
         depurado: o && o.mxpMeta && o.mxpMeta.depurado && typeof o.mxpMeta.depurado === 'object' ? o.mxpMeta.depurado : null };
       var n, idsNuevas, cerradas;
-      try { n = importRoomScan(o, { furniture: withFurn, fileName: nombreArchivo }); }
+      try { n = conPiesDeVerdad(function () { return importRoomScan(o, { furniture: withFurn, fileName: nombreArchivo }); }); }
       finally { idsNuevas = escImport.lista; cerradas = escImport.cerradas; escImport = null; }
       // (F36) las entradas de esta hoja se cierran ya con la limpieza terminada (las de varios pisos se cerraron en su hoja)
       var sinCerrar = (state.escaneos || []).filter(function (e) { return idsNuevas.indexOf(e.id) >= 0 && cerradas.indexOf(e.id) < 0; });
@@ -26706,7 +27099,7 @@
       ultimoRecibo = bloques ? bloques + '\n\n' + rec.txt : rec.txt;
       escUltimoRec = { ids: idsNuevas.slice(), resto: rec.txt, ws: escIdsDe(idsNuevas) };      // (U4/U5) el 📋 se vuelve a armar al abrirlo
       pintaPanelDer(); try { renderEscaneo(); } catch (eR) {}
-      setHint('🏠 Escaneo importado: ' + n.walls + ' paredes, ' + n.doors + ' aberturas, ' +
+      setHint('🏠 Escaneo importado' + (planoSinEscala() ? ' · ⚠ ponle la escala al plano antes de trazar encima' : '') + ': ' + n.walls + ' paredes, ' + n.doors + ' aberturas, ' +
         n.windows + ' ventanas' + (n.floors > 1 ? ' en ' + n.floors + ' pisos' : '') +
         (withFurn && n.furn ? ' + ' + n.furn + ' muebles de referencia' : ' — plano limpio, sin muebles') +
         (rec.fallas ? ' · ⚠️ el RECIBO marca ' + rec.fallas + ' diferencia(s) — Plano y capas → Casa escaneada → Recibo'
@@ -26969,7 +27362,7 @@
     var piezas = escPiezasBruta(objB), cuartos = cuartosOk || todosCu.filter(function (cu) { return cu && typeof cu === 'object' && !Array.isArray(cu); }), hechos = [], nombres = [];
     var noCuartos = todosCu.length - cuartos.length;      // (U11) lo que no es un cuarto: no se dibuja ni deja capa
     var ANCHO_MAX = 110 * 12, SEP = 72, tot = { pa: 0, ab: 0, mu: 0 };
-    cuartos.forEach(function (cu, k) {
+    conPiesDeVerdad(function () { cuartos.forEach(function (cu, k) {
       var P = (Array.isArray(cu.paredes) ? cu.paredes : []).filter(function (w) { return w && escNum(w.x1) && escNum(w.y1) && escNum(w.x2) && escNum(w.y2); });
       var A = Array.isArray(cu.aberturas) ? cu.aberturas : [];
       if (!state.walls.length) { gridX = 24; gridY = 24; gridRowH = 0; }
@@ -27039,7 +27432,7 @@
         L0: esc3(ref.reduce(function (t, q) { return t + Math.hypot(q[2] - q[0], q[3] - q[1]); }, 0)) };
       state.escaneos.push(e);
       hechos.push({ e: e, cu: cu, tx: tx, ty: ty, sinBruta: !pz, brutaIlegible: !piezas.length, nMu: nMu, r38: r38 });
-    });
+    }); });
     var tPrec = hechos.length ? f37Precision() : '';      // (C2) la obra en 1/4" pasa a 1/8"
     refresh(); zoomFit();
     // ——— la comprobación: con lo que quedó DIBUJADO, después de pintar ———
@@ -27137,6 +27530,7 @@
     // (U7) el aviso empieza con ✅ o ❌: así sale con su punto de color y se lee primero
     setHint((todoOk ? '✅ Escaneo importado del sobre de MXP Scan: igual a lo que salió de MXP Scan · '
       : '❌ Escaneo importado del sobre de MXP Scan, con diferencias: el RECIBO marca ' + nDif + (chk.ok ? '' : ' · ' + chk.corto) + ' — Plano y capas → Casa escaneada → Recibo · ') +
+      (planoSinEscala() ? '⚠ ponle la escala al plano antes de trazar encima · ' : '') +
       hechos.length + ' cuarto(s), ' + tot.pa + ' paredes y ' + tot.ab + ' aberturas, tal cual (Planos no lo volvió a limpiar)' +
       (tot.mu ? ' + ' + tot.mu + ' muebles de referencia' : '') +
       (nCapas ? ' · 📷 la copia bruta va debajo (gris, no cuenta)' : ' · ❌ sin capa 📷'));
@@ -28133,7 +28527,7 @@
        'bg' heredaba las pestanas y el PDF del anterior. Y pdfLive (el PDF en
        alta resolucion, solo en memoria) se quedaba del proyecto de antes y se
        dibujaba encima del fondo del nuevo. Todo eso se limpia aqui. */
-    undoStack.length = 0; redoStack.length = 0;
+    undoStack.length = 0; redoStack.length = 0; marcoAntes = null; cruceDicho = null;
     /* (F23, 17/12) los PDF abiertos de la obra que se cierra: los que la obra nueva también usa (una copia
        duplicada trae los mismos pdfId) pasan a sus hojas sin volver a abrirse; los demás se cierran más
        abajo, cuando ya se sabe qué usa la nueva. Antes solo se vaciaba pdfLive y se quedaban en memoria. */
@@ -28149,6 +28543,8 @@
     var ovPos = (mismaObra && ovPdf && state.sheets) ? state.sheets.indexOf(ovPdf.hojaObj) : -1;
     if (!mismaObra) ovPdf = null;
     // (F21, revisión 14/12) las fallas de guardado contadas eran del proyecto de antes
+    // (revisión N24-3) las hojas marcadas para sacar: se apuntan con el número que tienen AHORA, antes de que lleguen las hojas nuevas
+    var marcAntes = salida && salida.marcas && salida.marcas.gen === genProyecto ? hojasMarcadas().length : 0;
     autosaveFallos = 0; autosaveAvisado = false; clearTimeout(autosaveReintento); genProyecto++;
     sel = null; selGroup = null; drawing = null; G.prev.innerHTML = '';
     // (F36 · U5) el 📋 Recibo del último escaneo era de la obra que se cierra (si es la misma obra, traída de la nube, se queda)
@@ -28181,6 +28577,10 @@
     state.wires = o.state.wires || [];
     state.leaders = o.state.leaders || [];
     state.inks = o.state.inks || [];
+    // (N24-2) el marco de «Una parte» vive en su hoja: el de la abierta se lee de ahí (nunca se queda el de la obra de antes). El del plano de antes, igual (F52)
+    if (parteEd) parteDeja();
+    state.parte = null;
+    try { var dP = ((state.sheets || [])[state.curSheet] || {}).data; if (typeof dP === 'string' && /"(parte|marco)":\{/.test(dP)) { dP = JSON.parse(dP); state.parte = dP.parte; marcoAntes = saneaMarco(dP.marco); } } catch (eP) { }
     saneaState();
     state.panels = o.state.panels || [];
     state.guia = o.state.guia || [];
@@ -28236,6 +28636,7 @@
     if (!restaurando) { try { guardaEnBiblioteca(false); } catch (e) {} }
     sucio = false;
     pintaLista(); pintaNube();
+    try { salidaTrasRecarga(mismaObra, marcAntes); } catch (e) {}      // (revisión N24-3) con el cuadro de PDF / Imprimir abierto
     // (7.5) ¿la nube tiene algo más nuevo de este proyecto?
     try { setTimeout(function () { revisaNube('abrir'); }, 800); } catch (e) {}
   }
@@ -28454,7 +28855,7 @@
     // 'bgHires' (auditoria 31/08): la teja nitida del PDF de fondo es una
     // ayuda de PANTALLA que se pinta encima de la imagen del fondo; al PNG/PDF
     // iban las dos al 0.7 una sobre otra y salia un rectangulo mas oscuro
-    ['gGridBase', 'gSel', 'gPreview', 'gMeasure', 'gGuia', 'gBusca', 'gVisual', 'bgHires', 'gLinks'].forEach(function (id) {   // gLinks: N7, los enlaces entre hojas son de pantalla
+    ['gGridBase', 'gSel', 'gPreview', 'gMeasure', 'gGuia', 'gBusca', 'gVisual', 'bgHires', 'gLinks', 'gParte'].forEach(function (id) {   // gLinks: N7, los enlaces entre hojas son de pantalla · gParte: N24-2, el marco de «una parte»
       var n = clone.querySelector('#' + id);
       if (n) n.parentNode.removeChild(n);
     });
@@ -28623,26 +29024,50 @@
   /* LEYENDA DINÁMICA: solo lo que de verdad está en esta hoja — símbolos,
      tipos de pared, tipos de línea, patrones de superficie y las categorías
      del Count con su cantidad. Una leyenda que enseña lo que no se usó es
-     ruido; una que se olvida de lo que sí, es un plano que no se entiende. */
-  function leyendaHtml() {
+     ruido; una que se olvida de lo que sí, es un plano que no se entiende.
+     (N24-2, revisión) `caja`: sale solo esa parte de la hoja, y se cuenta y se nombra solo lo que cae en ella (decía 24
+     luces en un detalle con 3). Una marca del Count cuenta si su centro está dentro. */
+  function leyendaHtml(caja) {
     var items = [];
-    var usados = {};
-    state.symbols.forEach(function (s) { usados[s.key] = (usados[s.key] || 0) + 1; });
+    var usados = {}, q = caja ? { x0: caja.x, y0: caja.y, x1: caja.x + caja.w, y1: caja.y + caja.h } : null;
+    // ¿toca la parte? (`cerrada`: o la rodea entera, como un relleno grande; `g`: medio grueso)
+    function ve(pts, cerrada, g) {
+      g = g || 0;
+      return !q || poliCortaRect({ x0: q.x0 - g, y0: q.y0 - g, x1: q.x1 + g, y1: q.y1 + g }, pts, cerrada);
+    }
+    // los puntos de una superficie o línea, con el alto de sus lados curvos
+    function lados(a) {
+      if (!a.bul) return a.pts;
+      var out = [];
+      a.pts.forEach(function (p, k) { out.push(p); if (k < nLados(a) && Math.abs(a.bul[k] || 0) > 0.01) out.push(medioLado(a, k)); });
+      return out;
+    }
+    state.symbols.forEach(function (s) { if (ve(symCorners(s) || [[s.x, s.y]], true)) usados[s.key] = (usados[s.key] || 0) + 1; });
     Object.keys(usados).forEach(function (k) {
       var d = SYMBOLS[k]; if (!d) return;
       items.push('<span class="it">' + symPreviewSvg(d, 26, 20) + esc(d.short || d.name) + '</span>');
     });
     var wt = {};
-    state.walls.forEach(function (w) { if (WALL_TYPES[w.type]) wt[w.type] = 1; });
+    state.walls.forEach(function (w) { if (WALL_TYPES[w.type] && ve([[w.x1, w.y1], [w.x2, w.y2]], false, (w.t || 0) / 2)) wt[w.type] = 1; });
     Object.keys(wt).forEach(function (k) {
       items.push('<span class="it">' + wallSwatch(k) + esc(WALL_TYPES[k].name) + '</span>');
     });
     var pat = {}, lin = {};
     state.areas.forEach(function (a) {
+      if (q && !ve(lados(a), !a.open)) return;
       if (a.open) { if (a.lineStyle && LINE_STYLES[a.lineStyle]) lin[a.lineStyle] = 1; }
       else if (a.pattern && a.pattern !== 'none' && AREA_PATTERNS[a.pattern]) pat[a.pattern] = 1;
     });
-    state.wires.forEach(function (w) { if (WIRE_STYLE_NAMES[w.style || 'dashed']) lin['w:' + (w.style || 'dashed')] = 1; });
+    state.wires.forEach(function (w) {
+      if (q) {
+        var wp = wirePath(w), pts = [[w.x1, w.y1]];
+        if (wireEsCurvo(w)) for (var i = 1; i < 12; i++) { var t = i / 12, u = 1 - t; pts.push([u * u * w.x1 + 2 * u * t * wp.cx + t * t * w.x2, u * u * w.y1 + 2 * u * t * wp.cy + t * t * w.y2]); }
+        else pts.push([wp.cx, wp.cy]);
+        pts.push([w.x2, w.y2]);
+        if (!ve(pts, false)) return;
+      }
+      if (WIRE_STYLE_NAMES[w.style || 'dashed']) lin['w:' + (w.style || 'dashed')] = 1;
+    });
     Object.keys(pat).forEach(function (k) {
       items.push('<span class="it">' + patternSwatch(k) + esc(AREA_PATTERNS[k].name) + '</span>');
     });
@@ -28658,6 +29083,7 @@
         esc(st.name.replace(/^[^A-Za-zÁ-ú0-9]+/, '')) + '</span>');
     });
     var hoja = conteoDeHoja();
+    if (q) { hoja = {}; state.counts.forEach(function (c) { if (ptEnRect(q, c.x, c.y)) hoja[c.cat] = (hoja[c.cat] || 0) + 1; }); }
     catsCount().forEach(function (c) {
       var n = hoja[c.id] || 0; if (!n) return;
       items.push('<span class="it"><svg width="16" height="14"><circle cx="8" cy="7" r="5.4" fill="' + esc(c.color) +
@@ -29570,12 +29996,14 @@
       setHint('Toca una pared, un cable o una línea — es lo que se puede ' + TRIM_NOM[trimModo].toLowerCase());
       return;
     }
-    var r = trimModo === 'extend' ? alarga(h, p) : trimModo === 'break' ? parte(h, p) : recorta(h, p);
+    var r = trimModo === 'extend' ? alarga(h, p) : trimModo === 'break' ? parte(h, p) : recorta(h, p), eT = entityOf(h);
     if (r.ok) {
       limpiaHuerfanas();
       ponSel([]);
       refresh(); refreshCounts(); scheduleAutosave();
-      setHint('✔ ' + r.msg + ' · sigue tocando · Esc para salir');
+      // (repaso de F52) traía sus pies, y lo que la corta puede ser de este plano, que todavía no tiene escala
+      if (trimModo !== 'break' && eT && eT.plano > 0 && planoSinEscala()) setHint('⚠ ' + r.msg + ', pero este plano no tiene escala: revisa cuánto mide · sigue tocando · Esc para salir');
+      else setHint('✔ ' + r.msg + ' · sigue tocando · Esc para salir');
     } else {
       setHint('⚠ ' + r.msg);
     }
@@ -29654,7 +30082,7 @@
      algo aquí, se arregla en los dos.
      Devuelve por callback piezas { tipo:'poli'|'circ'|'texto', ... }. */
   // (F36) gEscaneo: la capa 📷 nunca va al DXF ni al «PDF encima del original»; al PDF exportado, solo con la casilla
-  var DIBUJO_FUERA = { gGridBase: 1, gSel: 1, gPreview: 1, gMeasure: 1, gGuia: 1, gBusca: 1, gVisual: 1, bgHires: 1, gBackground: 1, gLinks: 1, gEscaneo: 1 };
+  var DIBUJO_FUERA = { gGridBase: 1, gSel: 1, gPreview: 1, gMeasure: 1, gGuia: 1, gBusca: 1, gVisual: 1, bgHires: 1, gBackground: 1, gLinks: 1, gEscaneo: 1, gParte: 1 };
   /* N21 (16/12): `raiz` = de dónde se recorre (por defecto el plano vivo; el PDF exportado
      recorre el CLON de la hoja impresa, que es lo que sale en el papel). Con `op.fiel`:
      se saltan las <defs> (los patrones del rayado no son dibujo), lo escondido por su CSS
@@ -30030,15 +30458,17 @@
     if (!res.lineas.length && !res.textos.length) { uiAlert('Ese DXF no trae líneas ni textos que la app sepa leer.\n\nSe leen LINE, LWPOLYLINE, POLYLINE, CIRCLE, ARC y TEXT. Los bloques (INSERT) todavía no.'); return; }
     pushUndo();
     var nuevos = [];
-    res.lineas.forEach(function (pl) {
-      var a = { id: uid(), open: true, pts: pl, pattern: 'none', lineStyle: 'solid' };
-      state.areas.push(a);
-      nuevos.push({ kind: 'area', id: a.id });
-    });
-    res.textos.forEach(function (t) {
-      var e = { id: uid(), x: t.p[0], y: t.p[1], text: t.txt, size: Math.max(3, Math.round(t.h)) };
-      state.texts.push(e);
-      nuevos.push({ kind: 'text', id: e.id });
+    conPiesDeVerdad(function () {
+      res.lineas.forEach(function (pl) {
+        var a = { id: uid(), open: true, pts: pl, pattern: 'none', lineStyle: 'solid' };
+        state.areas.push(a);
+        nuevos.push({ kind: 'area', id: a.id });
+      });
+      res.textos.forEach(function (t) {
+        var e = { id: uid(), x: t.p[0], y: t.p[1], text: t.txt, size: Math.max(3, Math.round(t.h)) };
+        state.texts.push(e);
+        nuevos.push({ kind: 'text', id: e.id });
+      });
     });
     refresh(); zoomFit(); refreshCounts(); scheduleAutosave();
     ponSel(nuevos.slice(0, 3000));
@@ -31223,8 +31653,11 @@
   }
 
   var escSalio = null;     // (revisión F40) la última hoja armada no cupo a la escala pedida: { pide, sale } (sale null = ajustada)
-  function buildPrintFrame(container) {
-    var b = cajaPapel(), vert = b.h > b.w * 1.02;
+  /* (N24-2) `opt` (opcDeHoja; sin él, la hoja de siempre): caja = solo esa parte del dibujo · original = la página mide lo
+     que mide el plano (escalaOriginal), sin margen, marco ni carátula. */
+  function buildPrintFrame(container, opt) {
+    var b = (opt && opt.caja) || cajaPapel(), vert = b.h > b.w * 1.02;
+    if (opt && opt.original) { hojaOriginal(container, b, opt.original); return; }
     ponOrientacion(vert);
     var hojaSel0 = $('#pjSheet');
     var modo0 = hojaSel0 ? hojaSel0.value : 'limpia';
@@ -31232,9 +31665,10 @@
     /* La escala gráfica va DENTRO del dibujo, así que la hoja tiene que
        crecer para dejarle sitio ANTES de clonar (si no, se le encimaba al
        plano por abajo). */
-    var barra = (modo0 !== 'limpia') ? escalaGrafica(b, null) : null;
+    var barra = (modo0 !== 'limpia' && !(opt && opt.caja && b.w < 40)) ? escalaGrafica(b, null) : null;     // (N24-2) en un detalle de menos de 40" no cabe ni la regla de 1 pie
     if (barra) b = { x: b.x, y: b.y, w: b.w, h: b.h + barra.alto };
     var clone = cleanSvgClone(b);
+    if (opt && opt.caja) recortaClon(clone, opt.caja);
     clone.removeAttribute('width'); clone.removeAttribute('height');
     clone.setAttribute('preserveAspectRatio', 'xMidYMid meet');
 
@@ -31251,7 +31685,7 @@
     function ponMarco(esc) {
       frame.innerHTML = '  <div class="drawArea">' + (modo0 !== 'limpia' ? selloHtml(!!state.bg) : '') + '</div>' +
         (modo0 === 'full'
-          ? (leyendaHtml() +
+          ? (leyendaHtml(opt && opt.caja) +
              titleBlockHtml(state.project.sheetNo || 'E-1', state.project.sheetTitle || 'PLANO', esc))
           : '');
     }
@@ -31291,6 +31725,8 @@
       clone.style.width = (b.w / f) + 'in';
       clone.style.height = (b.h / f) + 'in';
       clone.style.display = 'block';
+      // (N24-2) una parte, en el centro del papel (la hoja entera a escala fija sigue saliendo desde la esquina, como siempre)
+      if (opt && opt.caja) { clone.style.position = 'absolute'; ['left', 'top', 'right', 'bottom'].forEach(function (k) { clone.style[k] = '0'; }); clone.style.margin = 'auto'; }
       scaleText = PRINT_SCALES[scaleVal];
     }
     // la barra ya se midió arriba; ahora se pinta con el texto de la escala
@@ -31313,6 +31749,399 @@
     container.appendChild(frame);
   }
   /* ==================================================================
+     N24-2 (22/12/2026) · EL PAPEL «ORIGINAL» Y «UNA PARTE»
+     ================================================================== */
+  /* LA CUENTA DE «ORIGINAL»: cuántos puntos de papel (72 = 1 pulgada) mide una unidad del dibujo. De aquí sale todo: el
+     tamaño de la página (la caja × kx, × ky), la medida que dice el marco y su mínimo. Devuelve { kx, ky, uu, W, H, de };
+     null = el plano no tiene tamaño conocido (una foto, o sin plano) y no se ofrece «Original».
+       · W × H: la hoja del ingeniero COMO SE VE, en unidades de su página. De su PDF abierto (de: 'pdf', ver mideRec): es
+         page.view, que ya es el CropBox recortado al MediaBox (por eso da igual que el MediaBox no empiece en 0 0), con el
+         ancho y el alto cambiados si la página va girada 90 o 270 (page.rotate).
+       · Si el PDF no está vivo (de: 'guardado'): bg.paperW × 72. Es el mismo número: se guardó al importar, de
+         getViewport, que cuenta el CropBox y el giro igual. En una foto a la que se le dijo su papel, el ancho de ese
+         papel y el alto de la propia foto (F53); en una de antes, el papel, que es como la dejaron.
+       · kx y ky van aparte: el alto del plano en el dibujo sale de los píxeles redondeados de su vista general, y con una
+         sola cuenta la hoja quedaba hasta medio punto corta o larga. Así las dos dan exacto.
+       · uu: el /UserUnit de la página (1 en casi todas). pdf.js no lo cuenta en su tamaño, así que NO está en W, H, kx ni ky.
+         La página nueva se escribe en esas mismas unidades y copia el /UserUnit (escribePdf): mide lo mismo que la del
+         ingeniero en cualquier lector. Una medida de papel DE VERDAD es unidades × uu / 72 pulgadas (y a eso van los ppp). */
+  function escalaOriginal(bg, iHoja) {
+    if (!bg || !(bg.w > 0 && bg.h > 0)) return null;
+    var rec = pdfLive[iHoja == null ? state.curSheet : iHoja], m = rec && rec.mide, uu = +bg.uu > 0 ? +bg.uu : 1, W = 0, H = 0;
+    if (bg.pdfId && m && rec.page === (bg.pdfPage || 1)) { W = m.W; H = m.H; uu = m.uu; }
+    else if (bg.paperW > 0 && bg.paperH > 0) { m = null; W = bg.paperW * 72; H = bg.paperH * 72; }
+    else return null;
+    return { kx: W / bg.w, ky: H / bg.h, uu: uu, W: W, H: H, de: m ? 'pdf' : 'guardado' };
+  }
+  // lo que mide la página de un PDF abierto, como se ve y en sus unidades: se apunta en su registro (rec.mide)
+  function mideRec(rec) {
+    if (!rec || rec.mide || !rec.doc || rec.doc.__mxpCerrado) return Promise.resolve();
+    return rec.doc.getPage(rec.page || 1).then(function (page) {
+      var v = page.view, lado = (page.rotate || 0) % 180 !== 0, w = Math.abs(v[2] - v[0]), h = Math.abs(v[3] - v[1]);
+      if (w > 0 && h > 0) rec.mide = { W: lado ? h : w, H: lado ? w : h, uu: +page.userUnit > 0 ? +page.userUnit : 1 };
+    }).catch(function () { });
+  }
+  function mideHojas(cuales) { return Promise.all(cuales.map(function (i) { return mideRec(pdfLive[i]); })); }
+  // cómo va la hoja que está cargada, según el trabajo: { caja, original } o undefined (la de siempre)
+  function opcDeHoja(trabajo) {
+    var p = trabajo && trabajo.parte, i = state.curSheet, caja = p && p.hoja === i ? { x: p.x, y: p.y, w: p.w, h: p.h } : null, m = trabajo && trabajo.original ? escalaOriginal(state.bg, i) : null;
+    return caja || m ? { caja: caja, original: m } : undefined;
+  }
+  // la hoja «Original»: del tamaño justo de la caja, sin márgenes. Va en las unidades de la página (0.75 por px, como todo)
+  function hojaOriginal(container, b, m) {
+    var frame = document.createElement('div'), clone = cleanSvgClone(b);
+    clone.removeAttribute('width'); clone.removeAttribute('height');
+    clone.setAttribute('preserveAspectRatio', 'none');     // kx y ky no son idénticas (ver escalaOriginal)
+    frame.className = 'sheetFrame sinMarco ' + (b.h > b.w * 1.02 ? 'pagPie' : 'pagLado');
+    frame.style.height = (b.h * m.ky / 0.75).toFixed(3) + 'px';
+    frame.innerHTML = '<div class="drawArea"></div>';
+    frame.firstChild.appendChild(clone);
+    container.style.width = (b.w * m.kx / 0.75).toFixed(3) + 'px';
+    container.appendChild(frame);
+    escSalio = null;
+    m.pag = { W: b.w * m.kx, H: b.h * m.ky };
+  }
+  // el dibujo del clon, recortado a la parte: en un papel de otra forma, a los lados se veía lo de fuera
+  function recortaClon(clone, c) {
+    var NS = 'http://www.w3.org/2000/svg', cp = document.createElementNS(NS, 'clipPath'), rc = document.createElementNS(NS, 'rect');
+    cp.id = 'pzParte' + (++nClon);
+    ['x', 'y'].forEach(function (k) { rc.setAttribute(k, c[k]); }); rc.setAttribute('width', c.w); rc.setAttribute('height', c.h);
+    cp.appendChild(rc); clone.insertBefore(cp, clone.firstChild);
+    clone.querySelector('[id$="_world"]').setAttribute('clip-path', 'url(#' + cp.id + ')');
+  }
+  // dónde cae la parte en la hoja armada (px, recortada al área de dibujo). Sin parte, el área entera
+  function ventanaDe(clon, ai, opt) {
+    if (!opt || !opt.caja || opt.original) return ai;
+    var m = clon.getScreenCTM(), c = opt.caja, l = m.a * c.x + m.e, t = m.d * c.y + m.f;
+    return { l: Math.max(ai.l, l), t: Math.max(ai.t, t), r: Math.min(ai.r, l + m.a * c.w), b: Math.min(ai.b, t + m.d * c.h) };
+  }
+  /* (revisión) lo que Edgar puso y queda ENTERO fuera de la parte se quita de la hoja armada: no se veía, pero viajaba
+     escondido en el archivo y se podía buscar o copiar (una nota interna, un precio). Lo que cruza el borde sigue, recortado.
+     `ai`: la parte, en px (ventanaDe). La hoja tiene que estar puesta con su tamaño. */
+  function podaParte(clon, ai) {
+    var w = clon.querySelector('[id$="_world"]'), fuera = [];
+    Array.prototype.forEach.call(w.querySelectorAll('line, polyline, polygon, rect, circle, ellipse, path, text'), function (e) {
+      var c = e.getBoundingClientRect();
+      if (c.right >= ai.l && c.left <= ai.r && c.bottom >= ai.t && c.top <= ai.b) return;
+      if (!c.width && !c.height && !c.left && !c.top) return;       // no se ve (una capa apagada): esa ya no sale
+      if (e.closest('defs, pattern, clipPath, mask, symbol, marker')) return;
+      // con lo que asoma su grueso (y sus esquinas en punta)
+      var m = e.getScreenCTM(), cs = getComputedStyle(e), g = 1 + (cs.stroke !== 'none' && m ? 2 * (parseFloat(cs.strokeWidth) || 0) * Math.max(1e-3, Math.sqrt(Math.abs(m.a * m.d - m.b * m.c))) : 0);
+      if (c.right + g < ai.l || c.left - g > ai.r || c.bottom + g < ai.t || c.top - g > ai.b) fuera.push(e);
+    });
+    fuera.forEach(function (e) { e.parentNode.removeChild(e); });
+  }
+  // la parte, en corto: para no confundir su peso con el de la hoja entera
+  function recorteTxt(opt) { return opt && opt.caja ? '#parte ' + ['x', 'y', 'w', 'h'].map(function (k) { return opt.caja[k].toFixed(1); }).join(' ') : ''; }
+
+  /* EL MARCO. Se guarda con la hoja (state.parte) como FRACCIÓN de su plano, con la seña del plano (k): si se calibra o se
+     le pone escala, el plano cambia de tamaño y el marco va con él; si se cambia el plano por otro, el marco ya no vale. En
+     una hoja sin plano (k: ''), en unidades del dibujo. */
+  function claveDePlano(g) { return !g ? '' : g.pdfId ? g.pdfId + '|' + (g.pdfPage || 1) : 'img|' + (g.pxW || 0) + 'x' + (g.pxH || 0) + '|' + String(g.origUrl || g.url || '').length; }
+  function saneaParte(p) {
+    if (!p || typeof p !== 'object') return null;
+    var o = { k: String(p.k == null ? '' : p.k).slice(0, 200) }, mal = false;
+    ['x', 'y', 'w', 'h'].forEach(function (c) { o[c] = numSeguro(p[c], NaN); if (!(Math.abs(o[c]) < 1e6)) mal = true; });
+    return mal || !(o.w > 0 && o.h > 0) ? null : o;
+  }
+  // el marco de la hoja abierta, en unidades del dibujo; null si no tiene, o si era de otro plano
+  function parteMundo() {
+    var q = state.parte, g = state.bg;
+    if (!q) return null;
+    if (q.k !== claveDePlano(g)) { state.parte = null; return null; }
+    return g ? { x: g.x + q.x * g.w, y: g.y + q.y * g.h, w: q.w * g.w, h: q.h * g.h } : { x: q.x, y: q.y, w: q.w, h: q.h };
+  }
+  function guardaParte(r) {
+    var g = state.bg, n = function (v) { return +v.toFixed(7); };
+    state.parte = saneaParte(g ? { k: claveDePlano(g), x: n((r.x - g.x) / g.w), y: n((r.y - g.y) / g.h), w: n(r.w / g.w), h: n(r.h / g.h) } : { k: '', x: n(r.x), y: n(r.y), w: n(r.w), h: n(r.h) });
+  }
+  function pulg1(v) { return v < 0.95 ? v.toFixed(2) : v.toFixed(1).replace(/\.0$/, ''); }
+  // «7.5 × 5.2 in»: del papel del ingeniero si se sabe; si no, lo que mide en la obra; y '' en una foto sin escala (no se sabe)
+  function medidaParte(r) {
+    var m = escalaOriginal(state.bg);
+    if (!m && state.bg && !state.bg.cal) return '';
+    return m ? pulg1(r.w * m.kx * m.uu / 72) + ' × ' + pulg1(r.h * m.ky * m.uu / 72) + ' in' : fmtFtIn(r.w) + ' × ' + fmtFtIn(r.h);
+  }
+  // lo más chico que puede ser: un cuarto de pulgada de papel (o 3" de obra si no hay papel)
+  function parteMin() { var m = escalaOriginal(state.bg); return m ? 18 / m.uu / m.kx : 3; }
+
+  /* LA HERRAMIENTA. parteEd = { r: el marco en unidades del dibujo (null = sin marcar), tool: la que había, g: dónde estaba el
+     plano (parteSigue), viejo: el marco que había al tocar «Otra», v0 y v1: la vista de antes y la que puso la app para
+     enseñar el marco } mientras se marca. Nada de esto entra en deshacer, y Deshacer espera: cambiaba la obra por detrás.
+     El cuadro de Exportar / Imprimir queda escondido, no cerrado. */
+  var parteEd = null, PARTE_SIN_DESHACER = 'El marco no entra en deshacer: ajústalo con sus puntos, o ✕ para dejarlo';
+  window.__parteDbg = { ed: function () { return parteEd && { r: parteEd.r }; }, mundo: parteMundo, guardada: function () { return state.parte; }, escala: function () { return escalaOriginal(state.bg); },
+    mide: function () { return mideRec(pdfLive[state.curSheet]); }, min: parteMin };
+  function parteEntra() {
+    if (salida.ocupado) return;
+    var antes = tool;
+    if (gavetaAbierta) gavetaAbierta();
+    parteEd = { r: parteMundo(), tool: antes, tocada: cotaTocada };
+    $('#salidaModal').hidden = true;
+    mideRec(pdfLive[state.curSheet]).then(function () { if (parteEd) pintaParte(); });
+    setTool('parte');
+    if (parteEd.r) {
+      parteEd.v0 = [view.z, view.tx, view.ty]; parteALaVista(); parteEd.v1 = [view.z, view.tx, view.ty];
+      setHint('Este es el último marco de esta hoja: úsalo, ajústalo con sus puntos, o toca «↺ Otra» para marcar otro');
+    } else setHint('Marca la parte: toca una esquina y luego la de enfrente');
+    pintaFlot(); pintaParte();
+  }
+  // el marco guardado, si no se ve entero, se trae a la vista
+  function parteALaVista() {
+    var r = parteEd.r, w = $('#canvasWrap').getBoundingClientRect(), x = view.tx + r.x * view.z, y = view.ty + r.y * view.z;
+    if (x >= 0 && y >= 0 && x + r.w * view.z <= w.width && y + r.h * view.z <= w.height && Math.max(r.w, r.h) * view.z > 80) return;
+    view.z = Math.max(0.05, Math.min(20, Math.min(w.width / r.w, w.height / r.h) * 0.7));
+    view.tx = w.width / 2 - (r.x + r.w / 2) * view.z; view.ty = w.height / 2 - (r.y + r.h / 2) * view.z;
+    applyView();
+  }
+  // si el plano cambió de tamaño o de sitio con el marco a la vista (le puso escala en el panel), el marco va con él
+  function parteSigue() {
+    var g = state.bg, v = parteEd.g, D = drawing && drawing.mode === 'parte' ? drawing : null;
+    parteEd.g = g ? { x: g.x, y: g.y, w: g.w, h: g.h } : null;
+    if (!g || !v || (g.x === v.x && g.y === v.y && g.w === v.w && g.h === v.h)) return;
+    var kx = g.w / v.w, ky = g.h / v.h, va = function (q) { return q && { x: g.x + (q.x - v.x) * kx, y: g.y + (q.y - v.y) * ky, w: q.w * kx, h: q.h * ky }; }, pt = function (q) { return q && [g.x + (q[0] - v.x) * kx, g.y + (q[1] - v.y) * ky]; };
+    parteEd.r = va(parteEd.r); parteEd.viejo = va(parteEd.viejo);
+    if (D) { D.a = pt(D.a); D.b = pt(D.b); }
+    if (drag && drag.mode === 'parte') { drag.p0 = pt(drag.p0); drag.r0 = va(drag.r0); }
+  }
+  // las cajas de las marcas de Edgar que se ven, en unidades del dibujo: f(x0, y0, x1, y1); con true se para y devuelve true
+  function cadaMarca(f, conEscaneo) {
+    return ['gAreas', 'gFurniture', 'gWalls', 'gElectrical', 'gAnnot', 'gCount'].concat(conEscaneo ? ['gEscaneo'] : []).some(function (id) {
+      return $$(['line', 'path', 'rect', 'circle', 'polyline', 'polygon', 'ellipse', 'text'].map(function (t) { return '#' + id + ' ' + t; }).join()).some(function (e) {
+        var c = e.getBoundingClientRect(); if (!c.width && !c.height) return false;
+        var a = screenToWorld(c.left, c.top), b = screenToWorld(c.right, c.bottom);
+        return f(a[0], a[1], b[0], b[1]);
+      });
+    });
+  }
+  // ¿hay algo que sacar dentro del marco? (el plano, o alguna marca). Si no, salía una hoja en blanco sin avisar
+  function parteHay(r, conEscaneo) {
+    var toca = function (x0, y0, x1, y1) { return x1 > r.x && x0 < r.x + r.w && y1 > r.y && y0 < r.y + r.h; };
+    return layerVisible.background && [state.bg, state.bg2].some(function (g) { return g && toca(g.x, g.y, g.x + g.w, g.y + g.h); }) || cadaMarca(toca, conEscaneo);
+  }
+  /* El marco no es un cambio de la obra: se guarda en el aparato SIN subir su revisión. Como cambio, exportar un detalle
+     mandaba la obra entera a la nube (y daba conflicto si estaba abierta en otro aparato). Viaja con el próximo cambio de verdad. */
+  function guardaMarco() {
+    var gen = genProyecto;
+    setTimeout(function () { if (gen === genProyecto && !sucio) doAutosave(); }, 300);      // con un cambio pendiente, va en su guardado
+  }
+  function parteQuita() {
+    parteEd = null;
+    if (drawing && drawing.mode === 'parte') drawing = null;
+    if (drag && drag.mode === 'parte') drag = null;
+    svg.style.cursor = '';
+    pintaParte();
+  }
+  // ✔ (usa) o ✕ / Esc: se recoge el marco y vuelve el cuadro
+  function parteSale(usa) {
+    var E = parteEd; if (!E || (usa && !E.r)) return;
+    if (usa && !parteHay(E.r, true)) {
+      setHint('⚠ Ahí no hay nada: pon el marco encima del plano' + (state.bg && !layerVisible.background ? ' (y enciende su capa: «Plano de fondo» está apagada)' : ' o de tus marcas'));
+      return;
+    }
+    // salió sin usarlo: la vista vuelve a donde estaba, si la movió la app y no Edgar
+    if (!usa && E.v1 && view.z === E.v1[0] && view.tx === E.v1[1] && view.ty === E.v1[2]) { view.z = E.v0[0]; view.tx = E.v0[1]; view.ty = E.v0[2]; applyView(); }
+    if (usa) {
+      var antes = JSON.stringify(state.parte), que = salida.que;
+      guardaParte(E.r);
+      if (JSON.stringify(state.parte) !== antes) guardaMarco();
+      salida.que = 'parte';
+      if (que !== 'parte' || JSON.stringify(state.parte) !== antes) tiraHojaLista();
+    }
+    parteQuita();
+    // la herramienta de antes; las que se quedaron a medias (un símbolo en la mano, un marco del cerebro), a Seleccionar
+    setTool({ place: 1, match: 1, vsearch: 1, leyenda: 1, cuenta: 1, notas: 1, parte: 1 }[E.tool] ? 'select' : E.tool);
+    if (E.tocada) { cotaTocada = E.tocada; pintaFlot(); }        // la medida que se había tocado con Medir sigue escogida, con su barra
+    $('#salidaModal').hidden = false;
+    marcaSalida();
+    salida.abiertoEn = Date.now();
+    setTimeout(function () { var ok = $('#salOk'); if (ok && salidaAbierta()) try { ok.focus(); } catch (e) { } }, 30);
+  }
+  // cogió otra herramienta, otra hoja u otra obra con el marco a medias: se deja, y el cuadro no vuelve
+  function parteDeja() {
+    parteQuita();
+    if (salida.hojaLista) recogeImpresion();
+    quitaListo();
+    setTimeout(function () { if (tool === 'parte' && !parteEd) setTool('select'); }, 0);     // (con la hoja a medio cargar no se puede aquí mismo)
+  }
+  var PARTE_PUNTOS = [['nw', 0, 0], ['n', 0.5, 0], ['ne', 1, 0], ['e', 1, 0.5], ['se', 1, 1], ['s', 0.5, 1], ['sw', 0, 1], ['w', 0, 0.5]];
+  // los puntos que se ven: en un marco chico en pantalla, solo las esquinas (los de en medio quedarían encima)
+  function partePuntos(r) {
+    var sitio = isTouch ? 88 : 34;
+    return PARTE_PUNTOS.filter(function (q) { return q[1] !== 0.5 && q[2] !== 0.5 || (q[1] === 0.5 ? r.w : r.h) * view.z >= sitio; });
+  }
+  // qué se agarra en p: un punto ('nw'…), el marco entero ('m'), o nada
+  function parteAgarra(p) {
+    var r = parteEd.r, z = view.z, lado = Math.min(r.w, r.h) * z, tol = Math.min(isTouch ? 24 : 10, Math.max(7, lado / 3)) / z, mejor = null, dm = tol;
+    partePuntos(r).forEach(function (q) { var d = Math.hypot(p[0] - r.x - q[1] * r.w, p[1] - r.y - q[2] * r.h); if (d <= dm) { dm = d; mejor = q[0]; } });
+    return mejor || (p[0] >= r.x && p[0] <= r.x + r.w && p[1] >= r.y && p[1] <= r.y + r.h ? 'm' : null);
+  }
+  /* Dos toques, o apretar, arrastrar y soltar. Un arrastre de más de 8 px acaba al soltar; un toque pone la primera
+     esquina. La segunda cuenta al LEVANTAR el dedo: si baja otro dedo es que quiere acercar el plano, y no se ha marcado nada. */
+  function parteDown(p, ev) {
+    if (!parteEd) return;
+    if (drawing && drawing.mode === 'parte') { drawing.abajo = true; drawing.pid = ev.pointerId; drawing.s = [ev.clientX, ev.clientY]; drawing.b = p; pintaParte(); return; }
+    var h = parteEd.r && parteAgarra(p);
+    if (h) { drag = { mode: 'parte', h: h, p0: p, r0: Object.assign({}, parteEd.r) }; pintaParte(); return; }
+    drawing = { mode: 'parte', a: p, b: p, abajo: true, puesta: false, pid: ev.pointerId, s: [ev.clientX, ev.clientY] };
+    pintaParte();
+  }
+  var PARTE_CURSOR = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', m: 'move' };
+  function parteMove(p) {
+    if (!parteEd) return;
+    if (drawing && drawing.mode === 'parte') { drawing.b = p; pintaParte(); return; }
+    svg.style.cursor = (parteEd.r && PARTE_CURSOR[parteAgarra(p)]) || '';
+  }
+  function parteUp(ev) {
+    var D = drawing; if (ev.pointerId !== D.pid) return;
+    D.abajo = false;
+    if (ev.type === 'pointercancel') { if (D.puesta) D.b = null; else drawing = null; pintaParte(); return; }
+    var b = screenToWorld(ev.clientX, ev.clientY), a = D.a, mn = parteMin();
+    if (!D.puesta && Math.hypot(ev.clientX - D.s[0], ev.clientY - D.s[1]) <= 8) { D.puesta = true; D.b = null; setHint('Ahora toca la esquina de enfrente'); pintaParte(); return; }
+    var r = { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]) };
+    if (r.w < mn || r.h < mn) {
+      if (D.puesta) { D.b = null; setHint('⚠ Esa parte es demasiado chica: toca la esquina de enfrente, más lejos'); }
+      else { drawing = null; setHint('⚠ Esa parte es demasiado chica: márcala otra vez'); }
+      pintaParte(); return;
+    }
+    drawing = null; parteEd.r = r; parteEd.viejo = null;
+    setHint('Ajusta el marco con sus puntos, o muévelo por dentro · «✔ Usar esta parte» cuando esté');
+    pintaParte();
+  }
+  function parteArrastra(p) {
+    if (!parteEd) return;
+    var h = drag.h, q = drag.r0, dx = p[0] - drag.p0[0], dy = p[1] - drag.p0[1], mn = parteMin(), x0 = q.x, y0 = q.y, x1 = q.x + q.w, y1 = q.y + q.h;
+    if (h === 'm') { x0 += dx; x1 += dx; y0 += dy; y1 += dy; }
+    else {
+      if (h.indexOf('w') >= 0) x0 = Math.min(x0 + dx, x1 - mn);
+      if (h.indexOf('e') >= 0) x1 = Math.max(x1 + dx, x0 + mn);
+      if (h.indexOf('n') >= 0) y0 = Math.min(y0 + dy, y1 - mn);
+      if (h.indexOf('s') >= 0) y1 = Math.max(y1 + dy, y0 + mn);
+    }
+    parteEd.r = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    pintaParte();
+  }
+  function pintaParte() {
+    var g = document.getElementById('gParte'); if (!g) return;
+    if (!parteEd) { g.innerHTML = ''; if (parteBar) parteBar.hidden = true; return; }
+    parteSigue();
+    var r = parteEd.r, D = drawing && drawing.mode === 'parte' ? drawing : null, z = view.z, s = '';
+    var caja = function (q, mas) { return '<rect x="' + q.x + '" y="' + q.y + '" width="' + q.w + '" height="' + q.h + '" fill="none" stroke="#0b84ff" stroke-width="' + 2 / z + '"' + mas + '/>'; };
+    if (r) {
+      // lo que NO va a salir, un poco oscuro
+      if (!D) s += '<path d="M' + (r.x - 1e5) + ',' + (r.y - 1e5) + 'h' + (2e5 + r.w) + 'v' + (2e5 + r.h) + 'h' + (-2e5 - r.w) + 'Z M' + r.x + ',' + r.y + 'v' + r.h + 'h' + r.w + 'v' + (-r.h) + 'Z" fill="rgba(7,26,46,.28)" fill-rule="evenodd"/>';
+      s += caja(r, D ? ' opacity="0.35"' : ' class="parteMarco"');
+      if (!D) {
+        var rp = Math.min((isTouch ? 11 : 5) / z + 2, Math.max((isTouch ? 11 : 6) / z, Math.min(r.w, r.h) / 6));
+        partePuntos(r).forEach(function (q) { s += '<circle class="partePunto" data-p="' + q[0] + '" cx="' + (r.x + q[1] * r.w) + '" cy="' + (r.y + q[2] * r.h) + '" r="' + rp + '" fill="#fff" stroke="#0b84ff" stroke-width="' + 2 / z + '"/>'; });
+      }
+    }
+    if (D) {
+      if (D.b) s += caja({ x: Math.min(D.a[0], D.b[0]), y: Math.min(D.a[1], D.b[1]), w: Math.abs(D.a[0] - D.b[0]), h: Math.abs(D.a[1] - D.b[1]) }, ' stroke-dasharray="' + 7 / z + ' ' + 5 / z + '"');
+      s += '<circle cx="' + D.a[0] + '" cy="' + D.a[1] + '" r="' + 6 / z + '" fill="#0b84ff" stroke="#fff" stroke-width="' + 2 / z + '"/>';
+    }
+    g.innerHTML = s;
+    pintaParteBar(D);
+  }
+  /* LA BARRA CHICA, junto al marco: arriba, abajo, a un lado o, si no cabe, por dentro; donde menos tape de los puntos,
+     del marco y de lo que hay fijo en el lienzo. */
+  var parteBar = null;
+  function pintaParteBar(D) {
+    var wr = $('#canvasWrap');
+    if (!parteBar) {
+      parteBar = document.createElement('div'); parteBar.id = 'parteBar';
+      parteBar.innerHTML = '<span class="pTxt"></span><button type="button" data-a="ok">✔ Usar esta parte</button>' +
+        '<button type="button" data-a="ajusta" title="Encoge el marco hasta lo dibujado que tiene dentro, con un poco de aire">✂ Ajustar al dibujo</button><button type="button" data-a="otra" title="Quita este marco y empieza otro, también dentro de este (Esc trae el de antes)">↺ Otra</button><button type="button" data-a="x" title="Dejarlo y volver al cuadro (Esc)" aria-label="Cancelar">✕</button>';
+      parteBar.addEventListener('click', function (ev) {
+        var b = ev.target.closest && ev.target.closest('button'); if (!b || !parteEd) return;
+        if (ev.detail > 0) b.blur();       // con el ratón o el dedo: que el Enter de después sea ✔, no otra vez este botón
+        if (b.dataset.a === 'ajusta') parteAjusta();
+        else if (b.dataset.a === 'otra') { parteEd.viejo = parteEd.r; parteEd.r = null; pintaParte(); setHint('Marca la parte: toca una esquina y luego la de enfrente'); }
+        else parteSale(b.dataset.a === 'ok');
+      });
+      wr.appendChild(parteBar);
+    }
+    var bar = parteBar, r = D ? null : parteEd.r, txt = r ? medidaParte(r) + (state.bg && escalaOriginal(state.bg) ? ' del plano' + (state.bg.cal ? ' (' + fmtFtIn(r.w) + ' × ' + fmtFtIn(r.h) + ')' : '') : '')
+      : tool === 'pan' ? 'Mueve el plano; con la flecha sigues marcando' : D && D.puesta ? 'Toca la esquina de enfrente' : D ? '' : 'Toca una esquina y luego la de enfrente';
+    if (D && D.b && D.abajo) txt = medidaParte({ w: Math.abs(D.a[0] - D.b[0]), h: Math.abs(D.a[1] - D.b[1]) });
+    if (r && !txt) txt = 'Plano sin escala';
+    bar.hidden = false;
+    bar.classList.toggle('pasa', !r);       // sin marco, la barra cae encima de la hoja: los toques la atraviesan, salvo el ✕
+    bar.classList.toggle('quieta', !!(drag && drag.mode === 'parte') || !!(D && D.abajo));
+    // los pies de la obra, en su propio renglón
+    bar.querySelector('.pTxt').innerHTML = txt.split(/(?= \()/).map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('');
+    bar.querySelector('[data-a=ok]').hidden = bar.querySelector('[data-a=ajusta]').hidden = bar.querySelector('[data-a=otra]').hidden = !r;
+    var W = wr.clientWidth, H = wr.clientHeight, z = view.z, bw = bar.offsetWidth, bh = bar.offsetHeight;
+    if (!r) { bar.style.left = Math.round((W - bw) / 2) + 'px'; bar.style.top = '8px'; return; }
+    var x0 = view.tx + r.x * z, y0 = view.ty + r.y * z, x1 = x0 + r.w * z, y1 = y0 + r.h * z, ap = (isTouch ? 24 : 10) + 4, cx = (x0 + x1 - bw) / 2, cy = (y0 + y1 - bh) / 2;
+    var lim = function (v, m) { return Math.max(6, Math.min(v, m)); }, tapa = partePuntos(r).map(function (q) { var a = x0 + q[1] * (x1 - x0), b = y0 + q[2] * (y1 - y0); return [a - ap, b - ap, a + ap, b + ap, 1000]; });
+    tapa.push([x0, y0, x1, y1, 1]);
+    var w0 = wr.getBoundingClientRect();
+    ['#sheetTabs', '#btnVisor', '#chatBurbuja'].forEach(function (id) { var e = $(id), q = e && e.getBoundingClientRect(); if (q && q.width) tapa.push([q.left - w0.left, q.top - w0.top, q.right - w0.left, q.bottom - w0.top, 30]); });
+    var mejor = null;
+    [[cx, y0 - ap - bh], [cx, y1 + ap], [x1 + ap, cy], [x0 - ap - bw, cy], [cx, y0 + ap], [cx, y0 + (y1 - y0) * 0.28 - bh / 2], [cx, y0 + (y1 - y0) * 0.72 - bh / 2], [cx, H - bh - 60], [cx, 6]].forEach(function (c, k) {
+      var x = lim(c[0], W - bw - 6), y = lim(c[1], H - bh - 6), mal = k;
+      tapa.forEach(function (t) { mal += t[4] * Math.max(0, Math.min(x + bw, t[2]) - Math.max(x, t[0])) * Math.max(0, Math.min(y + bh, t[3]) - Math.max(y, t[1])) / 100; });
+      if (!mejor || mal < mejor[2]) mejor = [x, y, mal];
+    });
+    bar.style.left = Math.round(mejor[0]) + 'px'; bar.style.top = Math.round(mejor[1]) + 'px';
+  }
+  /* «AJUSTAR AL DIBUJO»: el marco se encoge hasta la tinta que tiene dentro (la del plano, y lo que Edgar puso encima), con
+     un octavo de pulgada de papel de aire. Nunca crece. */
+  function parteAjusta() {
+    var E = parteEd, r = E && E.r; if (!r) return;
+    var q = null, m = escalaOriginal(state.bg), aire = m ? 9 / m.uu : 0, ax = m ? aire / m.kx : 6, ay = m ? aire / m.ky : 6;
+    function suma(x0, y0, x1, y1) {
+      x0 = Math.max(x0, r.x); y0 = Math.max(y0, r.y); x1 = Math.min(x1, r.x + r.w); y1 = Math.min(y1, r.y + r.h);
+      if (x1 < x0 || y1 < y0) return;
+      q = q ? [Math.min(q[0], x0), Math.min(q[1], y0), Math.max(q[2], x1), Math.max(q[3], y1)] : [x0, y0, x1, y1];
+    }
+    // las marcas: cada pieza de las capas que se ven, por su caja en pantalla
+    cadaMarca(function (x0, y0, x1, y1) { suma(x0, y0, x1, y1); });
+    function fin() {
+      if (parteEd !== E || E.r !== r) return;       // lo movió mientras se miraba
+      if (!q) { setHint('⚠ Dentro del marco no hay dibujo: déjalo así, o márcalo otra vez'); return; }
+      var x0 = Math.max(r.x, q[0] - ax), y0 = Math.max(r.y, q[1] - ay), x1 = Math.min(r.x + r.w, q[2] + ax), y1 = Math.min(r.y + r.h, q[3] + ay), mn = parteMin();
+      E.r = { x: x0, y: y0, w: Math.max(mn, x1 - x0), h: Math.max(mn, y1 - y0) };
+      var igual = E.r.w > r.w * 0.995 && E.r.h > r.h * 0.995;
+      setHint(igual ? 'El marco ya estaba ajustado: el dibujo llega hasta el borde' : '✔ Marco ajustado al dibujo' + (medidaParte(E.r) ? ': ' + medidaParte(E.r) : ''));
+      pintaParte();
+    }
+    if (!state.bg || !layerVisible.background) { fin(); return; }
+    setHint('⏳ Mirando el dibujo…');
+    var g = state.bg;
+    visualCargaFondo(function (F) {
+      if (F && g === state.bg) {
+        var c = rectAImagen(F, { x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h }), hay = function (a, b, d, e) { return integTinta(F, a, b, d, e) > 0; };
+        if (c.x1 > c.x0 && c.y1 > c.y0 && hay(c.x0, c.y0, c.x1, c.y1)) {
+          while (!hay(c.x0, c.y0, c.x0 + 1, c.y1)) c.x0++;
+          while (!hay(c.x1 - 1, c.y0, c.x1, c.y1)) c.x1--;
+          while (!hay(c.x0, c.y0, c.x1, c.y0 + 1)) c.y0++;
+          while (!hay(c.x0, c.y1 - 1, c.x1, c.y1)) c.y1--;
+          suma(g.x + c.x0 / F.w * g.w, g.y + c.y0 / F.h * g.h, g.x + c.x1 / F.w * g.w, g.y + c.y1 / F.h * g.h);
+        }
+      }
+      fin();
+    });
+  }
+  // con el marco a medias el teclado es suyo: que una letra, Supr o Ctrl+Z no toquen la obra por detrás
+  window.addEventListener('keydown', function (ev) {
+    if (!parteEd || $$('.modal').some(function (m) { return !m.hidden; }) || /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName)) return;
+    var k = ev.key, mod = ev.ctrlKey || ev.metaKey, enBarra = document.activeElement && document.activeElement.closest && document.activeElement.closest('#parteBar');
+    // «Immediate»: el teclado del cuadro (abajo) escucha en el mismo sitio, y con el cuadro recién abierto ese mismo Enter exportaba
+    function mio() { ev.preventDefault(); ev.stopImmediatePropagation(); }
+    if (k === 'Escape') {
+      mio();
+      // empezó otro marco encima del que había: primero se deja ese
+      if (drawing && drawing.mode === 'parte' && parteEd.r) { drawing = null; pintaParte(); setHint('Sigue el marco de antes'); }
+      else if (!parteEd.r && parteEd.viejo) { drawing = null; parteEd.r = parteEd.viejo; parteEd.viejo = null; pintaParte(); setHint('Sigue el marco de antes'); }      // tocó «Otra»
+      else parteSale(false);
+    } else if (k === 'Enter' && !enBarra) { mio(); parteSale(true); }
+    // (revisión) con Ctrl, ninguna letra llega a la app (Ctrl+F encendía el pincel y se perdía el marco); recargar y la barra de direcciones sí son del navegador
+    else if (mod && /^[a-z]$/i.test(k)) { if (/[rl]/i.test(k)) ev.stopImmediatePropagation(); else mio(); if (/[zy]/i.test(k)) setHint(PARTE_SIN_DESHACER); }
+    else if (!mod && (/^(Delete|Backspace|Arrow\w+)$/.test(k) || /^[a-z0-9.']$/i.test(k))) mio();
+  }, true);
+  /* ==================================================================
      N21 (16/12) · IMPRIMIR Y EXPORTAR PDF
      Edgar: «que me haga la opción de exportar en PDF y también que me dé
      opción de imprimir». Había UN botón «PDF» que armaba la hoja y abría el
@@ -31326,16 +32155,19 @@
      actual TAL CUAL. (auditoria 31/08) cargar cada hoja vacía las pilas de
      deshacer: se guardan y se devuelven al terminar — imprimir no es editar.
      (N21) lo usan la impresión y el PDF; el `finally` deja la hoja de Edgar
-     en su sitio aunque una hoja falle a medio camino. */
-  function recorreSet(porHoja) {
+     en su sitio aunque una hoja falle a medio camino.
+     (N24-3) `cuales`: solo esas hojas (índices, en el orden del set); las otras ni se cargan. Sin ella, todas. */
+  function recorreSet(porHoja, cuales) {
     syncSheet();
-    var undoG = undoStack.slice(), redoG = redoStack.slice();
+    var undoG = undoStack.slice(), redoG = redoStack.slice(), selG = sel, grupoG = selGroup, marcoG = marcoAntes, cruceG = cruceDicho;
     var orig = state.curSheet;
     try {
       state.sheets.forEach(function (sh, i) {
+        if (cuales && cuales.indexOf(i) < 0) return;
         state.curSheet = i;
         state.project.sheetNo = sh.no; state.project.sheetTitle = sh.title;
         loadSheetData(sh.data);
+        recorreSet.cargadas++;
         porHoja(i, sh);
       });
     } finally {
@@ -31346,7 +32178,18 @@
       loadSheetData(so.data);
       undoStack.length = 0; redoStack.length = 0;
       undoG.forEach(function (x) { undoStack.push(x); }); redoG.forEach(function (x) { redoStack.push(x); });
+      marcoAntes = marcoG; cruceDicho = cruceG;
+      // (22/12/2026) y lo que estaba escogido: cargar una hoja lo suelta
+      sel = selG && entityOf(selG) ? selG : null;
+      selGroup = grupoG ? grupoG.filter(entityOf) : null;
+      if (sel || selGroup) { renderSel(); showProps(); }
     }
+  }
+  recorreSet.cargadas = 0;      // (pruebas) cuántas hojas se han cargado para sacarlas
+  // hace `una(i)` con cada hoja del trabajo. Si es solo la que está abierta, sin moverla de su sitio
+  function cadaHojaDe(trabajo, una) {
+    if (trabajo.hojas.length === 1 && trabajo.hojas[0] === state.curSheet) una(state.curSheet);
+    else recorreSet(function (i) { una(i); }, trabajo.hojas);
   }
   /* ==================================================================
      F40 (22/12) · IMPRIMIR DE VERDAD
@@ -31430,10 +32273,12 @@
   /* El sitio del plano en la hoja ya armada: se quitan sus imágenes y queda UNA vacía, del tamaño del
      área de dibujo, que después se llena con la nítida. Va en las unidades del dibujo, así que cae en
      su sitio aunque el navegador ponga otros márgenes. null = esta hoja no lleva plano. */
-  function sitioDelPlano(ps, frame, iHoja) {
+  function sitioDelPlano(ps, frame, iHoja, opt) {
     var area = frame.querySelector('.drawArea'), clon = area.querySelector('svg');
     ps.style.width = anchoPapelPx(frame.classList.contains('pagPie')).toFixed(3) + 'px';
-    var ai = interiorDe(area), job = recetaRaster(clon, ai, iHoja, true);
+    var ai = ventanaDe(clon, interiorDe(area), opt); if (opt && opt.caja) podaParte(clon, ai);
+    var job = recetaRaster(clon, ai, iHoja, true);     // (N24-2) de una parte, solo esa parte
+    if (job) job.recorte = recorteTxt(opt);
     var viejas = clon.querySelectorAll('image'), el = null;
     if (job) {
       var inv = clon.getScreenCTM().inverse(), pt = svg.createSVGPoint();
@@ -31462,25 +32307,25 @@
 
   function imprimeHojas(trabajo) {
     trabajo = trabajoDe(trabajo, 'imprimir');
-    var todas = trabajo.que === 'set', ps = $('#printSheet'), trabajos = [], avisos = [], bajan = [], gen = genProyecto, hint = $('#hint');
+    var ps = $('#printSheet'), trabajos = [], avisos = [], bajan = [], gen = genProyecto, hint = $('#hint');
     recogeImpresion();
     var im = impresion = { urls: [] }, faltan = [], vistas = [], cortas = [], k = 0, pesan = 0, cierraPdfs = function () { };
     impInfo = { hojas: 0, planos: 0, faltan: faltan, vistas: vistas, ppp: [], impresas: 0, calidad: trabajo.calidad };
     salida.cancelado = false;
     function una(i) {
       var h0 = hint ? hint.textContent : '';
-      buildPrintFrame(ps);
+      var opt = opcDeHoja(trabajo);
+      buildPrintFrame(ps, opt);
       if (escSalio) bajan.push({ hoja: i, pide: escSalio.pide, sale: escSalio.sale });
       if (hint && hint.textContent !== h0 && hint.className === 'aviso' && avisos.indexOf(hint.textContent) < 0) avisos.push(hint.textContent);
-      var j = sitioDelPlano(ps, ps.lastElementChild, i);
+      var j = sitioDelPlano(ps, ps.lastElementChild, i, opt);
       if (j) trabajos.push(j);
     }
     function arma() {
       // fuera de la pantalla pero con su tamaño: hay que medir dónde cae el plano en el papel
       ps.innerHTML = ''; ps.hidden = false; ps.style.cssText = 'position:fixed;left:-60000px;top:0;pointer-events:none;';
       try {
-        if (todas && state.sheets.length > 1) recorreSet(function (i) { una(i); });
-        else una(state.curSheet);
+        cadaHojaDe(trabajo, una);
       } finally { escEnPapel = false; tenueEnPapel = true; ps.style.cssText = ''; }     // (F36) las casillas valen para esta salida, no para la siguiente
       var mezcla = !!ps.querySelector('.pagPie') && !!ps.querySelector('.pagLado');
       ps.classList.toggle('mezcla', mezcla);
@@ -31543,11 +32388,11 @@
     }
     /* Sin plano de fondo no hay nada que esperar: se imprime al momento, dentro del toque. Con plano, primero el
        aviso y después las hojas (revisión F40: armar un set de 30 congela la app 2 s, y el aviso salía después). */
-    if (!(todas ? state.sheets.map(function (sh, i) { return i; }) : [state.curSheet]).some(function (i) { return !!fondoDeHoja(i); })) {
+    if (!trabajo.hojas.some(function (i) { return !!fondoDeHoja(i); })) {
       arma(); $('#salidaModal').hidden = true; impInfo.impresas++; mandaAlPapel(); return;
     }
-    if ($('#salidaModal').hidden) { abreSalida('imprimir'); salida.que = todas ? 'set' : 'hoja'; marcaSalida(); }
-    salidaOcupada(true, todas ? '⏳ Preparando las hojas…' : '⏳ Preparando la hoja…');
+    if ($('#salidaModal').hidden) { abreSalida('imprimir'); salida.que = trabajo.que; marcaSalida(); }
+    salidaOcupada(true, trabajo.hojas.length > 1 ? '⏳ Preparando las hojas…' : '⏳ Preparando la hoja…');
     setHint('⏳ Preparando la hoja…');
     setTimeout(function () {
       if (impresion !== im) { termina(null); return; }
@@ -31560,13 +32405,176 @@
   /* ---- el diálogo (N21): papel, qué hojas, cómo sale, y el botón ---- */
   var salida = { modo: 'imprimir', que: 'hoja', ocupado: false, cancelado: false };
   function salidaAbierta() { var m = $('#salidaModal'); return !!(m && !m.hidden); }
+  /* ==================================================================
+     N24-3 (22/12/2026) · «LAS HOJAS QUE MARQUE»
+     La lista del set dentro del cuadro: casillas, Todas, Ninguna y un rango escrito. Salen en el orden del set. Lo marcado
+     se recuerda mientras dure la sesión y la obra: no va en el proyecto ni entra en deshacer.
+     ================================================================== */
+  // las hojas que van a salir con lo escogido en el cuadro (índices, en el orden del set)
+  function hojasQueSalen() {
+    return salida.que === 'set' ? state.sheets.map(function (s, i) { return i; }) : salida.que === 'hojas' ? hojasMarcadas() : [state.curSheet];
+  }
+  function noPuesto(i) { return String((i === state.curSheet && state.project.sheetNo) || (state.sheets[i] || {}).no || ''); }      // el que tiene de verdad: '' = sin número
+  function noDeHoja(i) { return noPuesto(i) || 'H' + (i + 1); }
+  /* salida.marcas = { obra, gen, n: las hojas que había, hs: las marcadas (WeakSet: si se borra una hoja o se abre otra obra
+     no la retiene), l: [[posición, número, si era la única con ese número]] }. Con la hoja misma da igual que se borre otra
+     o se le cambie el número. Si la nube trae otra vez LA MISMA obra, las hojas son otras: (revisión) se buscan por su
+     número, que con una hoja de más o de menos delante cambian de sitio; si el número se repite (o no tiene), por su
+     sitio, y solo si el set sigue del mismo largo. Si no se sabe cuál era, queda sin marcar. */
+  function hojasMarcadas() {
+    var M = salida.marcas, r = [], nos, solo;
+    if (!M) return r;
+    if (M.gen === genProyecto) r = state.sheets.map(function (s, i) { return M.hs.has(s) ? i : -1; }).filter(function (i) { return i >= 0; });
+    else if (M.obra && M.obra === state.project.id) {
+      nos = state.sheets.map(function (s, i) { return noPuesto(i); });
+      solo = function (no) { return nos.indexOf(no) >= 0 && nos.indexOf(no) === nos.lastIndexOf(no); };
+      r = M.l.map(function (q) { return q[2] && solo(q[1]) ? nos.indexOf(q[1]) : M.n === nos.length && nos[q[0]] === q[1] ? q[0] : -1; })
+        .filter(function (i, k, a) { return i >= 0 && a.indexOf(i) === k; }).sort(function (a, b) { return a - b; });
+    }
+    apuntaMarcas(r);
+    return r;
+  }
+  function apuntaMarcas(hs) {
+    var M = salida.marcas = { obra: state.project.id, gen: genProyecto, n: state.sheets.length, hs: new WeakSet(), l: [] };
+    var nos = state.sheets.map(function (s, i) { return noPuesto(i); });
+    hs.forEach(function (i) { M.hs.add(state.sheets[i]); M.l.push([i, nos[i], nos.indexOf(nos[i]) === nos.lastIndexOf(nos[i])]); });
+  }
+  /* (revisión N24-3) LA OBRA SE VOLVIÓ A CARGAR CON EL CUADRO ABIERTO (la nube trajo sola una versión más nueva): la lista era la
+     de antes, y tocar la fila de la E-5 marcaba la E-4. Se pinta otra vez, con lo marcado en su hoja, y se dice.
+     `antes` = cuántas había marcadas. Armando el PDF o la hoja no se toca: eso ya lo para quien lo está armando. */
+  function salidaTrasRecarga(misma, antes) {
+    if (!salidaAbierta() || salida.ocupado || salida.listo) return;
+    if (!misma) salida.que = 'hoja';
+    rotulosSalida();
+    if (salida.que === 'hojas' && salida.rangoMal) marcaHojas(null); else { salida.rangoMal = ''; ponRango(); marcaSalida(); }
+    if (salida.que === 'hojas') alaPrimera();
+    if (salida.hojaLista) return;       // (F40, iPad) «Imprimir ahora» ya dice que la hoja preparada era la de antes
+    var hay = hojasMarcadas().length;
+    salidaOcupada(false, !misma ? '⚠ Se abrió otra obra: mira qué va a salir.'
+      : '⚠ La obra se actualizó: revisa ' + (salida.que === 'hojas' ? 'las hojas marcadas' + (hay < antes ? ' (había ' + antes + ', ' + (hay ? 'y quedan ' + hay : 'y no queda ninguna') + ')' : '') : 'qué va a salir') + '.');
+    salida.vacia = true;                // el aviso se quita con el próximo cambio
+  }
+  // la lista baja (solo ella, no el cuadro) hasta la primera marcada, si no se ve
+  function alaPrimera() {
+    var l = $('#salHojasLista'), f = l && l.querySelector('label.on'); if (!f) return;
+    var a = f.getBoundingClientRect(), b = l.getBoundingClientRect();
+    if (a.top < b.top || a.bottom > b.bottom) l.scrollTop += a.top - b.top - l.clientTop;
+  }
+  // no se puede sacar: no hay ninguna marcada, o el rango tiene algo que no se entiende (saldrían menos de las que pidió)
+  function sinHojas() { return salida.que === 'hojas' && (!!salida.rangoMal || !hojasMarcadas().length); }
+  /* EL RANGO: «1-5, 8, 12-14» (la posición en el set, que se ve en la lista) y números de hoja («E-2, E-5», «E-2 - E-5»).
+     Manda el número de hoja: si hay una hoja que se llama «8», «8» es esa. Da { hojas, mal: [trozos que no se entienden],
+     ojo }. (revisión) ojo: en un set con hojas que se llaman «1», «2»…, qué números se tomaron por el nombre y cuáles por el puesto. */
+  function leeRango(txt) {
+    var N = state.sheets.length, sale = {}, mal = [], porNom = [], porSitio = [], choca = false;
+    var norma = function (s) { return String(s).toUpperCase().replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\s*-\s*/g, '-').replace(/\s+/g, ' ').trim(); };
+    var suelto = function (s) { return s.replace(/([A-Z])[- ]+(?=\d)/g, '$1'); };       // «e2» y «E 2» son la E-2
+    var nos = state.sheets.map(function (s, i) { return norma(noDeHoja(i)); }), nosS = nos.map(suelto);
+    function porNo(t) {
+      var r = [], v = nos.indexOf(t) >= 0 ? nos : nosS, q = v === nos ? t : suelto(t);
+      v.forEach(function (n, i) { if (n === q) r.push(i); });       // dos hojas con el mismo número: las dos
+      return r;
+    }
+    function tramo(a, b) { var r = []; for (var i = Math.max(0, Math.min(a, b)); i <= Math.min(N - 1, Math.max(a, b)); i++) r.push(i); return r; }
+    // números a secas: cómo se tomaron. Choca si por el nombre y por el puesto no es la misma hoja
+    function anota(donde, t) {
+      if (!/^\d+(-\d+)?$/.test(t)) return;
+      if (donde.indexOf(t) < 0) donde.push(t);
+      t.split('-').forEach(function (d) { var q = porNo(d); if (q.length && (q.length > 1 || q[0] !== +d - 1)) choca = true; });
+    }
+    function trozo(t) {
+      var r = porNo(t), m, p, a, b;
+      if (r.length) { anota(porNom, t); return r; }
+      if (/^\d+$/.test(t)) { if (+t < 1 || +t > N) return null; anota(porSitio, t); return [+t - 1]; }
+      for (p = t.indexOf('-', 1); p > 0; p = t.indexOf('-', p + 1)) {
+        a = porNo(t.slice(0, p)); b = porNo(t.slice(p + 1));
+        if (a.length && b.length) { anota(porNom, t); return tramo(a[0], b[b.length - 1]); }
+      }
+      m = /^(\d+)-(\d+)$/.exec(t);
+      if (!m || +m[1] < 1 || +m[2] < 1 || +m[1] > N || +m[2] > N) return null;
+      anota(porSitio, t); return tramo(+m[1] - 1, +m[2] - 1);
+    }
+    String(txt || '').split(/[,;\n]+/).forEach(function (s) {
+      var t = norma(s), r, v; if (!t) return;
+      r = trozo(t);
+      if (!r && t.indexOf(' ') > 0) {        // «1 3 5», sin comas
+        v = t.split(' ').map(trozo);
+        if (v.every(Boolean)) r = [].concat.apply([], v);
+      }
+      if (r) r.forEach(function (i) { sale[i] = 1; }); else mal.push(s.trim());
+    });
+    var dice = function (l, de) { return l.length ? l.slice(0, 3).map(function (t) { return '«' + t + '»'; }).join(', ') + (l.length > 3 ? '…' : '') + ' por ' + de : ''; };
+    return { hojas: Object.keys(sale).map(Number).sort(function (a, b) { return a - b; }), mal: mal,
+      ojo: choca ? 'Ojo, así se lee: ' + [dice(porNom, 'el nombre de la hoja'), dice(porSitio, 'su puesto en la lista')].filter(Boolean).join('; ') + '.' : '' };
+  }
+  // lo marcado, escrito: «1-3, 5». Si en este set esos números quieren decir otra cosa (hojas que se llaman «1», «2»…), sus nombres
+  function ponRango() {
+    var hs = hojasMarcadas(), t = [], el = $('#salRango');
+    hs.forEach(function (i, k) { if (k && hs[k - 1] === i - 1) t[t.length - 1][1] = i; else t.push([i, i]); });
+    var va = [t.map(function (q) { return q[0] === q[1] ? q[0] + 1 : (q[0] + 1) + '-' + (q[1] + 1); }).join(', '), hs.map(noDeHoja).join(', ')].filter(function (s) {
+      var r = leeRango(s); return !r.mal.length && r.hojas.join() === hs.join();
+    });
+    if (el) el.value = va[0] || '';
+  }
+  // cambió lo marcado: `hs`, de las casillas y los botones (y el rango se escribe solo); null, de lo que dice el rango
+  function marcaHojas(hs) {
+    salida.rangoMal = '';
+    if (!hs) {
+      var r = leeRango($('#salRango').value), una = r.mal.slice(0, 3).map(function (t) { return '«' + t.slice(0, 24) + '»'; }).join(', ');
+      hs = r.hojas;
+      if (r.mal.length) salida.rangoMal = 'No entiendo ' + una + (r.mal.length > 3 ? ' y ' + (r.mal.length - 3) + ' más' : '') + ': el set va de la 1 a la ' + state.sheets.length + ', o escribe el número de la hoja (' + noDeHoja(Math.min(1, state.sheets.length - 1)) + ')';
+      apuntaMarcas(hs);
+      tiraHojaLista(); marcaSalida(); alaPrimera();      // (revisión) lo escribió: que vea lo que marcó
+      return;
+    }
+    apuntaMarcas(hs.sort(function (a, b) { return a - b; })); ponRango();
+    tiraHojaLista();
+    marcaSalida();
+  }
+  function pintaHojas() {
+    var caja = $('#salHojasCaja'), lista = $('#salHojasLista'), txt = $('#salHojasTxt'), bH = $('#salHojas'), si = salida.que === 'hojas', hs = hojasMarcadas(), n = state.sheets.length;
+    if (!caja) return;
+    bH.textContent = 'Hojas…' + (hs.length ? ' (' + hs.length + ')' : '');
+    caja.hidden = !si;
+    caja.parentNode.classList.toggle('conHojas', si);
+    if (!salida.ocupado) $('#salOk').disabled = sinHojas();
+    if (!si) return;
+    var tit = function (i) { return String((i === state.curSheet && state.project.sheetTitle) || state.sheets[i].title || ''); };
+    // se vuelve a hacer solo si cambió el set: así la lista no salta al principio con cada toque
+    var clave = JSON.stringify([state.curSheet, state.sheets.map(function (s, i) { return [noDeHoja(i), tit(i)]; })]);
+    if (lista.dataset.clave !== clave) {
+      lista.dataset.clave = clave;
+      lista.innerHTML = state.sheets.map(function (s, i) {
+        return '<label class="salHojaFila" title="' + esc(noDeHoja(i) + (tit(i) ? ' · ' + tit(i) : '')) + '"><input type="checkbox" value="' + i + '"><span class="shPos">' + (i + 1) + '</span><b>' + esc(noDeHoja(i)) + '</b><span class="shTit">' + esc(tit(i)) + '</span>' +
+          (i === state.curSheet ? '<i>la abierta</i>' : '') + '</label>';
+      }).join('');
+    }
+    $$('#salHojasLista input').forEach(function (c) { c.checked = hs.indexOf(+c.value) >= 0; c.disabled = !!salida.ocupado; c.parentNode.classList.toggle('on', c.checked); });
+    var ojo = leeRango($('#salRango').value).ojo;
+    txt.classList.toggle('ojo', sinHojas());
+    txt.textContent = salida.rangoMal ? '⚠ ' + salida.rangoMal + '.'
+      : !hs.length ? '⚠ No hay ninguna hoja marcada: marca por lo menos una para ' + (salida.modo === 'pdf' ? 'exportar' : 'imprimir') + '.'
+      : hs.length + ' de ' + n + (hs.length > 1 ? ' marcadas: salen en el orden del set.' : ' marcada.') + (ojo ? ' ' + ojo : '');
+  }
+  window.__hojasSalDbg = { marcadas: hojasMarcadas, lee: leeRango, cargadas: function () { return recorreSet.cargadas; } };
   function notaSalida() {
     var hs = $('#pjSheet'), sc = $('#pjScale'), sl = $('#pjSello');
     var hoja = hs ? hs.value : 'limpia';
     var hojaTxt = { limpia: 'Solo el plano', marco: 'Solo el plano, con marco', full: 'Con carátula y leyenda' }[hoja] || hoja;
     var escTxt = (!sc || sc.value === 'fit') ? 'ajustado a la hoja' : 'escala ' + (PRINT_SCALES[sc.value] || sc.value);
     var selloTxt = hoja === 'limpia' ? '' : ' · ' + (sl && sl.value ? 'sello ' + sl.value : 'sin sello');
-    var nota = 'Sale: ' + hojaTxt + ' · ' + escTxt + selloTxt + '. Eso se cambia en Proyecto → Imprimir y exportar.';
+    /* (22/12/2026) en una foto o una captura eso solo es verdad si es la hoja entera, de borde a borde y sin perspectiva: no
+       se promete. Un PDF que no quedó guardado (sin pdfId) pero está abierto sí sabe lo que mide; otro día ya no se
+       distingue de una foto, así que no se le llama «foto». */
+    var conO = salida.original ? (salida.planos || []).filter(function (q) { return escalaOriginal(q.bg, q.hoja); }) : [], fotos = conO.filter(function (q) { return !q.bg.pdfId && !pdfLive[q.hoja]; }).map(function (q) { return q.hoja; });
+    var verdad = !fotos.length ? 'Impresa al 100 %, la escala del plano sigue siendo verdad.'
+      : fotos.length === conO.length ? (fotos.length > 1 ? 'Los planos están guardados como imagen, no como PDF' : 'El plano está guardado como imagen, no como PDF') + ': la medida es aproximada.'
+      : 'Impresa al 100 %, la escala del plano sigue siendo verdad; menos en ' + nomHojas(fotos) + ', que ' + (fotos.length > 1 ? 'son imágenes, no PDF: ahí' : 'es una imagen, no un PDF: ahí') + ' es aproximada.';
+    var nota = salida.original ? 'Papel Original: ' + salida.tamOriginal + '. ' + verdad + ' Sale solo el dibujo' +
+      (hoja === 'limpia' ? '' : ', sin marco, carátula ni sello (para llevarlos, escoge un papel)') + '.' + (salida.sinOriginal ? ' ' + salida.sinOriginal : '') : 'Sale: ' + hojaTxt + ' · ' + escTxt + selloTxt + '. Eso se cambia en Proyecto → Imprimir y exportar.';
+    if (salida.noOriginal) nota += ' ' + salida.noOriginal;       // (revisión N24-2) el botón está apagado: por qué
+    // (N24-3) una parte es de UNA hoja: la abierta. Lo marcado en «Hojas…» no se junta con ella, y se dice
+    if (salida.que === 'parte' && hojasMarcadas().length) nota += ' Sale solo la parte de ' + noDeHoja(state.curSheet) + '; las hojas marcadas en «Hojas…» se quedan marcadas, pero no salen esta vez.';
     // el plano del ingeniero entra como imagen: si se quiere con su letra buscable, está el otro botón
     if (salida.modo === 'pdf' && state.bg && state.bg.pdfId) nota += ' El plano del ingeniero va como imagen; para poder buscar en su letra, «PDF encima del original» (mismo sitio).';
     return nota;
@@ -31577,9 +32585,9 @@
     var fila = $('#salTenueFila'), txt = $('#salTenueTxt'), av = $('#salAviso'); if (!fila || !txt) return;
     var pc = [], conPlano = false;
     salida.planos = [];         // (N24) las hojas que salen con plano, y dónde está cada uno: para el peso
-    (salida.que === 'set' ? state.sheets.map(function (sh, i) { return i; }) : [state.curSheet]).forEach(function (i) {
-      var fs = fondosDeHoja(i), b = fs.bg, v = fondoTenue(b) ? Math.round(b.opacity * 100) : null;
-      if (b) { conPlano = true; salida.planos.push({ hoja: i, bg: fondoCorto(b), bg2: fondoCorto(fs.bg2) }); }
+    hojasQueSalen().forEach(function (i) {
+      var fs = cortosDeHoja(i), b = fs.bg, v = fondoTenue(b) ? Math.round(b.opacity * 100) : null;
+      if (b) { conPlano = true; salida.planos.push({ hoja: i, bg: b, bg2: fs.bg2 }); }
       if (v != null && pc.indexOf(v) < 0) pc.push(v);
     });
     // (revisión F40) con la capa apagada sale el papel con solo las medidas: es lo que se pidió, pero se dice antes
@@ -31588,13 +32596,43 @@
     fila.hidden = !pc.length || sinCapa;
     txt.textContent = 'Plano del ingeniero más claro, como en pantalla' + (pc.length === 1 ? ' (' + pc[0] + ' %)' : '') + '. Sin la marca sale negro.';
   }
+  /* (N24-2) EL PAPEL «ORIGINAL» en el cuadro: solo en Exportar PDF (al imprimir desde la página, el papel lo pone la
+     impresora) y si se sabe lo que mide el plano. Se recuerda en el aparato, aparte para la hoja y para «una parte» (que
+     empieza en sí). Deja en salida: original, tamOriginal («24 × 36 in») y sinOriginal (las del set que no tienen tamaño). */
+  function pintaOriginal() {
+    var cual = salida.que === 'parte' ? 'parte' : 'hoja', bO = $('#salOriginal'), ms = (salida.planos || []).map(function (q) { return { hoja: q.hoja, m: escalaOriginal(q.bg, q.hoja) }; }).filter(function (q) { return q.m; });
+    var hs = hojasQueSalen(), hay = salida.modo === 'pdf' && ms.length > 0, q = salida.origPref = salida.origPref || {};
+    if (q[cual] == null) { var g = null; try { g = localStorage.getItem('mxp_sal_original_' + cual); } catch (e) { } q[cual] = g == null ? cual === 'parte' : g === '1'; }
+    salida.original = hay && q[cual];
+    /* (revisión) si no se puede, el botón queda apagado y la nota dice por qué (escondido, quien lo usó ayer en otra hoja no
+       sabía dónde estaba). Con aria-disabled y no disabled: salidaOcupada enciende todos los botones al terminar. */
+    salida.hayOriginal = hay;
+    salida.noOriginal = hay ? '' : salida.modo !== 'pdf' ? '«Original» está solo en Exportar PDF.'
+      : salida.que === 'set' ? '«Original» no: de ningún plano del set se sabe cuánto mide su hoja.'
+      : salida.que === 'hojas' ? (hs.length ? '«Original» no: de ' + (hs.length > 1 ? 'ninguna de las hojas marcadas' : 'la hoja marcada no') + ' se sabe cuánto mide su plano.' : '')
+      : !state.bg ? '«Original» no: esta hoja va sin plano del ingeniero.'
+      : '«Original» no: ' + (state.bg.pdfId ? '' : 'este plano es una foto y ') + 'no se sabe cuánto mide su hoja.';
+    if (bO) { bO.hidden = false; bO.classList.toggle('apagado', !hay); bO.setAttribute('aria-disabled', hay ? 'false' : 'true'); }
+    if (!hay) return;
+    var n = hs.length, r = salida.que === 'parte' ? parteMundo() : n === 1 && hs[0] === state.curSheet ? cajaPapel() : null;
+    salida.tamOriginal = 'la página mide ' + (r ? medidaParte(r) : n > 1 ? 'lo que mide cada plano' : 'lo que mide su plano');
+    salida.sinOriginal = '';
+    if (ms.length < n) {
+      var con = ms.map(function (x) { return x.hoja; }), sin = hs.filter(function (i) { return con.indexOf(i) < 0; });
+      salida.sinOriginal = nomHojas(sin) + (sin.length > 1 ? ' no tienen' : ' no tiene') + ' plano de tamaño conocido: sale en ' + PAPELES[papelActual()].nom + '.';
+    }
+  }
   function marcaSalida() {
-    var pap = papelActual();
+    if (salida.vacia) { salida.vacia = false; salidaOcupada(false, ''); }      // cambió algo: el aviso de «no hay nada» se quita
+    pintaTenue(); pintaOriginal();
+    var pap = salida.original ? 'original' : papelActual(), bP = $('#salParte'), rP = salida.que === 'parte' ? parteMundo() : null;
+    if ((salida.que === 'parte' && !rP) || (salida.que === 'hojas' && state.sheets.length < 2)) { salida.que = 'hoja'; marcaSalida(); return; }
+    pintaHojas();
+    if (bP) { bP.textContent = rP ? 'Una parte' + (medidaParte(rP) ? ' (' + medidaParte(rP) + ')' : '') + ' · ✎ Cambiar' : 'Una parte…'; bP.hidden = !state.bg && !contentBBox(true); }
     $$('#salPapel button').forEach(function (b) { var on = b.dataset.v === pap; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     $$('#salQue button').forEach(function (b) { var on = b.dataset.v === salida.que; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     $$('#salCal button').forEach(function (b) { var on = b.dataset.v === calidadActual(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     var nt = $('#salNota'); if (nt) nt.textContent = notaSalida();
-    pintaTenue();
     pintaCalidad();
   }
   // los fondos de una hoja, leídos una sola vez; y sus datos sin la imagen (30 hojas con su imagen son muchos megas)
@@ -31604,7 +32642,17 @@
   }
   // (N24-2) se llamaba fondoLigero, como la de «Copia de todo»: la tapaba, y dos planos distintos del mismo largo se daban por iguales
   function fondoCorto(b) {
-    return b ? { x: b.x, y: b.y, w: b.w, h: b.h, opacity: b.opacity, pdfId: b.pdfId, pdfPage: b.pdfPage, pxW: b.pxW, origUrl: !!b.origUrl, len: String(b.url || '').length } : null;
+    return b ? { x: b.x, y: b.y, w: b.w, h: b.h, opacity: b.opacity, pdfId: b.pdfId, pdfPage: b.pdfPage, pxW: b.pxW, paperW: b.paperW, paperH: b.paperH, uu: b.uu, origUrl: !!b.origUrl, len: String(b.url || '').length } : null;
+  }
+  /* (N24-3) los fondos de una hoja, en corto. Se apuntan mientras sus datos no cambien: con la lista de hojas, cada casilla
+     volvía a leer entera cada hoja marcada (30 hojas con su imagen, en cada toque) */
+  var cortos = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function cortosDeHoja(i) {
+    var sh = i !== state.curSheet && cortos ? state.sheets[i] : null, c = sh && cortos.get(sh);
+    if (c && c.data === sh.data) { c.data = sh.data; return c; }
+    var fs = fondosDeHoja(i); c = { bg: fondoCorto(fs.bg), bg2: fondoCorto(fs.bg2) };
+    if (sh) { c.data = sh.data; cortos.set(sh, c); }
+    return c;
   }
   // el peso del PDF: «6.2 MB», «48 KB»; a ojo (el estimado) sin decimales que prometan de más
   function pesoPdfTxt(n, aOjo) {
@@ -31618,9 +32666,12 @@
     var el = $('#salCalTxt'); if (!el) return;
     var c = CALIDADES[calidadActual()], pdf = salida.modo === 'pdf', txt = c.nom + ' · ', ojo = false, cinco = function (v) { return Math.max(5, Math.round(v / 5) * 5); };
     var jobs = layerVisible.background ? (salida.planos || []).map(jobDePeso).filter(Boolean) : [], n = jobs.length, libre = !salida.ocupado && !salida.listo && !salida.hojaLista;
-    if (!n) txt = 'Sin plano de fondo: tus marcas salen nítidas y pesa muy poco.';
+    var van = hojasQueSalen().length;      // (revisión N24-3) las que salen, también las que no llevan plano: con 6 marcadas decía «las 5 hojas»
+    if (!van) txt += c.ppp + ' puntos por pulgada';
+    else if (!n) txt = 'Sin plano de fondo: tus marcas salen nítidas y pesa muy poco.';
     else {
-      var esta = jobs.filter(function (j) { return j.hoja === state.curSheet; })[0], fu = esta ? fuenteDe(esta) : { ppp: Infinity }, sale = pdf ? c.ppp : pppQueSale(c.ppp, n);
+      // (N24-3) la abierta; o la única que sale, si es otra
+      var esta = n === 1 ? jobs[0] : jobs.filter(function (j) { return j.hoja === state.curSheet; })[0], fu = esta ? fuenteDe(esta) : { ppp: Infinity }, sale = pdf ? c.ppp : pppQueSale(c.ppp, n, salida.que === 'parte' ? esta : null);
       if (fu.ppp < c.ppp * 0.9 && fu.ppp < sale) {
         // una imagen (foto, captura, o la guardada cuando falta el PDF) no trae más de lo que trae, en ninguna calidad
         ojo = fu.vista || fu.ppp < 100;
@@ -31634,7 +32685,7 @@
       if (pdf) {
         var r = resumenDePeso(jobs, c.ppp), cuanto = function (q) { return q.hi > q.lo * 1.3 ? 'entre ' + pesoPdfTxt(q.lo, true).replace(/ MB$/, '') + ' y ' + pesoPdfTxt(q.hi, true) : '≈ ' + pesoPdfTxt((q.lo + q.hi) / 2, true); };
         if (r.k) {
-          txt += ' · ' + cuanto(r) + (n > 1 ? ' las ' + n + ' hojas' + (r.pend.length ? ' (calculando: voy por la ' + (r.k + 1) + ' de ' + (r.k + r.pend.length) + ')' : r.k < n ? ' (miré ' + r.k + ' de ellas)' : '') : '');
+          txt += ' · ' + cuanto(r) + (van > 1 ? ' las ' + van + ' hojas' + (r.pend.length ? ' (calculando: voy por la ' + (r.k + 1) + ' de ' + (r.k + r.pend.length) + ')' : r.k < n ? ' (miré ' + r.k + ' de ellas)' : '') : '');
           if (r.hi > 25 * 1048576 && (r.lo > 25 * 1048576 || !r.pend.length)) {
             ojo = true;
             var media = c.ppp > 150 ? resumenDePeso(jobs, 150) : null;
@@ -31649,36 +32700,42 @@
     el.classList.toggle('ojo', ojo);
   }
   // los ppp a los que Imprimir (F40, un solo lienzo) puede llegar en este papel con n planos
-  function pppQueSale(ppp, n) {
-    var ut = utilPapel(false, true), px = ut.w * ut.h * ppp * ppp, tope = topeRaster(n, 0, 0);
+  function pppQueSale(ppp, n, job) {      // (N24-2) job: con «una parte», solo lo que ocupa ella en el papel
+    var ut = job ? { w: job.wpx / 96, h: job.hpx / 96 } : utilPapel(false, true), px = ut.w * ut.h * ppp * ppp, tope = topeRaster(n, 0, 0);
     return px > tope ? ppp * Math.sqrt(tope / px) : ppp;
   }
   function salidaOcupada(si, txt) {
     salida.ocupado = !!si;
     // (revisión F40) las casillas también: tocarlas mientras se prepara no cambiaba nada en el papel
-    $$('#salPapel button, #salQue button, #salCal button, #salEscaneo, #salTenue').forEach(function (b) { b.disabled = !!si; });
+    $$('#salPapel button, #salQue button, #salCal button, #salEscaneo, #salTenue, #salHojasCaja button, #salHojasCaja input').forEach(function (b) { b.disabled = !!si; });
     var ya = $('#salYa'); if (ya) ya.hidden = true;
-    var okB = $('#salOk'); if (okB) okB.disabled = !!si;
+    var okB = $('#salOk'); if (okB) okB.disabled = !!si || sinHojas();
     var es = $('#salEstado'); if (es) { es.hidden = !txt; es.textContent = txt || ''; }
+  }
+  // lo del cuadro que depende del set: qué hoja está abierta, cuántas hay, y si alguna tiene la capa 📷
+  function rotulosSalida() {
+    var n = state.sheets.length, bs = $('#salSet'), filaE = $('#salEscFila');
+    $('#salHoja').textContent = 'Solo esta hoja (' + noDeHoja(state.curSheet) + ')';
+    bs.hidden = n < 2; bs.textContent = 'Todo el set (' + n + ' hojas)';
+    $('#salHojas').hidden = n < 2;
+    if (filaE) filaE.hidden = !((state.escaneos && state.escaneos.length) || (state.sheets || []).some(function (sh, i) { return i !== state.curSheet && sh && typeof sh.data === 'string' && sh.data.indexOf('"escaneos":[{') >= 0; }));
   }
   function abreSalida(modo) {
     if (salida.ocupado) return;
+    if (parteEd) { parteDeja(); setTool('select'); }      // (N24-2) tocó PDF o Imprimir con el marco a medias: se empieza de nuevo
     quitaListo();
+    mideRec(pdfLive[state.curSheet]);
     salida.modo = modo === 'pdf' ? 'pdf' : 'imprimir';
     salida.que = 'hoja';
     salida.cancelado = false; peso.falla = {};     // (N24) lo cancelado antes no para la muestra del peso
     // y si un PDF no estaba, se vuelve a mirar: pudo llegar la señal
     Object.keys(peso.por).forEach(function (h) { if (peso.por[h].vista) delete peso.por[h]; });
-    var n = state.sheets.length;
-    var noH = state.project.sheetNo || (state.sheets[state.curSheet] || {}).no || ('H' + (state.curSheet + 1));
     $('#salTitulo').textContent = salida.modo === 'pdf' ? 'Exportar PDF' : 'Imprimir';
     $('#salOk').textContent = salida.modo === 'pdf' ? '⬇ Exportar PDF' : '🖨 Imprimir';
-    $('#salHoja').textContent = 'Solo esta hoja (' + noH + ')';
-    var bs = $('#salSet'); bs.hidden = n < 2; bs.textContent = 'Todo el set (' + n + ' hojas)';
+    salida.rangoMal = ''; ponRango();     // (N24-3) se recuerda lo marcado, pero siempre arranca en «Solo esta hoja»
     // (F36) la casilla de la capa 📷: solo si alguna hoja tiene capa, y cada vez vuelve a «no»
-    var cbE = $('#salEscaneo'), filaE = $('#salEscFila');
-    if (cbE) cbE.checked = false;
-    if (filaE) filaE.hidden = !((state.escaneos && state.escaneos.length) || (state.sheets || []).some(function (sh, i) { return i !== state.curSheet && sh && typeof sh.data === 'string' && sh.data.indexOf('"escaneos":[{') >= 0; }));
+    var cbE = $('#salEscaneo'); if (cbE) cbE.checked = false;
+    rotulosSalida();
     var cbT = $('#salTenue'); if (cbT) cbT.checked = true;     // (F40)
     salidaOcupada(false, '');
     $('#salidaModal').hidden = false;
@@ -31774,6 +32831,10 @@
   $$('#salPapel button').forEach(function (b) {
     b.addEventListener('click', function () {
       if (salida.ocupado) return;
+      // (N24-2) «Original» no es un papel del proyecto: es del aparato, uno para la hoja y otro para «una parte»
+      var esO = b.dataset.v === 'original', cual = salida.que === 'parte' ? 'parte' : 'hoja';
+      if (esO && !salida.hayOriginal) return;
+      if (!!salida.original !== esO) { salida.origPref[cual] = esO; try { localStorage.setItem('mxp_sal_original_' + cual, esO ? '1' : '0'); } catch (e) { } }
       // el papel es el del proyecto: se cambia en el panel igual que si se tocara allí
       var pp = $('#pjPapel');
       if (pp && PAPELES[b.dataset.v] && pp.value !== b.dataset.v) { pp.value = b.dataset.v; pp.dispatchEvent(new Event('change')); tiraHojaLista(); }
@@ -31783,11 +32844,22 @@
   $$('#salQue button').forEach(function (b) {
     b.addEventListener('click', function () {
       if (salida.ocupado) return;
-      var q = b.dataset.v === 'set' ? 'set' : 'hoja';
-      if (salida.que !== q) { salida.que = q; tiraHojaLista(); }
+      if (b.dataset.v === 'parte') { parteEntra(); return; }     // siempre enseña el marco: el último de esta hoja, ya puesto
+      var q = b.dataset.v === 'set' || b.dataset.v === 'hojas' ? b.dataset.v : 'hoja';
+      var abre = salida.que !== q; if (abre) { salida.que = q; tiraHojaLista(); }
       marcaSalida();
+      if (abre && q === 'hojas') alaPrimera();      // (revisión N24-3) las que marcó antes pueden estar muy abajo
     });
   });
+  // (N24-3) la lista de hojas: las casillas, «Todas», «Ninguna» y el rango
+  $('#salHojasLista').addEventListener('change', function (ev) {
+    var c = ev.target; if (salida.ocupado || !c || c.type !== 'checkbox') return;
+    var i = +c.value, hs = hojasMarcadas().filter(function (h) { return h !== i; });
+    marcaHojas(c.checked ? hs.concat(i) : hs);
+  });
+  $('#salTodas').addEventListener('click', function () { if (!salida.ocupado) marcaHojas(state.sheets.map(function (s, i) { return i; })); });
+  $('#salNinguna').addEventListener('click', function () { if (!salida.ocupado) marcaHojas([]); });
+  $('#salRango').addEventListener('input', function () { if (!salida.ocupado) marcaHojas(null); });
   $$('#salCal button').forEach(function (b) {
     b.addEventListener('click', function () {
       if (salida.ocupado || !CALIDADES[b.dataset.v]) return;
@@ -31815,12 +32887,20 @@
   $('#salOk').addEventListener('click', function () {
     if (salida.ocupado || salida.listo) return;
     if (salida.hojaLista) { var sale = salida.hojaLista; quitaListo(); sale(); return; }     // (F40, iPad) la hoja ya está lista: se imprime en este toque
+    // (revisión N24-2) lo que había en la parte se borró, o se apagó su capa: salía una hoja en blanco
+    if (salida.que === 'parte' && parteMundo() && !parteHay(parteMundo(), $('#salEscaneo') && $('#salEscaneo').checked)) {
+      salidaOcupada(false, '⚠ En esa parte no hay nada que sacar: toca «✎ Cambiar» y márcala otra vez.'); salida.vacia = true; return;
+    }
     salida.sinNube = false;
+    if (sinHojas()) return;      // (N24-3) ninguna marcada, o el rango mal escrito
     var todas = salida.que === 'set' && state.sheets.length > 1;
     escEnPapel = !!($('#salEscaneo') && $('#salEscaneo').checked && !($('#salEscFila') || {}).hidden);   // (F36) con la casilla, la capa 📷 va al papel
     tenueEnPapel = !($('#salTenue') && !$('#salTenue').checked);                                         // (F40) sin la casilla, el plano atenuado va al 100 %
-    if (salida.modo === 'pdf') { exportaPdfHojas(todas); return; }
-    imprimeHojas(todas);       // sin el «¿el set completo?» de antes: ya lo dijo el diálogo. (F40) él cierra el cuadro cuando la hoja está lista
+    var trabajo = trabajoDe(todas, salida.modo), rP = salida.que === 'parte' ? parteMundo() : null;
+    if (rP) { trabajo.que = 'parte'; trabajo.parte = Object.assign({ hoja: state.curSheet }, rP); }
+    if (salida.que === 'hojas') { trabajo.que = 'hojas'; trabajo.hojas = hojasMarcadas(); }
+    if (salida.modo === 'pdf') { trabajo.original = !!salida.original; exportaPdf(trabajo); return; }
+    imprimeHojas(trabajo);      // sin el «¿el set completo?» de antes: ya lo dijo el diálogo. (F40) él cierra el cuadro cuando la hoja está lista
   });
   // con el diálogo abierto, el teclado es suyo: Esc cierra, Enter acepta, y nada llega al plano
   window.addEventListener('keydown', function (ev) {
@@ -31830,6 +32910,9 @@
     // con el PDF listo, Enter es del botón que tiene el foco (Compartir, Guardar o Cerrar)
     if (ev.key === 'Enter' && salida.listo) { ev.stopPropagation(); return; }
     var ae = document.activeElement;
+    // (N24-3) Enter en el rango lo da por escrito (y quita el teclado del iPad); no exporta todavía: primero se ve lo que marcó
+    if (ev.key === 'Enter' && ae && ae.id === 'salRango') { ev.preventDefault(); ev.stopPropagation(); if (sinHojas()) ae.select(); else $('#salOk').focus(); return; }
+    if (ev.key === 'Enter' && ae && ae.closest && ae.closest('.salHojasTop')) { ev.stopPropagation(); return; }
     if (ev.key === 'Enter' && ae && ae.closest && ae.closest('.salOps')) { ev.stopPropagation(); return; }     // la opción que tiene el foco: que la escoja
     if (ev.key === 'Enter' && ae !== $('#salCancel')) { ev.preventDefault(); ev.stopPropagation(); $('#salOk').click(); return; }
     if ((ev.ctrlKey || ev.metaKey) && String(ev.key).toLowerCase() === 'p') ev.preventDefault();
@@ -32409,6 +33492,7 @@
       if (!cual) return;
       var r = im.getBoundingClientRect();
       if (!(r.width > 0 && r.height > 0)) return;
+      if (r.left >= ai.r || r.right <= ai.l || r.top >= ai.b || r.bottom <= ai.t) return;     // (N24-2) la parte no toca el plano
       var deB = cual === 'bg' ? state.bg : state.bg2.hoja != null ? fondoDeHoja(state.bg2.hoja) : null;     // de qué PDF sale (se usa después, con otra hoja abierta)
       fondos.push({ cual: cual, op: op, x: r.left - ai.l, y: r.top - ai.t, w: r.width, h: r.height, pdfId: (deB && deB.pdfId) || '' });
     });
@@ -32459,38 +33543,49 @@
 
   /* LA RECETA DE UNA PÁGINA: con la hoja ya armada por buildPrintFrame dentro de
      #printSheet (fuera de la pantalla), del ancho del papel menos los márgenes. */
-  function recetaDeHoja(ps, iHoja) {
-    var P = PAPELES[papelActual()], vert = ps.classList.contains('vert');
-    var Win = vert ? P.S : P.L, Hin = vert ? P.L : P.S, W = Win * 72, H = Hin * 72;
-    ps.style.width = anchoPapelPx(vert).toFixed(3) + 'px';
+  function recetaDeHoja(ps, iHoja, opt) {
+    // (N24-2) en «Original» no hay margen y la página mide la caja (hojaOriginal ya puso el ancho); si no, el papel
+    var orig = opt && opt.original, P = PAPELES[papelActual()], vert = orig ? orig.pag.H > orig.pag.W * 1.02 : ps.classList.contains('vert');
+    var W = orig ? orig.pag.W : (vert ? P.S : P.L) * 72, H = orig ? orig.pag.H : (vert ? P.L : P.S) * 72, MG = orig ? 0 : PDF_MARGEN;
+    if (!orig) ps.style.width = anchoPapelPx(vert).toFixed(3) + 'px';
     var r0 = ps.getBoundingClientRect();
-    function X(px) { return PDF_MARGEN + (px - r0.left) * 0.75; }
-    function Y(py) { return H - PDF_MARGEN - (py - r0.top) * 0.75; }
+    function X(px) { return MG + (px - r0.left) * 0.75; }
+    function Y(py) { return H - MG - (py - r0.top) * 0.75; }
     var R = recursosPdf(), ops = [], imgs = [];
     var frame = ps.querySelector('.sheetFrame'), area = frame && frame.querySelector('.drawArea'), clon = area && area.querySelector('svg');
     if (!clon) throw new Error('la hoja no se armó');
-    var ai = interiorDe(area);
-    var clip = pdfNum(X(ai.l)) + ' ' + pdfNum(Y(ai.b)) + ' ' + pdfNum((ai.r - ai.l) * 0.75) + ' ' + pdfNum((ai.b - ai.t) * 0.75) + ' re W n';
+    // (N24-2) de una parte, ai es la parte: el plano se pinta solo ahí y las marcas se recortan ahí
+    var area0 = interiorDe(area), ai = ventanaDe(clon, area0, opt);
+    if (opt && opt.caja) podaParte(clon, ai);
+    function recorteDe(q) { return pdfNum(X(q.l)) + ' ' + pdfNum(Y(q.b)) + ' ' + pdfNum((q.r - q.l) * 0.75) + ' ' + pdfNum((q.b - q.t) * 0.75) + ' re W n'; }
+    var clip = recorteDe(ai);
     // 1) abajo: el fondo y los patrones, en una imagen (se pinta después)
     var ras = recetaRaster(clon, ai, iHoja);
-    if (ras) { ras.x = X(ai.l); ras.y = Y(ai.b); ras.w = (ai.r - ai.l) * 0.75; ras.h = (ai.b - ai.t) * 0.75; ras.clip = clip; imgs.push(ras); }
+    if (ras) { ras.x = X(ai.l); ras.y = Y(ai.b); ras.w = (ai.r - ai.l) * 0.75; ras.h = (ai.b - ai.t) * 0.75; ras.clip = clip; ras.recorte = recorteTxt(opt); if (orig && orig.uu !== 1) agrandaJob(ras, orig.uu); imgs.push(ras); }
     // 2) el dibujo en vector, recortado al área como en la hoja; y la escala gráfica
     var world = null;
     for (var c = clon.firstElementChild; c; c = c.nextElementSibling) if (/(^|_)world$/.test(c.id || '')) { world = c; break; }
     var vec = world ? opsDeDibujo(world, X, Y, R) : { txt: '', n: 0 };
     var eg = clon.querySelector('#escalaGraf'), veg = eg ? opsDeDibujo(eg, X, Y, R) : { txt: '' };
-    ops.push('q\n' + clip + '\n' + vec.txt + '\n' + veg.txt + '\nQ');
+    ops.push(ai === area0 ? 'q\n' + clip + '\n' + vec.txt + '\n' + veg.txt + '\nQ' : 'q\n' + clip + '\n' + vec.txt + '\nQ\nq\n' + recorteDe(area0) + '\n' + veg.txt + '\nQ');     // la escala gráfica va debajo de la parte
     // 3) lo que es HTML: el sello (encima del dibujo), los bordes, la leyenda y la carátula
     var html = opsDeHtml(frame, X, Y, R, { saltar: function (el) { return el === clon; }, W: W, H: H });
     // (N21, revisión) si la carátula o la leyenda cayeron fuera de la página, el navegador midió distinto: NO se entrega así
     if (html.fuera) throw new Error('la carátula o la leyenda quedaban fuera de la página (' + html.fuera + ' piezas): este navegador mide distinto el tamaño grande');
     ops.push('q\n' + html.txt + '\nQ');
     html.imgs.forEach(function (im) { imgs.push(im); });
-    return { W: W, H: H, vert: vert, papel: papelActual(), ops: ops.join('\n'), R: R, imgs: imgs, marcas: vec.n, hoja: iHoja };
+    return { W: W, H: H, vert: vert, papel: orig ? 'original' : papelActual(), uu: orig ? orig.uu : 1, ops: ops.join('\n'), R: R, imgs: imgs, marcas: vec.n, hoja: iHoja };
+  }
+  /* (N24-2) una página con /UserUnit: la hoja va en sus unidades, pero la imagen se pinta por pulgadas de papel DE VERDAD
+     (300 ppp en una hoja de 22" con /UserUnit 2 son 6600 px, no 3300). El sitio (x, y, w, h) no se toca. */
+  function agrandaJob(job, uu) {
+    var por = function (o, ks) { ks.forEach(function (k) { o[k] *= uu; }); };
+    por(job, ['wpx', 'hpx']); job.fondos.forEach(function (f) { por(f, ['x', 'y', 'w', 'h']); });
+    if (job.svgRect) por(job.svgRect, ['x', 'y', 'w', 'h']);
   }
 
   // las recetas de todas las páginas, con la hoja de Edgar devuelta a su sitio al terminar
-  function recetasPdf(todas, avisos) {
+  function recetasPdf(trabajo, avisos) {
     recogeImpresion();       // (F40) si quedaba una hoja impresa en #printSheet, se recoge antes
     var ps = $('#printSheet'), pags = [];
     var css0 = ps.style.cssText, hint = $('#hint');
@@ -32499,15 +33594,14 @@
     ps.style.cssText = 'position:fixed;left:-60000px;top:0;pointer-events:none;';
     function una(i) {
       ps.innerHTML = '';
-      var h0 = hint ? hint.textContent : '';
-      buildPrintFrame(ps);
+      var h0 = hint ? hint.textContent : '', opt = opcDeHoja(trabajo);
+      buildPrintFrame(ps, opt);
       // el aviso de buildPrintFrame («a 1/4" no cabe: sale a 1/8"») no se pierde
       if (hint && hint.textContent !== h0 && hint.className === 'aviso' && avisos.indexOf(hint.textContent) < 0) avisos.push(hint.textContent);
-      pags.push(recetaDeHoja(ps, i));
+      pags.push(recetaDeHoja(ps, i, opt));
     }
     try {
-      if (todas && state.sheets.length > 1) recorreSet(function (i) { una(i); });
-      else una(state.curSheet);
+      cadaHojaDe(trabajo, una);
     } finally {
       ps.innerHTML = ''; ps.style.cssText = css0; ps.hidden = true;
       escEnPapel = false; tenueEnPapel = true;     // (F36) las casillas del cuadro valen para esta salida, no para la siguiente
@@ -32562,10 +33656,10 @@
     return CALIDADES[q[modo]] ? q[modo] : 'alta';
   }
   /* EL TRABAJO: qué sale, a dónde y con qué calidad. Lo arma el cuadro y lo reciben los dos caminos. El papel, la
-     escala, el tipo de hoja y las casillas se siguen leyendo de donde viven. Las fases siguientes le suman las
-     hojas marcadas y una parte. */
+     escala, el tipo de hoja y las casillas se siguen leyendo de donde viven. (N24-2) Con que: 'parte' lleva además
+     parte: { hoja, x, y, w, h } en unidades del dibujo; y original: true si la página mide lo que el plano. */
   function trabajoDe(todas, destino) {
-    if (todas && todas.que) return Object.assign({}, todas, { destino: destino });
+    if (todas && todas.que) return Object.assign({}, todas, { destino: destino }, destino === 'imprimir' ? { original: false } : {});     // (N24-2) «Original» es solo del PDF
     var set = !!todas && state.sheets.length > 1, c = calidadActual(destino);
     return { destino: destino, que: set ? 'set' : 'hoja', hojas: set ? state.sheets.map(function (s, i) { return i; }) : [state.curSheet], calidad: c, ppp: CALIDADES[c].ppp };
   }
@@ -32749,7 +33843,7 @@
     if (!solo) { cv2 = document.createElement('canvas'); cv2.width = cv.width; cv2.height = cv.height; }
     return pintaPaginaPdf(cv2.getContext('2d'), x.rec, f.x * s, f.y * s, f.w * s, f.h * s, x.entera).then(function () {
       if (x.tinta) tineLienzo(cv2, x.tinta);
-      if (f.cual === 'bg2' && !x.entera && !mismaTinta(cv2, x.im, f, s)) throw new Error('es otra hoja');     // por bandas ya se miró antes (revisaRojo)
+      if (f.cual === 'bg2' && !x.entera && !x.visto && !mismaTinta(cv2, x.im, f, s)) throw new Error('es otra hoja');     // por bandas ya se miró antes (revisaRojo)
       if (solo) {
         if (op < 1) { ctx.globalCompositeOperation = 'destination-in'; ctx.fillStyle = 'rgba(0,0,0,' + op + ')'; ctx.fillRect(0, 0, cv.width, cv.height); }
         blanco();
@@ -32823,6 +33917,9 @@
     var inW = job.wpx / 96, inH = job.hpx / 96, r = { falta: 0, sinPlano: 0, vista: 0 };
     ppp = ppp || PAPEL_PPP;
     return preparaFondos(job, ppp).then(function (xs) {
+      // (N24-2) de una parte: el rojo de «Comparar» se mira con el plano entero (en la parte puede no haber casi nada)
+      return (job.recorte ? revisaRojo(job, xs).then(function () { xs.forEach(function (x) { x.visto = true; }); return xs; }) : Promise.resolve(xs));
+    }).then(function (xs) {
       return cargaSvgDeJob(job, r).then(function (svgIm) {
         var dpi = xs.length ? pppDeFondos(job, xs, ppp) : job.tipo === 'svg' ? 300 : 200, px = inW * dpi * inH * dpi;
         if (px > tope) { dpi *= Math.sqrt(tope / px); r.corta = xs.length && dpi < 179.5; }     // la letra chica se ablanda: se dice (avisoCorta)
@@ -32980,8 +34077,10 @@
   function revisaRojo(job, xs) {
     return Promise.all(xs.map(function (x, k) {
       if (!x.rec || job.fondos[k].cual !== 'bg2') return null;
-      var f = job.fondos[k], s = 2000 / Math.max(job.wpx, job.hpx), cv = document.createElement('canvas');
-      cv.width = Math.round(job.wpx * s); cv.height = Math.round(job.hpx * s);
+      var f = job.fondos[k], an = job.wpx, al = job.hpx, cv = document.createElement('canvas');
+      if (job.recorte) { f = { x: 0, y: 0, w: f.w, h: f.h }; an = f.w; al = f.h; }      // (N24-2) de una parte: el plano rojo entero
+      var s = 2000 / Math.max(an, al);
+      cv.width = Math.round(an * s); cv.height = Math.round(al * s);
       return pintaPaginaPdf(cv.getContext('2d'), x.rec, f.x * s, f.y * s, f.w * s, f.h * s, true).then(function () {
         tineLienzo(cv, x.tinta);
         if (!mismaTinta(cv, x.im, f, s)) x.rec = null;
@@ -33040,7 +34139,7 @@
       xs.forEach(function (x) { x.entera = true; if (x.rec) usados.push(x.rec); });
       return Promise.all([revisaRojo(job, xs), cargaSvgDeJob(job, r)]);
     }).then(function (z) {
-      var svgIm = z[1], clave = xs.map(function (x) { return x.clave || ''; }).join('#'), fo = { cols: 1, area: esTactil() ? BANDA_TACTIL : BANDA_PC, dpi: 0, tipo: null }, baja = 1;
+      var svgIm = z[1], clave = xs.map(function (x) { return x.clave || ''; }).join('#') + (job.recorte || ''), fo = { cols: 1, area: esTactil() ? BANDA_TACTIL : BANDA_PC, dpi: 0, tipo: null }, baja = 1;
       function pppAhora() { return (xs.length ? pppDeFondos(job, xs, ppp) : ppp) * baja; }
       function decide() {
         fo.dpi = pppAhora();
@@ -33080,7 +34179,7 @@
   var peso = { por: {}, gen: -1, anda: false, reloj: null, falla: {} };     // falla = las que no se pudieron mirar (no se insiste)
   // con qué plano y con qué fuerza se midió, para no usar el peso de otro
   function claveDeFondo(cual, b, op) { return [cual, b.pdfId || '', b.pdfPage || '', b.len == null ? String(b.url || '').length : b.len, b.origUrl ? 1 : 0, op.toFixed(2)].join('|'); }
-  function claveDeJob(job) { return job.fondos.map(function (f) { return f.clave; }).join('#'); }
+  function claveDeJob(job) { return job.fondos.map(function (f) { return f.clave; }).join('#') + (job.recorte || ''); }     // (N24-2) el peso de una parte no es el de la hoja
   function claveFalla(job) { return job.hoja + '#' + claveDeJob(job) + '#' + Math.round(job.fondos[0].w); }
   function registroDe(hoja, clave, w) {
     if (peso.gen !== genProyecto) { peso.gen = genProyecto; peso.por = {}; peso.falla = {}; }
@@ -33129,8 +34228,9 @@
   function jobDePeso(q0) {
     var g0 = q0.bg, r0 = q0.bg2;
     if (!g0 || !(g0.w > 0 && g0.h > 0)) return null;
-    var b = { x: g0.x, y: g0.y, w: g0.w, h: g0.h };
-    if (q0.hoja === state.curSheet) b = cajaPapel();
+    var b = { x: g0.x, y: g0.y, w: g0.w, h: g0.h }, parte = salida.que === 'parte' ? parteMundo() : null, mO = salida.original ? escalaOriginal(g0, q0.hoja) : null;
+    if (parte) b = parte;
+    else if (q0.hoja === state.curSheet) b = cajaPapel();
     else if (r0 && r0.w > 0 && r0.h > 0) { b.x = Math.min(g0.x, r0.x); b.y = Math.min(g0.y, r0.y); b.w = Math.max(g0.x + g0.w, r0.x + r0.w) - b.x; b.h = Math.max(g0.y + g0.h, r0.y + r0.h) - b.y; }
     var vert = b.h > b.w * 1.02, hs = $('#pjSheet'), ut = utilPapel(vert, !hs || hs.value === 'limpia'), W = ut.w * 96, H = ut.h * 96;
     var k = Math.min(W / b.w, H / b.h), sv = ($('#pjScale') || {}).value;
@@ -33139,12 +34239,14 @@
       var f = Object.keys(PRINT_SCALES).map(Number).filter(function (q) { return q >= +sv && 96 / q <= k * 1.0001; }).sort(function (p, q) { return p - q; })[0];
       if (f) k = 96 / f;
     }
+    if (mO) k = mO.kx * mO.uu / 0.75;                               // (N24-2) «Original»: lo que mide el plano
+    if (mO || parte) { W = b.w * k; H = b.h * k; }                  // y de una parte, solo ella: el papel de alrededor no se pinta
     var ox = (W - b.w * k) / 2 - b.x * k, oy = (H - b.h * k) / 2 - b.y * k, casilla = $('#salTenue');
     var fondos = [['bg', g0], ['bg2', r0]].filter(function (q) { return q[1] && q[1].w > 0; }).map(function (q) {
       var g = q[1], op = q[0] === 'bg' && casilla && !casilla.checked ? 1 : +opacidadPapel(g, q[0] === 'bg2');
       return { cual: q[0], op: op, x: g.x * k + ox, y: g.y * k + oy, w: g.w * k, h: g.h * k, pdfId: g.pdfId || '', pxW: g.pxW, clave: claveDeFondo(q[0], g, op) };
-    }).filter(function (f2) { return f2.op > 0; });
-    return fondos.length ? { tipo: 'area', hoja: q0.hoja, fondos: fondos, svg: null, svgRect: null, wpx: W, hpx: H } : null;
+    }).filter(function (f2) { return f2.op > 0 && f2.x < W && f2.y < H && f2.x + f2.w > 0 && f2.y + f2.h > 0; });
+    return fondos.length ? { tipo: 'area', hoja: q0.hoja, fondos: fondos, svg: null, svgRect: null, wpx: W, hpx: H, recorte: recorteTxt({ caja: parte }) } : null;
   }
   /* El PDF de esa hoja, abierto. El de la que se ve, también de la nube (sin esperar más de 8 s: con la nube colgada
      se dice lo que hay); los de las demás, solo si están en el aparato: por un peso a ojo no se baja nada. */
@@ -33168,7 +34270,7 @@
       var gen = genProyecto, hoja = job.hoja, abierta = state.curSheet, papel = papelActual(), modo = salida.modo, xs = [], cierra = cierraPdfsDeSalida([]), habia = docsVivos();
       function sigue() {
         return salidaAbierta() && !salida.ocupado && !salida.listo && !salida.hojaLista && gen === genProyecto && abierta === state.curSheet && papel === papelActual() && modo === salida.modo &&
-          (hoja === abierta || salida.que === 'set');
+          hojasQueSalen().indexOf(hoja) >= 0;      // (N24-3) si quitó su marca, ya no hace falta
       }
       traePdf(job).then(function (hay) {
         // si se exporta ahora mismo, el que abrió la muestra lo cierra la salida (cierraPdfsDeSalida)
@@ -33217,7 +34319,7 @@
       p.listas.forEach(function (im) { im.num = ++nObj; });
       Object.keys(p.R.patrones || {}).forEach(function (k) { p.R.patrones[k].num = ++nObj; });
     });
-    mete('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+    mete((pags.some(function (p) { return p.uu && p.uu !== 1; }) ? '%PDF-1.6' : '%PDF-1.4') + '\n%\xE2\xE3\xCF\xD3\n');     // /UserUnit es de la 1.6
     obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
     obj(2, '<< /Type /Pages /Kids [' + pags.map(function (p) { return p.numPag + ' 0 R'; }).join(' ') + '] /Count ' + pags.length + ' >>');
     var d = new Date(), dd = function (v) { return (v < 10 ? '0' : '') + v; };
@@ -33232,7 +34334,7 @@
       var xo = p.listas.map(function (im) { return '/' + im.nom + ' ' + im.num + ' 0 R'; }).join(' ');
       var pats = p.R.patrones || {};
       var pt = Object.keys(pats).map(function (k) { return '/' + pats[k].nom + ' ' + pats[k].num + ' 0 R'; }).join(' ');
-      obj(p.numPag, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pdfNum(p.W) + ' ' + pdfNum(p.H) + '] /Resources << /ProcSet [/PDF /Text /ImageB /ImageC]' +
+      obj(p.numPag, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pdfNum(p.W) + ' ' + pdfNum(p.H) + ']' + (p.uu && p.uu !== 1 ? ' /UserUnit ' + pdfNum5(p.uu) : '') + ' /Resources << /ProcSet [/PDF /Text /ImageB /ImageC]' +
         (fz ? ' /Font << ' + fz + ' >>' : '') + (gs ? ' /ExtGState << ' + gs + ' >>' : '') + (xo ? ' /XObject << ' + xo + ' >>' : '') +
         (pt ? ' /Pattern << ' + pt + ' >>' : '') + ' >> /Contents ' + p.numCont + ' 0 R >>');
       obj(p.numCont, '<< /Length ' + p.cont.length + (p.contFlate ? ' /Filter /FlateDecode' : '') + ' >>', p.cont);
@@ -33255,15 +34357,22 @@
   /* El nombre del archivo, saneado: sin / \ : * ? " < > |, y sin acentos ni ñ («Casa Peña» →
      «Casa Pena»): hay portales de permisos que rechazan esos nombres, y Chrome cambiaba el
      nombre por «download» con la ñ (medido en la prueba). Lo de dentro del PDF sí lleva acentos. */
-  function nombrePdf(todas) {
+  function nombrePdf(trabajo) {
+    var que = trabajo.que, hs = trabajo.hojas;
     var limpia = function (s) {
       s = String(s || '');
       try { s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { }
       return s.replace(/[\x00-\x1f\/\\:*?"<>|]+/g, '').replace(/[^\x20-\x7e]+/g, '-').replace(/\s+/g, ' ').trim();
     };
     var pj = limpia(state.project.name) || 'plano';
-    var hoja = limpia(state.project.sheetNo || (state.sheets[state.curSheet] || {}).no) || ('H' + (state.curSheet + 1));
-    return pj + '_' + (todas ? 'set' : hoja) + '.pdf';
+    var hoja = function (i) { return limpia(noDeHoja(i)) || 'H' + (i + 1); };
+    /* (N24-3) las marcadas: hasta 3, sus números; más, cuántas son. (revisión) Y nunca más de 110 letras: saveFile corta a
+       120 y se comía el «.pdf» y la última hoja. Si las 3 no caben, cuántas son; y lo que se recorta es la obra. */
+    var corta = function (s, n) { return s.slice(0, n).trim(); }, cola = que === 'parte' ? '_parte' : '';
+    var fin = que === 'set' ? 'set' : que === 'hojas' ? (hs.length > 3 ? hs.length + '-hojas' : hs.map(hoja).join('_')) : hoja(state.curSheet);
+    var pasa = (pj + '_' + fin + cola).length > 106;
+    fin = (pasa ? (que === 'hojas' && hs.length > 1 ? hs.length + '-hojas' : corta(fin, 60)) : fin) + cola;
+    return corta(pj, 105 - fin.length) + '_' + fin + '.pdf';
   }
   var pdfExpUltimo = null, pdfExpInfo = null;
   // gancho de prueba: los bytes del último PDF armado (y lo que se sabe de él)
@@ -33289,11 +34398,10 @@
   }
   function exportaPdfHojas(todas) { exportaPdf(trabajoDe(todas, 'pdf')); }      // el nombre de antes
   function exportaPdf(trabajo) {
-    var todas = trabajo.que === 'set';
     salida.cancelado = false;
     salidaOcupada(true, '⏳ Armando el PDF…');
     setHint('⏳ Armando el PDF…');
-    var avisos = [], pags = null, nombre = nombrePdf(todas), papel = PAPELES[papelActual()].nom;
+    var avisos = [], pags = null, nombre = nombrePdf(trabajo), papel = PAPELES[papelActual()].nom;
     var gen = genProyecto, conEsc = escEnPapel, conTenue = tenueEnPapel, sinPlano = [], vistas = [], noPinto = [], cortas = { ids: [], ppp: [] }, flojas = { ids: [], ppp: [] }, planos = [];
     var cierraPdfs = function () { };
     var OTRA = '⚠ La obra se volvió a cargar mientras se armaba el PDF: no se bajó nada. Toca PDF otra vez.';
@@ -33306,8 +34414,17 @@
     }
     // un respiro para que se pinte el aviso antes del trabajo pesado
     setTimeout(function () {
-      try { pags = recetasPdf(todas, avisos); }
+      // (N24-2) «Original»: antes de armar, lo que mide de verdad cada página que ya esté abierta
+      if (trabajo.original) mideHojas(trabajo.hojas).then(function () { if (gen !== genProyecto) { termina(OTRA); return; } arma(); }); else arma();
+    }, 40);
+    function arma() {
+      try { pags = recetasPdf(trabajo, avisos); }
       catch (e) { falla(e && e.message || String(e)); return; }
+      if (trabajo.original) {
+        var enP = pags.filter(function (p) { return p.papel !== 'original'; }), p0 = pags[0];
+        papel = 'original' + (pags.length === 1 && !enP.length ? ' (' + pulg1(p0.W * p0.uu / 72) + ' × ' + pulg1(p0.H * p0.uu / 72) + ' in)' : '');
+        if (enP.length) avisos.push(nomHojas(enP.map(function (p) { return p.hoja; })) + ' sin plano de tamaño conocido: en ' + PAPELES[papelActual()].nom);
+      }
       var faltan = 0, iPag = 0, ppps = [], pesos = [];
       pesos.va = 0;
       cierraPdfs = cierraPdfsDeSalida(pags.map(function (p) { return { fondos: [].concat.apply([], p.imgs.map(function (j) { return j.fondos || []; })) }; }));
@@ -33381,7 +34498,7 @@
         }).then(function () {
           if (salida.cancelado) { termina('Exportar PDF cancelado: no se bajó nada.'); return; }
           pdfExpInfo = { paginas: pags.length, papel: papel, nombre: nombre, bytes: archivo.size, tamanos: pags.map(function (p) { return [p.W, p.H]; }), avisos: avisos.slice(), faltan: faltan, vistas: vistas.concat(noPinto), ppp: ppps,
-            calidad: trabajo.calidad, planos: planos };
+            calidad: trabajo.calidad, planos: planos, que: trabajo.que, hojas: pags.map(function (p) { return p.hoja; }), original: !!trabajo.original };
           var txt = 'PDF listo: ' + pags.length + (pags.length === 1 ? ' página' : ' páginas') + ' · ' + pesoPdfTxt(archivo.size) + ' · papel ' + papel;
           var ojos = [faltan ? faltan + ' imagen(es) de fondo no se pudieron meter' : '', avisoVista(vistas), avisoVista(noPinto, true),
             avisoBaja(cortas.ids, cortas.ppp, trabajo.ppp), avisoBaja(flojas.ids, flojas.ppp, trabajo.ppp, true)].filter(Boolean);
@@ -33395,12 +34512,21 @@
         }).catch(function (e) { falla(e && e.message || String(e)); });
       }
       siguiente();
-    }, 40);
+    }
   }
 
+  /* (F57, 22/12) EL CÓDIGO DEL CAJETÍN. Decía fijo «NEC 2023 / FBC 8th», una pareja que no existe: la 8.ª edición del
+     Florida Building Code va con el NEC 2020, y la 9.ª (NEC 2023) rige desde el 31/12/2026. Sin escribir nada sale la
+     vigente el día que se imprime; lo que se escriba en «Código» manda (un permiso que entró antes del cambio sigue
+     con el de antes). */
+  function codigoVigente(dia) {
+    return (dia || new Date()) >= new Date(2026, 11, 31) ? 'NEC 2023 / FBC 9th' : 'NEC 2020 / FBC 8th';
+  }
+  window.__codigoDbg = codigoVigente;
   function titleBlockHtml(sheetNo, sheetTitle, scaleText) {
     scaleText = scaleText || 'Graphic / N.T.S.';
-    var fecha = new Date().toLocaleDateString('es-US', { year: 'numeric', month: '2-digit', day: '2-digit' });
+    // (F57) con el mes primero, como se lee en Estados Unidos: «es-US» sacaba 22/12/2026
+    var fecha = new Date().toLocaleDateString('en-US', { year: 'numeric', month: '2-digit', day: '2-digit' });
     var pj = state.project;
     return '<div class="titleBlock">' +
       '  <div class="tb brand" style="width:19%">' +
@@ -33415,7 +34541,7 @@
       '  <div class="tb" style="width:13%"><div class="cap">Date</div><div class="val">' + fecha + '</div>' +
       '    <div class="cap" style="margin-top:2px">Drawn By</div><div class="val">' + esc(pj.drawn || '—') + '</div></div>' +
       '  <div class="tb" style="width:12%"><div class="cap">Scale</div><div class="val">' + esc(scaleText) + '</div>' +
-      '    <div class="cap" style="margin-top:2px">Code</div><div class="val">NEC 2023 / FBC 8th</div></div>' +
+      '    <div class="cap" style="margin-top:2px">Code</div><div class="val">' + esc(String(pj.codigo || '').trim() || codigoVigente()) + '</div></div>' +
       '  <div class="tb sheetno" style="width:15%">' +
       '    <div class="st">' + esc(sheetTitle) + '</div>' +
       '    <div class="sn">' + esc(sheetNo) + '</div>' +
@@ -33905,7 +35031,7 @@
     }
     var B = [+(A[0] + ux * L).toFixed(3), +(A[1] + uy * L).toFixed(3)];
     dinCierra();
-    var evF = { shiftKey: false, altKey: false };
+    var evF = { shiftKey: false, altKey: false }, dibuja = true;
     if (drawing.mode === 'wallchain') {
       // la pared usa su propio imán de esquina; el punto ya viene exacto, y el
       // candado ortho no debe torcerlo: se pasa como Shift para que lo respete
@@ -33917,10 +35043,11 @@
     } else if (drawing.mode === 'twopoint') {
       twoPointDown(B, drawing.kind);
     } else if (drawing.mode === 'mover') {
-      moverDown(B);
+      moverDown(B, true); dibuja = false;
     }
     lastMouseWorld = B;
-    setHint('✓ Tramo de ' + fmtFtIn(L) + ' colocado — sigue con el ratón o teclea el siguiente');
+    // (repaso de F52) 20' tecleados sobre un plano sin escala pasaban a 57.6' al ponérsela, sin decir nada
+    setHint(dibuja && planoSinEscala() ? '⚠ Ponle primero la escala al plano: estos ' + fmtFtIn(L) + ' cambian al ponérsela' : '✓ Tramo de ' + fmtFtIn(L) + ' colocado — sigue con el ratón o teclea el siguiente');
   }
 
   /* ERRORES VISIBLES (auditoría robustez 03/09): sin consola en el iPad, una
@@ -33980,6 +35107,8 @@
     var inField = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     // escribiendo en el chat, Ctrl+Z deshace LO ESCRITO, no el plano
     if (inField && document.activeElement.id === 'chatTxt') return;
+    // con una pregunta abierta, Ctrl+Z, Ctrl+Y y Supr no tocan el plano por detrás (se contestaba «Sí» y no pasaba nada)
+    if (!$('#askModal').hidden && ((ev.ctrlKey || ev.metaKey) && /^[zy]$/i.test(ev.key) || /^(Delete|Backspace)$/.test(ev.key) && !inField)) { ev.preventDefault(); return; }
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
       ev.preventDefault();
       var enPrText = document.activeElement && document.activeElement.id === 'prText';
@@ -34007,7 +35136,7 @@
         if ((tmE && !tmE.hidden) || (bpE && !bpE.hidden)) { cierraToolMenu(); if (bpE) bpE.hidden = true; break; }
         // primero cierra cualquier modal abierto (Panel Schedule, Lot…)
         var askM = document.getElementById('askModal');
-        if (askM && !askM.hidden) { askClose(false); break; }   // (robustez 03/09) el foco pudo salir del input
+        if (askM && !askM.hidden) { askClose(askEsc); break; }   // (robustez 03/09) el foco pudo salir del input
         var openMod = $$('.modal').find(function (m) { return !m.hidden && m.id !== 'askModal'; });
         if (openMod) { openMod.hidden = true; break; }
         // pedido de Edgar: Escape SIEMPRE cancela lo que este a medias y
@@ -34116,35 +35245,33 @@
     { id: 'line', grp: 'shape', ico: 'line', es: 'Línea', nom: 'Line', tip: 'Línea recta: clic en el inicio y clic en el final (SHIFT = 0/45/90°)', menu: 'line', menuTip: 'Elegir tipo de línea y punta' },
     { id: 'pline', grp: 'shape', ico: 'pline', es: 'Polilínea', nom: 'Polyline', tip: 'Polilínea: línea de varios tramos (doble clic o Enter termina)', menu: 'pline', menuTip: 'Elegir tipo de línea' },
     { id: 'trim', grp: 'shape', ico: 'trim', es: 'Recortar', nom: 'Trim', key: 'G', tip: 'Trim / Extend / Break (G): recorta lo que sobra de una pared, cable o línea contra lo que se cruza · alárgala hasta que toque · pártela en dos. El ▾ elige cuál de las tres.', menu: 'trim', menuTip: 'Recortar, alargar o partir' },
-    { id: 'cloud', grp: 'shape', ico: 'cloud', es: 'Nube', nom: 'Cloud', tip: 'Nube de revisión (2 clics)', menu: 'cloud', menuTip: 'Tamaño de la vuelta: chica, normal o grande' },
+    { id: 'cloud', grp: 'note', ico: 'cloud', es: 'Nube', nom: 'Cloud', tip: 'Nube de revisión (2 clics)', menu: 'cloud', menuTip: 'Tamaño de la vuelta: chica, normal o grande' },
     { id: 'ruta', grp: 'elec', ico: 'ruta', es: 'Ruta', nom: 'Ruta', key: 'U', tip: 'RUTA DE CONDUIT (U): traza el recorrido sobre el plano YA CALIBRADO y el largo se suma por TIPO de tubo — EMT, PVC, MC, GRS, ENT, Romex…— separando Feeders de Branch Circuits. Es el takeoff lineal que sale a CSV para Excel y al estimador.', menu: 'ruta', menuTip: 'Elegir el tipo de tubo o cable' },
     { id: 'homerun', grp: 'elec', ico: 'homerun', es: 'Corrida', nom: 'Conduit', tip: 'CORRIDA DE CONDUIT: traza el tramo y dile en qué circuito va. Las siguientes salen con EL MISMO ckt, así que los switch legs y los tramos entre tomas no suman más breakers. Si el tubo lleva 2 circuitos, se ponen los 2 números y son 2 breakers. Ckt derivado o Feeder, y ya.', menu: 'homerun', menuTip: 'Antes de trazar: en qué ckt va, qué tubo, qué calibre, cuántos circuitos — con el llenado y el 80 % del NEC delante' },
     { id: 'wire', grp: 'elec', ico: 'wire', es: 'Cable', nom: 'Wire', key: 'X', tip: 'Cableado / línea de circuito curva (X)' },
-    { id: 'dim', grp: 'note', ico: 'dim', es: 'Cota', nom: 'Dim', key: 'C', tip: 'Cota / dimensión (C)' },
-    { id: 'measure', grp: 'note', ico: 'measure', es: 'Medir', nom: 'Measure', key: 'M', tip: 'Medir (M)', menu: 'measure', menuTip: 'Tipo de medición: distancia, área o perímetro' },
+    { id: 'dim', grp: 'med', ico: 'dim', es: 'Cota', nom: 'Dim', key: 'C', tip: 'Cota / dimensión (C)' },
+    { id: 'measure', grp: 'med', ico: 'measure', es: 'Medir', nom: 'Measure', key: 'M', tip: 'Medir (M)', menu: 'measure', menuTip: 'Tipo de medición: distancia, área o perímetro' },
     { id: 'match', grp: 'note', ico: 'pincel', es: 'Formato', nom: 'Match', key: 'F', tip: 'Match Properties / Copiar formato (F): coge el aspecto de una marca — color, grosor, tamaño, tipo — y pásaselo a las demás con un toque cada una. SHIFT+toque cambia el origen.', menu: 'match', menuTip: 'Qué formato está copiado, y coger otro origen' },
-    { id: 'count', grp: 'count', ico: 'count', nom: 'Count', key: 'O', tip: 'Count (O): cuenta lo que YA trae el plano del ingeniero — cada toque marca uno y el total va corriendo por hoja y por set', menu: 'count', menuTip: 'Elegir qué se está contando' },
+    { id: 'count', grp: 'elec', ico: 'count', nom: 'Count', key: 'O', tip: 'Count (O): cuenta lo que YA trae el plano del ingeniero — cada toque marca uno y el total va corriendo por hoja y por set', menu: 'count', menuTip: 'Elegir qué se está contando' },
     { id: 'text', grp: 'note', ico: 'text', es: 'Texto', nom: 'Text', key: 'T', tip: 'Texto (T)' },
     { id: 'leader', grp: 'note', ico: 'callout', es: 'Nota', nom: 'Callout', key: 'L', tip: 'Nota con flecha (L)' },
-    { id: 'calibrate', grp: 'note', ico: 'calibrate', es: 'Calibrar', nom: 'Calibrate', key: 'K', tip: 'Calibrar plano de fondo (K)', menuTip: 'Medir una distancia conocida o aplicar la escala escrita en el plano' },
-    { id: 'pen', grp: 'ink', ico: 'pen', es: 'Lápiz', nom: 'Pen', key: 'P', tip: 'Lápiz a mano alzada (P) — Apple Pencil o dedo' },
-    { id: 'hi', grp: 'ink', ico: 'highlight', es: 'Resaltador', nom: 'Highlight', tip: 'Resaltador — resalta sin tapar' },
-    { id: 'erase', grp: 'ink', ico: 'eraser', es: 'Borrador', nom: 'Eraser', tip: 'Borrador de tinta: pasa por encima de un trazo' }
+    { id: 'calibrate', grp: 'med', ico: 'calibrate', es: 'Escala', nom: 'Calibrate', key: 'K', tip: 'Escala: poner el plano de fondo a escala (K)', menuTip: 'Medir una distancia conocida o aplicar la escala escrita en el plano' },
+    { id: 'pen', grp: 'note', ico: 'pen', es: 'Lápiz', nom: 'Pen', key: 'P', tip: 'Lápiz a mano alzada (P) — Apple Pencil o dedo' },
+    { id: 'hi', grp: 'note', ico: 'highlight', es: 'Resaltador', nom: 'Highlight', tip: 'Resaltador — resalta sin tapar' },
+    { id: 'erase', grp: 'note', ico: 'eraser', es: 'Borrador', nom: 'Eraser', tip: 'Borrador de tinta: pasa por encima de un trazo' }
   ];
   var GRUPOS = [
     { id: 'nav', nom: 'Navegar', largo: 'Navegar' },
-    { id: 'build', nom: 'Construir', largo: 'Construir: paredes, puertas y ventanas' },
-    { id: 'shape', nom: 'Formas', largo: 'Superficies y formas' },
-    { id: 'elec', nom: 'Eléctrico', largo: 'Eléctrico: circuitos y cableado' },
-    // (v34.G, 18/09) Count con su propio botón y su propia ▾. Edgar: «que la
-    // parte de Count pueda estar independiente con su flechita y demás
-    // opciones, y no dentro de Medir». Es la herramienta con la que empieza
-    // un takeoff; estaba escondida entre las cotas y el texto.
-    { id: 'count', nom: 'Count', largo: 'Count: contar lo que trae el plano' },
-    // (D3, 12/12) el grupo se llamaba «Medir» (en barra lateral) y la herramienta Measure también: parecían el mismo
-    // botón. Ahora el grupo es «Anotar» y «Medir» es UNA sola herramienta (con su ▾: distancia, área o perímetro)
-    { id: 'note', nom: 'Anotar', corto: 'Anotar', largo: 'Anotar: cotas, medidas, texto y notas' },
-    { id: 'ink', nom: 'A mano', largo: 'A mano: lápiz, resaltador, borrador' }
+    /* (D10, 22/12) POR LO QUE SE HACE. Edgar: «que todo lo de medir esté en un lugar, hacer líneas, cuadrados y figuras en
+       otro, hacer conteos para planos, cables y cosas en otro… organizadas por uso, por similitud y por lo que hacemos
+       normalmente». El orden de la lista es el de la barra, y `tools` el orden dentro de cada grupo: primero lo que más
+       se usa. El icono es fijo: que cambiara con la última herramienta hacía que no se encontrara el botón de memoria.
+       Count (v34.G) tiene además su propio botón con su ▾ en Mis herramientas. */
+    { id: 'med', nom: 'Medir', ico: 'measure', largo: 'Medir: la escala, las medidas y las cotas', tools: ['calibrate', 'measure', 'dim'] },
+    { id: 'elec', nom: 'Conteo y cable', corto: 'Conteo', ico: 'count', largo: 'Conteo y cable: contar, tubo y circuitos', tools: ['count', 'homerun', 'ruta', 'wire'] },
+    { id: 'shape', nom: 'Líneas y formas', corto: 'Formas', ico: 'rect', largo: 'Líneas y formas: líneas, cuadrados y figuras', tools: ['line', 'rect', 'ellipse', 'pline', 'area', 'trim'] },
+    { id: 'note', nom: 'Texto y notas', corto: 'Notas', ico: 'text', largo: 'Texto y notas: texto, notas, nubes y a mano', tools: ['text', 'leader', 'cloud', 'pen', 'hi', 'erase', 'match'] },
+    { id: 'build', nom: 'Construir', ico: 'wall', largo: 'Construir: paredes, puertas y ventanas', tools: ['wall', 'door', 'window'] }
   ];
   var BARRAS = {
     favs: { nom: 'Mis herramientas', tip: 'Las herramientas que más usas, a un toque. Añade o quita con la ☆ de cada grupo, o en ⋮⋮ Barras.' },
@@ -34154,10 +35281,10 @@
   var DOCKS = ['top', 'bottom', 'left', 'right'];
   var DOCK_NOM = { top: 'Arriba', bottom: 'Abajo', left: 'Izquierda', right: 'Derecha' };
   var LAYOUT_DEF = {
-    v: 1,
+    v: 2,               // 2 = Mis herramientas ya va junta por familias (D10); 1 = de antes: se ordena al cargar, una vez
     docks: { top: ['favs', 'grupos', 'cofre'], bottom: [], left: [], right: [] },
     ocultas: ['cofre'],
-    favs: ['text', 'leader', 'wire', 'homerun', 'dim', 'measure', 'rect', 'cloud'],
+    favs: ['calibrate', 'measure', 'dim', 'count', 'homerun', 'wire', 'line', 'rect', 'text', 'leader', 'cloud'],
     ultima: {},
     uso: {},
     tam: 'normales',    // chicas · normales · grandes (E7b)
@@ -34186,9 +35313,8 @@
      debe inflarse con los cambios de herramienta que hace la app sola. */
   function marcaTocada(id) {
     if (!layout || !defDe(id)) return;
-    // en «Lo de siempre» solo se pueden esconder las de la lista corta, pero en
-    // «Solo lo que uso» se puede esconder cualquiera: hay que apuntarlas todas
-    if (SIMPLE_FUERA.indexOf(id) < 0 && (layout.modo || 'simple') !== 'usadas') return;
+    /* (D10) se apuntan TODAS y en cualquier modo. Antes, en «Lo de siempre» solo las de la lista corta: el Lápiz usado
+       con la tecla P desaparecía al pasar a «Solo lo que uso», que promete no esconder nada que ya hayas usado. */
     if (!layout.tocadas) layout.tocadas = [];
     if (layout.tocadas.indexOf(id) >= 0) return;
     layout.tocadas.push(id); guardaLayoutLuego();
@@ -34218,7 +35344,8 @@
        esconde TODAS las que no ha tocado en este proyecto — no una lista que
        elegí yo. Un grupo sin nada tocado se queda entero. */
     if (m === 'usadas') {
-      if (toolUsada(id)) return true;
+      if (toolUsada(id) || grpDe(id) === 'nav') return true;   // Seleccionar y Mover están siempre abajo: nunca «escondidas»
+      if (id === 'count') return true;   // (D10) la v36.L no apuntaba lo contado desde su botón de Grupos: escondería Count a quien lleva meses contando
       return grupoSinUso(defDe(id) && defDe(id).grp);
     }
     if (SIMPLE_FUERA.indexOf(id) < 0) return true;
@@ -34265,7 +35392,48 @@
   function defDe(id) { for (var i = 0; i < TOOL_DEFS.length; i++) if (TOOL_DEFS[i].id === id) return TOOL_DEFS[i]; return null; }
   function grpDe(id) { var d = defDe(id); return d ? d.grp : null; }
   var countMas = false;   // ¿está abierto el «Más…» del menú de Count? (v34.G)
-  function toolsDe(grp) { return TOOL_DEFS.filter(function (d) { return d.grp === grp && toolVisible(d.id); }); }
+  function toolsDe(grp) {
+    var o = (grupoDef(grp) || {}).tools || [];
+    return TOOL_DEFS.filter(function (d) { return d.grp === grp && toolVisible(d.id); }).sort(function (a, b) { return o.indexOf(a.id) - o.indexOf(b.id); });
+  }
+  /* (D10) Mis herramientas junta por familias, en el orden de los grupos. Dentro de cada familia, las que Edgar tenía
+     siguen como las puso. FAVS_ANTES es la de fábrica de antes: quien no la tocó recibe la nueva completa. */
+  var FAVS_ANTES = 'text,leader,wire,homerun,dim,measure,rect,cloud';
+  function ordenaFavs(favs, orden) {
+    var out = [];
+    (orden || GRUPOS.map(function (g) { return g.id; })).forEach(function (g) { favs.forEach(function (id) { if (grpDe(id) === g) out.push(id); }); });
+    return out;
+  }
+  // las tandas de la barra: herramientas seguidas de la misma familia. Una familia con dos tandas está partida
+  function tandasFavs() {
+    var tandas = [];
+    layout.favs.forEach(function (id) {
+      var g = grpDe(id), u = tandas[tandas.length - 1];
+      if (u && u.g === g) u.ids.push(id); else tandas.push({ g: g, ids: [id] });
+    });
+    return tandas;
+  }
+  function famsPartidas() {
+    var ya = {}, out = [];
+    tandasFavs().forEach(function (t) { if (ya[t.g] && out.indexOf(t.g) < 0) out.push(t.g); ya[t.g] = 1; });
+    return out;
+  }
+  // «Juntar por familias»: cada familia se queda donde está su primera herramienta (el orden que puso Edgar), no en el de fábrica
+  function juntaFavs() {
+    return ordenaFavs(layout.favs, tandasFavs().map(function (t) { return t.g; }).filter(function (g, i, a) { return a.indexOf(g) === i; }));
+  }
+  // «Poner primero las más usadas»: solo DENTRO de cada familia. Cada familia conserva sus sitios; no entra ni sale ninguna
+  function favsPorUso() {
+    var cola = {};
+    layout.favs.forEach(function (id) { var g = grpDe(id); (cola[g] = cola[g] || []).push(id); });
+    Object.keys(cola).forEach(function (g) { cola[g].sort(function (a, b) { return (layout.uso[b] || 0) - (layout.uso[a] || 0); }); });
+    return layout.favs.map(function (id) { return cola[grpDe(id)].shift(); });
+  }
+  // al final de su familia, no al final de la barra: así las parecidas siguen juntas
+  function meteFav(id) {
+    var ult = -1; layout.favs.forEach(function (f, n) { if (grpDe(f) === grpDe(id)) ult = n; });
+    if (ult >= 0) layout.favs.splice(ult + 1, 0, id); else layout.favs.push(id);
+  }
   function grupoDef(id) { for (var i = 0; i < GRUPOS.length; i++) if (GRUPOS[i].id === id) return GRUPOS[i]; return null; }
   function clonaLayoutDef() { return JSON.parse(JSON.stringify(LAYOUT_DEF)); }
   /* Lee la disposición guardada y la SANEA: una barra que falte vuelve a su
@@ -34289,12 +35457,22 @@
     if (Array.isArray(g.favs)) {
       var f = [];
       g.favs.forEach(function (id) { if (defDe(id) && f.indexOf(id) < 0) f.push(id); });
+      // (D10) una sola vez por aparato: después, el orden que ponga Edgar es el que vale
+      if (!(+g.v >= 2)) {
+        if (f.join(',') === FAVS_ANTES) f = L.favs;
+        else {
+          // Count era un botón suelto en Grupos y ahora va dentro de «Conteo»: a quien no lo tenía aquí se le pone, para que
+          // contar siga a un toque. Si lo quita, ya no vuelve. Una barra vacía se queda vacía
+          if (f.length && f.indexOf('count') < 0) f.push('count');
+          f = ordenaFavs(f);
+        }
+      }
       L.favs = f;
     }
     if (g.ultima && typeof g.ultima === 'object') Object.keys(g.ultima).forEach(function (k) { if (grupoDef(k) && grpDe(g.ultima[k]) === k) L.ultima[k] = g.ultima[k]; });
     if (g.uso && typeof g.uso === 'object') Object.keys(g.uso).forEach(function (k) { var n = +g.uso[k]; if (defDe(k) && n > 0) L.uso[k] = Math.min(n, 99999); });
     if (TAM_BARRAS.indexOf(g.tam) >= 0) L.tam = g.tam;
-    if (g.modo === 'simple' || g.modo === 'todo') L.modo = g.modo;
+    if (g.modo === 'simple' || g.modo === 'todo' || g.modo === 'usadas') L.modo = g.modo;   // «Solo lo que uso» se olvidaba al recargar
     L.tocadas = (Array.isArray(g.tocadas) ? g.tocadas : []).filter(function (id) { return !!defDe(id); });
     var pw = +g.panelW; L.panelW = (isFinite(pw) && pw >= PANEL_W_MIN && pw <= PANEL_W_MAX) ? Math.round(pw) : null;
     L.palOculta = !!g.palOculta; L.rpOculta = !!g.rpOculta;
@@ -34434,15 +35612,20 @@
     return '<button class="tool' + (tool === id ? ' active' : '') + '" data-tool="' + id + '" title="' + esc(d.tip + (bbTool(d) ? ' · en Bluebeam: ' + bbTool(d) : '')) + '">' + ICO.svg(d.ico) + '<label>' + esc(nomTool(d)) + '</label>' +
       (tieneDd ? '<span class="dd" data-menu="' + d.menu + '" title="' + esc(d.menuTip) + '">▾</span>' : '') + '</button>';
   }
-  function btnGrupo(g, vert) {
-    // (revisión 18/09) si la última que se usó está escondida, el botón enseñaba
-    // su icono y al abrirlo no estaba: se cae a la primera VISIBLE del grupo
-    var uid = layout.ultima[g.id];
-    var ult = (uid && toolVisible(uid) ? defDe(uid) : null) || toolsDe(g.id)[0];
+  function btnGrupo(g) {
     var abierto = false;
     try { abierto = !$('#toolMenu').hidden && $('#toolMenu').dataset.grp === g.id; } catch (e) {}
     return '<button class="grpBtn' + (grpDe(tool) === g.id ? ' active' : '') + (abierto ? ' abierto' : '') + '" data-grp="' + g.id + '" title="' + esc(g.largo) + ' — toca para ver todas sus herramientas">' +
-      '<span class="gIco">' + (ult ? ICO.svg(ult.ico) : '') + '</span><label>' + esc(vert && g.corto ? g.corto : g.nom) + '</label></button>';
+      '<span class="gIco">' + ICO.svg(g.ico) + '</span><label>' + esc(g.corto || g.nom) + '</label></button>';   // siempre el corto: con el largo, en el iPad no caben las dos barras en una fila
+  }
+  /* (D10) Mis herramientas, en tandas: las seguidas de la misma familia van juntas con su nombre encima (arriba) o con una
+     rayita (abajo y a los lados). El nombre también sirve para arrastrar la barra, como el rótulo de siempre. */
+  function favsPorFamilia() {
+    return tandasFavs().map(function (t) {
+      var g = grupoDef(t.g) || {};
+      return '<div class="fam" data-fam="' + t.g + '"><span class="bLbl" title="Mis herramientas · ' + esc(g.largo || '') + '">' + esc(t.ids.length > 1 ? g.nom || '' : g.corto || g.nom || '') + '</span>' +
+        '<div class="famB">' + t.ids.map(btnTool).join('') + '</div></div>';
+    }).join('');
   }
   function elBarra(id, dock) {
     var div = document.createElement('div');
@@ -34451,10 +35634,11 @@
     var html = '<span class="grip" title="' + esc(b.nom) + ' — arrastra para mover la barra arriba, abajo o a un lado"><span>⋮⋮</span></span>' +
       '<span class="bLbl" title="' + esc(b.tip) + '">' + esc(b.nom) + '</span><div class="bBtns">';
     if (id === 'favs') {
-      html += layout.favs.map(btnTool).join('');
+      if (layout.favs.length) div.classList.add('conFam');
+      html += favsPorFamilia();
       if (!layout.favs.length) html += '<button class="act" data-act="barras" title="Todavía no hay herramientas aquí: toca para elegir las tuyas">＋<label>Elegir</label></button>';
     } else if (id === 'grupos') {
-      html += gruposVisibles().map(function (g) { return btnGrupo(g, dock === 'left' || dock === 'right'); }).join('');
+      html += gruposVisibles().map(btnGrupo).join('');
     } else if (id === 'cofre') {
       html += cofre.map(btnCofre).join('');
       if (!cofre.length) html += '<button class="act" data-act="cofre" title="Todavía no hay ninguna. Selecciona una marca ya configurada y usa &quot;Guardar como herramienta&quot; en Propiedades.">＋<label>Guardar</label></button>';
@@ -34496,19 +35680,14 @@
     chatEsquiva();
   }
   /* setTool llama aquí: enciende el botón de la herramienta, el grupo al que
-     pertenece, y recuerda la última usada de cada grupo (es el icono que
-     enseña el botón del grupo, como el "último usado" de Revu). */
+     pertenece, y recuerda la última usada de cada grupo (desde D10 el icono
+     del grupo es fijo; `ultima` se sigue guardando por si se vuelve atrás). */
   function marcaBarras(t) {
     if (!layout) return;
     $$('.dock .tool, #navFijo .tool').forEach(function (b) { b.classList.toggle('active', b.dataset.tool === t); });
     var g = grpDe(t);
     if (g && layout.ultima[g] !== t) { layout.ultima[g] = t; guardaLayoutLuego(); }
-    $$('.dock .grpBtn').forEach(function (b) {
-      var uid2 = layout.ultima[b.dataset.grp];
-      var d = (uid2 && toolVisible(uid2) ? defDe(uid2) : null) || toolsDe(b.dataset.grp)[0];
-      var ic = b.querySelector('.gIco'); if (ic && d) ic.innerHTML = ICO.svg(d.ico);
-      b.classList.toggle('active', b.dataset.grp === g);
-    });
+    $$('.dock .grpBtn').forEach(function (b) { b.classList.toggle('active', b.dataset.grp === g); });
     $$('#toolMenu .tmTool').forEach(function (it) { it.classList.toggle('cur', it.dataset.tool === t); });
   }
   /* ---------- D4 · LA FILA 1 SEGÚN LA HERRAMIENTA (17/12) ----------
@@ -34520,7 +35699,7 @@
      (layout.opcSegun, en ⋮⋮ Barras). */
   // con estas, 90° e Imanes no hacen nada (reciben el toque crudo). Mover vista NO está: Seleccionar ↔ Mover es el
   // cambio más frecuente y la barra no debe brincar. En la duda se enseña: lo que no esté aquí ve 90° e Imanes.
-  var OPC_SIN = { count: 1, text: 1, door: 1, window: 1, place: 1, pen: 1, hi: 1, erase: 1, match: 1, trim: 1, vsearch: 1, leyenda: 1, cuenta: 1, notas: 1 };
+  var OPC_SIN = { count: 1, text: 1, door: 1, window: 1, place: 1, pen: 1, hi: 1, erase: 1, match: 1, trim: 1, vsearch: 1, leyenda: 1, cuenta: 1, notas: 1, parte: 1 };
   var OPC_FORMA = { rect: 'Rectángulo', poly3: 'Triángulo', poly5: 'Pentágono', poly6: 'Hexágono', poly8: 'Octágono', poly12: 'Dodecágono' };
   var OPC_PUNTA = { arrow: 'flecha', arrowSlim: 'flecha fina', arrowOpen: 'flecha abierta', dot: 'punto', circle: 'círculo', diamond: 'rombo' };
   // los nombres de los menús traen su explicación entre paréntesis: en el botón va solo el nombre
@@ -34693,9 +35872,8 @@
     var tm = $('#toolMenu');
     if (!tm.hidden && tm.dataset.grp === b.dataset.grp) { cierraToolMenu(); return; }
     /* (revisión 18/09) UN GRUPO DE UNA SOLA HERRAMIENTA abre directamente el
-       menú de ESA herramienta, no un desplegable de una fila. Si no, el ▾ del
-       botón Count —que es un grupo de uno— enseñaba «Count» y nada más, en vez
-       de las categorías y sus opciones, que es justo para lo que se sacó. */
+       menú de ESA herramienta, no un desplegable de una fila (con «Solo lo que
+       uso», un grupo puede quedarse en una). */
     var ts = toolsDe(b.dataset.grp);
     if (ts.length === 1 && ts[0].menu) {
       setTool(ts[0].id);
@@ -34705,17 +35883,25 @@
     menuGrupo(b.dataset.grp, b);
   }
   function togglePin(id) {
-    var i = layout.favs.indexOf(id), msg;
+    var i = layout.favs.indexOf(id), msg, k = -1, alto = altoMuelleFavs();
     if (i >= 0) { layout.favs.splice(i, 1); msg = nomTool(defDe(id)) + ' quitada de Mis herramientas'; }
     else {
-      layout.favs.push(id); msg = nomTool(defDe(id)) + ' puesta en Mis herramientas';
-      var k = layout.ocultas.indexOf('favs');
+      meteFav(id);   // (D10)
+      msg = nomTool(defDe(id)) + ' puesta en Mis herramientas';
+      k = layout.ocultas.indexOf('favs');
       if (k >= 0) { layout.ocultas.splice(k, 1); msg += ' — la barra estaba oculta y se volvió a mostrar'; }
-      else if (layout.favs.length > 12) msg += ' · ya son ' + layout.favs.length + ': la barra se hace de dos filas';
     }
     guardaLayout(); pintaBarras();
+    if (i < 0 && k < 0) msg += avisoFilas(alto);
     setHint(msg);
   }
+  /* (D10) cuándo avisar de que la barra pasó a otra fila: se mide, porque en el iPad caben 11 y en la PC más
+     (antes salía con 13, cupieran o no). A los lados no hay filas. */
+  function altoMuelleFavs() {
+    var d = dockDe('favs'), el = d === 'top' ? $('#dockTop') : d === 'bottom' ? $('#dockBottom') : null;
+    return el ? el.offsetHeight : 0;
+  }
+  function avisoFilas(antes) { return antes && altoMuelleFavs() > antes + 20 ? ' · ya no cabe todo: las barras ocupan una fila más' : ''; }
 
   /* ---------- clics en cualquier muelle (una sola escucha) ---------- */
   document.addEventListener('click', function (ev) {
@@ -34814,7 +36000,7 @@
       gh.style.width = r.width + 'px'; gh.style.height = r.height + 'px';
       document.body.appendChild(gh);
       dragBarra.ghost = gh; dragBarra.dx = ev.clientX - r.left; dragBarra.dy = ev.clientY - r.top;
-      setHint('Suelta la barra arriba, abajo o a un lado del plano');
+      setHint(BARRAS[dragBarra.id].nom + ': suelta la barra arriba, abajo o a un lado del plano');   // (D10) con su nombre: Mis herramientas ya no lleva rótulo
     }
     dragBarra.ghost.style.left = (ev.clientX - dragBarra.dx) + 'px';
     dragBarra.ghost.style.top = (ev.clientY - dragBarra.dy) + 'px';
@@ -34867,7 +36053,7 @@
     var html = '<h4>Organizar barras <button class="x" data-bp="cerrar" title="Cerrar">' + ICO.svg('close') + '</button></h4>';
     html += '<div class="bpSec">Qué herramientas se ven</div>';
     html += '<div class="bpRow bpTam">' +
-      '<button data-bp="modo" data-m="simple"' + ((layout.modo || 'simple') === 'simple' ? ' class="cur"' : '') + ' title="Solo las que usas en un takeoff: contar, medir, tubería, cableado, texto, calibrar. Lo de dibujar la casa desde cero se esconde.">Lo de siempre</button>' +
+      '<button data-bp="modo" data-m="simple"' + ((layout.modo || 'simple') === 'simple' ? ' class="cur"' : '') + ' title="Solo las que usas en un takeoff: la escala, medir, contar, tubería, cableado, líneas, texto. Lo de dibujar la casa desde cero se esconde.">Lo de siempre</button>' +
       '<button data-bp="modo" data-m="usadas"' + (layout.modo === 'usadas' ? ' class="cur"' : '') + ' title="Esconde TODAS las que no has tocado en este proyecto. No es una lista mía: es lo que tú has usado. Un grupo del que no tocaste nada se queda entero.">Solo lo que uso</button>' +
       '<button data-bp="modo" data-m="todo"' + (layout.modo === 'todo' ? ' class="cur"' : '') + ' title="Todas las herramientas, como antes">Mostrar todo</button></div>';
     html += '<p class="bpNota">«Solo lo que uso» esconde por <b>dato</b>: las que has tocado en este proyecto se quedan, las demás no. Si te hace falta una escondida, vuelve aquí y pon «Mostrar todo» — nada se borra.</p>';
@@ -34902,23 +36088,37 @@
     html += '<p class="bpNota">Un clic en el borde de cada costado (o en su lengüeta) lo recoge; queda una tira con el nombre y otro clic lo abre. El panel derecho, además, se arrastra por el borde para ensancharlo.</p>';
     html += '<div class="bpSec">Mis herramientas — las que quieres a un toque</div>';
     if (!layout.favs.length) html += '<p class="bpNota">Ninguna todavía. Añade abajo, o toca la ☆ de una herramienta dentro de cualquier grupo.</p>';
-    layout.favs.forEach(function (id, i) {
-      var d = defDe(id);
-      html += '<div class="bpRow" data-fav="' + id + '"><span class="ico">' + ICO.svg(d.ico) + '</span><span class="nm">' + esc(nomTool(d)) + (bbTool(d) ? ' <small class="tBb">' + esc(bbTool(d)) + '</small>' : '') + '</span>' +
-        '<button data-bp="fmv" data-n="-1" title="Subir"' + (i === 0 ? ' disabled' : '') + '>' + ICO.svg('flechaArriba') + '</button>' +
-        '<button data-bp="fmv" data-n="1" title="Bajar"' + (i === layout.favs.length - 1 ? ' disabled' : '') + '>' + ICO.svg('flechaAbajo') + '</button>' +
-        '<button class="quitar" data-bp="fdel" title="Quitar de Mis herramientas">' + ICO.svg('close') + '</button></div>';
+    // (D10) por familias, con el nombre encima de cada tanda, igual que se ve en la barra
+    var partidas = famsPartidas().map(function (g) { return (grupoDef(g) || {}).nom || g; });
+    if (partidas.length) html += '<div class="bpSug"><span><b>' + esc(partidas.join(', ')) + '</b>: ' + (partidas.length > 1 ? 'están repartidas' : 'está repartida') + ' en más de un sitio de la barra.</span><button data-bp="juntaFam" title="Cada familia se queda donde está su primera herramienta, y las suyas van detrás en el orden que tú tenías. No quita ninguna.">Juntar por familias</button></div>';
+    tandasFavs().forEach(function (t) {
+      html += '<div class="bpFam" data-fam="' + t.g + '">' + esc((grupoDef(t.g) || {}).nom || t.g) + '</div>';
+      t.ids.forEach(function (id) {
+        var d = defDe(id), i = layout.favs.indexOf(id);
+        html += '<div class="bpRow" data-fav="' + id + '"><span class="ico">' + ICO.svg(d.ico) + '</span><span class="nm">' + esc(nomTool(d)) + (bbTool(d) ? ' <small class="tBb">' + esc(bbTool(d)) + '</small>' : '') + '</span>' +
+          '<button data-bp="fmv" data-n="-1" title="Subir"' + (i === 0 ? ' disabled' : '') + '>' + ICO.svg('flechaArriba') + '</button>' +
+          '<button data-bp="fmv" data-n="1" title="Bajar"' + (i === layout.favs.length - 1 ? ' disabled' : '') + '>' + ICO.svg('flechaAbajo') + '</button>' +
+          '<button class="quitar" data-bp="fdel" title="Quitar de Mis herramientas">' + ICO.svg('close') + '</button></div>';
+      });
     });
-    var libres = TOOL_DEFS.filter(function (d) { return layout.favs.indexOf(d.id) < 0; });
+    var libres = GRUPOS.map(function (g) {
+      var o = g.tools || [];
+      return { g: g, ds: TOOL_DEFS.filter(function (d) { return d.grp === g.id && layout.favs.indexOf(d.id) < 0; }).sort(function (a, b) { return o.indexOf(a.id) - o.indexOf(b.id); }) };
+    }).filter(function (x) { return x.ds.length; });
     if (libres.length) {
-      html += '<div class="bpRow"><select data-bp="fadd" style="flex:1"><option value="">＋ Añadir herramienta…</option>' +
-        libres.map(function (d) { return '<option value="' + d.id + '">' + esc(nomTool(d)) + (bbTool(d) ? ' (' + esc(bbTool(d)) + ')' : '') + ' — ' + esc(grupoDef(d.grp).nom) + '</option>'; }).join('') + '</select></div>';
+      html += '<div class="bpRow"><select data-bp="fadd" style="flex:1"><option value="">＋ Añadir herramienta…</option>' + libres.map(function (x) {
+        return '<optgroup label="' + esc(x.g.nom) + '">' + x.ds.map(function (d) { return '<option value="' + d.id + '">' + esc(nomTool(d)) + (bbTool(d) ? ' (' + esc(bbTool(d)) + ')' : '') + '</option>'; }).join('') + '</optgroup>';
+      }).join('') + '</select></div>';
     }
+    /* (D10) las más usadas van primero DENTRO de su familia: antes pasaban todas al principio de la barra (y se quitaba lo
+       que pasara de ocho), y eso deshacía las familias. Las que usa y no tiene en la barra se añaden aparte. */
     var top = masUsadas(8);
     if (top.length >= 5) {
-      var iguales = top.every(function (id, i) { return layout.favs[i] === id; });
-      html += '<div class="bpSug">Las que más has usado: <b>' + top.map(function (id) { return esc(nomTool(defDe(id))); }).join(', ') + '</b>' +
-        (iguales ? '<span style="opacity:.6">— ya van primero</span>' : '<button data-bp="usarTop" title="Las más usadas pasan al principio de Mis herramientas; las demás se quedan detrás (hasta ocho en total)">Ponerlas primero</button>') + '</div>';
+      var nomT = function (id) { return esc(nomTool(defDe(id))); }, faltan = top.filter(function (id) { return layout.favs.indexOf(id) < 0; });
+      html += '<div class="bpSug"><span>Las que más has usado: <b>' + top.map(nomT).join(', ') + '</b></span>' +
+        (!layout.favs.length ? '' : favsPorUso().join(',') === layout.favs.join(',') ? '<span style="opacity:.6">— ya van primero en su familia</span>'
+          : '<button data-bp="usarTop" title="Dentro de cada familia, la que más usas pasa al principio. Las familias se quedan donde están y no se quita ninguna herramienta.">Las más usadas primero en su familia</button>') +
+        (faltan.length ? '<button data-bp="metTop" title="Pone en Mis herramientas ' + faltan.map(nomT).join(', ') + ', cada una al final de su familia. No quita ninguna.">Añadir ' + (faltan.length > 2 ? 'las ' + faltan.length + ' que faltan' : faltan.map(nomT).join(' y ')) + '</button>' : '') + '</div>';
     }
     html += '<div class="bpBtns"><button data-bp="reset" title="Volver a la disposición de fábrica">Restablecer todo</button><button class="pri" data-bp="cerrar">Listo</button></div>';
     p.innerHTML = html;
@@ -34973,10 +36173,22 @@
       return;
     }
     if (bp === 'usarTop') {
-      var top8 = masUsadas(8);
-      layout.favs = top8.concat(layout.favs.filter(function (id) { return top8.indexOf(id) < 0; })).slice(0, 8);
+      layout.favs = favsPorUso();
       guardaLayout(); pintaBarras(); pintaPanelBarras();
-      setHint('Mis herramientas: las más usadas van primero');
+      setHint('Mis herramientas: en cada familia, la que más usas va primero');
+      return;
+    }
+    if (bp === 'metTop') {
+      var nuevas = masUsadas(8).filter(function (id) { return layout.favs.indexOf(id) < 0; }), altoM = altoMuelleFavs();
+      nuevas.forEach(meteFav);
+      guardaLayout(); pintaBarras(); pintaPanelBarras();
+      setHint('Añadidas a Mis herramientas: ' + nuevas.map(function (id) { return nomTool(defDe(id)); }).join(', ') + avisoFilas(altoM));
+      return;
+    }
+    if (bp === 'juntaFam') {
+      layout.favs = juntaFavs();
+      guardaLayout(); pintaBarras(); pintaPanelBarras();
+      setHint('Mis herramientas: juntas por familias');
       return;
     }
     if (bp === 'mv' && fila) {
@@ -34988,8 +36200,11 @@
     if (bp === 'fmv' && fila) {
       var fid = fila.dataset.fav, fi = layout.favs.indexOf(fid), fj = fi + (+t.dataset.n);
       if (fi < 0 || fj < 0 || fj >= layout.favs.length) return;
+      var altoF = altoMuelleFavs();
       layout.favs.splice(fi, 1); layout.favs.splice(fj, 0, fid);
-      guardaLayout(); pintaBarras(); pintaPanelBarras(); return;
+      guardaLayout(); pintaBarras(); pintaPanelBarras();
+      if (avisoFilas(altoF)) setHint(nomTool(defDe(fid)) + ' cambió de sitio' + avisoFilas(altoF) + (famsPartidas().length ? '. «Juntar por familias» la devuelve a una' : ''));   // en el iPad, una familia partida ya no cabe en una fila
+      return;
     }
     if (bp === 'fdel' && fila) { togglePin(fila.dataset.fav); pintaPanelBarras(); return; }
   });
@@ -35075,10 +36290,50 @@
     ['22x34', 'ANSI D 22 × 34'], ['24x36', 'Arch D 24 × 36'], ['30x42', 'Arch E1 30 × 42'], ['36x48', 'Arch E 36 × 48']
   ];
   var pendingBgScale = null;
+  /* (F53, 22/12/2026) CUANDO EL PLANO ES UNA IMAGEN (foto o captura). No sabe de qué papel es: se pregunta cada vez que se le
+     pone la escala escrita, con el último ya marcado. Antes se preguntaba una sola vez, y con el papel mal escogido Ctrl+Z no
+     dejaba corregirlo. Y del papel sale solo el ANCHO; el alto, de la propia imagen: con el del papel, una captura de otra
+     forma se estiraba (18.5 % de más a lo alto). `papel` es el que se escogió ('24x36'); en una obra de antes no está, y se
+     saca de sus medidas. (Un PDF de antes sin copia guardada, de un papel de la lista, no se distingue: también se pregunta.) */
+  var ultimoPapel = '';
+  function papelDicho(b) {
+    return b && b.paperW ? (PAPER_SIZES.filter(function (s) {
+      var d = s[0].split('x').map(parseFloat);
+      return s[0] === b.papel || d[0] === Math.min(b.paperW, b.paperH) && d[1] === Math.max(b.paperW, b.paperH);
+    })[0] || [''])[0] : '';
+  }
+  function esImagen(b) { return !!b && (!b.paperW || !b.pdfId && !b.dePdf && !!papelDicho(b)); }
+  // el alto entre el ancho de la imagen (si no trae sus píxeles, como está puesta)
+  function formaImagen(b) { return b.pxW > 0 && b.pxH > 0 ? b.pxH / b.pxW : b.h / b.w; }
+  // por cuánto va el alto de una foto que una versión de antes dejó estirada (1 = está bien)
+  function sinEstirar(b) { var k = esImagen(b) ? b.w * formaImagen(b) / b.h : 1; return parecido(k, 1, 0.002) ? 1 : k; }
+  // una imagen de una obra vieja que no trae sus píxeles: se miden mientras se escoge la escala
+  function mideImagen(b) {
+    var u = b && !(b.pxW > 0) && esImagen(b) && urlFondoSegura(b.origUrl || b.url), im;
+    if (u) { im = new Image(); im.onload = function () { b.pxW = im.width; b.pxH = im.height; }; im.src = u; }
+  }
+  function ponPapel(b, k) {
+    var d = k.split('x').map(parseFloat), r = formaImagen(b);
+    b.papel = ultimoPapel = k; delete b.uu;
+    b.paperW = d[r <= 1 ? 1 : 0]; b.paperH = b.paperW * r;
+  }
+  // ¿la imagen tiene otra forma que el papel que se le dijo? (más de un 3 %: puede ser un pedazo del plano)
+  function noCuadraPapel(b) {
+    var d = papelDicho(b).split('x').map(parseFloat), r = formaImagen(b);
+    return d.length === 2 && !parecido(r, r <= 1 ? d[0] / d[1] : d[1] / d[0], 0.03);
+  }
+  // un plano que ya estaba a escala y cambia de tamaño: lo dibujado va con él y deja de medir lo que medía
+  function ojoLargo(v, b, quedan) {      // quedan: cuántas cosas no cambiaron, porque ya traían sus pies
+    var kx = b.w / v.w, ky = b.h / v.h, t = function (k) { return '×' + +k.toFixed(3); };
+    if (parecido(kx, 1, 0.002) && parecido(ky, 1, 0.002)) return '';
+    // (lo que NO cambió va primero: de pie, en el iPad se leen unas 34 letras)
+    return '⚠ ' + (quedan ? 'Todo menos ' + quedan + ' cosa(s)' : 'Lo dibujado') + ' cambió de largo (' + (parecido(kx, ky, 0.002) ? t(kx) : (parecido(kx, 1, 0.002) ? '' : 'a lo ancho ' + t(kx) + ', ') + 'a lo alto ' + t(ky)) + ')' + (quedan ? ': esas siguen con sus pies' : '') + '. Repásalo';
+  }
   function bgScaleName(f) {
     for (var i = 0; i < BG_SCALES.length; i++) if (BG_SCALES[i][0] === f) return BG_SCALES[i][1];
     return '1:' + f;
   }
+  function escalaCorta(f) { return bgScaleName(f).replace(" = 1'-0\"", ''); }      // 1/8"
   /* (v35.S, Edgar 28/09, con captura de Peninsula: «puse escala al plano y
      todo el conteo se me fue para una esquina») Calibrar o poner la escala
      cambiaba el tamaño del fondo y dejaba lo dibujado encima (las marcas del
@@ -35092,6 +36347,9 @@
     if (Math.abs(sx - 1) < 1e-9 && Math.abs(sy - 1) < 1e-9 && v.x === n.x && v.y === n.y) return 0;
     var X = function (x) { return Math.round((n.x + (x - v.x) * sx) * 100) / 100; }, Y = function (y) { return Math.round((n.y + (y - v.y) * sy) * 100) / 100; };
     var cnt = 0;
+    // (F53) una foto estirada que vuelve a su forma cambia más a lo alto que a lo ancho
+    var torcido = !parecido(sx, sy, 0.01), largos = {};
+    if (torcido) (state.walls || []).forEach(function (w) { largos[w.id] = largo(w); });
     // (F36 · G8) la capa 📷 se escala igual que lo demás (antes de mover las paredes: su sitio sale de ellas)
     try { escReencaja(function (x) { return n.x + (x - v.x) * sx; }, function (y) { return n.y + (y - v.y) * sy; }, sx, sy); } catch (eF36) { }
     var mueve = function (e) {
@@ -35101,12 +36359,16 @@
       if (e.x != null && e.y != null) { e.x = X(e.x); e.y = Y(e.y); if (e.tx != null) { e.tx = X(e.tx); e.ty = Y(e.ty); } cnt++; }
     };
     ['walls', 'symbols', 'texts', 'dims', 'areas', 'wires', 'leaders', 'inks', 'counts', 'panels', 'guia', 'huecos'].forEach(function (k) { (state[k] || []).forEach(mueve); });
-    // la puerta vive a una distancia de la punta de su pared: esa distancia crece igual
-    (state.openings || []).forEach(function (o) { if (o.pos != null) { o.pos = Math.round(o.pos * sx * 100) / 100; cnt++; } });
+    // la puerta vive a una distancia de la punta de su pared: esa distancia crece igual (torcido: lo que creció su pared)
+    (state.openings || []).forEach(function (o) {
+      if (o.pos == null) return;
+      var w = torcido && largos[o.wallId] > 0 && state.walls.filter(function (q) { return q.id === o.wallId; })[0];
+      o.pos = Math.round(o.pos * (w ? largo(w) / largos[o.wallId] : sx) * 100) / 100; cnt++;
+    });
     // el molde de cada símbolo (la muestra en la leyenda) está en coordenadas del plano
     catsCount().forEach(function (c) { if (c.moldeRect && (c.moldeHoja == null || c.moldeHoja === state.curSheet)) { var r = c.moldeRect; c.moldeRect = { x0: X(r.x0), y0: Y(r.y0), x1: X(r.x1), y1: Y(r.y1) }; } });
     // el overlay va pegado al base
-    if (state.bg2 && state.bg2.w > 0) { state.bg2.x = X(state.bg2.x); state.bg2.y = Y(state.bg2.y); state.bg2.w = state.bg2.w * sx; state.bg2.h = state.bg2.h * sy; }
+    vaRojo(v, n);
     return cnt;
   }
   /* Lo que YA se corrió (calibrado con la versión vieja): en esta sesión el
@@ -35114,11 +36376,22 @@
      último distinto al de ahora y se reencaja lo dibujado desde ahí. */
   function reencajaDesdeHistorial(sinPreguntar) {
     var bg = state.bg; if (!bg || !bg.url) { setHint('Esta hoja no tiene plano de fondo'); return false; }
-    var viejo = null;
-    for (var i = undoStack.length - 1; i >= 0 && !viejo; i--) {
-      try { var m = JSON.parse(undoStack[i]).bgMeta; if (m && m.w > 0 && m.h > 0 && (Math.abs(m.w - bg.w) / bg.w > 0.001 || Math.abs(m.h - bg.h) / bg.h > 0.001)) viejo = m; } catch (e) {}
+    // (F52) lo dibujado es del plano que había antes, y está quieto con sus pies: de su sitio al de este, si tienen la misma forma
+    var quietas = conSusPies(), quedan = marcoAntes ? conSusPies(PL_ANTES) : 0, viejo = quedan ? marcoAntes : null, sena = senaDeFondo(bg);
+    if (quietas && !aEscala(bg)) { uiAlert('Ponle primero la escala a este plano.\n\nLo dibujado (' + quietas + ') se queda en su sitio, con sus pies' + (viejo ? ', y el plano entra donde estaba el de antes' : '') + '.'); return false; }
+    // (lo que no es de ningún plano —un escaneo, lo de una hoja en blanco— no se mueve nunca: si no hay más, no hay nada que reencajar)
+    if (viejo ? !mismaForma(viejo, bg) || otroMargen(viejo, bg) : quietas && !haySueltas()) {
+      uiAlert('Aquí no hay nada que reencajar: lo dibujado (' + quietas + ') no es de este plano, y se quedó en su sitio, con sus pies.\n\nSi no cae bien sobre este plano, selecciónalo todo y arrástralo.');
+      return false;
     }
-    var origen = viejo ? 'el historial de esta sesión' : '';
+    var enSitio = 'Lo dibujado ya está en su sitio: no hay nada que mover.';
+    if (!quedan && bg.junto) { uiAlert(enSitio); return false; }
+    for (var i = undoStack.length - 1; i >= 0 && !viejo; i--) {
+      // (F49) solo los tamaños de ESTE plano, no los del que había antes. Y solo si con ese tamaño lo dibujado se reparte mejor por el
+      // plano: desde la v35.S va siempre con él, y mover lo que ya estaba en su sitio lo dejaba ×2.88 más largo
+      try { var m = JSON.parse(undoStack[i]).bgMeta; if (m && m.sena === sena && m.w > 0 && m.h > 0 && (Math.abs(m.w - bg.w) / bg.w > 0.001 || Math.abs(m.h - bg.h) / bg.h > 0.001) && reencajaMejora(m, bg)) viejo = m; } catch (e) {}
+    }
+    var origen = !viejo ? '' : quedan ? 'el tamaño del plano que había antes' : 'el historial de esta sesión';
     if (!viejo) {
       // (v35.T) Edgar recargó y el historial se perdió: se prueba con los
       // tamaños que el plano PUDO tener antes (el de importación, el de la
@@ -35126,6 +36399,8 @@
       var mejor = reencajaAdivina(bg);
       if (mejor) { viejo = mejor.v; origen = mejor.v.nom; }
     }
+    var ahora = !viejo && reencajaPuntaje(null, bg);
+    if (ahora && ahora.dentro >= 0.9) { uiAlert(enSitio); return false; }
     if (!viejo) {
       uiAlert('No encuentro el tamaño que tenía el plano antes de calibrarlo: ni en el historial de esta sesión (se pierde al recargar) ni por el tamaño con que se importó.\n\nQué hacer: si acabas de calibrar, Ctrl+Z lo devuelve todo a su sitio y calibras otra vez (ahora lo dibujado se mueve con el plano). Si no, selecciona todas las marcas y arrástralas, o vuelve a contar esa hoja.');
       return false;
@@ -35133,21 +36408,29 @@
     var f = Math.round(bg.w / viejo.w * 1000) / 1000;
     var hazlo = function () {
       pushUndo();
-      var n = reencajaAlFondo(viejo, bg);
+      var n = reencajaParte(viejo, bg, quedan ? PL_ANTES : undefined);
+      if (quedan) { marcaPlano(PL_ANTES); marcoAntes = null; }       // desde aquí es de este plano
+      var resto = conSusPies();                                      // no son de ningún plano: no se movieron, y se dice
       refresh(); refreshCounts(); renderBg();
-      setHint('✔ ' + n + ' cosa(s) reencajadas al plano (×' + f + ', desde ' + origen + ') · Ctrl+Z lo deshace');
+      setHint((resto ? '⚠ ' + resto + ' cosa(s) siguen con sus pies; ' + n : '✔ ' + n + ' cosa(s)') + ' reencajadas al plano (×' + f + ', desde ' + origen + ') · Ctrl+Z lo deshace');
     };
     if (sinPreguntar === true) { hazlo(); return true; }
-    uiConfirm('El plano cambió de tamaño ×' + f + ' (de ' + Math.round(viejo.w) + ' a ' + Math.round(bg.w) + ' de ancho, según ' + origen + ') y lo dibujado se quedó donde estaba.\n\n¿Mover TODO lo dibujado en esta hoja (marcas del Count, símbolos, rutas, textos) para que vuelva a caer sobre el plano?\n\nOJO: lo que hayas puesto DESPUÉS de calibrar también se mueve. Ctrl+Z lo deshace.', function (ok) { if (ok) hazlo(); });
+    var pies = 'OJO: cambian los pies. Lo que hoy mide 20\' pasará a medir ' + fmtFtIn(240 * f) + '.';
+    uiConfirm(quedan
+      ? 'Este plano quedó ×' + f + ' del que había antes, y lo dibujado en aquel (' + quedan + ') se quedó en su sitio.\n\n¿Moverlo para que caiga sobre este plano?\n\n' + pies + ' Ctrl+Z lo deshace.'
+      : 'El plano cambió de tamaño ×' + f + ' (de ' + Math.round(viejo.w) + ' a ' + Math.round(bg.w) + ' de ancho, según ' + origen + ') y lo dibujado se quedó donde estaba.\n\n¿Mover TODO lo dibujado en esta hoja (marcas del Count, símbolos, rutas, textos) para que vuelva a caer sobre el plano?\n\n' + pies + ' Lo que hayas puesto DESPUÉS de calibrar también se mueve. Ctrl+Z lo deshace.', function (ok) { if (ok) hazlo(); });
     return true;
   }
   /* Los tamaños que el plano pudo tener antes de calibrarse, sin historial:
      todo plano entra a 600 de ancho en (0,0) —insertBackground y bgDePagina—
-     y la escala escrita lo deja en paperW × factor también en (0,0). */
+     y la escala escrita lo deja en el ancho de su papel × factor también en (0,0). */
   function reencajaCandidatos(bg) {
     var c = [];
     if (bg.pxW > 0 && bg.pxH > 0) c.push({ nom: 'el tamaño de importación', x: 0, y: 0, w: 600, h: 600 * bg.pxH / bg.pxW });
-    if (bg.paperW > 0 && bg.paperH > 0 && bg.scaleFactor > 0) c.push({ nom: 'la escala escrita ' + bgScaleName(bg.scaleFactor), x: 0, y: 0, w: bg.paperW * bg.scaleFactor, h: bg.paperH * bg.scaleFactor });
+    // (F50) con su /UserUnit; y sin él, que es como lo dejaban las versiones de antes
+    if (bg.paperW > 0 && bg.paperH > 0 && bg.scaleFactor > 0) [papelAncho(bg) / bg.paperW, 1].forEach(function (u, k, dos) {
+      if (!k || dos[0] !== 1) c.push({ nom: 'la escala escrita ' + bgScaleName(bg.scaleFactor), x: 0, y: 0, w: bg.paperW * u * bg.scaleFactor, h: bg.paperH * u * bg.scaleFactor });
+    });
     return c.filter(function (v) { return Math.abs(v.w - bg.w) / bg.w > 0.001 || Math.abs(v.h - bg.h) / bg.h > 0.001 || v.x !== bg.x || v.y !== bg.y; });
   }
   /* Qué tan bien queda lo dibujado si se supone que el plano medía «v»:
@@ -35155,7 +36438,7 @@
      (amontonados en la esquina = poco; repartidos = mucho). */
   function reencajaPuntaje(v, bg) {
     var pts = [];
-    ['counts', 'symbols', 'texts'].forEach(function (k) { (state[k] || []).forEach(function (e) { if (e && e.x != null && e.y != null) pts.push([e.x, e.y]); }); });
+    ['counts', 'symbols', 'texts'].forEach(function (k) { (state[k] || []).forEach(function (e) { if (e && e.plano === undefined && e.x != null && e.y != null) pts.push([e.x, e.y]); }); });
     if (pts.length < 2) return null;
     var sx = v ? bg.w / v.w : 1, sy = v ? bg.h / v.h : 1;
     var dentro = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, mg = 0.02;
@@ -35167,28 +36450,57 @@
     var ext = Math.max((x1 - x0) / bg.w, (y1 - y0) / bg.h);
     return { dentro: dentro / pts.length, ext: ext, n: pts.length };
   }
+  // el puntaje de lo dibujado si el plano medía «v»; null = no mejora, y no se toca
+  function reencajaMejora(v, bg) {
+    var ahora = reencajaPuntaje(null, bg), pz = ahora && reencajaPuntaje(v, bg);
+    return pz && pz.dentro >= 0.9 && pz.ext > ahora.ext * 1.15 ? pz : null;
+  }
   function reencajaAdivina(bg) {
-    var ahora = reencajaPuntaje(null, bg); if (!ahora) return null;
     var mejor = null;
     reencajaCandidatos(bg).forEach(function (v) {
-      var pz = reencajaPuntaje(v, bg); if (!pz || pz.dentro < 0.9) return;
-      if (pz.ext <= ahora.ext * 1.15) return;                 // no mejora: no se toca
-      if (!mejor || pz.ext > mejor.pz.ext) mejor = { v: v, pz: pz };
+      var pz = reencajaMejora(v, bg);
+      if (pz && (!mejor || pz.ext > mejor.pz.ext)) mejor = { v: v, pz: pz };
     });
     return mejor;
   }
   window.__calDbg = { reencaja: reencajaAlFondo, historial: reencajaDesdeHistorial, adivina: reencajaAdivina, candidatos: reencajaCandidatos, escala: function (f) { applyBgScale(f); } };
-  function applyBgScale(f) {
-    var b = state.bg; if (!b || !b.paperW) return;
+  // papel ('24x36'): el que se escogió, en una imagen. Va en el mismo paso de Ctrl+Z que la escala
+  function applyBgScale(f, papel) {
+    var b = state.bg; if (!b || !b.paperW && !papel) return;
     pushUndo();
-    var viejo = { x: b.x, y: b.y, w: b.w, h: b.h };
+    var paso = undoStack[undoStack.length - 1];
+    completaUserUnit(b);
+    var estaba = !!(b.cal || b.scaleFactor), foto = esImagen(b);
+    if (foto) ponPapel(b, papel || papelDicho(b));
+    var viejo = { x: b.x, y: b.y, w: b.w, h: b.h }, uu = papelAncho(b) / b.paperW;
     b.scaleFactor = f;
-    b.w = b.paperW * f;
-    b.h = b.paperH * f;
+    b.w = b.paperW * uu * f;
+    b.h = b.paperH * uu * f;
     b.cal = 1;                                   // a escala por la escala escrita, igual de bueno
-    var nM = reencajaAlFondo(viejo, b);          // (v35.S) lo dibujado se mueve con el plano
+    var lleva = llevaLoDibujado(viejo, estaba), ojo = lleva.ojo;          // (v35.S) lo dibujado sobre él se mueve con el plano
+    if (foto && noCuadraPapel(b)) ojo = (ojo ? ojo + '. La imagen no' : '⚠ No') + ' tiene forma de ' + b.papel.replace('x', ' × ') + ': calibra con dos puntos si es un pedazo, o cambia el papel';
     renderBg(); zoomFit(); refresh(); refreshCounts();
-    setHint('✔ Plano a escala ' + bgScaleName(f) + ' — ya puedes medir directo (M) sin calibrar.' + (nM ? ' Lo dibujado (' + nM + ') se movió con el plano.' : ''));
+    setHint(ojo || '✔ Plano a escala ' + bgScaleName(f) + (lleva.quedan ? '.' : ' — ya puedes medir directo (M) sin calibrar.') + lleva.txt);
+    /* (cierre de F52) la media hoja con la escala de la grande se cobra a la mitad, y en el iPad el aviso de abajo no se leía
+       entero: se pregunta, y con un toque queda bien */
+    var otra = lleva.otra, m = lleva.deAntes;
+    if (otra) uiDialog('¿Es la misma hoja en otro papel?\n\nEste plano mide ' + papelDe(b) + ' y el de antes ' + papelDe(m) + '. Si es la misma, su escala es ' + escalaCorta(otra[0]) + ', aunque el cajetín diga ' + escalaCorta(f) + ': con ' + escalaCorta(f) +
+      ', lo que midas sale ' + vecesMal(b.w / m.w) + '.\n\nSi es otro plano, déjalo en ' + escalaCorta(f) + '.', { okTxt: 'Poner ' + escalaCorta(otra[0]), cancelTxt: 'Dejar ' + escalaCorta(f) }, function (si) {
+      if (!si || state.bg !== b) return;
+      // (repaso de F52) en el mismo paso: con dos, un Ctrl+Z dejaba el plano otra vez a la mitad y solo decía «Deshecho»
+      if (paso && undoStack[undoStack.length - 1] === paso) applySnap(undoStack.pop());
+      applyBgScale(otra[0], papel);
+    });
+    else preguntaLaDeAntes(lleva);
+  }
+  function papelDe(q) { return [q.paperW, q.paperH].map(function (x) { return +(x * (+q.uu || 1)).toFixed(2); }).join(' × '); }
+  /* (repaso de F52) y al revés: la chica llegó primero y se le puso lo que dice el cajetín. Aquí la buena es esta, y lo que puede estar a
+     la mitad es lo de antes. (El cuadro de arriba ofrecía ponerle a esta 1/2", y se cobraba todo a la mitad.) También si a la grande se le
+     puso la escala con dos puntos. */
+  function preguntaLaDeAntes(lleva) {
+    var b = state.bg, m = lleva.deAntes; if (!lleva.mal) return;
+    uiDialog('¿Es la misma hoja en otro papel?\n\nEl plano de antes mide ' + papelDe(m) + ' y este ' + papelDe(b) + '. Lo que dice el cajetín vale para la hoja grande, que es esta: queda bien a ' + escalaCorta(escritaDe(m)) + '.\n\nSi son la misma, lo que mediste en la de antes (' + lleva.mal +
+      ') está ' + vecesMal(m.w / b.w) + ': 20\' son ' + fmtFtIn(240 * b.w / m.w) + '. «Corregir lo de antes» lo arregla.\n\nSi son dos planos distintos, déjalo.', { alert: true, okTxt: 'Dejarlo como está', tercero: 'Corregir lo de antes' }, function (q) { if (q === 'tercero' && state.bg === b) reencajaDesdeHistorial(true); });
   }
   function showToolMenu(kind, anchor, extra) {
     var tm = $('#toolMenu');
@@ -35450,6 +36762,7 @@
       html += '<div class="tmItem' + (cAct && cAct.num !== false ? ' cur' : '') + '" data-k="num:1"><span>Sí — se ve 1, 2, 3… (deja verificar que no falta ninguno)</span></div>';
       html += '<div class="tmItem' + (cAct && cAct.num === false ? ' cur' : '') + '" data-k="num:0"><span>No — solo la marca</span></div>';
     } else if (kind === 'bgscale' || kind === 'calibrate') {
+      mideImagen(state.bg);
       if (kind === 'calibrate') {
         html += '<div class="tmHead">Poner el plano a escala</div>';
         html += '<div class="tmItem" data-k="__measure"><span>📏 Calibrar midiendo — 2 clics en una distancia conocida</span></div>';
@@ -35460,8 +36773,9 @@
       });
     } else if (kind === 'bgpaper') {
       html += '<div class="tmHead">¿Tamaño de la hoja original?</div>';
+      var papelYa = papelDicho(state.bg) || ultimoPapel;
       PAPER_SIZES.forEach(function (s) {
-        html += '<div class="tmItem" data-k="' + s[0] + '"><span>' + esc(s[1]) + '</span></div>';
+        html += '<div class="tmItem' + (s[0] === papelYa ? ' cur' : '') + '" data-k="' + s[0] + '"><span>' + esc(s[1]) + '</span></div>';
       });
     }
     tm.innerHTML = html;
@@ -35671,22 +36985,16 @@
             return;
           }
           var f = parseFloat(k);
-          if (state.bg.paperW) applyBgScale(f);
+          if (!esImagen(state.bg)) applyBgScale(f);
           else {
-            // imagen/screenshot: no sabemos el tamaño de la hoja — se pregunta y luego se aplica
+            // imagen/screenshot: no sabemos el tamaño de la hoja — se pregunta (siempre, F53) y luego se aplica
             pendingBgScale = f;
             tm.hidden = true;
             showToolMenu('bgpaper', anchor);
             return;
           }
         } else if (kind === 'bgpaper') {
-          var dims = k.split('x').map(parseFloat);
-          var b = state.bg;
-          // orienta la hoja igual que la imagen (horizontal o vertical)
-          var land = b.w >= b.h;
-          b.paperW = land ? Math.max(dims[0], dims[1]) : Math.min(dims[0], dims[1]);
-          b.paperH = land ? Math.min(dims[0], dims[1]) : Math.max(dims[0], dims[1]);
-          if (pendingBgScale) applyBgScale(pendingBgScale);
+          if (pendingBgScale) applyBgScale(pendingBgScale, k);
           pendingBgScale = null;
         }
         tm.hidden = true;
@@ -35717,6 +37025,7 @@
     cbtn.addEventListener('click', function () {
       drawing = null; G.prev.innerHTML = '';
       drag = null; pinch = null; ptrs.clear();
+      if (parteEd) pintaParte();
       setHint('Trazo cancelado');
     });
     /* El antiguo botón flotante "🗑 Borrar" ya no hace falta: lo sustituye la
@@ -35889,7 +37198,7 @@
       setHint('⚠️ Sin guardado automático en esta sesión (el almacenamiento no respondió) — usa Guardar');
     } else setHint(restored
       ? '🔄 Tu trabajo se restauró automáticamente — todo se guarda solo mientras dibujas (💾 Guardar para tener el archivo)'
-      : 'Bienvenido a MXP Planos — dibuja paredes (W), coloca símbolos desde la paleta, o importa un plano con "Fondo" y calíbralo (K)');
+      : 'Bienvenido a MXP Planos — dibuja paredes (W), coloca símbolos desde la paleta, o importa un plano con «Abrir» y ponle la escala (K)');
   });
   // app instalable: registra el service worker cuando corre como sitio (GitHub Pages / servidor)
   try {

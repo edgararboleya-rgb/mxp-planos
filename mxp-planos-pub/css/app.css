@@ -88,9 +88,23 @@ body.moviendoBarra .dock.drop { outline-color: var(--mp-cyan); background: rgba(
 .barra .bLbl { grid-row: 1; grid-column: 2; cursor: grab; touch-action: none; font-size: 8.5px; letter-spacing: .11em; text-transform: uppercase; color: rgba(232,243,250,.45); padding-left: 3px; white-space: nowrap; line-height: 13px; }
 .dock.vert .barra .bLbl { display: none; }
 .barra .bBtns { grid-row: 2; grid-column: 2; display: flex; align-items: center; gap: 3px; }
+/* (D10) Mis herramientas por familias: cada tanda con su nombre encima y una rayita entre tandas */
+.barra.conFam > .bLbl { display: none; }
+.barra .fam, .barra .famB { display: flex; }
+.barra .famB { align-items: center; gap: 3px; }
+.dock.horiz .barra.conFam .bBtns { gap: 0; }
+.dock.horiz:not(.abajo) .barra.conFam .bBtns { grid-row: 1 / 3; }   /* abajo solo hay una fila: con dos, el asa se quedaba en 15 px */
+.dock.horiz .barra .fam { flex-direction: column; }
+.dock.horiz .barra .fam + .fam { border-left: 1px solid rgba(255,255,255,.14); margin-left: 7px; padding-left: 7px; }
+.barra .fam .bLbl { padding-left: 1px; color: rgba(34,232,224,.75); }
+/* se enciende al pasar, como el asa: avisa de que también arrastra la barra (y al tocarlo con el dedo, el toque no se va al botón de abajo) */
+.barra .bLbl:hover { color: #E8F3FA; }
+.dock.vert .barra .fam, .dock.vert .barra .famB { flex-direction: column; align-items: center; gap: 4px; }
+.dock.vert .barra .fam + .fam { border-top: 1px solid rgba(255,255,255,.18); padding-top: 5px; margin-top: 1px; }
 /* una barra más ancha que el muelle se parte en filas, nunca se corta */
 .dock.horiz .barra { max-width: 100%; min-width: 0; }
 .dock.horiz .barra .bBtns { flex-wrap: wrap; row-gap: 3px; }
+.dock.horiz .barra .famB { flex-wrap: wrap; }   /* (D10) y una familia más ancha que la pantalla (iPad en ventana estrecha), también */
 .dock.vert .barra .bBtns { grid-row: 2; grid-column: 1; flex-direction: column; gap: 4px; }
 .dock.abajo .barra { grid-template-rows: auto; padding: 4px 10px 4px 4px; }
 .dock.abajo .barra .bLbl { display: none; }
@@ -233,7 +247,7 @@ body.touch #btnVisor { font-size: 14px; padding: 9px 16px; min-height: 44px; rig
    no"). */
 .barra button.tool:has(.dd) { padding-left: 8px; padding-right: 8px; min-width: calc(66px * var(--tb)); }
 .dock.vert .barra button.tool:has(.dd) { padding: 3px 4px; min-width: calc(52px * var(--tb)); height: calc(54px * var(--tb)); }
-/* botón de GRUPO: icono de la última herramienta usada + nombre del grupo */
+/* botón de GRUPO: su icono, siempre el mismo (D10), + nombre del grupo */
 .barra button.grpBtn { min-width: calc(64px * var(--tb)); height: calc(46px * var(--tb)); padding: 3px 8px; overflow: hidden; }
 .barra button.grpBtn .gIco { display: flex; align-items: center; justify-content: center; line-height: 1; }
 .barra button.grpBtn label { font-size: calc(9px * var(--tb)); opacity: .85; letter-spacing: .02em; text-transform: none; }
@@ -308,7 +322,7 @@ body.touch #toolMenu .tmForm select, body.touch #toolMenu .tmForm input { font-s
 #barrasPanel .bpRow .ico { width: 24px; flex: none; display: flex; align-items: center; justify-content: center; }
 #barrasPanel .bpRow select { font-size: 12px; padding: 4px 6px; border: 1px solid var(--mp-line); border-radius: 8px; background: #fff; color: var(--mp-ink); }
 #barrasPanel .bpRow input[type=checkbox] { width: 17px; height: 17px; flex: none; accent-color: var(--mp-navy); }
-#barrasPanel .bpRow button, #barrasPanel .bpBtns button {
+#barrasPanel .bpRow button, #barrasPanel .bpBtns button, #barrasPanel .bpSug button {
   background: linear-gradient(180deg, #FFFFFF 0%, #F2F9FD 100%); color: var(--mp-navy);
   border: 1px solid rgba(27,60,140,.18); border-radius: 8px; padding: 4px 8px; font-size: 12px; cursor: pointer; font-weight: 600;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 2px 5px rgba(7,26,46,.08);
@@ -324,6 +338,8 @@ body.touch #toolMenu .tmForm select, body.touch #toolMenu .tmForm input { font-s
 #barrasPanel .bpNota { font-size: 11.5px; color: var(--mp-ink-2); line-height: 1.45; margin: 4px 0 0; }
 #barrasPanel .bpSug { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; background: var(--mp-sky-1); border: 1px solid var(--mp-line); border-radius: 10px; padding: 8px 10px; margin-top: 8px; }
 #barrasPanel .bpSug b { font-weight: 600; }
+/* (D10) el nombre de la familia encima de cada tanda de Mis herramientas */
+#barrasPanel .bpFam { font-size: 12px; font-weight: 650; color: var(--mp-blue); margin: 8px 6px 0; padding-top: 6px; border-top: 1px solid var(--mp-line); }
 .swRow { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
 .sw { width: 20px; height: 20px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, .25); cursor: pointer; }
 .sw.cur { outline: 2px solid var(--mp-blue); outline-offset: 1px; }
@@ -828,6 +844,19 @@ body.sumandoSel #btnSumar { background: rgba(140,240,106,.18); color: var(--mp-l
   .dock.horiz .barra button.grpBtn label {
     max-width: calc(48px * var(--tb)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
+  /* (D10) Mis herramientas trae once y no ocho: para que las dos barras sigan en una fila a 1024, también se estrechan */
+  .dock.horiz .barra.conFam button.tool { min-width: calc(46px * var(--tb)); padding-left: 3px !important; padding-right: 3px !important; }
+  .dock.horiz .barra.conFam button.tool:has(.dd) { min-width: calc(56px * var(--tb)); }
+}
+/* (D10) lo mismo con Mi cofre al lado, a cualquier ancho, y con las barras «Grandes» en una PC que no es ancha: con once
+   herramientas se pasaban a dos filas donde la v36.L cabía en una, y el plano perdía de 64 a 75 px */
+.dock.horiz:has(.conFam):has([data-barra="cofre"]) .barra button.grpBtn { min-width: calc(52px * var(--tb)); padding: 3px 4px; }
+.dock.horiz:has(.conFam):has([data-barra="cofre"]) .barra.conFam button.tool { min-width: calc(46px * var(--tb)); padding-left: 3px !important; padding-right: 3px !important; }
+.dock.horiz:has(.conFam):has([data-barra="cofre"]) .barra.conFam button.tool:has(.dd) { min-width: calc(56px * var(--tb)); }
+@media (max-width: 1400px) {
+  body[data-barras="grandes"]:not(.touch) .dock.horiz .barra button.grpBtn { min-width: calc(52px * var(--tb)); padding: 3px 4px; }
+  body[data-barras="grandes"]:not(.touch) .dock.horiz .barra.conFam button.tool { min-width: calc(46px * var(--tb)); padding-left: 3px !important; padding-right: 3px !important; }
+  body[data-barras="grandes"]:not(.touch) .dock.horiz .barra.conFam button.tool:has(.dd) { min-width: calc(56px * var(--tb)); }
 }
 
 /* Mobile / tablet adjustments */
@@ -889,11 +918,31 @@ body.touch .barra button.grpBtn { min-width: 70px; height: 54px; }
 body.touch .barra button.grpBtn label { font-size: 10px; }
 body.touch .barra button.tool:has(.dd) { padding-left: 8px; padding-right: 8px; min-width: 74px; }
 body.touch .barra .tool .dd, body.touch .barra button.grpBtn::after { width: 22px; font-size: 11px; padding-top: 4px; }
+/* (D10) en el iPad de 11" las dos barras van en UNA fila: botones un pelo más estrechos, sin bajar de 58 px de ancho ni de 54 de alto */
+body.touch .dock.horiz .barra.conFam button.tool:has(.dd) { min-width: 68px; padding-left: 5px; padding-right: 5px; }
+body.touch .dock.horiz .barra button.grpBtn { min-width: 66px; padding-left: 5px; padding-right: 5px; }
+body.touch .dock.horiz .barra .fam + .fam { margin-left: 5px; padding-left: 5px; }
+body.touch .dock.horiz .barra .famB { gap: 2px; }
+/* y en el iPad de 1024 (y en los de pie), más estrechos todavía, sin bajar de 48 px: si no, el plano perdía una fila de alto */
+@media (max-width: 1180px) {
+  body.touch .dock.horiz .barra.conFam button.tool { min-width: 48px; }
+  body.touch .dock.horiz .barra.conFam button.tool:has(.dd) { min-width: 58px; }
+  body.touch .dock.horiz .barra button.grpBtn { min-width: 56px; padding-left: 3px !important; padding-right: 3px !important; }
+  body.touch .dock.horiz .barra .fam + .fam { margin-left: 4px; padding-left: 4px; }
+}
+/* y en el iPad de 11" o de 13" con Mi cofre al lado, los mismos anchos: 48 px de ancho y 54 de alto, para el dedo */
+body.touch .dock.horiz:has(.conFam):has([data-barra="cofre"]) .barra.conFam button.tool { min-width: 48px; }
+body.touch .dock.horiz:has(.conFam):has([data-barra="cofre"]) .barra.conFam button.tool:has(.dd) { min-width: 58px; }
+body.touch .dock.horiz:has(.conFam):has([data-barra="cofre"]) .barra button.grpBtn { min-width: 56px; padding-left: 3px; padding-right: 3px; }
 body.touch .dock.vert { width: 74px; }
 body.touch .dock.vert .barra .grip { width: 58px; height: 28px; }
 body.touch .dock.vert .barra button.tool, body.touch .dock.vert .barra button.grpBtn, body.touch .dock.vert .barra button.act { width: 58px; min-width: 58px; height: 58px; }
 body.touch .dock.vert .barra button.tool label, body.touch .dock.vert .barra button.grpBtn label, body.touch .dock.vert .barra button.act label { font-size: 9px; max-width: 54px; }
 body.touch .dock.vert .barra button.tool:has(.dd) { padding: 3px 4px; min-width: 58px; height: 58px; }
+/* (D10) a un lado, las once de Mis herramientas entran sin deslizar en el iPad de 11" y en una PC de 800 de alto (eran ocho) */
+.dock.vert .barra.conFam .bBtns, .dock.vert .barra .fam, .dock.vert .barra .famB { gap: 3px; }
+.dock.vert .barra.conFam button.tool, .dock.vert .barra.conFam button.tool:has(.dd) { height: calc(50px * var(--tb)); }
+body.touch .dock.vert .barra.conFam button.tool, body.touch .dock.vert .barra.conFam button.tool:has(.dd) { height: 51px; }
 body.touch .dock.vert .barra .tool .dd, body.touch .dock.vert .barra button.grpBtn::after { width: 20px; font-size: 11px; }
 body.touch .barra button.act { min-width: 56px; height: 54px; }
 body.touch .barra button.act.zo { min-width: 44px; width: 44px; }
@@ -901,7 +950,7 @@ body.touch #toolMenu .tmTool { padding: 8px 10px; min-height: 48px; }
 body.touch #toolMenu .tmTool .tPin, body.touch #toolMenu .tmTool .tSub { width: 44px; margin: -8px 0; font-size: 18px; }
 body.touch #toolMenu .tKey { display: none; }
 body.touch #barrasPanel .bpRow { padding: 6px 6px; font-size: 15px; }
-body.touch #barrasPanel .bpRow button, body.touch #barrasPanel .bpBtns button { min-width: 44px; min-height: 44px; padding: 8px 12px; font-size: 15px; }
+body.touch #barrasPanel .bpRow button, body.touch #barrasPanel .bpBtns button, body.touch #barrasPanel .bpSug button { min-width: 44px; min-height: 44px; padding: 8px 12px; font-size: 15px; }
 body.touch #barrasPanel .bpRow select { min-height: 44px; font-size: 16px; }
 body.touch #barrasPanel .bpRow input[type=checkbox] { width: 26px; height: 26px; }
 body.touch #barrasPanel h4 .x { min-width: 44px; min-height: 44px; }
@@ -1192,6 +1241,25 @@ body.touch .lyNom, body.touch .lySel { font-size: 13px; padding: 6px; }
 body.touch #visualBox { right: 8px; top: 76px; width: min(340px, calc(100vw - 16px)); }
 body.touch #visualCab button { width: 34px; height: 34px; }
 svg.tool-vsearch { cursor: crosshair; }
+/* (N24-2) «Una parte»: el marco, sus puntos y la barra chica. Lo escogido se esconde mientras tanto: sus puntos confundían */
+svg.tool-parte { cursor: crosshair; }
+svg.tool-parte #gSel { display: none; }
+#parteBar {
+  position: absolute; z-index: 63; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px;
+  width: max-content; max-width: calc(100% - 12px); background: var(--mp-deep); border: 1px solid rgba(255,255,255,.16); border-radius: 14px;
+  padding: 5px; box-shadow: 0 8px 26px rgba(7,26,46,.45); color: #E8F3FA; font-size: 13px;
+}
+#parteBar[hidden], #parteBar button[hidden] { display: none; }
+#parteBar .pTxt { padding: 0 6px; font-weight: 650; max-width: 260px; line-height: 1.2; text-align: center; }   /* las pulgadas y los pies, en dos renglones: la barra cabe en uno y tapa menos */
+#parteBar .pTxt span { display: block; }
+#parteBar button { min-height: 36px; padding: 6px 9px; border-radius: 10px; border: 1px solid rgba(255,255,255,.22); background: rgba(255,255,255,.08); color: #E8F3FA; font: inherit; font-size: 14px; cursor: pointer; white-space: nowrap; }
+#parteBar button:hover { background: rgba(255,255,255,.18); }
+#parteBar button[data-a=ok] { background: var(--mp-blue); border-color: var(--mp-blue); color: #fff; font-weight: 700; }
+#parteBar button:disabled { opacity: .5; cursor: default; }
+body.touch #parteBar button { min-height: 44px; min-width: 44px; }
+#parteBar.pasa { pointer-events: none; }     /* sin marco todavía: los toques llegan a la hoja que hay debajo, salvo el ✕ */
+#parteBar.pasa button { pointer-events: auto; }
+#parteBar.quieta, #parteBar.quieta button { pointer-events: none; }   /* mientras se arrastra el marco o se marca */
 svg.tool-cuenta { cursor: crosshair; }
 /* MENOS TEXTO (E28): la explicación, detrás de un «?» que recuerda */
 .ayudaCaja { display: flex; align-items: flex-start; gap: 6px; margin: 2px 0; }
@@ -1683,7 +1751,7 @@ svg.mxp:not(.tool-select):not(.tool-pan) #gLinks .hojaLink { fill: rgba(46, 98, 
 /* ===== N21 (16/12): el diálogo de Imprimir / Exportar PDF =====
    Chico y de dedo (44 px en todo lo que se toca): el papel, qué hojas, cómo sale y el botón.
    Con #salidaModal delante: «body.touch button» (36 px) le ganaba a «.salOps button». */
-.salBox { width: min(440px, 94vw); }
+.salBox { width: min(560px, 94vw); }   /* (N24-2) más ancho: «Una parte» y el papel «Original» */
 .salFila { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; }
 .salLbl { width: 50px; flex: none; font-size: 12.5px; font-weight: 650; color: var(--mp-ink-2); padding-top: 13px; }
 .salOps { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
@@ -1695,6 +1763,30 @@ svg.mxp:not(.tool-select):not(.tool-pan) #gLinks .hojaLink { fill: rgba(46, 98, 
 #salidaModal #salPapel button { padding: 8px 7px; }   /* los cinco papeles en una fila */
 #salidaModal .salOps button.on { border-color: var(--mp-blue); background: var(--mp-sky-2); font-weight: 650; box-shadow: inset 0 0 0 1px var(--mp-blue); }
 #salidaModal .salOps button[hidden] { display: none; }
+/* (N24-3) «Hojas…»: la lista del set dentro del cuadro. Con ella, el cuadro es una columna y la lista cede lo que haga
+   falta: los botones de abajo quedan a la vista sin bajar (y si ni así caben, el cuadro tiene su barra, como siempre) */
+#salidaModal .salBox.conHojas { display: flex; flex-direction: column; }
+#salidaModal .salBox.conHojas > * { flex: none; }
+#salidaModal .salBox.conHojas .salFila { margin: 5px 0; }
+#salidaModal .salBox.conHojas .salHojas { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 220px; margin: 3px 0 7px 60px; }
+.salHojas[hidden], #salidaModal.listo .salBox .salHojas { display: none !important; }
+.salHojasTop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
+#salidaModal .salHojasTop button { min-height: 44px; padding: 8px 12px; border: 1.5px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); border-radius: 10px; font: inherit; font-size: 14px; cursor: pointer; }
+#salidaModal .salHojasTop button:disabled { opacity: .5; cursor: default; }
+.salHojasTop label { font-size: 12.5px; font-weight: 650; color: var(--mp-ink-2); padding-left: 4px; }
+#salidaModal #salRango { flex: 1 1 130px; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 6px 10px; border: 1.5px solid var(--mp-line); border-radius: 10px; background: var(--mp-card); color: var(--mp-ink); font: inherit; font-size: 14px; }
+.salHojasTxt { flex: none; font-size: 13px; line-height: 1.35; padding: 5px 2px; color: var(--mp-ink-2); overflow-wrap: anywhere; }
+.salHojasTxt.ojo { color: #7a4b00; font-weight: 650; }
+.salHojasLista { flex: 0 1 auto; min-height: 0; max-height: 40vh; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; border: 1px solid var(--mp-line); border-radius: 10px; }
+.salHojaFila { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 10px; box-sizing: border-box; border-bottom: 1px solid var(--mp-line); font-size: 14px; color: var(--mp-ink); cursor: pointer; }
+body.touch .salHojaFila { min-height: 44px; }
+.salHojaFila:last-child { border-bottom: 0; }
+.salHojaFila input { margin: 0; flex: none; width: 18px; height: 18px; }
+.salHojaFila.on { background: var(--mp-sky-2); }
+.salHojaFila .shPos { flex: none; min-width: 1.6em; text-align: right; font-size: 12px; color: var(--mp-ink-2); }
+.salHojaFila b { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.salHojaFila .shTit { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.salHojaFila i { flex: none; font-style: normal; font-size: 12px; color: var(--mp-ink-2); }
 /* (N24) la línea de la calidad: el peso o los ppp de verdad; en ámbar si no cabe en un correo o no llega */
 .salCalTxt { font-size: 13px; color: var(--mp-ink); line-height: 1.4; margin: -2px 0 0 60px; }
 .salCalTxt.ojo { color: #7a4b00; background: #fff4dc; border: 1px solid #ecc36f; border-radius: 10px; padding: 6px 10px; }
@@ -1724,7 +1816,7 @@ body.touch .escLista .escBtns button { min-height: 40px; padding: 4px 12px; font
 #salidaModal .salBtns button { min-height: 44px; padding: 8px 16px; border-radius: 10px; font: inherit; font-size: 14px; cursor: pointer; }
 #salCancel { border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); }
 #salOk { border: none; background: var(--mp-deep); color: #fff; font-weight: 700; min-width: 150px; }
-#salidaModal .salBtns button:disabled, #salidaModal .salOps button:disabled { opacity: .5; cursor: default; }
+#salidaModal .salBtns button:disabled, #salidaModal .salOps button:disabled, #salidaModal .salOps button.apagado { opacity: .5; cursor: default; }
 /* (17/12) el PDF ya listo en el iPad: se esconden las opciones y salen Compartir y Guardar, grandes */
 #salidaModal.listo .salFila, #salidaModal.listo .salNota { display: none; }
 /* «Exportar PDF» se esconde pero GUARDA SU SITIO: si no, «Cerrar» se corría justo debajo del dedo
