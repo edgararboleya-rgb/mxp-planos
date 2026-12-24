@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v36.N';
+  var APP_VERSION = 'v36.O';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -92,7 +92,13 @@
     // importación quedaba tapado por los tips NEC). Ahora se encolan.
     if (!document.getElementById('askModal').hidden) { askCola.push([title, opts, cb]); return; }
     askCb = cb || function () { }; askEsc = !!opts.esc;
-    document.getElementById('askTitle').textContent = title;
+    var tit = document.getElementById('askTitle'); tit.textContent = title; tit.classList.toggle('conLineas', !!opts.lineas);
+    // (24/12/2026) `lineas`, [{ t, b }…]: varias cosas en un solo cuadro, una por renglón, con su botón si lo lleva (contesta 'linea0', 'linea1'…)
+    (opts.lineas || []).forEach(function (q, i) {
+      var d = document.createElement('div'), s = document.createElement('span'), b; d.className = 'askLinea'; s.textContent = '\n⚠ ' + q.t; d.appendChild(s);
+      if (q.b) { b = document.createElement('button'); b.type = 'button'; b.textContent = q.b; b.addEventListener('click', function () { askClose('linea' + i); }); d.appendChild(b); }
+      tit.appendChild(d);
+    });
     var inp = document.getElementById('askInput');
     var ar = document.getElementById('askArea');
     // 'area' = texto de VARIAS LINEAS: ahi el Enter hace renglon, no acepta
@@ -111,6 +117,7 @@
     document.getElementById('askCancel').style.display = opts.alert ? 'none' : '';
     document.getElementById('askCancel').textContent = opts.cancelTxt || 'Cancelar';
     document.getElementById('askOk').textContent = opts.okTxt || 'OK';
+    document.getElementById('askOk').style.display = opts.sinOk ? 'none' : '';
     var b3 = document.getElementById('askTercero');
     if (b3) { b3.style.display = opts.tercero ? '' : 'none'; b3.textContent = opts.tercero || ''; }
     document.getElementById('askModal').hidden = false;
@@ -446,7 +453,8 @@
   // precImp = [antes, después]: solo lo lleva el paso de una importación que cambió la precisión (precDeSnap)
   // zonaTxt: solo lo lleva el paso de renombrar una zona que tocó rutas de otras hojas (zonaTxtPon)
   // zonaYa: solo el de «Ya están todos», que también toca otras hojas (zonaYaPon)
-  function snapshot(precImp, zonaTxt, zonaYa) {
+  // soloCorr: solo el de «Cobrar solo la corrida», lo mismo (soloCorridaPon)
+  function snapshot(precImp, zonaTxt, zonaYa, soloCorr) {
     return JSON.stringify({
       walls: state.walls, openings: state.openings, symbols: state.symbols,
       texts: state.texts, dims: state.dims, areas: state.areas,
@@ -466,6 +474,7 @@
       marco: marcoAntes || undefined,
       zonaTxt: zonaTxt || undefined,
       zonaYa: zonaYa || undefined,
+      soloCorr: soloCorr || undefined,
       precImp: precImp || undefined      // siempre el último (precDeSnap lo lee del final)
     });
   }
@@ -519,6 +528,24 @@
     if (state.bg2) f(state.bg2, 'bg2');
   }
   function marcaPlano(de, a) { cadaPieza(function (e) { if (e.plano === de) ponPlano(e, a); }); }      // lo que era de `de` pasa a ser de `a`
+  /* (F60, 24/12/2026) POR CUÁNTO LE HA IDO EL LARGO A CADA PIEZA, en ella misma: `rescala: [factor, marca]`. Solo la lleva la que ya tenía sus pies y le
+     cambió la escala. Como `plano`, viaja sola con Ctrl+Z, de hoja en hoja, al guardar y en la nube (la v36.N la conserva y no la mira).
+       factor   por cuánto se ha multiplicado su largo desde que tiene pies. 0: una foto cambió distinto a lo ancho que a lo alto, y ya no sirve
+       marca    la hora del último «Corregir lo de antes» que le tocó; 0, ninguno. Solo se compara con la de la misma pieza
+     Lo mira solo el pegado (siguenALaSuya). Lo que toma pies por primera vez (ponDueno, preguntaRevision) no se apunta: no le cambió la escala, y
+     apuntarlo le daba otro largo a la copia con las dos escalas buenas. */
+  function rescalaSana(c) { return Array.isArray(c) && c.length === 2 && c.every(function (v) { return typeof v === 'number' && isFinite(v) && v >= 0; }); }
+  function rescalaDe(e) { return e && rescalaSana(e.rescala) ? e.rescala : [1, 0]; }
+  // lo que es de `cual`, y ya tenía pies, cambió de largo con la escala. `corrige`: fue «Corregir lo de antes»
+  function apuntaEscala(cual, kx, ky, corrige) {
+    if (!(kx > 0) || !(ky > 0) || !corrige && parecido(kx, 1, 1e-6) && parecido(ky, 1, 1e-6)) return;
+    var f = parecido(kx, ky, 0.002) ? kx : 0, t = corrige ? Date.now() : 0;
+    DIBUJADO.forEach(function (k) {
+      (state[k] || []).forEach(function (e) { if (!e || e.plano !== cual) return; var c = rescalaDe(e); e.rescala = [+(c[0] * f).toPrecision(8), t ? Math.max(t, c[1] + 1) : c[1]]; });
+    });
+  }
+  // el último «Corregir lo de antes» que se le nota a una hoja
+  function marcaMasNueva(h) { return DIBUJADO.reduce(function (m, k) { return (Array.isArray(h[k]) ? h[k] : []).reduce(function (n, e) { return Math.max(n, rescalaDe(e)[1]); }, m); }, 0); }
   // LA pregunta: ¿esta pieza todavía no tiene pies buenos?
   function sinPies(e) { return e.plano === PL_PEND || e.plano === undefined && planoSinEscala(); }
   function planoSinEscala() { return !!state.bg && !aEscala(state.bg); }
@@ -641,6 +668,7 @@
     var b = state.bg, zonas = zonaDeCadaCosa(), rA = recuadrosDe(PL_ANTES), quedan = conSusPies(), van, con, quietas, ojo = '', largo = '', otra = null, mal = 0, m = marcoAntes = quedan || rA ? marcoAntes : null;
     if (m) { b.x = m.x; b.y = m.y; }
     van = reencajaParte(v, b); con = vaPorSuCentro(v, b); quietas = quedan - con;
+    if (estaba) apuntaEscala(undefined, b.w / v.w, b.h / v.h);      // (F60) antes de que lo de antes pase a ser de este plano
     if (m && !caeEnSuSitio(b) && mismaForma(m, b) && !otroMargen(m, b)) {
       // (Calibrada con dos puntos, manda la medida, no el cajetín. Si es la grande y mide lo mismo que dice el cajetín de la chica, la que miente es la chica)
       var f = escritaDe(b), fm = escritaDe(m), pm = papelAncho(m), pb = papelAncho(b), k = ' ×' + +(b.w / m.w).toFixed(3);
@@ -849,20 +877,39 @@
     var s = $('#pjPrec'); if (s) s.value = String(a);
   }
   var ultimoPushT = 0;   // cuando se metio la ultima entrada (para el Supr de "quita lo que acabo de dibujar")
+  var pushPerdio = null;   // lo que se llevó por delante el último paso: { fuera: los más viejos, redo, t } (popUndoVacio, tocaHerramienta)
   function pushUndo(snap) {
-    ultimoPushT = Date.now();
+    var t0 = ultimoPushT; ultimoPushT = Date.now();
     if (cartelAviso && cartelAviso.b) quitaAviso();      // (D10) cambió otra cosa: el «Deshacer» del cartel ya no es de lo último
-    undoStack.push(snap || snapshot());
+    snap = snap || snapshot(); if (primerPaso === null) primerPaso = snap;
+    undoStack.push(snap); pasosHechos++;
+    pushPerdio = { fuera: recortaPasos(), redo: redoStack.slice(), t: t0 };
+    redoStack.length = 0;
+    scheduleAutosave();
+  }
+  function recortaPasos() {
     // AUDITORÍA 08/28: 80 instantáneas × 51 KB (casa entera) = ~4 MB en
     // memoria. Se recorta por PESO, no por número: en planos chicos siguen
     // cabiendo muchas, y en uno grande no se dispara.
     var peso = 0;
     for (var i = undoStack.length - 1; i >= 0; i--) {
       peso += undoStack[i].length;
-      if (peso > 6e6 || undoStack.length - i > 80) { undoStack.splice(0, i + 1); break; }
+      if (peso > 6e6 || undoStack.length - i > 80) return undoStack.splice(0, i + 1);
     }
-    redoStack.length = 0;
-    scheduleAutosave();
+    return [];
+  }
+  /* El paso que se acaba de meter no cambió nada: se quita, y el historial queda como estaba. (24/12/2026) También el paso más viejo, que
+     con el historial lleno se había ido para hacerle sitio, y el «Rehacer», que se había gastado. Solo vale justo después de pushUndo. */
+  function popUndoVacio() {
+    if (!undoStack.length && !(pushPerdio && pushPerdio.fuera.length)) return;
+    var p = pushPerdio; pushPerdio = null; pasosHechos--;
+    if (p && !undoStack.length) p.fuera.pop(); else undoStack.pop();      // (un paso que solo ya pesa de más se fue él mismo al entrar)
+    if (p) ponPasos(p.fuera.concat(undoStack), p.redo, p.t);
+  }
+  // el historial entero de una vez (las dos listas son las mismas siempre: hay quien las tiene cogidas)
+  function ponPasos(pasos, redo, t) {
+    undoStack.splice.apply(undoStack, [0, undoStack.length].concat(pasos)); redoStack.splice.apply(redoStack, [0, redoStack.length].concat(redo));
+    if (t != null) ultimoPushT = t;
   }
   /* (comprobación de la v36.N) ¿el último paso fue dibujar algo? El Supr sin nada escogido quita lo recién dibujado, y se llevaba también la
      escala recién puesta, el plano o una zona, diciendo «Último elemento eliminado». Se mira lo que cambió desde ese paso: tiene que haber
@@ -2347,22 +2394,29 @@
     if (cartelAviso && cartelAviso.vuelta && devuelveTrazo()) return;      // (D10) lo último fue cancelar un trazo: vuelve el trazo
     if (cartelAviso) quitaAviso();
     if (!undoStack.length) return;
-    var s = undoStack.pop(), pr = precDeSnap(s), zt = zonaTxtDeSnap(s), zy = zonaYaDeSnap(s);
-    redoStack.push(snapshot(pr, zt, zy));
+    var s = undoStack.pop(), pr = precDeSnap(s), zt = zonaTxtDeSnap(s), zy = zonaYaDeSnap(s), sc = soloCorridaDeSnap(s);
+    redoStack.push(snapshot(pr, zt, zy, sc));
     if (zt) zonaTxtPon(zt, true);
     if (zy) zonaYaPon(zy, true);
+    if (sc) soloCorridaPon(sc, true);
     if (pr) precSalta(pr[1], pr[0]);
-    setHint(applySnap(s) || 'Deshecho');
+    setHint(applySnap(s) || 'Deshecho' + quedaPorPoner());
     if (zonaMarcando()) zonaReposo();
+  }
+  // contando, lo que hará el próximo toque si deshacer se llevó la categoría (o la del panel que se iba a poner)
+  function quedaPorPoner() {
+    var c = catPorPoner(); if (c) return ' · toca dónde está el panel «' + c.panel + '»';
+    return tool === 'count' && !panelPorPoner && catPerdida() ? ' · lo que contabas ya no está: escoge qué contar en Count ▾' : '';
   }
   function redo() {
     if (parteEd) { setHint(PARTE_SIN_DESHACER); return; }
     if (cartelAviso) quitaAviso();
     if (!redoStack.length) return;
-    var s = redoStack.pop(), pr = precDeSnap(s), zt = zonaTxtDeSnap(s), zy = zonaYaDeSnap(s);
-    undoStack.push(snapshot(pr, zt, zy));
+    var s = redoStack.pop(), pr = precDeSnap(s), zt = zonaTxtDeSnap(s), zy = zonaYaDeSnap(s), sc = soloCorridaDeSnap(s);
+    undoStack.push(snapshot(pr, zt, zy, sc));
     if (zt) zonaTxtPon(zt, false);
     if (zy) zonaYaPon(zy, false);
+    if (sc) soloCorridaPon(sc, false);
     if (pr) precSalta(pr[0], pr[1]);
     applySnap(s);
     if (zonaMarcando()) zonaReposo();
@@ -3403,14 +3457,66 @@
     var c = { tipo: tipo, panel: d.panel, num: n, nums: nums, desc: '', cable: d.cable, amps: d.amps, poles: d.poles, drop: d.drop, mult: 1,
               sistema: d.sistema, tubo: d.tubo, calibre: d.calibre, ckts: d.ckts, neutro: d.neutro, tam: d.tam || null,
               gnd: d.gnd || 'si', gndCal: d.gndCal || null };
+    if (matCirc(d) === 'AL') c.mat = 'AL';      // (24/12/2026) el ▾ decía «Aluminio» y la corrida salía, y se cobraba, en cobre
     return normalizaCirc(c);
+  }
+  /* (24/12/2026, tercera ronda) DE QUÉ ES UNA CORRIDA: lo que decide su cable, su tubo y su breaker. Es lo que se guarda en Mi cofre. Ni el
+     número, ni el panel, ni el cuarto, ni las unidades, ni los desconectivos, ni «el breaker ya está en el panel»: eso es de cada una.
+     «Circuitos en el tubo» sí va: de ahí salen los hilos que lleva y el tamaño del tubo. */
+  var CIRC_MATERIAL = ['tipo', 'sistema', 'cable', 'tubo', 'calibre', 'mat', 'ckts', 'neutro', 'gnd', 'gndCal', 'tam', 'amps', 'poles', 'drop'];
+  function materialDeCorrida(circ) {
+    var c = normalizaCirc(JSON.parse(JSON.stringify(circ))), o = {};
+    CIRC_MATERIAL.forEach(function (k) { if (c[k] != null) o[k] = c[k]; });
+    o.ckts = +c.ckts || 1; o.mat = matCirc(c); o.drop = +c.drop || 0;
+    return o;
+  }
+  // y al revés: queda puesto en Corrida ▾, igual que si se hubiera escogido ahí. Los números de circuito siguen siendo los que estaban
+  function ponMaterialCorrida(m) {
+    var d = circDefaults();
+    d.tam = d.gndCal = null;
+    CIRC_MATERIAL.forEach(function (k) { if (m[k] != null) d[k] = m[k]; });
+    d.ckts = Math.max(1, Math.min(6, parseInt(d.ckts, 10) || 1)); d.poles = Math.max(1, Math.min(3, parseInt(d.poles, 10) || 1)); d.amps = +d.amps > 0 ? +d.amps : 20; d.drop = Math.max(0, +d.drop || 0);
+    sincronizaNums(d, null, true);      // (dos en el tubo, y el número en curso era uno: el segundo no se coge de los que ya están en otra hoja)
+    normalizaCirc(d); scheduleAutosave();
+  }
+  // con qué sale la próxima corrida, como se compra: «12/2, 20 A, drop 15'» · «3/4" EMT · 3#10 + #10 G, 30 A, 2 polos, drop 25'»
+  function diceCorrida(d) {
+    var r = resumenNEC(d), n = +d.ckts || 1;
+    return (r ? rotuloCirc(Object.assign({}, d, { num: '', nums: null, desc: '' })).replace(/^[^·]*· /, '').replace(/ · [^·]*$/, '') : (d.cable || '12/2') + (n > 1 ? ' × ' + n + ' circuitos' : '')) +
+      ', ' + d.amps + ' A' + (+d.poles > 1 ? ', ' + d.poles + ' polos' : '') + ', drop ' + (+d.drop || 0) + "'";
   }
   /* El número que está libre en el plano: el botón «siguiente» del ▾ y de
      Propiedades, para cuando SÍ empieza otro circuito. */
-  function proximoCircLibre(desde, excluirId) {
-    var u = numsUsados(excluirId), n = Math.max(1, (+desde || 0) + 1);
+  function proximoCircLibre(desde, excluirId, usados) {
+    var u = usados || numsUsados(excluirId), n = Math.max(1, (+desde || 0) + 1);
     while (u[n] && n < 400) n++;
     return n;
+  }
+  /* (24/12/2026, quinta ronda) «› SIG.» MIRA TODAS LAS HOJAS. Solo miraba la abierta: ponía un número que ya estaba en otra hoja de ese panel, y el
+     takeoff no sumaba el breaker, sin decirlo. Tantos números como circuitos van en el tubo, desde el que tiene `c`. Quien escribe a mano un
+     número repetido (otro tomacorriente del mismo circuito) lo sigue teniendo: esto es solo lo que la app propone. */
+  function siguientesCkts(c, excluirId) {
+    var u = numsUsados(excluirId, c.panel || ''), desde = +c.num || 0, L = [];
+    for (var i = Math.max(1, +c.ckts || 1); i > 0; i--) { desde = breakerLibre(c, desde, u); L.push(desde); }
+    return L;
+  }
+  /* (24/12/2026, sexta ronda) UN BREAKER DE 2 O 3 POLOS PIDE TODOS SUS ESPACIOS LIBRES. Solo se miraba el primero: con el 7 ocupado proponía 5-7. El
+     número que sigue a `desde` con todos libres en `u`, y ahí los deja apuntados: el que siga en el mismo tubo no los repite (5-7, 6-8, 9-11) */
+  function breakerLibre(c, desde, u) {
+    var n = proximoCircLibre(desde, null, u);
+    while (n < 400 && numsDeBreaker(c, n).some(function (q) { return u[q]; })) n = proximoCircLibre(n, null, u);
+    numsDeBreaker(c, n).forEach(function (q) { u[q] = 1; });
+    return n;
+  }
+  function clavePanelDe(c) { return String((c || {}).panel || '').trim().toUpperCase(); }      // la de clavesDeCkt
+  // las corridas de las demás hojas, también las propuestas por el cerebro. Se leen de nuevo cada vez: solo al tocar algo, nunca al dibujar
+  function corridasDeOtrasHojas() {
+    var L = [];
+    (state.sheets || []).forEach(function (sh, i) {
+      if (i === state.curSheet || !sh || typeof sh.data !== 'string') return;
+      try { (JSON.parse(sh.data).areas || []).forEach(function (a) { if (a && a.open && a.circ) L.push(a); }); } catch (e) { }      // (una hoja dañada no cuenta)
+    });
+    return L;
   }
   function recuerdaCirc(c) {
     var d = circDefaults();
@@ -3425,10 +3531,11 @@
        que no me sume más breakers, porque cada ckt tiene los switch legs y
        distancias entre tomas». */
     if (c.num) { d.num = +c.num; d.nums = numsCirc(c).slice(); }
+    rehaceCofre();      // (Propiedades de otra corrida cambia con qué sale la próxima)
   }
   // las claves 'PANEL#número' de los circuitos que van por un tramo: las mismas para sus breakers y (N5) para su zona
   function clavesDeCkt(ar) {
-    var c = ar.circ, pan = String(c.panel || '').trim().toUpperCase();
+    var c = ar.circ, pan = clavePanelDe(c);
     var lista = numsCirc(c).filter(function (n) { return n > 0; });
     // una corrida sin número no se puede agrupar: cuenta sola
     if (!lista.length) lista = ['\u0001' + ar.id];
@@ -3444,7 +3551,25 @@
      (N5, 22/12/2026) `soloCkt` (opcional): function (clave) → ¿va este circuito? Los tramos entran TODOS siempre: así un
      circuito que cruza dos zonas pide UN breaker, y quien reparte por zona solo escoge cuáles se queda. */
   function breakersDeCircuitos(areas, soloCkt) {
-    var porCkt = {}, out = {};
+    var porCkt = circuitosDeCorridas(areas), out = {};
+    Object.keys(porCkt).forEach(function (k) {
+      /* El nombre EXACTO del catálogo: 'BREAKER 1P 20A'. Hasta el 16/09 salía
+         'Breaker 20A 1P' —los polos y los amperios al revés— y por eso los 49
+         breakers de la E-2.2 llegaron al estimador SIN MAPEAR, en silencio.
+         (23/09) Los 3P de rama ya existen (docs/sql/e35 del panel): a $0,
+         porque vienen en la cuota del gear, y solo con su tiempo de montaje. */
+      var g = porCkt[k]; if (g.spare) return;            // va en un spare del panel: no se compra
+      if (soloCkt && !soloCkt(k)) return;                // (N5) es de otra zona
+      var kb = 'BREAKER ' + tipoDeBreaker(g);
+      out[kb] = (out[kb] || 0) + g.mult;
+    });
+    return out;
+  }
+  function tipoDeBreaker(g) { return (g.poles || 1) + 'P ' + (g.amps || '?') + 'A'; }
+  /* los circuitos de unas corridas, como los cuenta el takeoff: { 'A#1': { amps, poles, mult, spare: va en un breaker existente } }. Aparte
+     (24/12/2026) para que lo que dice el cartel al pegar salga de la misma cuenta (cktsPegados) */
+  function circuitosDeCorridas(areas) {
+    var porCkt = {};
     (areas || []).forEach(function (ar) {
       if (!ar || !ar.open || !ar.circ || ar.propuesta) return;   // (E30) las rutas propuestas no se cotizan
       var c = ar.circ;
@@ -3462,18 +3587,7 @@
         if (!c.spare) g.spare = false;
       });
     });
-    Object.keys(porCkt).forEach(function (k) {
-      /* El nombre EXACTO del catálogo: 'BREAKER 1P 20A'. Hasta el 16/09 salía
-         'Breaker 20A 1P' —los polos y los amperios al revés— y por eso los 49
-         breakers de la E-2.2 llegaron al estimador SIN MAPEAR, en silencio.
-         (23/09) Los 3P de rama ya existen (docs/sql/e35 del panel): a $0,
-         porque vienen en la cuota del gear, y solo con su tiempo de montaje. */
-      var g = porCkt[k]; if (g.spare) return;            // va en un spare del panel: no se compra
-      if (soloCkt && !soloCkt(k)) return;                // (N5) es de otra zona
-      var kb = 'BREAKER ' + (g.poles || 1) + 'P ' + (g.amps || '?') + 'A';
-      out[kb] = (out[kb] || 0) + g.mult;
-    });
-    return out;
+    return porCkt;
   }
   /* Los circuitos por panel: { 'NHI': [2, 4], 'MSP': [2, 4] }. Es lo que se
      enseña debajo de los breakers para que se vea DE DÓNDE sale la cuenta.
@@ -3662,12 +3776,15 @@
     numsCirc(c).forEach(function (nn) { if (nn) numsDeBreaker(c, nn).forEach(function (q) { out.push(q); }); });
     return out;
   }
-  function numsUsados(excluirId) {
-    var u = {};
-    ((state && state.areas) || []).forEach(function (x) {
-      if (!x || !x.circ || (excluirId && x.id === excluirId)) return;
+  // con `pan` (un nombre de panel): solo los de ese panel, y en todas las hojas. Sin él, los de la hoja abierta (al abrir un plano guardado)
+  function numsUsados(excluirId, pan) {
+    var u = {}, P = pan === undefined ? null : clavePanelDe({ panel: pan });
+    var va = function (x) {
+      if (!x || !x.circ || P !== null && clavePanelDe(x.circ) !== P) return;
       numsOcupados(x.circ).forEach(function (n) { if (n) u[n] = 1; });   // (22/09) un 3P se come 3-5-7, no solo el 3
-    });
+    };
+    ((state && state.areas) || []).forEach(function (x) { if (!excluirId || !x || x.id !== excluirId) va(x); });
+    if (P !== null) corridasDeOtrasHojas().forEach(va);
     return u;
   }
   /* La PAREJA de un circuito: si en el plano ya hay un tubo de k circuitos
@@ -3675,27 +3792,32 @@
      que hace que escribir «2» en un tubo de 2 ckts traiga al 4 solo, en vez
      de inventar un 5. Edgar (16/09): «me sale 6 porque he corrido dos
      tuberías, la negra y la roja» — eran números inventados por el relleno. */
-  function parejaDe(pan, num, k, excluirId) {
-    var P = String(pan || '').trim().toUpperCase();
-    for (var i = (state && state.areas || []).length - 1; i >= 0; i--) {
-      var a = state.areas[i];
-      if (!a || !a.open || !a.circ || a.id === excluirId) continue;
-      if (String(a.circ.panel || '').trim().toUpperCase() !== P) continue;
+  function parejaDe(pan, num, k, excluirId, todas, escritos) {
+    var P = clavePanelDe({ panel: pan }), A = (state && state.areas || []).filter(function (a) { return a && a.id !== excluirId; });
+    if (todas) A = corridasDeOtrasHojas().concat(A);      // la de esta hoja va primero: se mira de atrás para adelante
+    for (var i = A.length - 1; i >= 0; i--) {
+      var a = A[i];
+      if (!a.open || !a.circ || clavePanelDe(a.circ) !== P) continue;
       var ns = numsCirc(a.circ);
       if (ns.length !== k || ns.indexOf(num) < 0) continue;
       if (ns.some(function (q) { return !(q > 0); })) continue;
+      if (escritos && !escritos.every(function (q) { return ns.indexOf(q) >= 0; })) continue;      // (los otros que ya lleva este tubo no son de ese)
       return ns.slice();
     }
     return null;
   }
-  function sincronizaNums(c, excluirId) {
+  /* (24/12/2026, quinta ronda) `todas`: los pone alguien ahora mismo (Propiedades o Corrida ▾), y se miran todas las hojas: la pareja puede estar
+     en otra, y un número que ya está en otra no se propone. Al abrir un plano guardado no va: sus números no cambian.
+     (Sexta ronda, solo con `todas`) la pareja vale si es de TODOS los números ya escritos: al pasar de dos a tres circuitos (2, 4 y ?), un tubo
+     2-6-8 daba el 6, que ya tiene su breaker en ese otro tubo. Y el siguiente libre pide libres todos los espacios de su breaker. */
+  function sincronizaNums(c, excluirId, todas) {
     if (!c) return c;
     var out = numsCirc(c), usados = null, vistos = {};
     out.forEach(function (n) { if (n > 0) vistos[n] = 1; });
     // 1) huecos: primero la pareja que ese circuito YA tiene en el plano
     if (out.some(function (n) { return !(n > 0); }) && out.length > 1) {
       var base = out.filter(function (n) { return n > 0; })[0];
-      var par = base ? parejaDe(c.panel, base, out.length, excluirId) : null;
+      var par = base ? parejaDe(c.panel, base, out.length, excluirId, todas, todas ? out.filter(function (n) { return n > 0; }) : null) : null;
       if (par) {
         var sobran = par.filter(function (q) { return !vistos[q]; });
         for (var j = 0; j < out.length && sobran.length; j++) if (!(out[j] > 0)) { out[j] = sobran.shift(); vistos[out[j]] = 1; }
@@ -3706,9 +3828,10 @@
     for (var i = 0; i < out.length; i++) {
       var n = out[i];
       if (n > 0 && !vistos[n]) { vistos[n] = 1; continue; }
-      if (usados === null) usados = numsUsados(excluirId);
+      if (usados === null) usados = numsUsados(excluirId, todas ? c.panel || '' : undefined);
       var m = Math.max(+c.num || 0, 0) + 1;
-      while (usados[m] || vistos[m]) m++;
+      if (todas) { Object.keys(vistos).forEach(function (q) { numsDeBreaker(c, +q).forEach(function (w) { usados[w] = 1; }); }); m = breakerLibre(c, m - 1, usados); }
+      else while (usados[m] || vistos[m]) m++;
       out[i] = m; vistos[m] = 1;
     }
     c.nums = out;
@@ -3740,6 +3863,9 @@
   function matCirc(c) { return (c && c.mat === 'AL') ? 'AL' : 'CU'; }
   /* El nombre para la vista: '250' es '250 MCM', que es como se pide. */
   function nomCal(k, mat) { return (/^\d{3}$/.test(k) ? k + ' MCM' : k) + (mat === 'AL' ? ' AL' : ''); }
+  /* (24/12/2026, quinta ronda) detrás de la cantidad, siempre con su #: del 1/0 para arriba el calibre no lo lleva, y tres de 4/0 se leían «34/0»
+     (y tres de 250, «3250»). «3#4/0», «3#250 MCM», como «3#10». Solo para el rótulo: el nombre del material sale de NEC.itemHilo. */
+  function calConNum(k) { return /^#/.test(k) ? k : '#' + nomCal(String(k)); }
   var NEUTRO_OPC = [['propio', 'Neutro propio (uno por circuito)'], ['compartido', 'Neutro compartido (multihilo 120/240)'], ['ninguno', 'Sin neutro (240 V puro)']];
   /* (22/09, Edgar) AVISAR AL ELEGIR, NO AL MANDAR. La lista «Tubo» ofrece IMC y
      en su catálogo no hay ni una fila de IMC; el trifásico manda «BREAKER 3P» y
@@ -3872,7 +3998,7 @@
       c.mat = valor === 'AL' ? 'AL' : 'CU'; c.tam = null;
       if (calibresDe(matCirc(c)).indexOf(c.calibre) < 0) c.calibre = c.mat === 'AL' ? '1/0' : '#12';
     }
-    else if (campo === 'ckts') { c.ckts = Math.max(1, Math.min(6, parseInt(valor, 10) || 1)); c.tam = null; sincronizaNums(c, c.__id || null); }
+    else if (campo === 'ckts') { c.ckts = Math.max(1, Math.min(6, parseInt(valor, 10) || 1)); c.tam = null; sincronizaNums(c, c.__id || null, true); }
     else if (campo === 'neutro') { c.neutro = valor; c.tam = null; }
     else if (campo === 'gnd') {
       if (valor === 'no') c.gnd = 'no';
@@ -3902,24 +4028,34 @@
   }
   function rotuloCirc(c) {
     var r = resumenNEC(c);
-    // en tubo, el rótulo dice lo que se compra: 3/4" EMT · 5#12 (2 ckts)
+    // en tubo, el rótulo dice lo que se compra: 3/4" EMT · 5#12 (2 ckts). (24/12/2026) y si es de aluminio: 2" PVC · 3#2/0 AL + #6 G
     var cab = r ? (r.tam + ' ' + ({ EMT: 'EMT', PVC40: 'PVC', PVC80: 'PVC80', GRS: 'GRS', IMC: 'IMC', ENT: 'ENT', FMC: 'FMC' }[c.tubo || 'EMT'] || c.tubo) +
-                   ' · ' + (r.h.hot + r.h.neu) + (c.calibre || '#12') + (r.gnd.n ? ' + ' + r.gnd.calibre + ' G' : '') + (c.ckts > 1 ? ' (' + c.ckts + ' ckts)' : ''))
+                   ' · ' + (r.h.hot + r.h.neu) + calConNum(c.calibre || '#12') + (matCirc(c) === 'AL' ? ' AL' : '') + (r.gnd.n ? ' + ' + calConNum(r.gnd.calibre) + ' G' : '') + (c.ckts > 1 ? ' (' + c.ckts + ' ckts)' : ''))
                 : (c.cable || '');
     var pre = tipoCorrida(c) === 'feeder' ? 'FDR #' : '#';
     return pre + rotuloNums(c) + ' · ' + cab + ' · ' + (c.amps || '') + 'A' + (c.poles > 1 ? '/' + c.poles + 'P' : '') +
       (c.desc ? ' · ' + c.desc : '');
   }
+  /* (F61, 23/12/2026) NADA SE COBRA DOS VECES. Una corrida y una ruta ya van al takeoff, con su tubo, su cable y su drop. Los estilos con
+     `ft` (LED, 0-10V, alarma) se cobran además por lo que mide la línea: con uno de esos puesto salían las dos cosas. Una corrida o una
+     ruta no los lleva, y nada se los pone (la lista «Línea», el pincel, Mi cofre). Las que ya venían así: corridasDobles. */
+  function esCorridaORuta(e) { return !!e && !!e.open && !!(e.circ || e.ruta); }
+  function porPieDe(k) { return (LINE_STYLES[k] || {}).ft || ''; }      // con qué nombre se cobra por pie ese tipo de línea ('' = no se cobra)
+  // la raya que le toca: la de corrida, o la de su tipo de ruta ('' = una ruta sin tipo, que no va al total: no tiene una suya)
+  function rayaDeCorrida(e) { var t = e.circ ? null : rutaTipo(e.ruta.tipo); return e.circ ? 'homerun' : t ? t.estilo : ''; }
+  // ¿va dos veces? (una ruta propuesta todavía no va como corrida)
+  function cobraDoble(e) { return esCorridaORuta(e) && !!porPieDe(e.lineStyle) && !(e.circ && e.propuesta) && !!rayaDeCorrida(e) && Array.isArray(e.pts) && e.pts.length > 1 && polyPerim(e.pts, true) >= 1; }
   var GLIFO_ALTO = 30;
   var GLIFO_K = [[0.5, 'Chico'], [1, 'Normal (site plan)'], [1.7, 'Grande'], [2.6, 'Extra grande']];
   /* El desplegable sale en DOS grupos: lo del plano de planta y lo del site
      plan. Con 30 tipos en una lista plana no se encuentra nada. */
-  function opcionesLinea(actual) {
-    var pl = '', si = '';
+  function opcionesLinea(actual, e) {      // e = la pieza, para saber si es una corrida o una ruta (F61)
+    var pl = '', si = '', corr = esCorridaORuta(e);
     Object.keys(LINE_STYLES).forEach(function (k) {
-      if (LINE_STYLES[k].homerun && actual !== k) return;   // el homerun se traza con su herramienta
+      if (LINE_STYLES[k].homerun && actual !== k && !(corr && e.circ)) return;   // el homerun se traza con su herramienta (a una corrida sí se le puede devolver)
       if (LINE_STYLES[k].lib && actual !== k) return;       // (v36.D) los cables medidos salen de la biblioteca
-      var o = '<option value="' + k + '"' + (actual === k ? ' selected' : '') + '>' +
+      var ft = corr && !!porPieDe(k); if (ft && actual !== k) return;
+      var o = '<option value="' + k + '"' + (actual === k ? ' selected' : '') + (ft ? ' disabled' : '') + '>' +
         esc(LINE_STYLES[k].name) + '</option>';
       if (LINE_STYLES[k].site) si += o; else pl += o;
     });
@@ -4759,6 +4895,16 @@
     var largo = Math.abs(sag) > c / 2 ? 1 : 0;
     var sweep = sag > 0 ? 0 : 1;
     return ' A' + R.toFixed(2) + ',' + R.toFixed(2) + ' 0 ' + largo + ' ' + sweep + ' ' + B[0] + ',' + B[1];
+  }
+  /* (24/12/2026) la flecha de un lado curvo es un largo, en pulgadas del dibujo: cuando el plano toma su escala tiene que crecer con sus puntas. No
+     lo hacía: los lados rectos de una ruta crecían y el curvo se quedaba casi recto, con pies de menos. Con el plano estirado (sx ≠ sy),
+     lo que se corre de verdad el medio del arco. Va ANTES de cambiar los puntos. */
+  function flechasAlCambiar(a, sx, sy) {
+    return a.bul.map(function (sag, i) {
+      var A = a.pts[i], B = a.pts[(i + 1) % a.pts.length]; if (!sag || !A || !B) return sag;
+      var dx = B[0] - A[0], dy = B[1] - A[1], c = Math.hypot(dx, dy), c2 = Math.hypot(dx * sx, dy * sy);
+      return c && c2 ? Math.round(sag * (sx * sy * c / c2) * 100) / 100 : sag;
+    });
   }
   // punto medio de un lado, ya corrido por su flecha (donde va el rombo)
   function medioLado(a, i) {
@@ -7435,7 +7581,10 @@
     if (antes && !mide && t !== 'select' && t !== 'pan' && t !== 'match' && t !== 'parte' && sel && esMedida(sel)) { sel = null; renderSel(); }
     if (!mide && t !== 'parte') cotasNuevas = [];
     cotaTocada = null;
-    tool = t;
+    tool = t; panelPorPoner = null;
+    /* entrar a Count es escoger lo que dice la barra. (Cuarta ronda) También si no había ninguna escogida: quedaba «la primera que haya», y
+       con Deshacer, o al entrar otra obra, el toque siguiente contaba otra. No se crea ninguna: si no hay, nace con el primer toque */
+    if (t === 'count') { if (!catCount(catActiva) || esTablero(catCount(catActiva))) catActiva = (catDeSalida() || { id: null }).id; contada = catCount(catActiva) || contada; }
     if (t !== 'place') placingKey = null;
     pendingAreaLabel = med || false;       // antes de encender los botones: después, se apagaba el de Medir
     if (med) medNum = opc.num === 'grande' ? 'grande' : 'chico';
@@ -7483,9 +7632,112 @@
   var drawing = null;   // estado transitorio de la herramienta
   var drag = null;      // arrastre de selección
 
-  svg.addEventListener('pointerdown', function (ev) {
+  /* (24/12/2026) EL APPLE PENCIL Y LA PALMA. Con el Pencil abajo, lo que toca además la pantalla es la mano que lo sostiene: no es el segundo
+     dedo de un pellizco, no quita lo que puso el Pencil y su movimiento no mueve nada. Y al revés: si baja el Pencil con la palma ya
+     apoyada, lo que ella hubiera puesto se quita. El Pencil manda muchos avisos por segundo mientras toca: uno que lleva 1.5 s sin avisar ya
+     se levantó y iOS se tragó el final (si no, después no se podría ni acercar el plano). */
+  var palmas = new Set();
+  function lapizAbajo() { var si = false, t = Date.now(); ptrs.forEach(function (q) { if (q.pen && t - q.t < 1500) si = true; }); return si; }
+  function apartaPalma(sigue) {      // sigue: la mano está en la pantalla, y lo que puso se quita
+    if (tapPendiente) { clearTimeout(tapPendiente.timer); tapPendiente = null; }
+    sueltaDedo(sigue, ERA_LA_MANO);
+    pinch = null; alSoltar = null; finDedo = null;
+    ptrs.forEach(function (k, id) { palmas.add(id); }); ptrs.clear();
+  }
+  /* (24/12/2026, tercera ronda) LA MANO QUIETA MÁS DE SEGUNDO Y MEDIO. Apoyada sin moverse no manda avisos, y desde aquí es igual que un dedo
+     que ya se levantó sin que iOS lo dijera. Lo de la mano se quita; lo del dedo sí contaba. Para saberlo, el Pencil espera un instante
+     antes de hacer lo suyo: Safari manda enseguida la lista de lo que toca la pantalla (touchstart). Los demás navegadores no la mandan
+     con la punta, pero saben si ese toque sigue abajo (hasPointerCapture). Si no hay manera de saberlo, no se quita, y el cartel lo dice. */
+  var lapizEspera = null, safariCuenta = null;      // safariCuenta = { t, mano }: lo último que dijo Safari (null en los demás navegadores)
+  function manoDudosa() { var vieja = false, t = Date.now(); ptrs.forEach(function (q) { if (!q.pen && t - q.t >= 1500) vieja = true; }); return vieja && !!(toqueDedo || finDedo || drag || escogidoAntes || arrastrePinza); }
+  function miraMano(sigue) {
+    var L = lapizEspera; if (!L) return; lapizEspera = null; clearTimeout(L.timer);
+    if (sigue === undefined && !safariCuenta) { sigue = false; ptrs.forEach(function (q, id) { if (svg.hasPointerCapture(id)) sigue = true; }); }
+    if (sigue === undefined && Date.now() - safariCuenta.t < 120) sigue = safariCuenta.mano;
+    var algo = !!toqueDedo && (toqueDedo.hechos > 0 || !!drawing) || !!finDedo || !!arrastrePinza || !!drag && (drag.moved || drag.mode === 'ink');
+    apartaPalma(!!sigue); bajaPuntero(L.ev);
+    if (sigue === undefined && algo) ponAviso({ cls: 'ojo', t: 'Mira si la mano dejó algo puesto', s: 'no se pudo saber: si sobra, bórralo' });
+  }
+  window.addEventListener('touchstart', function (ev) {
+    var T = Array.from(ev.touches || []); if (!T.length || !T[0].touchType) return;      // (solo Safari dice si es la punta o un dedo)
+    safariCuenta = { t: Date.now(), mano: T.some(function (k) { return k.touchType !== 'stylus'; }) }; miraMano(safariCuenta.mano);
+  }, { capture: true, passive: true });
+  /* Lo que el primer dedo iba haciendo se deja: baja otro (un pellizco), o no era un toque (`porque`: baja el Pencil y era la mano, o el
+     sistema lo anuló). `suyo` = lo que ya había puesto se quita; si no era un toque, también lo que arrastró. */
+  function sueltaDedo(suyo, porque) {
+    if (toqueDedo && suyo && ptrs.has(toqueDedo.pid)) quitaToque(porque); else toqueDedo = null;
+    // lo que va a medio trazar sobrevive al zoom (antes se perdían todos los vértices al pellizcar): los puntos de una polilínea o de una
+    // pared, (D10) el primer punto de una medida o de la escala, (F62) y el de una línea, un cable, una nota o un rectángulo
+    // (N24-2) la primera esquina de «una parte» también, y (N5) la del recuadro de una zona, si ya estaba puesta
+    if (drawing && (drawing.mode === 'parte' || drawing.mode === 'zona')) { if (drawing.puesta) { drawing.abajo = false; drawing.b = null; } else drawing = null; }
+    /* (D10) el primer dedo del pellizco tardó más de 90 ms en tener compañero y ya había puesto un punto: ese no era un toque.
+       `pid` = el dedo que puso el último punto; si todavía está abajo, es de este pellizco. */
+    if (drawing && drawing.pid != null && ptrs.has(drawing.pid) && (suyo || !porque)) {
+      if (drawing.mode === 'areachain' && drawing.pts.length > 1) { drawing.pts.pop(); drawing.pid = drawing.clic = null; }
+      else if (drawing.mode === 'areachain' || drawing.mode === 'twopoint') drawing = null;
+    }
+    if (finDedo && ptrs.has(finDedo.pid) && (suyo || !porque)) quitaFinal(porque);      // y si puso el punto FINAL de una medida, esa medida no era
+    if (drag && drag.mode === 'parte' && parteEd) parteEd.r = drag.r0;     // el marco que se movió con el primer dedo vuelve a su sitio
+    if (parteEd) pintaParte();
+    // un arrastre a medias se CIERRA (queda en el historial), no se abandona. El de la mano, no: vuelve a como estaba
+    var hizo = false;
+    if (drag && porque && suyo) hizo = tiraArrastre();
+    else if (drag) { if (porque) onDragEnd(); else cierraPinza(); }
+    if (porque && suyo && ptrs.has((arrastrePinza || {}).pid) && tiraPinza(porque)) hizo = true;
+    if (porque && suyo && vuelveEscogido() && sumandoSel) hizo = true;      // (sumando, el toque ya había dicho cuántos quedaban)
+    if (hizo) avisaTirado(porque);
+    drag = null; G.prev.innerHTML = '';
+    pintaTrazo(); cartelLuego();      // (el recuadro de una zona lo pinta también pintaTrazo, a su manera)
+  }
+  /* El arrastre de un toque que no era: lo que movió, giró o estiró vuelve a como estaba, lo que borró vuelve, y lo que rayaba se va; sin
+     paso de Ctrl+Z. `otros`: pasos que entraron con el dedo abajo (iban sin el trazo borrado, y deshacer lo borraba). ¿Había hecho algo? */
+  function tiraArrastre(otros) {
+    var d = drag, hizo = d.mode === 'ink' && d.moved; drag = dragPend = null; G.prev.innerHTML = ''; setTimeout(pintaFlot, 0);
+    if (d.ajeno) return false;
+    if (d.mode === 'erase' && d.borrados) {
+      var tinta = JSON.parse(d.snap).inks || []; state.inks = tinta; renderAnnot(); hizo = true;
+      for (var i = Math.max(0, undoStack.length - (otros || 0)); i < undoStack.length; i++) { var o = JSON.parse(undoStack[i]); o.inks = tinta; undoStack[i] = JSON.stringify(o); }
+    } else if (d.moved && d.antes) { devuelveArrastre(d); refresh(); renderSel(); hizo = true; }
+    return hizo;
+  }
+  /* (24/12/2026, quinta ronda) LA MANO QUE SE APOYA EN DOS SITIOS. El segundo contacto es un pellizco, y ahí se cierra lo que arrastraba el
+     primero: queda en su sitio nuevo, con su paso de Ctrl+Z. Si después baja el Pencil con el primero todavía abajo (o el sistema lo anula), era la
+     mano: eso también vuelve. arrastrePinza = lo que se cerró, con lo que hace falta para quitar solo eso (quitaPasosDe) */
+  var arrastrePinza = null;
+  function cierraPinza() {
+    var A = { pid: ptrs.keys().next().value, n: pasosHechos, pasos: undoStack.slice(), redo: redoStack.slice(), pushT: ultimoPushT, hoja: (state.sheets || [])[state.curSheet], gen: genProyecto, antes: drag.snap };
+    onDragEnd();
+    A.hechos = pasosHechos - A.n; if (!A.hechos || !A.antes) return;
+    A.arriba = undoStack[undoStack.length - 1]; A.tras = snapshot(); arrastrePinza = A;
+  }
+  function tiraPinza(porque) {
+    var A = arrastrePinza; arrastrePinza = null;
+    if (enOtraHoja(A)) { quitaDeSuHoja(A, porque); return false; }
+    quitaPasosDe(A); setTimeout(pintaFlot, 0);
+    return true;
+  }
+  /* (cuarta ronda) LO ESCOGIDO TAMBIÉN VUELVE. Con Seleccionar, la mano que toca otro sitio soltaba lo escogido, o escogía otra cosa, y el Pencil
+     que iba a estirar una punta movía la línea entera. escogidoAntes = lo que había al bajar el dedo. Si ya no existe, no queda nada escogido; y
+     si la hoja o la obra es otra, no se toca. ¿Había cambiado? */
+  var escogidoAntes = null;
+  function vuelveEscogido() {
+    var E = escogidoAntes; escogidoAntes = null;
+    if (!E || !ptrs.has(E.pid) || enOtraHoja(E) || E.sel === sel && E.grupo === selGroup) return false;
+    sel = E.sel && entityOf(E.sel) ? E.sel : null; selGroup = E.grupo && E.grupo.every(entityOf) ? E.grupo : null; cotaTocada = E.tocada;
+    renderSel(); showProps(); setTimeout(pintaFlot, 0);
+    return true;
+  }
+  // (`recien`: lo dijo al bajar el Pencil, y su propio toque no lo quita. La barra de abajo es justo lo que tapa la mano)
+  function avisaTirado(porque) { setHint('Ese toque no cuenta: todo quedó como estaba' + porque); ponAviso({ cls: 'ojo', t: 'Ese toque no cuenta', s: porque.slice(3), recien: porque === ERA_LA_MANO }); }
+  function bajaPuntero(ev) {
     svgRect = null;   // se mide una vez por gesto
-    svg.setPointerCapture(ev.pointerId);
+    if (lapizEspera) miraMano();
+    if (ev.pointerType === 'touch' && lapizAbajo()) { palmas.add(ev.pointerId); return; }
+    if (ev.pointerType === 'pen' && ptrs.size) {
+      if (manoDudosa()) { try { svg.setPointerCapture(ev.pointerId); } catch (e) { } lapizEspera = { ev: ev, timer: setTimeout(miraMano, 40) }; return; }
+      apartaPalma(true);
+    }
+    try { svg.setPointerCapture(ev.pointerId); } catch (e) { }      // (el Pencil que esperó pudo haberse levantado ya)
     // iOS a veces se traga el pointerup durante un pellizco y queda un "dedo
     // fantasma": cada toque siguiente contaría como pellizco y la app parece
     // muerta (solo zoom). Purgar punteros viejos sin movimiento lo cura.
@@ -7493,34 +7745,19 @@
     // (un dedo quieto sosteniendo un arrastre NO es fantasma: solo se purga
     // sin arrastre y tras 6 s — auditoría iPad 31/08)
     if (!drag) ptrs.forEach(function (v, k) { if (nowT - (v.t || 0) > 6000) ptrs.delete(k); });
-    ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, t: nowT });
+    ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, t: nowT, pen: ev.pointerType === 'pen' });
     if (ptrs.size === 2) {
       // el primer dedo del pellizco todavía no hizo nada (estaba en espera)
       if (tapPendiente) { clearTimeout(tapPendiente.timer); tapPendiente = null; }
       var a = Array.from(ptrs.values());
       pinch = { d: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y), mx: (a[0].x + a[1].x) / 2, my: (a[0].y + a[1].y) / 2, view: { tx: view.tx, ty: view.ty, z: view.z } };
-      // la polilínea/pared a medio trazar sobrevive al zoom (antes se perdían
-      // todos los vértices al pellizcar)
-      // (N24-2) la primera esquina de «una parte» también: se acerca el plano para atinar en la segunda
-      // (N5) y la del recuadro de una zona
-      if (drawing && (drawing.mode === 'parte' || drawing.mode === 'zona') && drawing.puesta) { drawing.abajo = false; drawing.b = null; }
-      // (D10) y el primer punto de una medida o de la escala: en el iPad, acercar para atinar en el segundo lo perdía sin avisar
-      else if (drawing && drawing.mode !== 'wallchain' && drawing.mode !== 'areachain' && !(drawing.mode === 'twopoint' && HERR_MIDE[drawing.kind])) drawing = null;
-      /* (D10) el primer dedo del pellizco tardó más de 90 ms en tener compañero y ya había puesto un punto: ese no era un toque.
-         `pid` = el dedo que puso el último punto; si todavía está abajo, es de este pellizco. */
-      if (drawing && drawing.pid != null && ptrs.has(drawing.pid)) {
-        if (drawing.mode === 'areachain' && drawing.pts.length > 1) { drawing.pts.pop(); drawing.pid = null; }
-        else if (drawing.mode === 'areachain' || drawing.mode === 'twopoint') drawing = null;
-      }
-      if (finDedo && ptrs.has(finDedo.pid)) quitaFinal();      // y si puso el punto FINAL de una medida, esa medida no era
-      if (drag && drag.mode === 'parte' && parteEd) parteEd.r = drag.r0;     // el marco que se movió con el primer dedo vuelve a su sitio
-      if (parteEd) pintaParte();
-      // un arrastre a medias se CIERRA (queda en el historial), no se abandona
-      if (drag) onDragEnd();
-      drag = null; G.prev.innerHTML = '';
-      pintaTrazo(); cartelLuego();      // (el recuadro de una zona lo pinta también pintaTrazo, a su manera)
+      // (F62) lo que el primer dedo ya había puesto era de este pellizco. (Uno que baja solo siempre es el primero, isPrimary: si iOS se
+      // tragó el final del toque de antes, ese sí contaba, y este no es un segundo dedo)
+      pinch.quien = ev.pointerId; pinch.x = ev.clientX; pinch.y = ev.clientY; pinch.t = nowT;      // el que bajó segundo, dónde y cuándo (endPointer)
+      sueltaDedo(!ev.isPrimary);
       return;
     }
+    if (ptrs.size > 2 && ev.pointerType === 'touch' && !ev.isPrimary) return;      // (F62) el tercer dedo de un pellizco tampoco pone nada
     if (ev.button === 1 || tool === 'pan') {
       drag = { mode: 'pan', sx: ev.clientX, sy: ev.clientY, tx: view.tx, ty: view.ty };
       svg.classList.add('panning');
@@ -7533,7 +7770,7 @@
     // con una gaveta (símbolos/propiedades) abierta el toque solo la cierra
     if (gavetaAbierta && gavetaAbierta()) return;
     var p = screenToWorld(ev.clientX, ev.clientY);
-    clicAntes = clicUlt; clicUlt = { x: ev.clientX, y: ev.clientY, px: p[0], py: p[1], z: view.z, fin: false };
+    clicAntes = clicUlt; clicUlt = { x: ev.clientX, y: ev.clientY, px: p[0], py: p[1], z: view.z, fin: false, t: nowT, tipo: ev.pointerType };
     finDedo = null; alSoltar = null;
     // doble TOQUE en pantalla táctil = doble clic (editar medida/texto)
     punteroDedo = ev.pointerType === 'touch';
@@ -7550,8 +7787,7 @@
         lastTap = null;
         // (D10) doble toque = Terminar. El primero ya puso su punto; este no pone otro, ni empieza un trazo nuevo ahí mismo
         if (cad) {
-          if (puedeTerminar()) finishAreaChain();
-          else setHint('Faltan puntos: toca el siguiente');
+          terminaOSigue();
           calmaEn(ev.clientX, ev.clientY); cartelLuego();
           return;
         }
@@ -7577,6 +7813,23 @@
         lastTap = { t: now, x: ev.clientX, y: ev.clientY };
       }
     }
+    /* (24/12/2026, quinta ronda) SIN PASAR POR ENCIMA. El punto que se guarda es el guiado del último movimiento, y hay iPad que no ven el
+       Pencil hasta que toca: cada punto caía donde fue el toque anterior, y la corrida salía con menos pies (37 FT de EMT por 54). Le pasa
+       también a un ratón que llega sin moverse. Al bajar se calcula ahí mismo, igual que si hubiera llegado por el aire.
+       Menos si cae otra vez donde puso el último punto: es el segundo toque de un doble toque. Calculado desde ese punto ya no salía derecho, y con
+       Shift u ORTHO agregaba un tramo entero. Ese no pone nada; con el Pencil termina ahí, como con el dedo, y del ratón ya llega el doble clic.
+       (Sexta ronda) El Pencil es más fino que el dedo: 8 px y 380 ms. Con 14 px y medio segundo, dos quiebres seguidos de verdad terminaban el trazo. */
+    else if (TRAZO_GUIADO[tool]) {
+      var pts0 = drawing && drawing.pts, puso = pts0 && drawing.clic, punta = ev.pointerType === 'pen', seguido = !!puso && clicUlt.t - puso.t < (punta ? 380 : 500), dClic = puso ? Math.hypot(p[0] - puso.px, p[1] - puso.py) * view.z : 1e9;      // puso: el toque que puso el último punto
+      if (dClic <= 1 || seguido && dClic < (punta ? 8 : 6.5)) {
+        clicUlt.px = puso.px; clicUlt.py = puso.py; drawing.clic = clicUlt;      // (sigue siendo el sitio del punto)
+        if (pts0.length > 1 && (tool === 'pline' || tool === 'area') && Math.hypot(p[0] - pts0[0][0], p[1] - pts0[0][1]) * view.z < 14) drawing.cursor = pts0[pts0.length - 1];      // (encima del primer punto: ahí cierra, areaDown)
+        else {
+          if (punta && seguido) { terminaOSigue(); calmaEn(ev.clientX, ev.clientY); cartelLuego(); }
+          return;
+        }
+      } else onToolMove(p, ev);
+    }
     // TÁCTIL: el primer dedo espera 90 ms antes de actuar. Si en ese lapso
     // baja el segundo dedo era un PELLIZCO, no un toque — antes cada zoom
     // dejaba un símbolo o una pared plantada (auditoría iPad 31/08)
@@ -7585,37 +7838,156 @@
       return;
     }
     tocaHerramienta(p, ev);
-  });
+  }
+  // (D10) doble toque o doble clic en un trazo: termina. Si no llega a los puntos que pide, sigue puesto (el Pencil y el ratón borraban el comienzo)
+  function terminaOSigue() { if (puedeTerminar()) finishAreaChain(); else { setHint('Faltan puntos: toca el siguiente'); pintaTrazo(); } }
+  var TRAZO_GUIADO = { pline: 1, area: 1, homerun: 1, ruta: 1 };      // las que guardan el punto guiado (areaDown): también Medir recorrido y Medir área
+  svg.addEventListener('pointerdown', bajaPuntero);
   // (D10) el toque llega a la herramienta: se va el aviso del cartel, y con el dedo se ve el punto que se puso
   function tocaHerramienta(p, ev) {
-    var d0 = drawing, n0 = d0 && d0.pts ? d0.pts.length : 0, nM = cotasNuevas.length;
-    var redo0 = ev.pointerType === 'touch' && d0 && d0.mode === 'twopoint' && HERR_MIDE[d0.kind] ? redoStack.slice() : null;
-    if (cartelAviso) quitaAviso();
-    cartelFijo = null;
+    var d0 = drawing, n0 = d0 && d0.pts ? d0.pts.length : 0, nM = cotasNuevas.length, T = toqueDedo = ev.pointerType === 'touch' ? fotoToque(ev) : null;
+    var queda = !!cartelAviso && !!cartelAviso.recien; if (queda) cartelAviso.recien = false; else if (cartelAviso) quitaAviso();
+    cartelFijo = null; primerPaso = null;
+    escogidoAntes = ev.pointerType === 'touch' ? { pid: ev.pointerId, sel: sel, grupo: selGroup, tocada: cotaTocada, hoja: (state.sheets || [])[state.curSheet], gen: genProyecto } : null;
     onToolDown(p, ev);
-    if (drawing && (drawing !== d0 || drawing.pts && drawing.pts.length > n0)) drawing.pid = ev.pointerId;
-    if (redo0 && !drawing) finDedo = { pid: ev.pointerId, d: d0, id: cotasNuevas.length > nM ? cotasNuevas[cotasNuevas.length - 1].id : '', paso: undoStack[undoStack.length - 1], redo: redo0 };
-    if (ev.pointerType === 'touch') pintaTrazo();
+    if (queda && drawing && cartelAviso) quitaAviso();      // (empezó un trazo: el cartel es el de sus botones)
+    if (drawing && (drawing !== d0 || drawing.pts && drawing.pts.length > n0)) { drawing.pid = ev.pointerId; if (drawing.mode === 'areachain') { drawing.clic = clicUlt; clicUlt.puso = true; } }      // (clic: el que puso el último punto, bajaPuntero)
+    // y cómo quedó todo después: lo que metió este toque, y nada más (quitaPasosDe)
+    if (T) { T.hechos = pasosHechos - T.n; T.tool2 = tool; T.cat2 = catActiva; T.trazo2 = !!drawing; if (T.hechos) { T.antes = primerPaso; T.arriba = undoStack[undoStack.length - 1]; T.tras = snapshot(); } }
+    primerPaso = '';
+    if (T && !drawing && d0 && d0.mode === 'twopoint' && HERR_MIDE[d0.kind]) finDedo = { pid: ev.pointerId, d: d0, id: cotasNuevas.length > nM ? cotasNuevas[cotasNuevas.length - 1].id : '', T: T };
+    if (finDedo) toqueDedo = null;      // de ese se encarga quitaFinal
+    if (ev.pointerType !== 'mouse') pintaTrazo();      // (con el Pencil también: si el iPad no lo ve en el aire, no hay otra cosa que enseñe los puntos)
     cartelLuego();
   }
+  /* (F62, 23/12/2026) LO MISMO CON LAS DEMÁS HERRAMIENTAS. Contando, o poniendo símbolos, se acerca el plano con dos dedos; si el segundo
+     tarda más de 90 ms, el primero ya había puesto una marca que nadie quiso, y el total llevaba una de más. toqueDedo = cómo estaba todo
+     antes del toque del dedo que sigue abajo: si baja otro, se vuelve a eso, tarde lo que tarde. Se va lo que puso y su paso de Ctrl+Z, y
+     vuelven lo que iba a medias y el «Rehacer» que ese toque había gastado. Ya levantado el primero, el otro es otro toque: cuenta. */
+  var toqueDedo = null, pasosHechos = 0;      // pasosHechos: cuántos pasos se han metido en el historial (pushUndo)
+  var primerPaso = '';                        // null mientras un toque llega a su herramienta: pushUndo apunta aquí el primero que mete
+  function fotoToque(ev) {
+    // con Seleccionar un toque no pone nada (menos «Mover desde…»), y los marcos de una parte y de una zona cuentan al levantar el dedo
+    if (tool === 'pan' || tool === 'parte' || tool === 'zonaRect' || tool === 'select' && !(drawing && drawing.mode === 'mover')) return null;
+    return { pid: ev.pointerId, x: ev.clientX, y: ev.clientY, n: pasosHechos, pasos: undoStack.slice(), redo: redoStack.slice(), pushT: ultimoPushT, trazo: drawing && JSON.parse(JSON.stringify(drawing)), tool: tool, sel: sel, grupo: selGroup,
+      hoja: (state.sheets || [])[state.curSheet], gen: genProyecto, coloc: ultimaColoc, cat: catActiva, panel: panelPorPoner, fmt: formatoClip, fmtN: pincelPuestos, fmtO: pincelCogeOrigen, ejes: alignPts && alignPts.slice(), nuevas: cotasNuevas.slice(), tocada: cotaTocada, cofre: cofrePend };
+  }
+  /* (24/12/2026) MIENTRAS EL PRIMER DEDO ESTÁ ABAJO PUEDE ENTRAR OTRA COSA: termina una pasada del cerebro y mete sus marcas, o cambia la hoja.
+     Volver a la foto de antes del toque se llevaba también eso, y Ctrl+Z no lo traía. Si no entró nada, se vuelve a la foto, como siempre. Si
+     entró algo, se quita solo lo que puso el dedo, también de los pasos de Ctrl+Z que vinieron después (si no, deshacer lo traía otra vez).
+     Devuelve si entró algo más. */
+  function quitaPasosDe(T) {
+    var otros = pasosHechos - T.n - T.hechos;
+    if (!otros && (!T.hechos || snapshot() === T.tras)) {
+      if (T.hechos) { ponPasos(T.pasos, T.redo, T.pushT); applySnap(T.antes); }
+      return false;
+    }
+    if (!T.hechos) return true;
+    var D = difDeToque(JSON.parse(T.antes), JSON.parse(T.tras)), k = undoStack.length - otros - 1, limpio = function (s) { var o = JSON.parse(s); sinEseToque(o, D); return JSON.stringify(o); };
+    sinEseToque(state, D); limpiaHuerfanas();
+    if (k < 0 || undoStack[k] === T.arriba) { ponPasos(T.pasos.concat(undoStack.slice(Math.max(0, k + 1)).map(limpio)), redoStack.slice()); recortaPasos(); }
+    else ponPasos(undoStack.map(limpio), redoStack.slice());      // (deshizo algo en medio)
+    if (sel && !entityOf(sel)) sel = null;
+    refresh(); scheduleAutosave();
+    return true;
+  }
+  // qué cambió entre dos pasos, en lo dibujado: { clase: { puso: ids, cambio: { id: [cómo quedó, cómo estaba] }, quito: piezas } }
+  function difDeToque(a, b) {
+    var D = {};
+    DIBUJADO.concat('openings').forEach(function (k) {
+      var A = {}, B = {}, q = { puso: {}, cambio: {}, quito: [] };
+      (a[k] || []).forEach(function (e) { A[e.id] = e; });
+      (b[k] || []).forEach(function (e) { B[e.id] = 1; if (!A[e.id]) q.puso[e.id] = 1; else if (JSON.stringify(e) !== JSON.stringify(A[e.id])) q.cambio[e.id] = [JSON.stringify(e), JSON.stringify(A[e.id])]; });
+      q.quito = (a[k] || []).filter(function (e) { return !B[e.id]; }).map(function (e) { return JSON.stringify(e); });
+      if (Object.keys(q.puso).length || Object.keys(q.cambio).length || q.quito.length) D[k] = q;
+    });
+    return D;
+  }
+  // lo mismo, al revés, en `o` (la hoja abierta, un paso o los datos de otra hoja). Lo que otro tocó después se queda como lo dejó
+  function sinEseToque(o, D) {
+    Object.keys(D).forEach(function (k) {
+      var q = D[k], ya = {};
+      o[k] = (o[k] || []).filter(function (e) { ya[e.id] = 1; return !q.puso[e.id]; }).map(function (e) { var c = q.cambio[e.id]; return c && JSON.stringify(e) === c[0] ? JSON.parse(c[1]) : e; });
+      q.quito.forEach(function (s) { var e = JSON.parse(s); if (!ya[e.id]) o[k].push(e); });
+    });
+  }
+  function enOtraHoja(T) { return T.gen !== genProyecto || T.hoja !== (state.sheets || [])[state.curSheet]; }
+  // la hoja cambió con el dedo abajo: lo que puso se quita de la suya. (Si la obra es otra, la que había ya no está: no hay de dónde quitar)
+  // `d` = lo que llevaba arrastrando: los trazos que borró se devuelven también (no hay Ctrl+Z que lo haga: ese paso no llegó a meterse)
+  function quitaDeSuHoja(T, porque, d) {
+    var o = null, borro = d && d.mode === 'erase' && d.borrados; if (T.gen !== genProyecto || !T.hechos && !borro || !T.hoja || (state.sheets || []).indexOf(T.hoja) < 0) return;
+    try { o = JSON.parse(T.hoja.data); } catch (e) { } if (!o) return;
+    if (T.hechos) sinEseToque(o, difDeToque(JSON.parse(T.antes), JSON.parse(T.tras)));
+    if (borro) { var ya = {}, tinta = JSON.parse(d.snap).inks || []; tinta.forEach(function (k) { ya[k.id] = 1; }); o.inks = tinta.concat((o.inks || []).filter(function (k) { return !ya[k.id]; })); }
+    T.hoja.data = JSON.stringify(o);
+    refreshCounts(); scheduleAutosave(); setHint((borro ? 'Lo que borró ese toque volvió a la hoja ' : 'Ese toque no contó en la hoja ') + (T.hoja.no || '') + (porque || OTRO_DEDO));
+  }
+  // por qué no cuenta un toque: un pellizco (no se sabe si el otro es un dedo o la mano), el Pencil bajó después de la mano, o pointercancel
+  var OTRO_DEDO = ' · había otro dedo, o la mano, en la pantalla', ERA_LA_MANO = ' · era la mano apoyada', ANULADO = ' · la pantalla lo anuló: suele ser la mano';
+  function quitaToque(porque) {
+    var T = toqueDedo, d = drag, q = ptrs.get(T.pid), z = view.z || 1, tiro = false, pide = !!alSoltar, suya = catActiva === T.cat2;
+    toqueDedo = null; alSoltar = null; lastTap = null;
+    if (enOtraHoja(T)) { drag = null; quitaDeSuHoja(T, porque, d); return; }
+    // el lápiz y el borrador trabajan mientras el dedo se mueve: el temblor del que baja primero no es un trazo. Uno de verdad se queda (el de la mano, no)
+    if (d && (d.mode === 'ink' ? porque || d.pts.every(function (k) { return Math.hypot(k[0] - d.pts[0][0], k[1] - d.pts[0][1]) * z < DEDO_QUIETO; }) : d.mode === 'erase' && (porque || q && Math.hypot(q.x - T.x, q.y - T.y) < DEDO_QUIETO))) tiro = tiraArrastre(pasosHechos - T.n);
+    if (!T.hechos && (tool === T.tool || tool !== T.tool2) && JSON.stringify(drawing) === JSON.stringify(T.trazo) && formatoClip === T.fmt && (alignPts || []).length === (T.ejes || []).length) { if (porque && (tiro || pide)) avisaTirado(porque); return; }
+    if (tool !== T.tool && tool === T.tool2) setTool(T.tool);      // colocar un panel, lo que ya no se puede contar, o el último punto de alinear, pasa a Seleccionar
+    if (suya) catActiva = T.cat;      // (se mira antes: setTool suelta la que ya no está)
+    panelPorPoner = T.panel; formatoClip = T.fmt; pincelPuestos = T.fmtN; pincelCogeOrigen = T.fmtO; alignPts = T.ejes; ultimaColoc = T.coloc; cofrePend = T.cofre;
+    sel = T.sel; selGroup = null;
+    var mas = quitaPasosDe(T);
+    if (drawing || !T.trazo2) { drawing = T.trazo; if (drawing) { drawing.cursor = drawing.mode === 'wallchain' ? drawing.last : null; drawing.ahora = null; } }      // (si el trazo ya no está, lo soltó otra cosa)
+    selGroup = T.grupo && T.grupo.every(entityOf) ? T.grupo : null; cotasNuevas = T.nuevas; cotaTocada = T.tocada; if (clicUlt) clicUlt.fin = false;
+    renderSel(); showProps(); pintaOpciones(tool);
+    // lo que importa va delante: en el iPad de pie se leen unas 35 letras
+    var por = (porque || OTRO_DEDO) + (mas ? ' · lo que entró mientras tanto se queda' : '');
+    if (T.hechos && (tool === 'count' || tool === 'place')) avisaNoConto(por);
+    else {
+      setHint(T.hechos ? 'Ese toque no puso nada' + por : drawing && !porque ? 'Acerca con dos dedos: lo que llevabas sigue puesto' : 'Ese toque no cuenta' + (drawing ? ': lo que llevabas sigue puesto' : '') + por);
+      // la mano que lo causó tapa la barra de abajo. (Con un trazo de varios puntos, el cartel es el de sus botones: el aviso tapaba «Terminar»)
+      if (porque && !(drawing && drawing.mode === 'areachain')) ponAviso({ cls: 'ojo', t: T.hechos ? 'Ese toque no puso nada' : 'Ese toque no cuenta', s: por.slice(3) });
+    }
+  }
+  /* (24/12/2026, tercera ronda) EL SISTEMA ANULA UN TOQUE (pointercancel). El iPad lo hace cuando decide que era la mano (llega el Pencil), y
+     también con un gesto suyo. Se tomaba por un toque bueno, y la marca o el símbolo se quedaba. Ahora no pone nada, y lo que ESE toque
+     hubiera puesto se quita y se dice; lo de otro toque no se toca. (Del Pencil anulado se queda lo que hizo, como siempre: no es la mano,
+     y un trazo a medias se perdería.) */
+  function anulaToque(ev) {
+    var id = ev.pointerId, tp = tapPendiente;
+    if (tp && tp.ev.pointerId === id) { clearTimeout(tp.timer); tapPendiente = lastTap = null; if (tool === 'count' || tool === 'place') avisaNoConto(ANULADO); }
+    if (!palmas.has(id) && ptrs.has(id) && ptrs.size === 1) sueltaDedo(true, ANULADO);      // (con otro dedo abajo ya era un pellizco: no tiene nada puesto)
+    else {                                                                                  // (pero sí pudo soltar lo escogido, o haber movido algo antes de que bajara el otro)
+      var tiro = !!arrastrePinza && arrastrePinza.pid === id && tiraPinza(ANULADO);
+      if (escogidoAntes && escogidoAntes.pid === id) vuelveEscogido();
+      if (tiro) avisaTirado(ANULADO);
+    }
+    endPointer(ev);
+  }
+  /* Contando, un toque que no cuenta se dice también en el cartel: la mano que lo causó suele tapar la barra de abajo, y el total sin ese toque
+     es el que se cobra. No se sabe si el otro era un dedo o la palma: Safari dice el tamaño del toque, pero un pulgar acostado mide como una
+     palma chica, y equivocarse ahí dejaría el pellizco sin acercar. */
+  function avisaNoConto(por) {
+    var n = tool === 'count' && !panelPorPoner && catCount(catActiva) ? 'siguen ' + (conteoDeHoja()[catActiva] || 0) + ' en esta hoja' : '';
+    if (pinch) pinch.dicho = true;
+    setHint('⚠ Ese toque no contó' + (n ? ': ' + n : '') + por);
+    ponAviso({ cls: 'ojo', t: 'Ese toque no contó' + (n ? ': ' + n : ''), s: por.slice(3) });
+  }
+  // un cuadro que sale al tocar el plano espera a que se levante el dedo: si baja otro, era un pellizco y no se pregunta nada
+  function alLevantar(f) { if (punteroDedo && ptrs.size === 1) alSoltar = f; else f(); }
   /* (D10, revisión del 23/12) EL SEGUNDO DEDO DEL PELLIZCO LLEGÓ TARDE. Entre el punto 1 y el 2 se acerca el plano con dos dedos; si
      el segundo tarda más de 90 ms, el primero ya contó como punto final y quedaba una medida que nadie quiso, con todo lo que
      sigue corrido. finDedo = el dedo que puso ese final, mientras sigue abajo. La medida se quita sin gastar un paso de Ctrl+Z y
      vuelve el punto 1. Al poner la escala no hay pieza: la pregunta espera a que se levante el dedo (alSoltar). */
   var finDedo = null, alSoltar = null;
-  function quitaFinal() {
+  function quitaFinal(porque) {
     var f = finDedo; finDedo = null; alSoltar = null;
-    if (f.id) {
-      state.dims = state.dims.filter(function (d) { return d.id !== f.id; });
-      cotasNuevas = cotasNuevas.filter(function (r) { return r.id !== f.id; });
-      if (undoStack[undoStack.length - 1] === f.paso) { undoStack.pop(); redoStack.splice.apply(redoStack, [0, redoStack.length].concat(f.redo)); }
-      sel = null; refresh();
-    }
+    if (enOtraHoja(f.T)) { quitaDeSuHoja(f.T, porque); return; }
+    if (f.id) { cotasNuevas = cotasNuevas.filter(function (r) { return r.id !== f.id; }); sel = null; quitaPasosDe(f.T); }
     drawing = { mode: 'twopoint', kind: f.d.kind, a: f.d.a };
-    setHint('Acerca con dos dedos: el primer punto sigue puesto');
+    setHint(porque ? 'Ese toque no cuenta: el primer punto sigue puesto' + porque : 'Acerca con dos dedos: el primer punto sigue puesto');
   }
   var punteroDedo = false;      // lo último que tocó el plano fue un dedo: no hay «pasar por encima»
-  var clicAntes = null, clicUlt = null;      // los dos últimos toques o clics en el plano: en la pantalla (x, y), en el dibujo (px, py) y con qué zoom; fin = ese terminó una medida
+  var clicAntes = null, clicUlt = null;      // los dos últimos toques o clics en el plano: en la pantalla (x, y), en el dibujo (px, py), con qué zoom y con qué (tipo); fin = ese terminó una medida, o cerró un trazo; puso = ese puso un punto
   var lastTap = null;
   var tapPendiente = null;
   var gavetaAbierta = null;   // la pone el modo iPad
@@ -7627,7 +7999,9 @@
   }
 
   svg.addEventListener('pointermove', function (ev) {
-    if (ptrs.has(ev.pointerId)) ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, t: Date.now() });
+    if (lapizEspera) miraMano(ptrs.has(ev.pointerId) || undefined);      // (si se movió la mano, ahí está)
+    if (palmas.has(ev.pointerId)) return;      // la palma, con el Pencil abajo
+    if (ptrs.has(ev.pointerId)) ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, t: Date.now(), pen: ev.pointerType === 'pen' });
     // el dedo en espera se movió de verdad: era un toque/arrastre, se ejecuta ya
     if (tapPendiente && !pinch && Math.hypot(ev.clientX - tapPendiente.x, ev.clientY - tapPendiente.y) > 6) flushTap();
     if (pinch && ptrs.size === 2) {
@@ -7660,27 +8034,40 @@
 
   var dragPend = null, dragRaf = 0;
   function endPointer(ev) {
+    if (lapizEspera) miraMano(ptrs.has(ev.pointerId) || undefined);
+    if (palmas.delete(ev.pointerId)) return;
     flushTap();   // toque rápido (<90 ms): se ejecuta al levantar el dedo
     // el último movimiento pendiente se aplica antes de soltar
     if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; }
     if (drag && dragPend) { var qP = dragPend; dragPend = null; onDragMove(qP.p, qP.ev); }
     dragPend = null;
     ptrs.delete(ev.pointerId);
+    /* (24/12/2026) contando, con la palma apoyada, cada toque del dedo es el segundo de un pellizco y no cuenta: no se decía nada, y el total se
+       quedaba corto. Si el segundo subió enseguida, sin moverse ni acercar, y el primero sigue abajo, era un toque: se dice que no contó. */
+    if (pinch && pinch.quien === ev.pointerId && !pinch.dicho && ptrs.size === 1 && (tool === 'count' || tool === 'place') && Date.now() - pinch.t < 400 && Math.hypot(ev.clientX - pinch.x, ev.clientY - pinch.y) < 10 && Math.abs(view.z / pinch.view.z - 1) < 0.03)
+      avisaNoConto(' · hay otro dedo, o la mano, en la pantalla');
     if (ptrs.size < 2) pinch = null;
     if (drawing && drawing.mode === 'parte' && drawing.abajo) parteUp(ev);
     if (drawing && drawing.mode === 'zona' && drawing.abajo) zonaUp(ev);
     if (drag) { onDragEnd(); }
     svg.classList.remove('panning');
     if (finDedo && finDedo.pid === ev.pointerId) finDedo = null;
+    if (toqueDedo && toqueDedo.pid === ev.pointerId) toqueDedo = null;
+    if (escogidoAntes && escogidoAntes.pid === ev.pointerId) escogidoAntes = null;
+    if (arrastrePinza && arrastrePinza.pid === ev.pointerId) arrastrePinza = null;
     if (alSoltar && !ptrs.size) { var fS = alSoltar; alSoltar = null; fS(); }
   }
   svg.addEventListener('pointerup', endPointer);
-  svg.addEventListener('pointercancel', endPointer);
+  svg.addEventListener('pointercancel', function (ev) {
+    if (lapizEspera && lapizEspera.ev.pointerId === ev.pointerId) { clearTimeout(lapizEspera.timer); lapizEspera = null; return; }      // el Pencil que esperaba: no llegó a tocar
+    if (lapizEspera) miraMano(ptrs.has(ev.pointerId) || undefined);
+    if (ev.pointerType === 'touch') anulaToque(ev); else endPointer(ev);
+  });
   // red de seguridad iOS: si el dedo se levanta fuera del svg o Safari corta el
   // gesto, igual se limpia — y al volver a la app no quedan dedos fantasma
   window.addEventListener('pointerup', function (ev) { ptrs.delete(ev.pointerId); if (ptrs.size < 2) pinch = null; });
   window.addEventListener('pointercancel', function (ev) { ptrs.delete(ev.pointerId); if (ptrs.size < 2) pinch = null; });
-  document.addEventListener('visibilitychange', function () { ptrs.clear(); pinch = null; drag = null; if (tapPendiente) { clearTimeout(tapPendiente.timer); tapPendiente = null; } });
+  document.addEventListener('visibilitychange', function () { ptrs.clear(); palmas.clear(); pinch = null; drag = null; if (lapizEspera) { clearTimeout(lapizEspera.timer); lapizEspera = null; } if (tapPendiente) { clearTimeout(tapPendiente.timer); tapPendiente = null; } });
   svg.addEventListener('contextmenu', function (ev) {
     ev.preventDefault();
     if (drawing && drawing.mode === 'wallchain') finishWallChain();
@@ -7709,8 +8096,14 @@
   svg.addEventListener('dblclick', function (ev) {
     if (drawing && drawing.mode === 'wallchain') { finishWallChain(); return; }
     if (drawing && drawing.mode === 'areachain') {
-      // con el dedo, dos quiebres cerca y seguidos no son un doble toque: solo si cayeron en el mismo sitio (como lastTap)
-      if (!punteroDedo || !clicAntes || Math.hypot(clicUlt.x - clicAntes.x, clicUlt.y - clicAntes.y) < 14) finishAreaChain();
+      // con el dedo o el Pencil, dos quiebres cerca y seguidos no son un doble toque: solo si cayeron en el mismo sitio (los márgenes de bajaPuntero)
+      var u2 = clicUlt || {}, mg = { touch: 14, pen: 8 }[u2.tipo], entre = clicAntes ? Math.hypot(u2.x - clicAntes.x, u2.y - clicAntes.y) : 1e9;
+      if (mg && clicAntes && entre >= mg) return;
+      if (u2.puso && clicAntes && clicAntes.fin && drawing.pts.length === 1) { finishAreaChain(); return; }      // el primero cerró el trazo de antes: el segundo no empieza otro
+      /* (24/12/2026, sexta ronda) EL DOBLE CLIC LENTO. Pasado medio segundo, el segundo clic ya había puesto su punto: si la mano tembló, con ORTHO
+         era un tramo entero que nadie trazó. El navegador dice ahora que era un doble clic: ese punto se quita. */
+      if (u2.puso && entre < (mg || 6) && drawing.pts.length > 1) { drawing.pts.pop(); drawing.cursor = drawing.pid = null; drawing.clic = clicAntes; pintaTrazo(); }
+      terminaOSigue();
       return;
     }
     if (tool === 'parte' || tool === 'zonaRect') return;
@@ -7773,7 +8166,7 @@
     if (tool === 'pen' || tool === 'hi') return inkDown(rawP, tool, ev);
     if (tool === 'erase') return eraseDown(rawP);
     switch (tool) {
-      case 'select': return selectDown(p, ev);
+      case 'select': selectDown(p, ev); return dedoQuieto(p, ev);
       case 'wall': return wallDown(p, ev);
       case 'area': case 'pline':
         if (medCadena() && !drawing && escogeMedida(rawP, ev, pVerde)) return;
@@ -7797,19 +8190,20 @@
       case 'match': return matchDown(rawP, ev);
       case 'trim': return trimDown(rawP);
       case 'vsearch':
-        if (drawing && drawing.mode === 'vsearch') { var a0 = drawing.a; drawing = null; G.prev.innerHTML = ''; vsearchFin(a0, rawP); }
+        // (F62) este, y los tres de abajo, hacen lo suyo al levantar el dedo: si baja otro era un pellizco, y la primera esquina sigue
+        if (drawing && drawing.mode === 'vsearch') { var a0 = drawing.a; drawing = null; G.prev.innerHTML = ''; alLevantar(function () { vsearchFin(a0, rawP); }); }
         else { drawing = { mode: 'vsearch', a: [rawP[0], rawP[1]] }; setHint('Ahora el segundo toque, en la esquina de enfrente'); }
         return;
       case 'leyenda':
-        if (drawing && drawing.mode === 'leyenda') { var aL = drawing.a; drawing = null; G.prev.innerHTML = ''; leyendaFin(aL, rawP); }
+        if (drawing && drawing.mode === 'leyenda') { var aL = drawing.a; drawing = null; G.prev.innerHTML = ''; alLevantar(function () { leyendaFin(aL, rawP); }); }
         else { drawing = { mode: 'leyenda', a: [rawP[0], rawP[1]] }; setHint('Ahora el segundo toque, en la esquina de enfrente de la tabla'); }
         return;
       case 'cuenta':
-        if (drawing && drawing.mode === 'cuenta') { var aC = drawing.a; drawing = null; G.prev.innerHTML = ''; cuentaFin(aC, rawP); }
+        if (drawing && drawing.mode === 'cuenta') { var aC = drawing.a; drawing = null; G.prev.innerHTML = ''; alLevantar(function () { cuentaFin(aC, rawP); }); }
         else { drawing = { mode: 'cuenta', a: [rawP[0], rawP[1]] }; setHint('Ahora el segundo toque, en la esquina de enfrente del recuadro'); }
         return;
       case 'notas':
-        if (drawing && drawing.mode === 'notas') { var aN = drawing.a; drawing = null; G.prev.innerHTML = ''; notasFin(aN, rawP); }
+        if (drawing && drawing.mode === 'notas') { var aN = drawing.a; drawing = null; G.prev.innerHTML = ''; alLevantar(function () { notasFin(aN, rawP); }); }
         else { drawing = { mode: 'notas', a: [rawP[0], rawP[1]] }; setHint('Ahora el segundo toque, en la esquina de enfrente del bloque de notas'); }
         return;
       case 'place': return placeDown(p);
@@ -7825,12 +8219,47 @@
   function escogeMedida(rawP, ev, pVerde) {
     var h = pVerde ? null : hitTest(rawP);
     if (h && esMedida(h) && (h.kind === 'dim' || h.prio >= 5)) {
-      cotaTocada = h.id; selectDown(rawP, ev);
-      if (drag && ev && ev.pointerType === 'touch') { drag.quieta = 12; drag.desde = rawP; }
+      cotaTocada = h.id; selectDown(rawP, ev); dedoQuieto(rawP, ev);
       return true;
     }
     if (sel || selGroup) { sel = null; selGroup = null; renderSel(); showProps(); }
     return false;
+  }
+  /* CON EL DEDO, TOCAR NO ES MOVER (D10, y F59 el 23/12/2026: también con Seleccionar). El dedo tiembla: con 3 px se corría la pieza, hasta
+     6 pulgadas según el zoom, y agarrando una punta le cambiaba el largo. Todo lo que se arrastra (la pieza, sus puntas y asas, el grupo,
+     girar) se queda quieto mientras el dedo no se aparte 12 px de donde tocó. Pasados, la pieza no salta: arranca de su sitio y alcanza al
+     dedo a los 24 px; de ahí en adelante va debajo de él, como siempre. Así también se puede correr poquito. Si el dedo vuelve a donde
+     tocó, la pieza queda como estaba y no hay paso de Ctrl+Z. (24/12/2026) El Apple Pencil es más fino, pero también resbala: 4 px, y a los 8
+     alcanza la punta. El ratón no lleva margen. */
+  var DEDO_QUIETO = 12, LAPIZ_QUIETO = 4;
+  function dedoQuieto(p, ev) {
+    var d = drag, w; if (!d || d.mode === 'marquee' || !ev || ev.pointerType !== 'touch' && ev.pointerType !== 'pen') return;
+    d.dedo = ev.pointerType; d.quieta = ev.pointerType === 'pen' ? LAPIZ_QUIETO : DEDO_QUIETO; d.desde = p; w = d.wire;
+    // d.en: dónde está lo que se agarró. De una punta o un asa, su sitio exacto, que no es el del dedo; de lo demás, donde se tocó
+    if (d.ox != null) d.en = [d.ox, d.oy];
+    else if (d.mode === 'wireEnd') d.en = d.end === 1 ? [w.x1, w.y1] : [w.x2, w.y2];
+    else if (d.mode === 'wireBul') d.en = wireMedio(w);
+    else if (d.mode === 'areaBul') d.en = medioLado(d.e, d.i);
+    else if (d.mode === 'openJamb') d.en = ptAlong(d.wall, wallGeom(d.wall), d.open.pos + d.end * d.open.w / 2);
+    else if (d.kind === 'opening') { w = state.walls.find(function (x) { return x.id === d.e.wallId; }); d.en = w ? ptAlong(w, wallGeom(w), d.e.pos) : p; }
+    else if (d.mode !== 'symResize') d.en = p;
+    d.antes = (d.items ? d.items.map(function (it) { return it.e; }) : [d.wall, d.open, d.dim, d.wire, d.e].concat((d.opsW || []).map(function (q) { return q.o; }))).filter(Boolean).map(function (e) { return { e: e, o: JSON.stringify(e) }; });
+  }
+  // dónde cuenta que va el dedo, o null si todavía no se movió (o volvió)
+  function dedoVa(p) {
+    var d = drag, t = Math.hypot(p[0] - d.desde[0], p[1] - d.desde[1]) * view.z / d.quieta - 1;
+    if (t >= 1) { d.quieta = 0; return p; }
+    if (t >= 0) return [d.en[0] + (p[0] - d.en[0]) * t, d.en[1] + (p[1] - d.en[1]) * t];
+    if (d.moved) {
+      devuelveArrastre(d); G.prev.innerHTML = '';
+      renderWalls(); renderAreas(); renderSymbols(); renderAnnot(); renderConteo(); renderSel();
+      try { renderEscaneo(true); } catch (eF36) { }
+    }
+    return null;
+  }
+  function devuelveArrastre(d) {
+    d.antes.forEach(function (q) { Object.keys(q.e).forEach(function (k) { delete q.e[k]; }); Object.assign(q.e, JSON.parse(q.o)); });
+    d.moved = false; d.calce = null; d.hx = null;
   }
   /* Midiendo en cadena con el dedo, la próxima arranca donde terminó la recién hecha, y el dedo no cae exacto: entre 12 y 24 px la
      escogía, y toda la cadena salía corrida. Mientras sea la recién hecha (no una que él tocó), su punto final llama desde 24 px
@@ -8098,7 +8527,7 @@
           if (Math.hypot(p[0] - cs[ci][0], p[1] - cs[ci][1]) < cr3) {
             var kP = symK(sdef), esc0 = (se.scale || 1) * kP;
             var W0 = sdef.w * esc0 * (se.sx || 1), H0 = sdef.h * esc0 * (se.sy || 1);
-            drag = { mode: 'symResize', e: se, opp: cs[(ci + 2) % 4], snap: snapshot(), moved: false,
+            drag = { mode: 'symResize', e: se, opp: cs[(ci + 2) % 4], en: cs[ci], snap: snapshot(), moved: false,
                      prop: (H0 > 0 ? W0 / H0 : 1) };   // para el SHIFT: conservar la forma
             return;
           }
@@ -8142,8 +8571,8 @@
     drag = { mode: 'move', kind: h.kind, e: e, start: p, snap: snapshot(), moved: false, orig: JSON.parse(JSON.stringify(e)) };
   }
 
-  function applyGroupDelta(items, dx, dy) {
-    dx = Math.round(dx); dy = Math.round(dy);
+  function applyGroupDelta(items, dx, dy, paso) {      // paso: a cuánto se redondea lo que se corre (a la pulgada; pasoDedo)
+    paso = paso || 1; dx = Math.round(dx / paso) * paso; dy = Math.round(dy / paso) * paso;
     items.forEach(function (it) {
       var e = it.e, o = it.orig, k = it.ref.kind;
       if (!e) return;
@@ -8398,7 +8827,8 @@
   }
 
   function onDragMove(p, ev) {
-    if (drag.quieta) { if (Math.hypot(p[0] - drag.desde[0], p[1] - drag.desde[1]) * view.z < drag.quieta) return; drag.quieta = 0; }      // (D10) escogeMedida
+    if (drag.ajeno) return;
+    if (drag.quieta) { p = dedoVa(p); if (!p) return; }      // (D10, F59) dedoQuieto
     if (drag.mode === 'parte') { parteArrastra(p); return; }
     if (drag.mode === 'marquee') {
       drag.cur = p;
@@ -8431,7 +8861,7 @@
       drag.moved = true;
       if (finoOn(ev)) { gdx *= FINO; gdy *= FINO; setHint('🐢 Fino (Alt): el grupo se mueve poquito a poquito'); }
       if (wantOrtho(ev)) { if (Math.abs(gdx) >= Math.abs(gdy)) gdy = 0; else gdx = 0; }
-      applyGroupDelta(drag.items, gdx, gdy);
+      applyGroupDelta(drag.items, gdx, gdy, pasoDedo());
       // 🧲 CALCE: ¿esta pieza pega con alguna de las ya puestas? Se enseña
       // en vivo y se aplica al soltar. Con Alt (fino) el imán se apaga:
       // si está ajustando al milímetro, no queremos que salte.
@@ -8687,15 +9117,15 @@
     }
     if (drag.mode === 'move') {
       var dx = p[0] - drag.start[0], dy = p[1] - drag.start[1];
-      if (Math.hypot(dx, dy) < 2 / view.z) return;
+      if (Math.hypot(dx, dy) < 2 / view.z && !(drag.dedo && drag.moved)) return;      // (con el dedo, si vuelve, la pieza vuelve con él)
       if (finoOn(ev)) { dx *= FINO; dy *= FINO; setHint('🐢 Fino (Alt): se mueve poquito a poquito'); }
       // con SHIFT (o ∟ 90°) la pieza se corre en línea recta: o de lado
       // o de arriba abajo, nunca en diagonal
       if (wantOrtho(ev)) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }
       drag.moved = true;
-      var e = drag.e, o = drag.orig;
+      var e = drag.e, o = drag.orig, paso = pasoDedo(), aP = function (v) { return Math.round(v / paso) * paso; };
       if (drag.kind === 'symbol') {
-        e.x = Math.round(o.x + dx); e.y = Math.round(o.y + dy);
+        e.x = aP(o.x + dx); e.y = aP(o.y + dy);
         // solo se mueve SU <g> (antes se reconstruía la capa entera de
         // símbolos en cada evento: 42 ms/move con 2000 símbolos)
         var gS = G.elec.querySelector('g.sym[data-id="' + e.id + '"]') || G.furn.querySelector('g.sym[data-id="' + e.id + '"]');
@@ -8706,37 +9136,37 @@
         } else renderSymbols();
         renderSel();
       } else if (drag.kind === 'text') {
-        e.x = Math.round(o.x + dx); e.y = Math.round(o.y + dy);
+        e.x = aP(o.x + dx); e.y = aP(o.y + dy);
         renderAnnot(); renderSel();
       } else if (drag.kind === 'count') {
-        e.x = Math.round(o.x + dx); e.y = Math.round(o.y + dy);
+        e.x = aP(o.x + dx); e.y = aP(o.y + dy);
         renderConteo(); renderSel();
       } else if (drag.kind === 'wall') {
         if (f38EsEscaneo(e)) {
           // (RM4, 22/12/2026) una de un escaneo va a 1/16": se redondea lo que se corre, no cada punta (cambiaba de largo sola)
-          var wdx = Math.round(dx), wdy = Math.round(dy);
+          var wdx = aP(dx), wdy = aP(dy);
           e.x1 = o.x1 + wdx; e.y1 = o.y1 + wdy; e.x2 = o.x2 + wdx; e.y2 = o.y2 + wdy;
         } else {
-          e.x1 = Math.round(o.x1 + dx); e.y1 = Math.round(o.y1 + dy);
-          e.x2 = Math.round(o.x2 + dx); e.y2 = Math.round(o.y2 + dy);
+          e.x1 = aP(o.x1 + dx); e.y1 = aP(o.y1 + dy);
+          e.x2 = aP(o.x2 + dx); e.y2 = aP(o.y2 + dy);
         }
         renderWalls(); renderSel();
       } else if (drag.kind === 'opening') {
         var w = state.walls.find(function (x) { return x.id === e.wallId; });
         if (w) {
           var g = wallGeom(w), r = distToSeg(p[0], p[1], w.x1, w.y1, w.x2, w.y2);
-          e.pos = Math.max(e.w / 2, Math.min(g.len - e.w / 2, Math.round(r.t * g.len)));
+          e.pos = Math.max(e.w / 2, Math.min(g.len - e.w / 2, aP(r.t * g.len)));
           renderWalls(); renderSel();
         }
       } else if (drag.kind === 'dim') {
         // arrastrar la medida la MUEVE completa (como Bluebeam);
         // los extremos se estiran con sus asas
-        var mdx = Math.round(dx), mdy = Math.round(dy);
+        var mdx = aP(dx), mdy = aP(dy);
         e.x1 = o.x1 + mdx; e.y1 = o.y1 + mdy;
         e.x2 = o.x2 + mdx; e.y2 = o.y2 + mdy;
         renderAnnot(); renderSel();
       } else if (drag.kind === 'area' || drag.kind === 'ink') {
-        var rx = Math.round(dx), ry = Math.round(dy);
+        var rx = aP(dx), ry = aP(dy);
         e.pts = o.pts.map(function (q) { return [q[0] + rx, q[1] + ry]; });
         if (drag.kind === 'ink') renderAnnot(); else renderAreas();
         renderSel();
@@ -8750,8 +9180,16 @@
     }
   }
 
+  /* A cuánto se redondea lo que se arrastra: a la pulgada, como siempre. Con el dedo y de cerca (una pulgada en 8 px o más), al cuarto: con
+     los 12 px de margen no había manera de correr una pieza 1/4" por mucho que se acercara el plano. */
+  function pasoDedo() { return drag && drag.dedo === 'touch' && view.z >= 8 ? 0.25 : 1; }
+  /* (24/12/2026, tercera ronda) la hoja o la obra cambió a medio arrastre: lo que se llevaba no es de esta. Al soltar metía en su Ctrl+Z la foto de
+     la otra, y deshacer cambiaba el dibujo de una por el de la otra. Lo hecho hasta ahí ya va guardado en su hoja. */
+  function arrastreAjeno() { if (drag && drag.mode !== 'pan') drag.ajeno = true; }
   function onDragEnd() {
     setTimeout(pintaFlot, 0);   // el arrastre la escondía: vuelve donde quedó la pieza
+    if (drag.ajeno) { drag = null; G.prev.innerHTML = ''; return; }
+    if (drag.dedo && drag.moved && !drag.calce && snapshot() === drag.snap) drag.moved = false;      // (F59) fue y volvió: no hay nada que deshacer
     if (drag.mode === 'ink') { inkEnd(); drag = null; return; }
     if (drag.mode === 'parte') { drag = null; pintaParte(); return; }
     if (drag.mode === 'erase') { if (drag.borrados) { pushUndo(drag.snap); refresh(); setHint('🧽 ' + drag.borrados + ' trazo(s) borrados · Ctrl+Z los devuelve'); } drag = null; return; }
@@ -8880,6 +9318,7 @@
       var p0 = drawing.pts[0];
       if (Math.hypot(p[0] - p0[0], p[1] - p0[1]) < 14 / (view.z || 1)) {
         finishAreaChain(true);           // true = cerrado en el primer punto
+        if (clicUlt) clicUlt.fin = true;      // (el doble clic que cierra no deja otro trazo empezado)
         if (ev && ev.pointerType === 'touch') calmaEn(ev.clientX, ev.clientY);      // el segundo toque de un doble toque no empieza otro
         return;
       }
@@ -9000,6 +9439,7 @@
       var tR = rutaActivaSegura();
       if (tR) {
         e.ruta = { tipo: tR.k, zona: rutaZonaPegada(), drop: rutaDropUlt, mult: 1 };
+        if (cofrePend && cofrePend.hilos) Object.assign(e.ruta, JSON.parse(JSON.stringify(cofrePend.hilos)));      // la de Mi cofre, con los hilos que llevaba
         e.lineStyle = tR.estilo; e.color = tR.color; e.lw = 1.3;
       } else {
         e.ruta = { tipo: '', zona: rutaZonaPegada(), drop: rutaDropUlt, mult: 1 };
@@ -9023,6 +9463,7 @@
       var tR2 = rutaTipo(e.ruta.tipo);
       if (tR2) { e.lineStyle = tR2.estilo; e.color = tR2.color; }
     }
+    if (esCorridaORuta(e) && porPieDe(e.lineStyle)) e.lineStyle = rayaDeCorrida(e) || 'solid';      // (F61) una ruta sin tipo salía con la línea de LED de la última
     state.areas.push(e);
     sel = { kind: 'area', id: e.id };
     if (med) { cotasNuevas.push(sel); cotaTocada = null; if (clicUlt) clicUlt.fin = true; }
@@ -9124,7 +9565,7 @@
       refresh();
       if (zonasProy().length) setHint('✔ ' + (WIRE_STYLE_NAMES[wr.style] || 'Cable') + lineaDondeCayo('wire', wr) + ': ' + fmtFtIn(wireLen(wr)));      // (N5)
     } else if (kind === 'leader') {
-      uiPromptArea('Texto de la nota (Enter = renglón nuevo; ej: GFI, Fridge Outlet, A-30):', textoDeCofre('leader'), function (txt) {
+      alLevantar(function () { uiPromptArea('Texto de la nota (Enter = renglón nuevo; ej: GFI, Fridge Outlet, A-30):', textoDeCofre('leader'), function (txt) {
         if (!txt || !txt.trim()) return;
         pushUndo();
         var ld = { id: uid(), tx: a[0], ty: a[1], x: p[0], y: p[1], text: txt, size: 7 };
@@ -9135,7 +9576,7 @@
         state.leaders.push(ld);
         sel = { kind: 'leader', id: ld.id };
         refresh();
-      });
+      }); });
     } else if (kind === 'line') {
       /* LÍNEA RECTA (Edgar, 31/08: "no tengo creación de líneas regulares,
          una línea recta que no sea un polyline, como en Bluebeam"). Por
@@ -9217,7 +9658,7 @@
     enciendeCapaTexto();
     // si viene de Mi cofre, el texto guardado sale ya escrito: se acepta con
     // Enter o se cambia. Propuesto, no impuesto.
-    uiPromptArea('Texto (Enter = renglón nuevo):', textoDeCofre('text'), function (t) {
+    alLevantar(function () { uiPromptArea('Texto (Enter = renglón nuevo):', textoDeCofre('text'), function (t) {
       if (!t) return;
       pushUndo();
       var e = { id: uid(), x: p[0], y: p[1], text: t, size: 9 };
@@ -9225,7 +9666,7 @@
       state.texts.push(e);
       sel = { kind: 'text', id: e.id };
       refresh();
-    });
+    }); });
   }
 
   /* --- colocar símbolos --- */
@@ -9359,7 +9800,9 @@
     clipboard = {
       items: items,
       ref: [Math.min.apply(null, xs), Math.min.apply(null, ys)],
-      hoja: state.sheets && state.sheets[state.curSheet], fondo: fondoDePaso(state.bg, senaDeFondo(state.bg))      // (F52) sobre qué se copió: piesDePegado
+      hoja: state.sheets && state.sheets[state.curSheet], fondo: fondoDePaso(state.bg, senaDeFondo(state.bg)),      // (F52) sobre qué se copió: piesDePegado
+      obra: state.project && state.project.id, ult: marcaMasNueva(state),      // (F60) para encontrar la original al pegar, y saber si se corrigió después: originalesDeCopia
+      gen: genProyecto, cats: catsAlCopiar(items)      // (F71) de qué obra es, y la categoría entera de cada marca: catsAlPegar
     };
     if (zonasProy().length) zonasAlCopiar(clipboard);      // (N5) el recuadro que va entero, y de qué zona era cada línea
     setHint('✔ ' + items.length + ' elemento(s) copiados — Ctrl+V pega donde esté el cursor');
@@ -9370,23 +9813,274 @@
        corrige, cambian los dos (comprobación de la v36.M: la pegada se quedaba en 20' y la de al lado pasaba a 40'). Sin escala, o si no
        venía de ningún plano (una hoja en blanco, un escaneo, un DXF), queda como lo que no es de ningún plano.
      · En el mismo plano va con él: si entre copiar y pegar se le cambió la escala, la copia cambia igual que el original.
-     Lleva lo que se copió, sin seguir a la original: si entre copiar y pegar se usa «Corregir lo de antes», la copia sale con los pies de
-     antes, igual que en la v36.M (tools/prueba-pegar-como-antes.js). */
-  function piesDePegado(d, mismo) {
-    var b = state.bg, f = clipboard.fondo, p = d.plano, k = 1, X, Y;
-    if (p === PL_PEND || p === undefined && f && !aEscala(f)) { ponPlano(d, b ? undefined : PL_PEND); if (aEscala(b)) k = b.w / (f ? f.w : 600); }
+     Lleva lo que se copió, sin seguir a la original (tools/prueba-pegar-como-antes.js), menos en un caso: K (siguenALaSuya, F60) = después de copiar
+     se apretó «Corregir lo de antes». Entonces sale con los pies corregidos, y ya son de verdad: en su hoja queda del mismo dueño que la original, y
+     en otra, de ningún plano, para que no crezca otra vez cuando se corrija la escala de aquella (salía en 80' por 40'). */
+  function piesDePegado(d, mismo, K) {
+    var b = state.bg, f = clipboard.fondo, p = d.plano, s = K && K[p], k = 1, X, Y;
+    if (s) { k = s.k; delete d.ancla; ponPlano(d, K.aqui ? s.due : b || marcoAntes ? PL_NINGUNO : undefined); }
+    else if (p === PL_PEND || p === undefined && f && !aEscala(f)) { ponPlano(d, b ? undefined : PL_PEND); if (aEscala(b)) k = b.w / (f ? f.w : 600); }
     else if (!mismo) ponPlano(d, aEscala(b) && (p === PL_ANTES || p === undefined && f) ? undefined : b || marcoAntes ? PL_NINGUNO : undefined);
     else if (p === undefined) k = b ? b.w / f.w : 1;
     else if (p === PL_ANTES && !marcoAntes) delete d.plano;
     if (parecido(k, 1, 1e-6)) return;
     X = function (x) { return Math.round((clipboard.ref[0] + (x - clipboard.ref[0]) * k) * 100) / 100; }; Y = function (y) { return Math.round((clipboard.ref[1] + (y - clipboard.ref[1]) * k) * 100) / 100; };
-    if (d.pts) d.pts = d.pts.map(function (q) { return [X(q[0]), Y(q[1])]; });
+    if (d.pts) { if (d.bul) d.bul = flechasAlCambiar(d, k, k); d.pts = d.pts.map(function (q) { return [X(q[0]), Y(q[1])]; }); }
     if (d.pos != null) d.pos = Math.round(d.pos * k * 100) / 100;
     ['x', 'x0', 'x1', 'x2', 'tx'].forEach(function (c) { if (d[c] != null) d[c] = X(d[c]); }); ['y', 'y0', 'y1', 'y2', 'ty'].forEach(function (c) { if (d[c] != null) d[c] = Y(d[c]); });
   }
+  /* (F60, 24/12/2026) LA COPIA SIGUE A LA SUYA. Copiado en la media hoja (20' que son 40'), entra la grande y se aprieta «Corregir lo de antes»: la
+     original pasaba a 40' y lo pegado salía en 20', sin decir nada. No hay testigos ni historia: se mira al pegar, en la original como está en ese
+     momento. Va por dueño (la marca `plano` que traía cada pieza al copiarse): todo lo suyo, o nada. Tiene que cumplirse todo:
+       · lo copiado ya tenía pies;
+       · todas sus originales siguen ahí, en la misma obra, y hoy tienen pies;
+       · se corrigieron después de copiar (tras Ctrl+Z la marca vuelve a ser la vieja, y no sigue), y todas por el mismo factor;
+       · cuadra con el dibujo: miden lo copiado por ese factor. Si alguien las estiró en medio, no cuadra;
+       · un cuarto con paredes de dos planos no se parte: si dos que se tocan no van por el mismo factor, nada sigue.
+     Si falta algo se pega como en la v36.N, y si a la original le cambió la escala, avisoDePegado dice los dos números. Con otro cambio de escala no
+     sigue: puede ser que la mala sea la que se acaba de poner. */
+  function conPiesAlCopiar(p) { var f = clipboard.fondo; return p > 0 || p === undefined && (!f || aEscala(f)); }
+  function sinPiesAlla(q, O) { return q.plano === PL_PEND || q.plano === undefined && !!O.bg && !aEscala(O.bg); }      // sinPies, en la hoja de la original
+  // el largo por sus puntos, sin curvas ni codos: solo para comparar
+  function largoRecto(e) { return puntosDePieza(e).reduce(function (t, q, i, P) { return i ? t + Math.hypot(q[0] - P[i - 1][0], q[1] - P[i - 1][1]) : 0; }, 0); }
+  // lo que hace falta de una hoja (`h`: state, o la guardada ya leída). Solo las copiadas y los números del plano: la hoja entera puede pesar 7 MB
+  function leeOriginales(h) {
+    var T = Object.create(null), n = 0, b = h.bg, L = { wall: h.walls, symbol: h.symbols, text: h.texts, dim: h.dims, area: h.areas, wire: h.wires, leader: h.leaders, ink: h.inks, count: h.counts };
+    clipboard.items.forEach(function (it) { if (it.kind !== 'opening') T[it.kind + it.data.id] = null; });
+    Object.keys(L).forEach(function (k) { (Array.isArray(L[k]) ? L[k] : []).forEach(function (e) { if (e && (k + e.id) in T) { T[k + e.id] = e; n++; } }); });
+    return { n: n, bg: b ? { w: b.w, cal: b.cal, scaleFactor: b.scaleFactor, sena: senaDeFondo(b) } : null, ult: marcaMasNueva(h), de: function (it) { return T[it.kind + it.data.id]; } };
+  }
+  // las originales de lo copiado, como están ahora. null si no se sabe: otra obra, o la hoja borrada o dañada
+  function originalesDeCopia() {
+    var S = state.sheets || [], i = S.indexOf(clipboard.hoja), O = null, sh, todo, re;
+    if (i < 0) {
+      // las hojas son otras (se volvió a abrir, o llegó de la nube). Si es la misma obra, la que tenga alguna de las copiadas. (Dos obras sin id no son la misma)
+      if (!clipboard.obra || !state.project || clipboard.obra !== state.project.id) return null;
+      O = leeOriginales(state);
+      if (O.n) i = state.curSheet;
+      else {
+        // una hoja donde no le cambió la escala a nada no tiene nada que decir: no se busca en ella (con las escalas buenas, en ninguna)
+        todo = clipboard.items.some(function (it) { return it.kind !== 'opening' && (it.data.rescala || !conPiesAlCopiar(it.data.plano)); });
+        re = new RegExp('"id":"(?:' + clipboard.items.filter(function (it) { return it.kind !== 'opening'; }).map(function (it) { return String(it.data.id).replace(/[^\w]/g, '\\$&'); }).join('|') + ')"');
+        i = S.findIndex(function (q, j) { return j !== state.curSheet && !!q && typeof q.data === 'string' && (todo || q.data.indexOf('"rescala":') >= 0) && re.test(q.data); });
+        if (i < 0) return null;
+      }
+    }
+    sh = S[i];
+    if (i === state.curSheet) O = Object.assign(O || leeOriginales(state), { aqui: true });
+    else {
+      // leída una vez, vale mientras su texto sea el mismo: si se vuelve a esa hoja y se corrige, se lee otra vez
+      if (!clipboard.leida || clipboard.leida.txt !== sh.data) clipboard.leida = { txt: sh.data, O: leeOriginales(JSON.parse(sh.data)) };
+      O = clipboard.leida.O;
+    }
+    O.nom = (O.aqui ? state.project.sheetNo : '') || sh.no || 'Hoja ' + (i + 1);
+    return O;
+  }
+  // { dueño: { k: por cuánto, due: de quién es ahora la original } } de lo que sigue a la suya, y `aqui` si están en esta hoja. null: nada
+  function siguenALaSuya(O) {
+    var G = {}, K = {}, hay = false, W, va;
+    if (!O) return null;
+    clipboard.items.forEach(function (it) {
+      if (it.kind === 'opening') return;
+      var p = String(it.data.plano), g = G[p] = G[p] || { p: it.data.plano, k: null, due: null, mal: false }, q = O.de(it), a = rescalaDe(it.data), h = rescalaDe(q), r = a[0] > 0 ? h[0] / a[0] : 0, L0, L1;
+      if (g.mal) return;
+      if (!q || sinPiesAlla(q, O) || !(h[1] > a[1]) || !(r > 0) || g.k !== null && !parecido(g.k, r, 0.002)) { g.mal = true; return; }
+      L0 = largoRecto(it.data); L1 = largoRecto(q);      // (cada punto se redondea a la centésima: un trazo de muchos puntos admite más)
+      if (L0 > 0 && Math.abs(L1 - L0 * r) > 0.1 + 0.002 * L1 + 0.015 * puntosDePieza(q).length) { g.mal = true; return; }
+      if (g.k === null) { g.k = r; g.due = q.plano; } else if (g.due !== q.plano) g.due = PL_NINGUNO;
+    });
+    Object.keys(G).forEach(function (p) { var g = G[p]; if (!g.mal && !parecido(g.k, 1, 0.005) && conPiesAlCopiar(g.p)) { K[p] = { k: g.k, due: g.due }; hay = true; } });
+    if (!hay) return null;
+    W = clipboard.items.filter(function (it) { return it.kind === 'wall'; }).map(function (it) { return it.data; }); va = function (w) { return (K[w.plano] || { k: 1 }).k; };
+    if (W.some(function (a, i) { return W.some(function (b, j) { return j > i && !parecido(va(a), va(b), 0.002) && seTocan(a, b); }); })) return null;
+    K.aqui = !!O.aqui; return K;
+  }
+  // los pies de una línea, como los cuenta Materiales. 0 si no mide nada
+  function largoDeCopia(kind, e) { return kind === 'area' ? perimDe(e) : kind === 'wire' ? wireLen(e) : kind === 'wall' || kind === 'dim' ? largo(e) : 0; }
+  function mideDeCopia(kind, e) { return kind === 'area' && !e.open ? (areaDe(e) / 144).toFixed(1) + ' sq ft' : fmtFtIn(largoDeCopia(kind, e)); }
+  /* Qué se dice al pegar: { cls, t, s }, o null (casi siempre). Habla solo si a la original le cambió la escala después de copiarla. En este orden:
+     no miden lo mismo · salió ya corregida (si nada de lo copiado mide, cuánto se separaron) · la original ya no está. Si son varias, la que más cambia. Nunca dice cuál es la buena: aconsejar una de
+     las dos señalaba muchas veces la mala. Si la diferencia es que él estiró una a mano, calla, como siempre. (refs: lo pegado, en el orden del portapapeles) */
+  function avisoDePegado(O, K, refs) {
+    var its = clipboard.items.filter(function (it) { return it.kind !== 'opening'; }), f = clipboard.fondo, g = O.bg, suPlano = !!f && !!g && f.sena === g.sena, no = null, si = null, ida = null;
+    var sueltas = [];      // marcas, símbolos, textos, notas y trazos: no miden nada, pero lo que las separa también se corrigió
+    refs.forEach(function (r, i) {
+      var it = its[i], d = entityOf(r), p = it.data.plano, L = largoDeCopia(it.kind, d), con = conPiesAlCopiar(p), q = O.de(it), R0 = largoRecto(it.data), R1 = largoRecto(d), a, h, k, dif;
+      if (!(L > 0)) { if (K && K[p]) sueltas.push({ kind: it.kind, k: K[p].k }); return; }
+      if (K && K[p]) { if (!si || L > si.L) si = { L: L, d: mideDeCopia(it.kind, d), q: mideDeCopia(it.kind, it.data) }; return; }
+      if (!q) {
+        // de su plano, y a ese le cambió la escala; o era de uno que ya no está puesto, y lo de aquel se corrigió
+        if (con && (p === undefined && suPlano ? aEscala(g) && !parecido(R1, R0 * g.w / f.w, 0.005) : (p === PL_ANTES || p === undefined && !!f) && O.ult > clipboard.ult) && (!ida || L > ida.L)) ida = { L: L, d: mideDeCopia(it.kind, d) };
+        return;
+      }
+      if (sinPies(d) || sinPiesAlla(q, O)) return;
+      dif = Math.abs(L - largoDeCopia(it.kind, q)); if (dif < 0.15 || dif < 0.005 * L) return;
+      // por cuánto le cambió el largo a la original con la escala: si la copia ya lo lleva, la diferencia es de estirarla a mano
+      a = rescalaDe(it.data); h = rescalaDe(q);
+      k = !con ? g ? g.w / (f ? f.w : 600) : 0 : a[0] > 0 ? h[0] / a[0] : h[1] > a[1] || !(suPlano && parecido(g.w, f.w, 0.005)) ? 0 : 1;
+      if (parecido(R1, R0 * k, 0.005)) return;
+      if (!no || dif > no.dif) no = { dif: dif, d: mideDeCopia(it.kind, d), q: mideDeCopia(it.kind, q), con: con, igual: a[0] > 0 && a[0] === h[0] && a[1] === h[1] };
+    });
+    // (`igual`: a la original no le cambió nada; la que cambió fue la copia, que va con el plano. Con el 0 de una foto estirada no se sabe)
+    if (no) return { cls: 'ojo', t: 'Ojo: la copia mide ' + no.d, s: 'la original mide ahora ' + no.q + (!no.con ? '. Se copió sin escala y tomó la de esta hoja' : no.igual ? ': la copia tomó la escala del plano que hay ahora' : ': le cambió la escala después de copiarla') + '. Mide algo conocido para saber cuál es la buena' };
+    if (si) return { cls: 'bien', t: 'Pegado ya corregido: ' + si.d, s: 'cuando la copiaste medía ' + si.q };
+    if (sueltas.length > 1 || sueltas.some(function (q) { return q.kind === 'leader' || q.kind === 'ink'; })) return { cls: 'bien', t: 'Pegado ya corregido: ' + diceSueltas(sueltas), s: '' };
+    return ida ? { cls: 'ojo', t: 'Ojo: la copia lleva ' + ida.d, s: 'así medía al copiarla, y después cambió la escala de ' + O.nom + '. Mídela' } : null;
+  }
+  // «las 4 marcas van ×2 de separadas, como están ahora las originales» (una nota o un trazo solos cambian de tamaño). L: [{ kind, k: por cuánto }…]
+  function diceSueltas(L) {
+    var N = { count: ['marca', 'a'], symbol: ['símbolo', 'o'], text: ['texto', 'o'], leader: ['nota', 'a'], ink: ['trazo', 'o'] }, n = L.length, una = n === 1, k = L[0].k;
+    var q = L.every(function (x) { return x.kind === L[0].kind; }) && N[L[0].kind] || ['pieza', 'a'], g = q[1], x = L.every(function (y) { return parecido(y.k, k, 0.002); }) ? '×' + +k.toFixed(2) + ' de ' : '';
+    if (una) return (g === 'a' ? 'la ' : 'el ') + q[0] + ' va ' + x + 'tamaño, como está ahora ' + (g === 'a' ? 'la' : 'el') + ' original';
+    return (g === 'a' ? 'las ' : 'los ') + n + ' ' + q[0] + 's van ' + x + 'separad' + g + 's, como están ahora ' + (g === 'a' ? 'las' : 'los') + ' originales';
+  }
+  /* (F71, 24/12/2026) LAS MARCAS Y SU CATEGORÍA, DE UNA OBRA A OTRA. Cada marca dice su categoría con un número que solo vale en su obra. Pegada en
+     otra salía en gris, el takeoff no la sumaba y nadie lo decía, aunque allá estuviera la misma. Lo mismo si la categoría se borró aquí después de
+     copiar, o si se deshizo. Se copia la categoría entera, y al pegar (como Mi cofre):
+       · en la misma obra, también traída de la nube, vale su número;
+       · si no, la que se llama IGUAL y es la misma clase de cosa y unidad, si hay una sola (en una copia de la obra, la que además tiene su número). Un
+         panel, por su nombre de panel;
+       · si no la hay, o hay varias, se crea la suya. El dinero lo manda la obra donde se pega: no viajan las cantidades a mano ni su «solo labor / con
+         material», ni la muestra que se sacó de aquel plano. Lo que sí viaja, porque decide a qué renglón va, se dice (avisoDeOtraObra). */
+  function catsAlCopiar(items) {
+    var C = Object.create(null);
+    items.forEach(function (it) { var c = it.kind === 'count' && !C[it.data.cat] && catCount(it.data.cat); if (c) C[c.id] = { c: JSON.parse(JSON.stringify(c)), luz: esCatLuz(c) ? luzModoDeCat(c) : '' }; });
+    return C;
+  }
+  // la que le toca a la copiada `c`, de las que ya había en esta obra (`L`), o null. Con dos iguales no se adivina
+  function catComoEsta(c, L) {
+    if (c.tablero) return catTablero(c.panel || c.nom, false);
+    L = L.filter(function (k) { return k.nom === c.nom && claseDeCat(k) === claseDeCat(c); });
+    return L.length === 1 ? L[0] : L.filter(function (k) { return k.id === c.id; })[0] || null;
+  }
+  // la copiada `c`, hecha aquí con otro número: con el de antes volvían a contar las marcas en gris que hubieran quedado en otras hojas
+  function catCopiada(c, otra) {
+    c = JSON.parse(JSON.stringify(c)); c.id = uid();
+    ['manual', 'aMano', 'moldeRect', 'moldeHoja', 'aparte'].concat(otra ? 'luzModo' : []).forEach(function (k) { delete c[k]; });
+    if (esOtraCosa(c)) c.aparte = true;
+    catsCount().push(c); return c;
+  }
+  /* ¿hay aquí otra que va al estimador con el nombre de `c`, y es otra cosa? El takeoff las junta en un renglón, con la unidad y la partida de la
+     última: las piezas de una de demolición que se llame igual pasaban a esta. `aparte`: va en su propio renglón. Solo la llevan las que entran
+     así, pegando: en una obra ya hecha, las que iban juntas siguen juntas. (Segunda vuelta) También con receta, la una o la otra: la receta va en su renglón,
+     pero le ponía su partida a las piezas de la que ya estaba (5 luces solo labor pasaban a cobrarse), y al quitársela se juntaban */
+  function esOtraCosa(c) {
+    var nom = c.alias || c.nom;
+    return !c.tablero && catsCount().some(function (k) { return k !== c && !k.tablero && (k.alias || k.nom) === nom && (claseDeCat(k) !== claseDeCat(c) || codigoDeCat(k) !== codigoDeCat(c)); });
+  }
+  /* Después de pushUndo: un Ctrl+Z quita también las que se crean. Devuelve { otra: ¿es otra obra?, de: { número de allá: el de aquí }, sin: marcas que
+     ya no tenían categoría al copiarlas, van: [{ c, n: cuántas marcas, nueva, ya: cuántas se llamaban así, luz: cómo iba allá }] } */
+  function catsAlPegar() {
+    var T = { otra: clipboard.gen !== genProyecto && !(clipboard.obra && state.project && clipboard.obra === state.project.id), de: Object.create(null), van: [], sin: 0 }, por = Object.create(null), habia = catsCount().slice(), nPor = null, vista = {};
+    /* va a una de aquí que estaba vacía, y otra con ese nombre es otra cosa: al recibir marcas entraría en el renglón de esa y le cambiaría la
+       partida. Si ya tenía algo no se toca: esas dos ya iban juntas. (Tercera vuelta) También en la misma obra: la suya se quedó vacía después de copiar */
+    var vaAparte = function (c) { if (vista[c.id]) return; vista[c.id] = 1; if (!c.aparte && esOtraCosa(c) && !(nPor = nPor || conteoDelProyecto())[c.id]) c.aparte = true; };
+    clipboard.items.forEach(function (it) {
+      if (it.kind !== 'count') return;
+      var id = it.data.cat, C = (clipboard.cats || {})[id], v = por[id], c;
+      if (!v) {
+        if (!T.otra && (c = catCount(id))) { vaAparte(c); return; }
+        if (!C) { if (!catCount(id)) T.sin++; return; }
+        c = catComoEsta(C.c, habia) || catCount(C.hecha);      // (`hecha`: pegado dos veces, la segunda va a la que se creó la primera)
+        if (c) vaAparte(c);
+        v = c && T.van.filter(function (q) { return q.c === c; })[0];
+        if (!v) { v = { c: c || catCopiada(C.c, T.otra), n: 0, nueva: !c, ya: habia.filter(function (k) { return !k.tablero && k.nom === C.c.nom; }).length, luz: C.luz }; T.van.push(v); if (!c) C.hecha = v.c.id; }
+        por[id] = v; T.de[id] = v.c.id;
+      }
+      v.n++;
+    });
+    return T;
+  }
+  function cortaLista(L) { return listaY(L.length > 4 ? L.slice(0, 3).concat(L.length - 3 + ' más') : L); }
+  /* (segunda vuelta) LO QUE HACE CON LOS BREAKERS LO PEGADO, sacado de la cuenta del takeoff: los circuitos de la obra antes de pegar (`antes`), los de
+     ahora y los de lo pegado solo. Habla si suma otra cosa que la que sumaría solo. «No suma breaker» salía también cuando sí sumaba: la pegada va
+     para tres pisos (× Unidades) y la de aquí para uno. Y si el mismo circuito tiene aquí otros amperes u otros polos, dice los dos y cuál de ellos
+     cuenta el takeoff: el de la primera corrida, por el orden de las hojas. Devuelve [{ p: lo que pesa, t: la frase, ckt: 1 }…]
+     (Tercera vuelta) En la misma obra (`otra` = false) otro tramo del mismo circuito es lo normal, y calla. Solo habla si el breaker que se contaba
+     pasa a ser de otro tamaño: la pegada quedó en una hoja de antes, y lleva los amperes con que se copió */
+  function cktsPegados(antes, otra) {
+    var P = clipboard.items.filter(function (it) { return it.kind === 'area'; }).map(function (it) { return it.data; }), solas = circuitosDeCorridas(P), ahora = circuitosDeCorridas(corridasDeLaObra());
+    var pide = function (g) { return g && !g.spare ? g.mult : 0; }, brk = function (n) { return n + (n === 1 ? ' breaker' : ' breakers'); }, F = [], visto = {}, otro = {}, no = [], mas = [], spare = [], dif = [], gr = {};
+    P.forEach(function (a) {
+      var c = a.open && !a.propuesta && a.circ, N = c ? numsCirc(c).filter(function (n) { return n > 0; }) : [];
+      if (N.length) clavesDeCkt(a).forEach(function (k, i) {
+        if (visto[k]) return; visto[k] = 1;
+        var g = antes[k], pan = c.panel ? c.panel + '-' : '', t = pan + numsDeBreaker(c, N[i]).join('/'), d = pide(ahora[k]) - pide(g), aqui = g && tipoDeBreaker(g), suya = tipoDeBreaker(solas[k]), kG;
+        if (!otra) { if (!pide(g) || !pide(ahora[k]) || tipoDeBreaker(ahora[k]) === aqui) return; }
+        else if (!d) { (pide(g) ? no : spare).push(t); if (pide(g)) otro[k] = 1; }
+        else if (pide(g) || d !== pide(solas[k])) { mas.push({ t: t, d: d, m: ahora[k].mult, ya: pide(g) }); otro[k] = 1; }
+        if (!g || aqui === suya) return;
+        // («pasa a contar»: el que ya se contaba era otro. La pegada quedó en una hoja de antes)
+        var va = !pide(ahora[k]) ? '' : (pide(g) && tipoDeBreaker(ahora[k]) !== aqui ? ': el takeoff pasa a contar el ' : ': el takeoff cuenta el ') + tipoDeBreaker(ahora[k]);
+        otro[k] = 1; kG = [aqui, suya, va].join('|');
+        if (!gr[kG]) dif.push(gr[kG] = { aqui: aqui, suya: suya, va: va, L: [] });
+        gr[kG].L.push(pan + N[i]);
+      });
+    });
+    if (no.length) F.push({ p: 1, t: no.length === 1 ? 'el ckt ' + no[0] + ' ya está en esta obra: no suma breaker' : 'los ckts ' + cortaLista(no) + ' ya están en esta obra: no suman breaker' });
+    if (mas.length) F.push({ p: 1, t: mas.length === 1 ? 'el ckt ' + mas[0].t + ' ya está en esta obra, pero suma ' + brk(mas[0].d) + (mas[0].ya ? ' más' : '') + ': va para ' + mas[0].m + ' unidades'
+      : 'los ckts ' + cortaLista(mas.map(function (q) { return q.t; })) + ' ya están en esta obra, pero suman ' + brk(mas.reduce(function (s, q) { return s + q.d; }, 0)) + ' más: van para más unidades' });
+    dif.slice(0, 2).forEach(function (q) { F.push({ p: 1, t: (q.L.length === 1 ? 'el ckt ' + q.L[0] + (otra ? ' aquí es ' : ' era ') + q.aqui + ' y la pegada es ' + q.suya : 'los ckts ' + cortaLista(q.L) + (otra ? ' aquí son ' : ' eran ') + q.aqui + ' y las pegadas son ' + q.suya) + q.va }); });
+    if (dif.length > 2) F.push({ p: 2, t: 'y hay más ckts con otro breaker' });
+    otro = Object.keys(otro).length; if (otro) F.push({ p: 7, t: otro === 1 ? 'si es otro circuito, cámbiale el número en Propiedades' : 'si son otros circuitos, cámbiales el número en Propiedades' });
+    if (spare.length) F.push({ p: 2, t: spare.length === 1 ? 'el ckt ' + spare[0] + ' va en un «Breaker existente»: no suma breaker' : 'los ckts ' + cortaLista(spare) + ' van en un «Breaker existente»: no suman breaker' }, { p: 7, t: spare.length === 1 ? 'si aquí es nuevo, quítaselo en Propiedades' : 'si aquí son nuevos, quítaselo en Propiedades' });
+    F.forEach(function (q) { q.ckt = 1; });
+    return F;
+  }
+  /* EL CARTEL AL PEGAR: hasta cinco renglones en el iPad de pie; con más no se lee. Si no cabe todo se quedan las frases que más pesan en el dinero
+     (`p`, la que menos número tiene), en su orden, y dice que hay más. Y dura lo que se tarda en leerlo: eran seis segundos, dijera lo que dijera.
+     (Tercera vuelta) Si se queda fuera una de dinero (p 1 y 2), no entra ninguna que pese menos aunque quepa: parecía que ya estaba todo dicho. Y lo
+     de los circuitos no se ve en Count ▾: ahí manda a Materiales */
+  function avisoQueCabe(cls, t, D) {
+    var tope = 75 * Math.max(1, 5 - Math.ceil(t.length / 66)), n = 0, corte = 99, va = D.slice().sort(function (a, b) { return a.p - b.p || D.indexOf(a) - D.indexOf(b); }).filter(function (q) { var si = q.p <= corte && (!n || n + q.t.length <= tope); if (si) n += q.t.length + 3; else if (q.p < 3) corte = Math.min(corte, q.p); return si; });
+    var falta = D.filter(function (q) { return q.p < 7 && va.indexOf(q) < 0; });
+    var s = D.filter(function (q) { return va.indexOf(q) >= 0; }).map(function (q) { return q.t; }).concat(falta.length ? 'y más: míralo en ' + (falta.some(function (q) { return q.ckt; }) ? 'Materiales' : 'Count ▾') : []).join(' · ');
+    return { cls: cls, t: t, s: s, largo: t.length > 66 || s.length > 90, dura: Math.max(6000, Math.min(16000, 1500 + 60 * (t.length + s.length))) };
+  }
+  /* Qué se dice: primero lo que no se cuenta o no suma, y después a qué categorías fueron las marcas. null: no hay nada que decir. Si no, { cls, D: las
+     frases }. `antes` (con corridas): los circuitos que ya estaban aquí antes de pegar */
+  function avisoDeOtraObra(T, antes) {
+    var D = [], ojo = false, corta = cortaLista, vis = function (n) { return n + (n === 1 ? ' marca' : ' marcas'); }, di = function (p, t) { D.push({ p: p, t: t }); }, nomC = function (t) { return t.length > 30 ? t.slice(0, 29) + '…' : t; };
+    if (T.sin) { ojo = true; di(1, sinCatTxt(T.sin)); di(7, 'escógela en Propiedades, en «Cuenta como»'); }
+    if (antes) cktsPegados(antes, T.otra).forEach(function (q) { ojo = true; D.push(q); });
+    var P = T.van.filter(function (v) { return !v.c.tablero; }), B = P.filter(function (v) { return !v.nueva; }), N = P.filter(function (v) { return v.nueva; }), Q = T.van.filter(function (v) { return v.c.tablero; }), nomP = function (v) { return v.c.panel || v.c.nom; };
+    // un panel va una vez por hoja (ponPanel): las rutas salen de su primera marca, no de la pegada
+    var Q0 = Q.filter(function (v) { return state.counts.filter(function (q) { return q.cat === v.c.id; }).length > v.n; }), Q1 = Q.filter(function (v) { return !v.nueva && Q0.indexOf(v) < 0; }), Q2 = Q.filter(function (v) { return v.nueva; });
+    if (Q0.length) { ojo = true; di(2, Q0.length === 1 ? 'el panel ' + nomP(Q0[0]) + ' ya estaba en esta hoja: borra la marca que sobra' : 'los paneles ' + corta(Q0.map(nomP)) + ' ya estaban en esta hoja: borra las marcas que sobran'); }
+    if (B.length > 4) di(3, vis(B.reduce(function (n, v) { return n + v.n; }, 0)) + ' en ' + B.length + ' categorías de esta obra que se llaman igual');
+    else if (B.length) di(3, listaY(B.map(function (v, i) { return (i ? v.n : vis(v.n)) + ' en ' + nomC(v.c.nom); })));
+    if (N.length) di(3, (N.length === 1 ? 'categoría nueva: ' : 'categorías nuevas: ') + corta(N.map(function (v) { return nomC(v.c.nom) + ' (' + vis(v.n) + ')'; })));
+    if (Q1.length) di(8, Q1.length === 1 ? 'el panel ' + nomP(Q1[0]) + ' es el de esta obra' : 'los paneles ' + corta(Q1.map(nomP)) + ' son los de esta obra');
+    if (Q2.length) di(8, (Q2.length === 1 ? 'panel nuevo: ' : 'paneles nuevos: ') + corta(Q2.map(nomP)));
+    if (!T.otra && T.van.some(function (v) { return v.nueva; })) di(4, N.length + Q2.length === 1 ? 'la que tenía ya no está en esta obra' : 'las que tenían ya no están en esta obra');
+    // de lo que comparten varias, una sola frase: con una por categoría eran diez renglones. Si es de una, y hay más, delante va su nombre
+    var grupo = function (p, L, una, varias) { if (L.length === 1) di(p, (P.length > 1 ? '«' + nomC(L[0].c.nom) + '» ' : '') + una(L[0])); else if (L.length) di(p, varias(L)); };
+    var nombres = function (L, f, max) { var U = []; L.forEach(function (v) { var t = f(v); if (U.indexOf(t) < 0) U.push(t); }); return listaY(U.length > max ? U.slice(0, max).concat(U.length - max + ' más') : U); };
+    [true, false].forEach(function (otra) {
+      grupo(4, N.filter(function (v) { return v.ya && !!v.c.aparte === otra; }), function (v) { return v.ya > 1 ? 'aquí ya había ' + v.ya + ' con ese nombre' + (otra ? ': va en su propio renglón' : '') : 'aquí ya había otra con ese nombre' + (otra ? ', y es otra cosa' : ''); },
+        function (L) { return 'aquí ya había otras que se llaman ' + nombres(L, function (v) { return nomC(v.c.nom); }, 3) + (otra ? ', y son otra cosa' : ''); });
+    });
+    // las luces que aquí van de otra manera, contadas por marcas: «3 luces: aquí van solo labor, allá iban con material»
+    var DE = { labor: 'solo labor', precio: 'con material' }, luz = { labor: 0, precio: 0 }, m1, n1, n2;
+    P.forEach(function (v) { var m = luzModoDeCat(v.c); if (v.luz && m && m !== v.luz) luz[v.luz] += v.n; });
+    m1 = luz.precio >= luz.labor ? 'precio' : 'labor'; n1 = luz[m1]; n2 = luz.precio + luz.labor - n1;
+    if (n1) di(1, (n1 === 1 ? '1 luz: aquí va ' : n1 + ' luces: aquí van ') + DE[m1 === 'precio' ? 'labor' : 'precio'] + (T.otra ? ', allá ' : ', antes ') + (n1 === 1 ? 'iba ' : 'iban ') + DE[m1] + (n2 ? ', y ' + n2 + ' al revés' : ''));
+    if (T.otra) {
+      grupo(5, N.filter(function (v) { return v.c.receta; }), function (v) { return 'va con su receta «' + nomC(v.c.receta) + '»' + (v.c.recetaFull ? ', con su tubo y su cable' : ''); },
+        function (L) { return L.length + ' categorías van con su receta: ' + nombres(L, function (v) { return '«' + nomC(v.c.receta) + '»' + (v.c.recetaFull ? ' (con su tubo y su cable)' : ''); }, 2); });
+      grupo(6, N.filter(function (v) { return !v.c.receta && v.c.alias && v.c.alias !== v.c.nom; }), function (v) { return 'va al estimador como «' + nomC(v.c.alias) + '»'; },
+        function (L) { return L.length + ' categorías van al estimador con otro nombre: ' + nombres(L, function (v) { return '«' + nomC(v.c.alias) + '»'; }, 2); });
+    }
+    return D.length ? { cls: ojo ? 'ojo' : 'bien', D: D } : null;
+  }
   function pasteClip(at, forceOffset, sinUndo) {
     if (!clipboard) return;
+    // (F60) solo con Ctrl+V: duplicar, repetir y «Copiar desde» copian y pegan en el acto. Y si una hoja vieja viene mal escrita, se pega como siempre
+    var O = null, K = null, av = null;
+    if (forceOffset == null) try { O = originalesDeCopia(); K = siguenALaSuya(O); } catch (eK) { O = K = null; }
     if (!sinUndo) pushUndo();
+    // (F71. Duplicar y repetir ponen la copia detrás de la suya: no cambian qué breaker se cuenta)
+    var CT = catsAlPegar(), cktAntes = (CT.otra || forceOffset == null) && clipboard.items.some(function (it) { return it.data.circ; }) ? circuitosDeCorridas(corridasDeLaObra()) : null;
     // el mismo plano: no otro igual que se abrió después (el mismo archivo trae otro pdfId)
     var fC = clipboard.fondo, bP = state.bg, mismo = !!clipboard.hoja && clipboard.hoja === (state.sheets || [])[state.curSheet] && (fC ? !!bP && (fC.pdf || '') === (bP.pdfId || '') && esDeEstePlano(fC, senaDeFondo(bP)) : !bP), paredes = {};
     var dx, dy;
@@ -9400,7 +10094,7 @@
       d.id = uid();
       if (it.kind === 'opening') d.plano = paredes[d.wallId];        // va con su pared: con los pies que tenía ella
       else if (it.kind === 'wall') paredes[oldId] = d.plano;
-      piesDePegado(d, mismo);
+      piesDePegado(d, mismo, K); delete d.rescala;
       if (!mismo) delete d.ancla;
       if (it.kind === 'opening') delete d.plano;
       if (it.kind === 'wall') {
@@ -9411,7 +10105,7 @@
         d.wallId = wallMap[d.wallId];
         if (d.wallId) state.openings.push(d);
       } else if (it.kind === 'count') {
-        d.x += dx; d.y += dy;
+        d.x += dx; d.y += dy; if (CT.de[d.cat]) d.cat = CT.de[d.cat];
         state.counts.push(d); newRefs.push({ kind: 'count', id: d.id });
       } else if (it.kind === 'symbol' || it.kind === 'text') {
         d.x += dx; d.y += dy;
@@ -9441,12 +10135,21 @@
     });
     // (repaso de F52) con Ctrl+V se pone donde se señala; duplicar, repetir y «Copiar desde» cuentan desde el original, y se quedan con él
     if (forceOffset == null) acomoda(newRefs, mismo ? Math.hypot(dx, dy) : Infinity, true);
-    var nZ = zonasAlPegar(clipboard, dx, dy, newRefs);     // (N5)
+    var nZ = zonasAlPegar(clipboard, dx, dy, newRefs, K);     // (N5)
     sel = null;
     selGroup = newRefs.length > 1 ? newRefs : null;
     if (newRefs.length === 1) sel = newRefs[0];
     refresh();
-    if (nZ) setHint('✔ Pegado con ' + nZ + (nZ === 1 ? ' recuadro de zona' : ' recuadros de zona') + ' · Ctrl+Z lo quita todo');
+    try { av = O && avisoDePegado(O, K, newRefs); } catch (eA) { }
+    var conZ = nZ + (nZ === 1 ? ' recuadro de zona' : ' recuadros de zona') + ' · Ctrl+Z lo quita todo', deC = avisoDeOtraObra(CT, cktAntes), frases = deC ? deC.D : [];
+    if (av) av = avisoQueCabe(av.cls === 'ojo' || !deC ? av.cls : deC.cls, av.t, (av.s ? [{ p: 1, t: av.s }] : []).concat(frases));
+    else if (deC) av = avisoQueCabe(deC.cls, frases[0].t.charAt(0).toUpperCase() + frases[0].t.slice(1), frases.slice(1));
+    /* (F60) en el cartel y en la barra. Con un trazo a medias, solo en la barra: el aviso ocupaba el cartel seis segundos, y ahí están «Terminar» y
+       «Cancelar» */
+    if (av) { if (!drawing) ponAviso(av); setHint((av.cls === 'bien' ? '✔ ' : '⚠ ') + av.t + (av.s ? ' · ' + av.s : '') + (nZ ? ' · con ' + conZ : '')); }
+    else if (nZ) setHint('✔ Pegado con ' + conZ);
+    // (F71) una luz en una obra que no ha dicho si van con material o solo labor: se pregunta, como al contar la primera
+    var luzSin = !drawing && CT.van.filter(function (v) { return esCatLuz(v.c) && !luzModoDeCat(v.c); })[0]; if (luzSin) lucesPregunta(null, 'pegaste «' + luzSin.c.nom + '»');
   }
 
   // girar la pieza seleccionada completa (para armar el rompecabezas):
@@ -10796,7 +11499,7 @@
           lstN.map(function (q, i) {
             return '<input class="prCircN ckNum" data-i="' + i + '" type="number" inputmode="numeric" min="1" max="84" value="' + esc(String(q || '')) + '" title="Número del circuito ' + (i + 1) + ' de los ' + nCk + ' que van por este tubo">';
           }).join('') +
-          '<button id="prCircSig" class="small" title="Pasar al siguiente circuito libre del plano">› sig.</button></span></div>';
+          '<button id="prCircSig" class="small" title="Pasar al siguiente circuito libre de ese panel, mirando todas las hojas">› sig.</button></span></div>';
         html += '<div class="row"><label>Cuarto / carga</label><input id="prCircDesc" value="' + esc(c.desc || '') + '" placeholder="Master bedroom, Range, A/C…"></div>';
         html += filasCircuitoNEC(c);
         html += '<div class="row"><label>Breaker</label><select id="prCircAmps">' + BREAKERS.map(function (am) {
@@ -10886,8 +11589,9 @@
             return '<option value="' + c9[0] + '"' + (copingDe(e) === parseFloat(c9[0]) ? ' selected' : '') + '>' + c9[1] + '</option>';
           }).join('') + '</select></div>';
       }
-      html += '<div class="row"><label>Line</label><select id="prAreaLine">' +
-        opcionesLinea(e.lineStyle || 'solid') + '</select></div>';
+      html += '<div class="row"' + (esCorridaORuta(e) ? ' title="LED, 0-10V y alarma no salen aquí: se cobran por pie, y esto ya va como corrida. Trázalos en su propia línea"' : '') + '><label>Line</label><select id="prAreaLine">' +
+        opcionesLinea(e.lineStyle || 'solid', e) + '</select></div>';
+      if (cobraDoble(e)) html += '<div class="small" style="color:#a33">⚠ Va dos veces al takeoff: como corrida y como ' + esc(porPieDe(e.lineStyle)) + ' por pie. Ponle otra línea aquí, o «Cobrar solo la corrida» en Materiales.</div>';
       if (e.lineStyle === 'cloud') {
         html += '<div class="row"><label>Vuelta</label><select id="prCloudArc">' +
           Object.keys(CLOUD_ARCS).map(function (k) {
@@ -11240,6 +11944,7 @@
       var et2 = findSel(); if (!et2) return;
       pushUndo(); et2.open = true; et2.pattern = 'none'; et2.rc = 0;
       if (et2.med) et2.med = 'rec';
+      if (cobraDoble(et2)) et2.lineStyle = rayaDeCorrida(et2);      // (F61) era una corrida y vuelve a serlo: con la raya de LED que se le puso cerrada iba dos veces
       refresh(); showProps();
       setHint('Abierto — ahora es una polilínea (' + fmtFtIn(polyPerim(et2.pts, true)) + ')');
     });
@@ -11260,7 +11965,10 @@
     on('prTramo', 'change', function (n) { pushUndo(); var est0 = LINE_STYLES[e.lineStyle] || {}; if (+n.value === est0.pieza) delete e.tramo; else e.tramo = +n.value; refresh(); showProps(); });
     on('prCloudArc', 'change', function (n) { pushUndo(); e.arco = CLOUD_ARCS[n.value] ? n.value : 'media'; curCloudArc = e.arco; refresh(); });
     on('prAreaLine', 'change', function (n) {
-      pushUndo(); e.lineStyle = n.value; curLineStyle = n.value; siSeCobra(e);
+      var corr = esCorridaORuta(e);
+      if (corr && porPieDe(n.value)) { showProps(); return; }      // (F61) la lista no lo ofrece
+      // (F61) la raya de una corrida no decide con cuál sale la próxima línea: midiendo cable de alarma, la siguiente ya no se cobraba
+      pushUndo(); e.lineStyle = n.value; if (!corr) curLineStyle = n.value; siSeCobra(e);
       refresh(); showProps();   // la fila Rótulo aparece o se va segun el estilo
     });
     $$('#prColorRow .sw').forEach(function (sw) {
@@ -11333,14 +12041,13 @@
         if (i === 0) for (var j = 1; j < lista.length; j++) lista[j] = 0;
         et.circ.nums = lista;
         if (lista[0]) et.circ.num = lista[0];
-        sincronizaNums(et.circ, et.id); recuerdaCirc(et.circ); refresh(); showProps();
+        sincronizaNums(et.circ, et.id, true); recuerdaCirc(et.circ); refresh(); showProps();
       });
     });
     on('prCircSig', 'click', function () {
       var et = findSel(); if (!et || !et.circ) return;
       pushUndo();
-      var k = Math.max(1, +et.circ.ckts || 1), lista = [], desde = +et.circ.num || 0;
-      for (var i = 0; i < k; i++) { desde = proximoCircLibre(desde, et.id); lista.push(desde); }
+      var lista = siguientesCkts(et.circ, et.id);
       et.circ.nums = lista; et.circ.num = lista[0];
       sincronizaNums(et.circ, et.id); recuerdaCirc(et.circ); refresh(); showProps();
       setHint('Este tramo pasa al ckt ' + lista.join(', ') + ' — las próximas corridas salen con ese');
@@ -11993,15 +12700,15 @@
       return dentro.length > 1 && dentro.every(function (s) { return ids[s[0]]; });
     });
   }
-  // lo recién pegado ya está en la hoja; `refs`, lo pegado en el orden del portapapeles (sin las aberturas). Devuelve cuántos recuadros puso
-  function zonasAlPegar(clip, dx, dy, refs) {
+  // lo recién pegado ya está en la hoja; `refs`, lo pegado en el orden del portapapeles (sin las aberturas); K, lo que sigue a su original (F60). Devuelve cuántos recuadros puso
+  function zonasAlPegar(clip, dx, dy, refs, K) {
     var n = 0, its = clip.items.filter(function (it) { return it.kind !== 'opening'; }), cz = null, van = Object.create(null);
     var otra = clip.zHoja !== (state.sheets || [])[state.curSheet];
     var an = (refs.map(entityOf).filter(function (e) { return e && e.ancla && e.plano > 0; })[0] || {}).ancla;      // lo pegado va junto por su centro (acomoda)
     if (zonasProy().length && clip.zRects && otra) clip.zRects.forEach(function (r) {
       van[r.z] = 1;
       var q = { id: uid(), z: r.z, x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1, plano: r.plano };
-      piesDePegado(q, false);      // (F52) como lo suyo: si venía de un plano sin escala cambia de tamaño igual, y queda del mismo dueño
+      piesDePegado(q, false, K);      // (F52) como lo suyo: si venía de un plano sin escala cambia de tamaño igual, y queda del mismo dueño. (F60) Y si lo suyo sigue a la original, crece con ello
       if (an && q.plano > 0) q.ancla = an;      // y al ponerle la escala al plano va con su grupo, sin estirarse: antes se achicaba con el plano y lo pegado se salía
       q.x0 += dx; q.y0 += dy; q.x1 += dx; q.y1 += dy;
       if (!zonaPorId(r.z) || zonaRectsHoja().some(function (o) { return o.z === q.z && Math.abs(o.x0 - q.x0) + Math.abs(o.y0 - q.y0) + Math.abs(o.x1 - q.x1) + Math.abs(o.y1 - q.y1) < 4; })) return;
@@ -12605,15 +13312,42 @@
   /* Si no hay ninguna categoría todavía, se crea una en el acto: contar no
      puede empezar con un formulario. Se llama "Conteo 1" y se renombra
      cuando quiera desde el ▾ o desde Propiedades. */
-  var catPrevio = null;   // a la que se vuelve después de colocar un panel
+  /* (24/12/2026) COLOCAR UN PANEL NO ES CONTAR. «colocar», en Rutas, dejaba el panel como categoría activa; pero un panel no puede ser la
+     activa (E30, abajo), y el toque ponía la primera que hubiera: un tomacorriente que nadie contó, y el panel sin poner. Ahora el panel
+     que se va a poner va aparte, y la categoría que se está contando no se toca. Vale para UN toque: lo quita ponerlo, cualquier herramienta
+     (setTool) o escoger otra categoría. Con lo mismo, el panel escogido en Count ▾ y el guardado en Mi cofre. */
+  /* (24/12/2026, tercera ronda) LO QUE SE IBA A PONER NO SE CAMBIA POR OTRA COSA. Deshacer, o Rehacer, se lleva la categoría del panel (al
+     crearla no se mete un paso), y el toque volvía a contar un tomacorriente. El panel se guarda entero: si su categoría ya no está, se
+     repone, y es él. Y al revés, si algo ya no se puede poner (es de otra obra, se borró, se deshizo) no se pone nada y se dice: con la
+     categoría que se estaba contando pasaba lo mismo, el toque caía en la primera que hubiera. */
+  var panelPorPoner = null;      // { id: su categoría, cat: una copia, gen y obra: de qué obra es }
+  var contada = null;            // la categoría con la que se entró a Count, para decir su nombre si desaparece
+  function armaPanel(cat) {
+    if (esTablero(catCount(catActiva))) catActiva = null;
+    setTool('count'); panelPorPoner = { id: cat.id, cat: JSON.parse(JSON.stringify(cat)), gen: genProyecto, obra: idProyecto() };
+    refreshCounts(); pintaOpciones(tool);
+    setHint('Toca en el plano dónde está el panel «' + cat.panel + '» · Esc para salir');
+  }
+  // el panel que pone el próximo toque; si su categoría no está en la obra, la copia (countDown la repone). null: no hay, o era de otra obra
+  function catPorPoner() {
+    var P = tool === 'count' && panelPorPoner, c = P && catCount(P.id);
+    if (!P || c && c.tablero) return c || null;
+    if (P.gen !== genProyecto && !(P.obra && P.obra === idProyecto())) return null;      // (la misma obra, traída de la nube, sí)
+    return catTablero(P.cat.panel, false) || P.cat;
+  }
+  // ¿lo que se estaba contando ya no está en la obra? Se sigue en Count por si «Rehacer» lo trae, pero no se cuenta nada
+  function catPerdida() { return !!catActiva && !catCount(catActiva); }
+  function noSePone(t, s) { setTool('select'); setHint('⚠ ' + t + ': ' + s); ponAviso({ cls: 'ojo', t: t, s: s }); }
   function catActivaSegura() {
     var c = catActiva ? catCount(catActiva) : null;
     // (E30) un «⚡ PANEL» no es una pieza que se cuenta: ni por defecto, ni como activa heredada
     if (c && c.tablero) c = null;
-    if (!c) c = catsCount().filter(function (k) { return !k.tablero; })[0] || nuevaCatCount('');
+    if (!c) c = catDeSalida() || nuevaCatCount('');
     catActiva = c.id;
     return c;
   }
+  // la que se cuenta si no se ha escogido ninguna: la primera que no sea un panel (null: no hay). La misma aquí, en setTool y en el botón
+  function catDeSalida() { return catsCount().filter(function (k) { return !k.tablero; })[0] || null; }
 
   /* --- el dibujo de una marca --- */
   function countFormaPath(forma, x, y, r) {
@@ -12709,7 +13443,10 @@
 
   /* --- colocar una marca --- */
   function countDown(p) {
-    var ct = catActivaSegura();
+    var panel = catPorPoner();
+    if (panelPorPoner && !panel) { noSePone('El panel «' + panelPorPoner.cat.panel + '» era de otra obra', 'no se puso nada'); return; }
+    if (!panel && catPerdida()) { noSePone(contada && contada.id === catActiva ? '«' + contada.nom + '» ya no está en esta obra' : 'Lo que contabas ya no está en esta obra', 'no se contó nada. Escoge qué contar en Count ▾'); return; }
+    var ct = panel || catActivaSegura();
     var x = Math.round(p[0]), y = Math.round(p[1]);
     // mismo cuidado que al colocar símbolos: el segundo clic de un doble clic
     // metía una marca gemela debajo y el total salía inflado
@@ -12718,32 +13455,30 @@
       setHint('⚠ La capa Count está apagada: enciéndela en Plano y capas → Capas para ver lo que marcas'); abreGrupo('capas');
       return;
     }
+    if (panel && !catCount(panel.id)) catsCount().push(panel);      // antes del paso, como al pedirlo: Ctrl+Z quita la marca y deja el panel
     pushUndo();
+    if (panel) { ponPanel(panel, x, y); return; }
     var cM = { id: uid(), x: x, y: y, cat: ct.id };
     estampaCofre('count', cM);
     cM.cat = ct.id;                    // la categoría activa manda, no la del cofre
     state.counts.push(cM);
-    if (esCatLuz(ct) && !luzModoDeCat(ct)) lucesPregunta(null, 'estás contando «' + ct.nom + '»');   // (v35.Y) la primera luz del proyecto
+    if (esCatLuz(ct) && !luzModoDeCat(ct)) alLevantar(function () { lucesPregunta(null, 'estás contando «' + ct.nom + '»'); });   // (v35.Y) la primera luz del proyecto
     renderConteo(); refreshCounts();
-    /* (21/09, verificación) UN PANEL SE COLOCA UNA VEZ. Tras «colocar» el
-       NHI, la categoría activa es la del tablero: el siguiente toque en el
-       plano metía otro «⚡ PANEL NHI» —que no se cotiza ni se cuenta— en vez
-       del receptáculo que Edgar creía estar marcando. Puesta la marca, se
-       vuelve a la categoría de antes y se sale de Count. */
-    if (ct.tablero) {
-      catActiva = catPrevio && catCount(catPrevio) ? catPrevio : (catsCount().filter(function (k) { return !k.tablero; })[0] || {}).id || null;
-      catPrevio = null;
-      refreshCounts(); setTool('select');
-      if (typeof pintaRutasSiAbierto === 'function') pintaRutasSiAbierto();
-      setHint('✔ ' + ct.panel + ' colocado — muévelo si hace falta; las rutas ya pueden salir de aquí');
-      return;
-    }
     if (typeof pintaRutasSiAbierto === 'function') pintaRutasSiAbierto();   // el panel Rutas ve el ckt nuevo
     var hj = conteoDeHoja()[ct.id] || 0, pr = conteoDelProyecto()[ct.id] || 0, enZ = '';
     if (zonasProy().length) { var czM = zonasDeFuente(state, zonaDeHojaAbierta()); enZ = zonaDePunto(czM.rects, czM.hoja, x, y); enZ = enZ === ZONA_SIN ? ' · sin zona' : ' · en «' + nomDeZona(enZ) + '»'; }   // (N5) dónde cayó
     setHint('✔ ' + ct.nom + enZ + ' — ' + hj + ' en esta hoja' +
       ((state.sheets || []).length > 1 ? ' · ' + pr + ' en todo el set' : '') +
       ' · toca otro, o Esc para salir');
+  }
+  /* (21/09, verificación) UN PANEL SE COLOCA UNA VEZ: puesto, se sale de Count, y el siguiente toque no pone otro. Es uno por hoja (las rutas
+     salen de su marca): si ya estaba, se corre a donde se tocó. */
+  function ponPanel(ct, x, y) {
+    var ya = state.counts.filter(function (q) { return q.cat === ct.id; })[0];
+    if (ya) { ya.x = x; ya.y = y; } else state.counts.push({ id: uid(), x: x, y: y, cat: ct.id });
+    renderConteo(); refreshCounts(); setTool('select');
+    if (typeof pintaRutasSiAbierto === 'function') pintaRutasSiAbierto();
+    setHint('✔ ' + ct.panel + (ya ? ' ya estaba en esta hoja: se corrió aquí' : ' colocado — muévelo si hace falta') + '; las rutas ya pueden salir de aquí');
   }
 
   /* --- gestión de categorías --- */
@@ -12810,15 +13545,18 @@
     });
   }
   window.__catListaDbg = categoriasDesdeLista;
-  function renombraCat(id) {
+  // `cual` (cosasDeCats): cuál es, de las que se llaman igual · `antes`: se iba a mandar al estimador
+  function renombraCat(id, cual, antes) {
     var c = catCount(id); if (!c) return;
-    uiPrompt('Nombre de la categoría', c.nom, function (v) {
+    uiPrompt('Nombre de la categoría' + (cual ? ' (' + cual + ')\n\nEl estimador busca el precio por el nombre: ponle uno de tu catálogo, o dile después a qué ítem va en Count ▾ → Más…' : ''), c.nom, function (v) {
       if (v == null) return;
       pushUndo();
       c.nom = String(v).trim().slice(0, 60) || c.nom;
+      if (cual) setHint('✔ Ahora se llama «' + c.nom + '»' + (antes ? ' · el takeoff NO se envió: vuelve a tocar «Al estimador»' : ' · si ese nombre no es de tu catálogo, dile a qué ítem va: Count ▾ → Más… · Ctrl+Z lo deshace'));
       // (E30) un panel renombrado sigue siendo un panel: su clave cambia con él y conserva el prefijo
       if (c.tablero) { c.panel = nombreTablero(c.nom) || c.panel; if (!RE_TABLERO_PREFIJO.test(c.nom)) c.nom = (TABLERO_PREFIJOS[c.tipo] || TABLERO_PREFIJO) + c.panel; }
       refresh(); refreshCounts();
+      if (cual && antes && !drawing) ponAviso({ cls: 'ojo', t: 'Ahora se llama «' + c.nom + '»', s: 'el takeoff NO se envió: vuelve a tocar «Al estimador»' });   // en el iPad de pie la barra de abajo se corta antes de decirlo
     });
   }
   /* A QUÉ ÍTEM DEL CATÁLOGO VA ESTA CATEGORÍA (Edgar, 16/09).
@@ -12906,7 +13644,7 @@
       }
       state.countCats = catsCount().filter(function (q) { return q.id !== c.id; });
       quitaMarcasDeCat(c.id);
-      if (catActiva === c.id) catActiva = null;
+      if (catActiva === c.id && tool !== 'count') catActiva = null;      // (contándola: el toque dice que ya no está, y no cuenta otra)
       n++;
     });
     if (n) { refresh(); refreshCounts(); scheduleAutosave(); }
@@ -13018,14 +13756,16 @@
       (otras > 0 ? '.\n\nOJO: en otras hojas quedan ' + otras + ' marca(s) de esta categoría. Esas NO se borran aquí; se van a ver en gris como "(categoría borrada)" hasta que abras esa hoja y las quites.' : '.'),
       function (ok) {
         if (!ok) return;
+        var contaba = tool === 'count' && catActiva === id && !panelPorPoner;      // el próximo toque se iba a otra categoría
         pushUndo();
         state.counts = state.counts.filter(function (q) { return q.cat !== id; });
         state.countCats = catsCount().filter(function (q) { return q.id !== id; });
         if (catActiva === id) catActiva = null;
+        if (contaba) setTool('select');
         // lo que quedaba seleccionado de esa categoría ya no existe
         ponSel(selRefs());
         refresh(); refreshCounts();
-        setHint('Categoría "' + c.nom + '" borrada' + (otras > 0 ? ' — quedan ' + otras + ' marca(s) suyas en otras hojas' : ''));
+        setHint('Categoría "' + c.nom + '" borrada' + (otras > 0 ? ' — quedan ' + otras + ' marca(s) suyas en otras hojas' : '') + (contaba ? ' · para seguir contando, escoge otra en Count ▾' : ''));
       });
   }
   function marcaCatEnHoja(id) {
@@ -13223,6 +13963,195 @@
     suma(state.areas, true, z ? zonasDeFuente(state, zonaDeHojaAbierta()) : null);
     return Object.keys(m).map(function (k) { var r = m[k]; r.hojaFt = Math.ceil(r.hojaFt / 12); r.setFt = Math.ceil(r.setFt / 12); return r; });
   }
+  /* (F61, 23/12/2026) LAS OBRAS QUE YA TRAEN UNA CORRIDA ASÍ (cobraDoble). El total NO cambia solo: ese número ya se pudo mandar. Lo
+     dicen Materiales, arriba de todo, y el aviso de antes de mandar al estimador; y él decide.
+     Las líneas que se cobran por pie de cada hoja, con sus marcas y sus corridas: de las cerradas se guardan mientras no cambien, que esto corre en
+     cada refresh. */
+  var porPieDeHoja = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function lineasPorPie(i) {
+    var es = function (a) { return !!a && !!porPieDe(a.lineStyle) && Array.isArray(a.pts) && a.pts.length > 1; }, sh = (state.sheets || [])[i], g;
+    if (i === state.curSheet) return { areas: state.areas.filter(es), zonaRects: state.zonaRects, counts: state.counts };
+    if (!sh || typeof sh.data !== 'string') return { areas: [], counts: [], corridas: [] };
+    g = porPieDeHoja && porPieDeHoja.get(sh);
+    if (!g || g.txt !== sh.data) {
+      g = { txt: sh.data, d: { areas: [], counts: [], corridas: [] } };
+      try { var o = JSON.parse(sh.data), aO = o && Array.isArray(o.areas) ? o.areas : []; if (o) g.d = { areas: aO.filter(es), zonaRects: o.zonaRects, counts: Array.isArray(o.counts) ? o.counts : [], corridas: aO.filter(function (a) { return !!a && !!a.open && !!a.circ; }) }; } catch (e) {}      // una hoja dañada no entra en el total
+      if (porPieDeHoja) porPieDeHoja.set(sh, g);
+    }
+    return g.d;
+  }
+  /* { L: [{ hoja, id }…] en el orden del set, hojas, txt: 'LED Strip 69 FT' }, con la misma cuenta y el mismo redondeo que el takeoff: lo que
+     dice es lo que baja el total. soloHoja y z, como en el takeoff: solo la hoja abierta, solo una zona. */
+  function corridasDobles(soloHoja, z) {
+    var r = { L: [], hojas: [], txt: '' }, m = {};
+    (state.sheets || []).forEach(function (sh, i) {
+      if (soloHoja && i !== state.curSheet) return;
+      var d = lineasPorPie(i), cz = z ? zonasDeFuente(d, sh && sh.zona) : null;
+      d.areas.forEach(function (a) {
+        var est = LINE_STYLES[a.lineStyle], L = polyPerim(a.pts, a.open), doble = cobraDoble(a);
+        if (L < 1 || cz && zonaDeLineaVista(cz, a) !== z) return;
+        var q = m[a.lineStyle] || (m[a.lineStyle] = { nom: est.ft.replace(/ Light$/, ''), pieza: est.pieza, todo: 0, va: 0, dobles: 0 }), n = est.pieza ? Math.ceil(L / 12 / (+a.tramo || est.pieza)) : L;
+        q.todo += n; if (!doble) { q.va += n; return; }
+        q.dobles++; r.L.push({ hoja: i, id: a.id }); if (r.hojas.indexOf(i) < 0) r.hojas.push(i);
+      });
+    });
+    r.txt = Object.keys(m).filter(function (k) { return m[k].dobles; }).map(function (k) {
+      var q = m[k]; return q.nom + ' ' + (q.pieza ? q.todo - q.va + (q.todo - q.va === 1 ? ' luminaria' : ' luminarias') : Math.ceil(q.todo / 12) - Math.ceil(q.va / 12) + ' FT');
+    }).join(', ');
+    return r;
+  }
+  function doblesTxt(D) { var n = D.L.length; return n + (n === 1 ? ' corrida se cobra' : ' corridas se cobran') + ' también por pie (' + D.txt + ')'; }
+  function doblesHtml() {
+    var D = corridasDobles(), n = D.L.length; if (!n) return '';
+    return '<tr class="dobleAviso"><td colspan="2"><b>⚠ ' + esc(doblesTxt(D)) + '</b>' + ((state.sheets || []).length > 1 ? ' <span class="muted small">en ' + esc(listaY(D.hojas.map(notasHojaNom))) + '</span>' : '') +
+      '<div><button type="button" id="dobleVer" title="Te lleva a la primera; tócalo otra vez para la siguiente">' + (n === 1 ? 'Verla' : 'Verlas') + '</button>' +
+      '<button type="button" id="dobleSolo" title="Vuelven a su raya de corrida o de ruta, en todas las hojas: el tubo y el cable siguen, y dejan de cobrarse además por pie. Ctrl+Z lo deshace">Cobrar solo la corrida</button></div></td></tr>';
+  }
+  /* (F71, 24/12/2026) LAS MARCAS SIN CATEGORÍA: las que se pegaron de otra obra antes de este arreglo, y las que quedaron en otra hoja al borrar la
+     suya. Se ven en gris y el takeoff no las suma. Materiales lo dice arriba de todo, y «Verlas» las escoge juntas, hoja por hoja: con «Cuenta
+     como», en Propiedades, pasan a una. Aquí no se adivina de cuál eran: la marca solo guardó un número. */
+  function sinCatTxt(n) { return n === 1 ? '1 marca sin categoría: no se cuenta' : n + ' marcas sin categoría: no se cuentan'; }
+  // `z` y `soloHoja`, como en el takeoff: solo las de esa zona, solo las de la hoja abierta (para avisar antes de mandar: avisaAntes)
+  function sinCatDeHoja(i, z) {
+    var d = lineasPorPie(i), cz = z ? zonasDeFuente(d, (state.sheets[i] || {}).zona) : null;
+    return d.counts.filter(function (q) { return q && !catCount(q.cat) && !(cz && zonaDePunto(cz.rects, cz.hoja, q.x, q.y) !== z); });
+  }
+  function hojasSinCat(soloHoja, z) { return (state.sheets || []).map(function (sh, i) { return { hoja: i, n: soloHoja && i !== state.curSheet ? 0 : sinCatDeHoja(i, z).length }; }).filter(function (q) { return q.n; }); }
+  function sinCatHtml() {
+    var H = hojasSinCat(), n = H.reduce(function (a, q) { return a + q.n; }, 0); if (!n) return '';
+    return '<tr class="dobleAviso sinCat"><td colspan="2"><b>⚠ ' + sinCatTxt(n) + '</b>' + (state.sheets.length > 1 ? ' <span class="muted small">' + esc(sinCatDonde(H).trim()) + '</span>' : '') +
+      '<div><button type="button" id="sinCatVer" title="Las escoge en el plano, para decir en Propiedades («Cuenta como») de qué son, o borrarlas' + (H.length > 1 ? '. Tócalo otra vez para las de la hoja siguiente' : '') + '">' + (n === 1 ? 'Verla' : 'Verlas') + '</button></div></td></tr>';
+  }
+  function sinCatVer(soloHoja, z) {
+    var H = hojasSinCat(soloHoja, z).map(function (q) { return q.hoja; }), L = sinCatDeHoja(state.curSheet, z), S = selRefs(), i = state.curSheet, n; if (!H.length) return;
+    // si las de esta hoja ya están escogidas, la hoja siguiente
+    if (!L.length || S.length === L.length && S.every(function (r) { return r.kind === 'count' && L.some(function (q) { return q.id === r.id; }); })) i = H.filter(function (h) { return h > state.curSheet; }).concat(H)[0];
+    if (!vaAVer(i)) return;
+    S = sinCatDeHoja(i, z).map(function (q) { return { kind: 'count', id: q.id }; }); n = S.length; L = refsBBox(S);
+    enciendeCapa('count', 'Count'); escogeDesdePanel(); apartaGaveta(); if (L) centraEn(L.cx, L.cy); ponSel(S);
+    setHint((n === 1 ? 'Esta marca no tiene categoría: dile de qué es' : 'Estas ' + n + ' marcas no tienen categoría: diles de qué son') + ' en Propiedades, en «Cuenta como», o Supr ' + (n === 1 ? 'la borra' : 'las borra'));
+    // (en el iPad de pie la barra lo cortaba antes de llegar a lo que hay que hacer)
+    if (!drawing) ponAviso({ cls: 'ojo', t: (n === 1 ? 'Dile de qué es: ' : 'Diles de qué son: ') + (isTouch ? '⚙' : 'Propiedades') + ' → «Cuenta como»', s: (n === 1 ? 'esta marca no tiene categoría y no se cuenta' : 'estas ' + n + ' marcas no tienen categoría y no se cuentan') + (isTouch ? '' : '. Supr ' + (n === 1 ? 'la borra' : 'las borra')), dura: 9000 });
+  }
+  /* (24/12/2026, tercera vuelta de F71) LO QUE HAY QUE MIRAR DE LAS CATEGORÍAS: lo dicen Materiales, arriba, y el cuadro de antes de mandar. No cambia
+     ningún número; él decide.
+       · Dos que se llaman igual y son cosas distintas (la luz nueva y la de demolición) van en un solo renglón, con la partida de la última: 5 luces a
+         $0 y 3 de demolición salían como 8 en 01-DEMO, a $45. Las que van `aparte` o por su receta no se juntan.
+       · En una obra solo labor, la que por su nombre es una luz pero no tiene partida de luces va con su precio.
+     `soloHoja` y `z`, como en el takeoff. De cada categoría, `n`: lo que tiene en lo que se cuenta, con lo puesto a mano; `hay`: si tiene algo en
+     cualquier zona, porque la partida de un renglón es la del total */
+  function marcasPorCat(soloHoja, z) {
+    var M = { n: Object.create(null), hay: Object.create(null) }, mas = function (id, n, aqui) { M.hay[id] = 1; if (aqui) M.n[id] = (M.n[id] || 0) + n; };
+    (state.sheets || []).forEach(function (sh, i) {
+      if (soloHoja && i !== state.curSheet) return;
+      var d = lineasPorPie(i), cz = z ? zonasDeFuente(d, sh && sh.zona) : null;
+      d.counts.forEach(function (q) { if (q && q.cat) mas(q.cat, 1, !cz || zonaDePunto(cz.rects, cz.hoja, q.x, q.y) === z); });
+    });
+    catsCount().forEach(function (c) { if (c.manual > 0 && !c.tablero) mas(c.id, c.manual, zonaConMano(z)); });
+    return M;
+  }
+  // ¿se llama como una luz y no lo es para el takeoff? No si es demolición, si él ya dijo «con material», ni si su receta no trae la luminaria
+  function luzSinPartida(c) {
+    return !c.tablero && !esCatLuz(c) && !esCatDemo(c) && c.luzModo !== 'precio' && esLuminaria(c.item || c.alias || c.nom) && !(c.receta && /SOLO INSTALACI|DEMO|RETIR|REMO/i.test(c.receta));
+  }
+  /* { juntas: [{ L: las del renglón, va: la que pone la partida }], luces: [{ nom, ids, otra: cuántas son, si alguna sí la tiene, bien: ¿va
+     como luz por la otra?}] }. Si lo único que separa a dos del mismo nombre es que a una le falta la partida de luces, se dice eso y no lo otro: se
+     arregla con la partida, no con el nombre */
+  function avisosDeCats(soloHoja, z) {
+    var M = marcasPorCat(soloHoja, z), R = Object.create(null), A = { juntas: [], luces: [] }, labor = lucesModo() === 'labor', tiene = function (c) { return M.n[c.id] > 0; };
+    catsCount().forEach(function (c) {
+      var k = M.hay[c.id] ? claveRenglon(c) : '';
+      if (k) (R[k] = R[k] || []).push(c);
+      else if (labor && c.receta && tiene(c) && luzSinPartida(c)) A.luces.push({ nom: c.nom, ids: [c.id] });
+    });
+    Object.keys(R).forEach(function (k) {
+      var L = R[k], va = L[L.length - 1], bien = esCatLuz(va), sin = labor && (bien || luzSinPartida(va)) ? L.filter(luzSinPartida) : [];
+      var que = function (c) { return sin.indexOf(c) >= 0 ? 'luz|' + claseDeCat(c).split('|')[1] + '|11-LIGHT' : claseDeCat(c) + '|' + codigoDeCat(c); };
+      if ((bien ? sin : sin.length ? L : []).some(tiene)) A.luces.push({ nom: va.nom, ids: sin.map(function (c) { return c.id; }), otra: L.some(esCatLuz) && L.filter(esCatLuz).length + sin.length, bien: bien });
+      if (L.some(function (c) { return tiene(c) && que(c) !== que(va); })) A.juntas.push({ L: L, va: va });
+    });
+    A.luces.sort(function (a, b) { return catsCount().indexOf(catCount(a.ids[0])) - catsCount().indexOf(catCount(b.ids[0])); });      // en el orden de la lista
+    return A;
+  }
+  function sinRepetir(L) { return L.filter(function (x, i) { return L.indexOf(x) === i; }); }
+  /* Lo mismo, dicho: [{ h: lo que pasa, r: lo demás, b: su botón, tip, va(¿antes de mandar?), luz: ¿es una luz que va con su precio?}…]. El nombre separa solo a la que va
+     al estimador con el suyo; la que va con el de un ítem (las de la biblioteca) se separa cambiándole el ítem */
+  function cosasDeCats(soloHoja, z) {
+    var A = avisosDeCats(soloHoja, z), C = A.juntas.slice(0, 3).map(function (q) {
+      var L = q.L, cl = function (c) { return claseDeCat(c).split('|'); }, uni = function (c) { return { EA: 'piezas', FT: 'pies' }[cl(c)[1]] || cl(c)[1]; }, noms = sinRepetir(L.map(function (c) { return c.nom; })), cods = sinRepetir(L.map(codigoDeCat)), unis = sinRepetir(L.map(uni));
+      var de = function (c) { return cods.length > 1 ? codigoDeCat(c) : unis.length > 1 ? uni(c) : { demo: 'demolición', luz: 'luz' }[cl(c)[0]] || 'pieza'; }, cuantas = function (c) { return L.filter(function (k) { return de(k) === de(c); }).length; };
+      // a cuál: la que no tiene otra como ella en el renglón, y mejor la de demolición, o la que no tiene partida
+      var orden = L.slice().sort(function (a, b) { return cuantas(a) - cuantas(b) || esCatDemo(b) - esCatDemo(a) || !!a.codigo - !!b.codigo || L.indexOf(b) - L.indexOf(a); }), libres = orden.filter(function (c) { return !c.alias; }), x = libres[0] || orden[0], cual = noms.length > 1 ? '«' + x.nom + '»' : (cods.length < 2 && unis.length > 1 ? 'la que va en ' : 'la de ') + de(x);
+      return {
+        h: (noms.length > 1 ? cortaLista(noms.map(function (t) { return '«' + t + '»'; })) + ' van al estimador con el mismo nombre (' + (q.va.alias || q.va.nom) + ')' : noms[0] + ': hay ' + (L.length === 2 ? 'dos' : L.length) + ' que se llaman igual') + ' y son cosas distintas (' + listaY(sinRepetir(L.map(de))) + ').',
+        r: ' Van juntas ' + (cods.length < 2 && unis.length > 1 ? 'en ' : 'como ') + de(q.va) + (cods.length > 1 && unis.length > 1 ? ', en ' + uni(q.va) : '') + '. ' + (!libres.length ? 'Para separarlas, dile a una otro ítem: Count ▾ → Más… → «A qué ítem del catálogo va».' : 'Cámbiale el nombre a ' + (L.length === 2 && libres.length === 2 ? 'una' : cual) + ' para separarlas.'),
+        b: libres.length ? 'Cambiarle el nombre a ' + cual : 'Cambiarle el ítem a ' + cual, tip: 'Cada una va entonces en su renglón, con su partida',
+        va: function (antes) { if (antes) setHint('Takeoff NO enviado: cámbiale el ' + (libres.length ? 'nombre' : 'ítem') + ' a ' + cual + ' y vuelve a tocar «Al estimador»'); if (libres.length) renombraCat(x.id, cual, antes); else itemDeCat(x.id); }
+      };
+    });
+    if (A.juntas.length > 3) C.push({ h: A.juntas.length === 4 ? 'Hay 1 nombre más así.' : 'Hay ' + (A.juntas.length - 3) + ' nombres más así.', r: '' });
+    var S = A.luces.filter(function (q) { return !q.otra; }), nS = sinRepetir(S.map(function (q) { return q.nom; })), hayP = esCodigo('11-LIGHT');
+    var luz = function (h, L) {
+      var ids = [].concat.apply([], L.map(function (q) { return q.ids; }));
+      C.push({ luz: !L[0].bien, h: h, r: hayP ? '' : ' Se cambia en Count ▾ → Más… → «Código de partida».', b: hayP ? (ids.length === 1 ? 'Ponerle' : 'Ponerles') + ' la partida de luces' : '', tip: 'Pasa a 11-LIGHT, y va solo labor como las demás luces. Ctrl+Z lo deshace', va: function (antes) { ponPartidaLuz(ids, antes); } });
+    };
+    if (S.length) luz(cortaLista(nS) + (nS.length === 1 ? ' parece una luz, pero no tiene partida de luces: va' : ' parecen luces, pero no tienen partida de luces: van') + ' con su precio aunque la obra es solo labor.', S);
+    A.luces.forEach(function (q) { if (q.otra) luz('Hay ' + (q.otra === 2 ? 'dos' : q.otra) + ' ' + q.nom + ' y ' + (q.ids.length === 1 ? 'una no tiene' : q.ids.length + ' no tienen') + ' partida de luces: van juntas' + (q.bien ? ' como 11-LIGHT.' : ', con su precio, aunque la obra es solo labor.'), [q]); });
+    return C;
+  }
+  function ponPartidaLuz(ids, antes) {
+    var L = ids.map(catCount).filter(Boolean); if (!L.length) return;
+    pushUndo(); L.forEach(function (c) { c.codigo = '11-LIGHT'; });
+    refreshCounts(); scheduleAutosave();
+    var t = cortaLista(sinRepetir(L.map(function (c) { return c.nom; }))) + (L.length === 1 ? ' ya tiene' : ' ya tienen') + ' partida de luces', s = antes ? 'el takeoff NO se envió: vuelve a tocar «Al estimador»' : '11-LIGHT: la luminaria a $0, como las demás. Ctrl+Z lo deshace';
+    setHint('✔ ' + t + ' · ' + s); if (!drawing) ponAviso({ cls: antes ? 'ojo' : 'bien', t: t, s: s });
+  }
+  function cosasDeCatsHtml(C) {
+    return C.map(function (q, i) { return '<tr class="dobleAviso deCat"><td colspan="2"><b>⚠ ' + esc(q.h) + '</b>' + esc(q.r) + (q.b ? '<div><button type="button" class="deCatVa" data-i="' + i + '" title="' + esc(q.tip) + '">' + esc(q.b) + '</button></div>' : '') + '</td></tr>'; }).join('');
+  }
+  // para enseñar algo de otra hoja. Con el cerebro a medias no se cambia: se perdería lo que encuentre (irAPendienteCerebro)
+  function vaAVer(i) {
+    var P = i === state.curSheet ? [] : pasadasEnVuelo(true);
+    if (P.length) { setHint('El cerebro todavía está ' + P.join(' y ') + ': si cambias de hoja ahora se pierde lo que encuentre. Cuando termine, mira ' + notasHojaNom(i)); return false; }
+    if (i !== state.curSheet) switchSheet(i);
+    return true;
+  }
+  // «Verlas»: la primera (de esta hoja, si aquí hay); si ya está escogida una, la siguiente
+  function dobleVer(D) {      // D: las de lo que se iba a mandar (corridasDobles); sin él, las de todo el set
+    var L = (D || corridasDobles()).L, i = -1, q, a; if (!L.length) return;
+    L.forEach(function (x, k) { if (sel && sel.kind === 'area' && x.hoja === state.curSheet && x.id === sel.id) i = k; });
+    q = i >= 0 ? L[(i + 1) % L.length] : L.filter(function (x) { return x.hoja === state.curSheet; })[0] || L[0];
+    if (!vaAVer(q.hoja)) return;
+    a = state.areas.filter(function (x) { return x.id === q.id; })[0]; if (!a) return;
+    var bb = refsBBox([{ kind: 'area', id: a.id }]);
+    enciendeCapa('areas', 'Áreas'); escogeDesdePanel(); apartaGaveta(); if (bb) centraEn(bb.cx, bb.cy);
+    ponSel([{ kind: 'area', id: a.id }]);
+    setHint((L.length > 1 ? L.indexOf(q) + 1 + ' de ' + L.length + ' · ' : '') + 'Va como corrida y además como ' + porPieDe(a.lineStyle) + '. Escoge otra raya en «Line», o «Cobrar solo la corrida» en Materiales');
+    if (!drawing) ponAviso({ cls: 'ojo', t: (L.length > 1 ? L.indexOf(q) + 1 + ' de ' + L.length + ' · ' : '') + 'Va como corrida y además como ' + porPieDe(a.lineStyle), s: 'toca «Cobrar solo la corrida» en Materiales, o escoge otra raya en ' + (isTouch ? '⚙' : 'Propiedades') + ' → «Line»', dura: 9000 });
+  }
+  /* «Cobrar solo la corrida»: en todas las hojas, y UN paso de Ctrl+Z. Las que no están abiertas no van en el paso: lleva el número de
+     soloCorridas donde se apuntó qué raya tenía cada una (como zonaYas). */
+  var soloCorridas = [];      // [[{ sh: la hoja, A: [[cuál de sus áreas, su raya, la que le toca]…] }…]…]
+  function cobraSoloCorrida() {
+    var D = corridasDobles(), otras = [], n = D.L.length; if (!n) return;
+    D.hojas.forEach(function (i) {
+      if (i === state.curSheet) return;
+      var A = []; JSON.parse(state.sheets[i].data).areas.forEach(function (a, k) { if (cobraDoble(a)) A.push([k, a.lineStyle, rayaDeCorrida(a)]); });
+      otras.push({ sh: state.sheets[i], A: A });
+    });
+    if (otras.length) soloCorridas.push(otras);
+    pushUndo(snapshot(null, null, null, otras.length ? soloCorridas.length : 0));
+    state.areas.forEach(function (a) { if (cobraDoble(a)) a.lineStyle = rayaDeCorrida(a); });
+    if (otras.length) soloCorridaPon(soloCorridas.length, false);
+    ultimoPushT = 0; refresh(); scheduleAutosave();      // (no es algo dibujado: el Supr de «quita lo último» no lo deshace)
+    setHint('✔ ' + (n === 1 ? 'La corrida ya no se cobra' : 'Las ' + n + ' corridas ya no se cobran') + ' además por pie (' + D.txt + ' menos) · Ctrl+Z lo deshace' + (otras.length ? ' mientras no cambies de hoja' : ''));
+  }
+  function soloCorridaDeSnap(s) { var m = /"soloCorr":(\d+)[,}]/.exec(s); return m ? +m[1] : 0; }
+  function soloCorridaPon(n, deshace) {
+    (soloCorridas[n - 1] || []).forEach(function (q) {
+      try { var d = JSON.parse(q.sh.data); q.A.forEach(function (x) { d.areas[x[0]].lineStyle = x[deshace ? 1 : 2]; }); q.sh.data = JSON.stringify(d); } catch (e) {}
+    });
+  }
   function linDemo() { return linMano().filter(esLinDemo); }
   function iaBloqueHtml() {
     var F = iaContraReal(); if (!F || !F.length) return '';
@@ -13293,7 +14222,7 @@
     /* (v35.M, Edgar 26/09: «no sigo viendo lo del demo separado») La
        demolición va en su propio grupo, con su subtotal: no se mezcla con lo
        que se instala. */
-    var esDemo = function (c) { return codigoDeCat(c) === '01-DEMO' || c.set === 'Demolition' || /^DEMO\b/i.test(c.item || c.alias || c.nom || ''); };
+    var esDemo = esCatDemo;
     // (v35.Z) la decisión de luces del proyecto, a la vista y con su botón para cambiarla
     if (cats.some(esCatLuz) || medido.length) {
       var lm0 = lucesModo();
@@ -13402,7 +14331,8 @@
      nombre si la creó a mano con el mismo texto. */
   function tlibEnProyecto() {
     var m = {};
-    catsCount().forEach(function (c) { var k = String(c.alias || c.nom || '').trim().toUpperCase(); if (k) m[k] = c; });
+    // (F71) la que entró pegando, con el nombre de otra y siendo otra cosa, no le quita el sitio a la de aquí: lo que se contara desde la biblioteca iba a ella
+    catsCount().forEach(function (c) { var k = String(c.alias || c.nom || '').trim().toUpperCase(); if (k && !(c.aparte && m[k])) m[k] = c; });
     return m;
   }
   function tlibFiltroTxt() { var i = $('#tlibTxt'); return i ? String(i.value || '').trim().toUpperCase() : ''; }
@@ -13529,7 +14459,6 @@
     if (!nuevas.length) { popUndoVacio(); setHint('Todo "' + st.nom + '" ya estaba en el proyecto'); return; }
     tlibTrasAnadir(nuevas);
   }
-  function popUndoVacio() { try { if (undoStack && undoStack.length) undoStack.pop(); } catch (e) {} }
   function tlibTrasAnadir(nuevas) {
     if (nuevas.length === 1) {
       // una sola: la quiere contar YA — el panel se quita de encima del plano
@@ -13541,7 +14470,7 @@
       /* (v35.M) antes la activa se quedaba en la que había: Edgar añadió
          «DEMO - Emergency Light» y otra, y sus marcas siguieron cayendo en
          «Receptacles». Ahora la primera nueva queda activa y se dice. */
-      catActiva = nuevas[0].id;
+      catActiva = nuevas[0].id; panelPorPoner = null;
       setHint('✔ ' + nuevas.length + ' categorías añadidas · ahora cuentas «' + nuevas[0].nom + '» — cambia de categoría tocándola en Materiales o en Count ▾');
     }
     refresh(); refreshCounts(); pintaTlib();
@@ -13680,7 +14609,7 @@
     cats.forEach(function (k) {
       if (hallada || k.tablero) return;
       if (c.src === 'rec') { if (k.receta === c.nom && !k.alias) hallada = k; return; }
-      if (manoLlano(k.alias || k.nom) === manoLlano(item) && !k.receta) hallada = k;
+      if (manoLlano(k.alias || k.nom) === manoLlano(item) && !k.receta && !k.aparte) hallada = k;      // (F71: tampoco una pegada que se llama igual y es otra cosa)
     });
     if (hallada) return hallada;
     var nueva = c.src === 'rec' ? nuevaCatCount(c.nom, { receta: c.nom, codigo: '10-DEV' })
@@ -15409,7 +16338,7 @@
       nuevas.push(c);
     });
     if (!nuevas.length) { popUndoVacio(); setHint('Esas categorías ya estaban en el proyecto'); return; }
-    catActiva = nuevas[0].id;
+    catActiva = nuevas[0].id; panelPorPoner = null;
     var rectLey = ley && ley.rect, hojaLey = ley && ley.hoja != null ? ley.hoja : state.curSheet;
     cierraLey();
     refresh(); refreshCounts(); scheduleAutosave();
@@ -15660,7 +16589,7 @@
     if (!losas || !losas.length) { pintaCuenta(null, 'El recuadro quedó vacío o fuera del plano. Encierra una parte del plano de fondo.'); return; }
     if (!layerVisible.count) { setHint('⚠ La capa Count está apagada: enciéndela en Plano y capas → Capas para ver lo que marque el cerebro'); abreGrupo('capas'); }
     var porNom = {};
-    catsCount().forEach(function (k) { porNom[normTxt2(k.nom)] = k.id; });
+    catsCount().forEach(function (k) { var n = normTxt2(k.nom); if (!(k.aparte && porNom[n])) porNom[n] = k.id; });      // (F71: lo que encuentre no va a una pegada que es otra cosa y se llama igual)
     cuenta = { rect: rectEnFondo(r), hoja: state.curSheet, proj: idProyecto(), losas: losas, hechas: 0, corriendo: 0, sig: 0, marcas: [], dudas: [], fallos: [], uso: { in: 0, out: 0 },
                modelo: '', t0: Date.now(), enVuelo: true, cancel: false, nuevas: null, resumen: null, simb: simb, porNom: porNom, nSimb: catsCount().length };
     pintaCuenta();
@@ -16260,7 +17189,7 @@
     if (c.categoria_nueva.tag) nc.tag = c.categoria_nueva.tag;
     if (c.receta) nc.receta = c.receta;
     c.creada = true;
-    catActiva = nc.id;
+    catActiva = nc.id; panelPorPoner = null;
     refreshCounts(); scheduleAutosave(); pintaNotas();
     setHint('✔ Categoría «' + nom + '» creada' + (nc.tag ? ' con tag ' + nc.tag : '') + (nc.receta ? ' · receta: ' + nc.receta : '') + ' — cuéntala con el cerebro o a mano');
     return nc.id;
@@ -16579,10 +17508,7 @@
   }
   /* Colocar un panel a mano: la categoría nace y Count queda listo para el toque. */
   function rutasColocaPanel(nombre) {
-    var cat = catTablero(nombre, true); if (!cat) return;
-    catPrevio = catActiva && catCount(catActiva) && !catCount(catActiva).tablero ? catActiva : null;
-    catActiva = cat.id; refreshCounts(); setTool('count');
-    setHint('Toca en el plano dónde está el panel «' + cat.panel + '» · Esc para salir');
+    var cat = catTablero(nombre, true); if (cat) armaPanel(cat);
   }
   /* Cuántos circuitos por tubo se le piden al cerebro: compartir tubo solo
      tiene sentido EN TUBO. Con romex o MC (el defecto del ▾), cada circuito
@@ -16988,7 +17914,7 @@
     leader:  ['size', 'font', 'color', 'align', 'bold', 'italic', 'op'],
     dim:     ['color', 'lw', 'font', 'size', 'bold', 'italic', 'op'],
     wire:    ['style', 'lw', 'capS', 'capE', 'op'],
-    area:    ['pattern', 'lineStyle', 'lw', 'color', 'relleno', 'rellenoOp', 'arco', 'op', 'numC', 'numT', 'numCaja'],
+    area:    ['pattern', 'lineStyle', 'lw', 'color', 'relleno', 'rellenoOp', 'arco', 'op', 'numC', 'numT', 'numCaja', 'capS', 'capE'],
     ink:     ['modo', 'color', 'lw', 'op'],
     count:   ['cat', 'op']
   };
@@ -16996,10 +17922,16 @@
      una cosa en un texto (burbuja/hexágono), otra en un cable (EMT, PVC) y
      otra en una superficie. Pasarlos de una clase a otra sería un disparate
      silencioso. */
-  var FORMATO_SOLO_IGUAL = { style: 1, type: 1, pattern: 1, cat: 1, w: 1, modo: 1, arco: 1, relleno: 1, rellenoOp: 1, numC: 1, numT: 1, numCaja: 1 };
+  var FORMATO_SOLO_IGUAL = { style: 1, type: 1, pattern: 1, cat: 1, w: 1, modo: 1, arco: 1, relleno: 1, rellenoOp: 1, numC: 1, numT: 1, numCaja: 1, capS: 1, capE: 1 };
   var FORMATO_NUMERO = { numC: 1, numT: 1, numCaja: 1 };      // (D10) el número de un recorrido o un área medidos
   // (D10, revisión del 23/12) lo que decide si va a Materiales: no pasa entre una medida y lo que no lo es. El pincel metía o sacaba renglones
   var FORMATO_COBRA = { pattern: 1, lineStyle: 1, relleno: 1, rellenoOp: 1, arco: 1 };
+  /* (F61, 23/12/2026) EL PINCEL NO CAMBIA LO QUE SE COBRA. El formato de una corrida, o de una línea cualquiera, le quitaba la raya a un
+     cable de alarma y el cable desaparecía del takeoff; el de una tira LED se la ponía a una corrida, y se cobraban las dos cosas. Pasan
+     el color, el grosor, la opacidad y las puntas; el tipo de línea, solo si con él se cobra lo mismo (nada, o el mismo cable). Para
+     cambiarlo a propósito está «Línea», en Propiedades. Y una línea no tiene relleno: no se lo quita a una superficie, ni lo recibe. */
+  var LINEA_NO = '⚠ El tipo de línea no: cambiaría lo que se cobra', lineaNoPaso = 0;      // cuántas, en la última pasada del pincel
+  var FORMATO_FORMA = { pattern: 1, relleno: 1, rellenoOp: 1, capS: 1, capE: 1 };           // lo que no va entre una línea y un contorno cerrado
   /* Lo que hay que hacer DESPUÉS de escribir un campo (el grosor de la pared
      sale de su tipo, y tocarlo a mano la marca como manual para que Soldar no
      se la vuelva a cambiar). */
@@ -17017,7 +17949,7 @@
       if (!e.ruta || !e.ruta.tipo) return;
       if (k !== 'color' && k !== 'lineStyle') return;
       var t = rutaTipo(e.ruta.tipo);
-      if (t) { e.color = t.color; e.lineStyle = t.estilo; }
+      if (t) { e.color = t.color; if (!porPieDe(e.lineStyle)) e.lineStyle = t.estilo; }      // (F61) una de antes con LED: su total no baja por tocarle el color
     }
   };
   var formatoClip = null;     // { kind, nom, props }
@@ -17037,14 +17969,18 @@
   /* Aplica lo que SEA APLICABLE y devuelve cuántos campos cambiaron. Si la
      pieza de destino no comparte nada con la de origen, devuelve 0 y quien
      llama lo dice en cristiano: nunca se hace el que trabajó sin trabajar. */
-  function aplicaFormato(ref, fmt, kindOrigen, deMedida) {
+  function aplicaFormato(ref, fmt, kindOrigen, deMedida, deLinea) {      // deLinea: el origen es una línea abierta (y no un contorno cerrado)
     var e = entityOf(ref); if (!e || !fmt) return 0;
     var campos = FORMATO_CAMPOS[ref.kind]; if (!campos) return 0;
-    var mismo = (ref.kind === kindOrigen), n = 0, cruza = mismo && ref.kind === 'area' && !!deMedida !== esAreaMedida(e);
+    var mismo = (ref.kind === kindOrigen), n = 0, area = mismo && ref.kind === 'area', cruza = area && !!deMedida !== esAreaMedida(e), otraForma = area && !!deLinea !== !!e.open;
     campos.forEach(function (k) {
       if (!(k in fmt)) return;
-      if (!mismo && FORMATO_SOLO_IGUAL[k] || cruza && FORMATO_COBRA[k]) return;
+      if (area && k === 'lineStyle' && porPieDe(fmt[k]) !== porPieDe(e[k])) { lineaNoPaso++; return; }      // (F61)
+      if (k === 'cat' && !catCount(fmt[k])) return;      // (24/12/2026) su categoría ya no está (se deshizo, o es de otra obra): la marca se quedaba sin ninguna y salía del total
+      if (!mismo && FORMATO_SOLO_IGUAL[k] || cruza && FORMATO_COBRA[k] || otraForma && FORMATO_FORMA[k]) return;
       var v = fmt[k];
+      // (F61) la flecha de una corrida dice dónde está el panel: no se le quita. Y «sin punta» es lo mismo que no llevar nada puesto
+      if (area && (k === 'capS' || k === 'capE') && ((v || 'none') === (e[k] || 'none') || e.circ && (v || 'none') === 'none')) return;
       // (D10) el número solo pasa de una medida a otra: una línea cualquiera no se lo quita, ni lo recibe si no enseña ninguno
       if (FORMATO_NUMERO[k] && (v == null || !e.showLabel)) return;
       /* (N23) entre una cota y otra clase, lo que el origen NO lleva puesto no viaja: «sin tamaño» en una cota es su
@@ -17080,7 +18016,7 @@
     if (!r) { setHint('⚠ Primero toca la marca cuyo formato quieres copiar'); return false; }
     var f = formatoDe(r.kind, entityOf(r));
     if (!f) { setHint('⚠ De eso no se puede copiar formato'); return false; }
-    formatoClip = { kind: r.kind, nom: nombreDe(r), props: f, medida: esMedida(r) && numDe(r) };      // (D10) medida: false, 'chico' o 'grande'
+    formatoClip = { kind: r.kind, nom: nombreDe(r), props: f, medida: esMedida(r) && numDe(r), linea: r.kind === 'area' && !!entityOf(r).open };      // (D10) medida: false, 'chico' o 'grande'
     pincelPuestos = 0;
     pintaOpciones(tool);   // (D4) el botón de la barra dice de qué marca es el formato
     return true;
@@ -17088,16 +18024,15 @@
   function pegarFormatoEn(refs) {
     if (!formatoClip) { setHint('⚠ Todavía no has copiado ningún formato'); return 0; }
     var cambiadas = 0, tocadas = 0;
-    // el paso de deshacer se mete ANTES de tocar nada, pero si al final no
-    // cambió nada se retira: un Ctrl+Z que no deshace nada es un Ctrl+Z roto
-    var antes = snapshot();
-    pushUndo(antes);
+    // el paso de deshacer es de ANTES de tocar nada, pero solo se mete si al final cambió algo: un Ctrl+Z que no deshace nada es un
+    // Ctrl+Z roto. (24/12/2026) Antes se metía siempre y se retiraba: se iba el paso más viejo de un historial lleno, y el «Rehacer»
+    var antes = snapshot(), que = FORMATO_QUE_COBRA[formatoClip.kind], cobra = que && refs.some(function (r) { return r.kind === formatoClip.kind; }) ? renglonesDeHoja() : null;
+    lineaNoPaso = 0; pasoCobro = '';
     refs.forEach(function (r) {
       tocadas++;
-      if (aplicaFormato(r, formatoClip.props, formatoClip.kind, formatoClip.medida)) cambiadas++;
+      if (aplicaFormato(r, formatoClip.props, formatoClip.kind, formatoClip.medida, formatoClip.linea)) cambiadas++;
     });
     if (!cambiadas) {
-      if (undoStack[undoStack.length - 1] === antes) undoStack.pop();
       // (revisión N23) entre un texto o una nota y una cota sí hay cosas en común; si el origen no lleva ninguna puesta, se dice
       var vacio = refs.every(function (r) {
         return r.kind !== formatoClip.kind && (r.kind === 'dim' || formatoClip.kind === 'dim') && (FORMATO_CAMPOS[r.kind] || []).some(function (k) { return k !== 'op' && !FORMATO_SOLO_IGUAL[k] && k in formatoClip.props; }) &&
@@ -17105,13 +18040,32 @@
       });
       // (D10) entre dos medidas de 2 puntos el pincel no pasa el número chico o grande (N23): se dice, porque el cartel enseña los dos juntos
       var numeros = formatoClip.kind === 'dim' && refs.every(function (r) { return r.kind === 'dim'; }) && refs.some(function (r) { return numDe(r) !== formatoClip.medida; });
-      setHint(numeros ? 'Ya tienen el mismo color y la misma letra. El pincel no cambia el número chico o grande: eso va con «Chico» y «Grande»' : vacio ? 'Nada que copiar: el formato en memoria (' + formatoClip.nom + ') es el de fábrica, sin color ni tamaño puestos' : tocadas === 1
+      var sinCat = formatoClip.kind === 'count' && !catCount(formatoClip.props.cat) && refs.some(function (r) { return r.kind === 'count'; });
+      setHint(sinCat ? '⚠ «' + formatoClip.nom + '» ya no está en esta obra: no se cambió nada' : lineaNoPaso ? LINEA_NO + '. Lo demás ya lo tenía igual' : numeros ? 'Ya tienen el mismo color y la misma letra. El pincel no cambia el número chico o grande: eso va con «Chico» y «Grande»' : vacio ? 'Nada que copiar: el formato en memoria (' + formatoClip.nom + ') es el de fábrica, sin color ni tamaño puestos' : tocadas === 1
         ? 'Nada que pasarle: el formato de ' + formatoClip.nom + ' no le aplica a eso'
         : '⚠ De las ' + tocadas + ', ninguna comparte formato con ' + formatoClip.nom);
       return 0;
     }
+    pushUndo(antes);
+    if (cobra) pasoCobro = diceCobro(que, cobra, renglonesDeHoja());
     refresh(); renderSel(); refreshCounts(); scheduleAutosave();
     return cambiadas;
+  }
+  /* (24/12/2026) EL PINCEL DICE LO QUE CAMBIA EN EL TAKEOFF. Entre dos superficies pasa el patrón, entre dos cables el material, entre dos
+     paredes su tipo y entre dos marcas la categoría: es lo que se quiere, pero los pies cuadrados, los pies o las piezas cambiaban sin
+     decirlo. Se mira el takeoff de la hoja antes y después, y el aviso dice la diferencia con sus números. */
+  var FORMATO_QUE_COBRA = { area: 'el material', wire: 'el material', wall: 'el tipo de pared', opening: 'el tipo', count: 'la categoría' };
+  var pasoCobro = '';         // lo que hay que decir de la última pasada del pincel ('' = el takeoff no cambió)
+  function renglonesDeHoja() {
+    var m = {};
+    buildTakeoffEntries(true, { fuentes: fuentesTakeoff(true) }).forEach(function (e) { var k = e.unit + '\u0001' + String(e.name).replace(/\s+/g, ' ').trim(); m[k] = (m[k] || 0) + e.qty; });
+    return m;
+  }
+  function diceCobro(que, a, b) {
+    var L = Object.keys(Object.assign({}, a, b)).map(function (k) { var i = k.indexOf('\u0001'); return { d: (b[k] || 0) - (a[k] || 0), u: k.slice(0, i), n: k.slice(i + 1) }; }).filter(function (q) { return Math.abs(q.d) >= 0.005; });
+    // lo que sube va primero; de cada cosa, su número, su unidad y su nombre
+    L.sort(function (x, y) { return (y.d > 0) - (x.d > 0) || Math.abs(y.d) - Math.abs(x.d); });
+    return !L.length ? '' : 'Pasó también ' + que + ': ' + L.slice(0, 3).map(function (q) { return (q.d > 0 ? '+' : '−') + Math.abs(q.d).toLocaleString() + (/^E/.test(q.u) ? ' ' : ' ' + q.u + ' de ') + q.n.slice(0, 40); }).join(', ') + (L.length > 3 ? '…' : '');
   }
   /* Paso 2 del pincel: cada toque en el plano deja igual a la de origen. */
   function matchDown(p, ev) {
@@ -17138,8 +18092,13 @@
     var n = pegarFormatoEn([h]);
     if (n) {
       pincelPuestos++;
-      setHint('✔ ' + pincelPuestos + ' marca(s) igualadas a ' + formatoClip.nom + ' · sigue tocando · Esc para salir');
+      setHint(conLineaNo('✔ ' + pincelPuestos + ' marca(s) igualadas a ' + formatoClip.nom + ' · sigue tocando · Esc para salir'));
     }
+  }
+  // (F61) lo que no pasó, y lo que cambió en el takeoff, van delante: en el iPad la barra de abajo corta los avisos largos
+  function conLineaNo(s) {
+    var ojo = [pasoCobro, lineaNoPaso ? LINEA_NO.slice(2) + '. Lo demás sí' : ''].filter(Boolean).join('. ');
+    return ojo ? '⚠ ' + ojo + ' · ' + s.replace(/^✔ /, '') : s;
   }
 
   /* ---------------- EDICIÓN MASIVA ----------------
@@ -17161,7 +18120,11 @@
     { k: 'pattern', nom: 'Patrón', tipo: 'ops', kinds: ['area'],
       ops: function () { return Object.keys(AREA_PATTERNS).map(function (k) { return [k, AREA_PATTERNS[k].name]; }); } },
     { k: 'lineStyle', nom: 'Tipo de línea', tipo: 'ops', def: 'solid', kinds: ['area'],
-      ops: function () { return Object.keys(LINE_STYLES).map(function (k) { return [k, LINE_STYLES[k].name.replace(/^[^A-Za-zÁ-ú0-9]+/, '')]; }); } },
+      // (F61) con una corrida o una ruta entre las escogidas, lo que se cobra por pie no se ofrece (si ya lo llevan todas, se ve, pero apagado)
+      ops: function (refs) {
+        var L = (refs || []).map(entityOf), corr = L.some(esCorridaORuta);
+        return Object.keys(LINE_STYLES).filter(function (k) { return !corr || !porPieDe(k) || L.every(function (e) { return e && e.lineStyle === k; }); }).map(function (k) { return [k, LINE_STYLES[k].name.replace(/^[^A-Za-zÁ-ú0-9]+/, ''), corr && !!porPieDe(k)]; });
+      } },
     { k: 'size', nom: 'Tamaño', tipo: 'num', min: 3, step: 0.5, def: 9, kinds: ['text', 'leader', 'dim'] },
     { k: 'font', nom: 'Fuente', tipo: 'ops', def: 'arch', kinds: ['text', 'leader', 'dim'],
       ops: function () { return Object.keys(TEXT_FONTS).map(function (k) { return [k, TEXT_FONTS[k].corto]; }); } },
@@ -17173,8 +18136,7 @@
     { k: 'scale', nom: 'Escala', tipo: 'num', min: 0.1, step: 0.1, def: 1, kinds: ['symbol'] },
     { k: 'raya', nom: 'Contorno', tipo: 'ops', def: '', kinds: ['symbol'],
       ops: function () { return [['', 'Continuo'], ['fut', 'Discontinuo (futuro / N.I.C.)'], ['ex', 'Punteado (existente)']]; } },
-    { k: 'cat', nom: 'Cuenta como', tipo: 'ops', kinds: ['count'],
-      ops: function () { return catsCount().map(function (c) { return [c.id, c.nom]; }); } },
+    // (F71) «Cuenta como» estaba otra vez aquí: salía dos veces, la de abajo no hacía nada, y cada cambio gastaba dos Ctrl+Z
     { k: 'attrs.ckt', nom: 'Circuito', tipo: 'texto', mayus: true, ph: 'ej: A-12', kinds: ['symbol'] },
     { k: 'attrs.h', nom: 'Altura', tipo: 'texto', ph: 'ej: 48" AFF', kinds: ['symbol'] },
     { k: 'attrs.note', nom: 'Nota', tipo: 'texto', mayus: true, ph: 'ej: GFCI · WP', kinds: ['symbol'] }
@@ -17231,10 +18193,12 @@
           '<input id="' + id + '" type="range" min="' + c.min + '" max="' + c.max + '" step="' + c.step + '" value="' + vr + '" style="flex:1">' +
           '<span id="' + id + 'N" class="muted small" style="width:52px;text-align:right">' + (vc.varios ? 'varios' : vr + '%') + '</span></div>';
       } else if (c.tipo === 'ops') {
+        // (F71) si la de ahora no está en la lista (una marca sin categoría, un panel), el cuadro decía la primera, como si ya contaran ahí
+        var ctV = c.k === 'cat' && catCount(vc.v), fuera = vc.varios ? '(varios)' : c.k === 'cat' && (!ctV || ctV.tablero) ? (ctV ? ctV.nom : '(sin categoría)') : '';
         h += '<div class="row"><label>' + c.nom + '</label><select id="' + id + '">' +
-          (vc.varios ? '<option value="__varios" selected>(varios)</option>' : '') +
-          c.ops().map(function (o) {
-            return '<option value="' + esc(String(o[0])) + '"' + (!vc.varios && String(vc.v == null ? '' : vc.v) === String(o[0]) ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+          (fuera ? '<option value="__varios" selected>' + esc(fuera) + '</option>' : '') +
+          c.ops(refs).map(function (o) {
+            return '<option value="' + esc(String(o[0])) + '"' + (!vc.varios && String(vc.v == null ? '' : vc.v) === String(o[0]) ? ' selected' : '') + (o[2] ? ' disabled' : '') + '>' + esc(o[1]) + '</option>';
           }).join('') + '</select></div>';
       } else if (c.tipo === 'swatch') {
         h += '<div class="row"><label>' + c.nom + '</label><div class="swRow" id="' + id + '">' +
@@ -17266,7 +18230,7 @@
   function aplicaMasivo(refs, campo, v) {
     pushUndo();
     refs.forEach(function (r) {
-      var e = entityOf(r); if (!e) return;
+      var e = entityOf(r); if (!e || campo.k === 'lineStyle' && porPieDe(v) && esCorridaORuta(e)) return;      // (F61)
       escribeCampo(e, campo.k, v);
       if (FORMATO_TRAS[r.kind]) FORMATO_TRAS[r.kind](e, campo.k);
     });
@@ -17342,7 +18306,7 @@
     var bp = $('#prPegaFmt');
     if (bp) bp.addEventListener('click', function () {
       var n = pegarFormatoEn(refs);
-      if (n) setHint('✔ ' + n + ' marca(s) con el formato de ' + formatoClip.nom);
+      if (n) setHint(conLineaNo('✔ ' + n + ' marca(s) con el formato de ' + formatoClip.nom));
     });
   }
 
@@ -17423,7 +18387,7 @@
   function cfgDePieza(ref, e) {
     var cfg = { props: {} };
     var fmt = formatoDe(ref.kind, e) || {};
-    Object.keys(fmt).forEach(function (k) { if (fmt[k] !== null && fmt[k] !== undefined) cfg.props[k] = fmt[k]; });
+    Object.keys(fmt).forEach(function (k) { if (fmt[k] !== null && fmt[k] !== undefined && !(ref.kind === 'area' && (k === 'capS' || k === 'capE'))) cfg.props[k] = fmt[k]; });      // (las puntas de una línea, abajo: cfg.capE)
     if (ref.kind === 'symbol') {
       cfg.key = e.key; cfg.rot = e.rot || 0;
       if (e.attrs) cfg.props.attrs = JSON.parse(JSON.stringify(e.attrs));
@@ -17432,16 +18396,27 @@
     else if (ref.kind === 'text' || ref.kind === 'leader') { cfg.texto = String(e.text || ''); }
     else if (ref.kind === 'wire') { cfg.style = e.style || 'dashed'; cfg.lw = e.lw || 0.7; cfg.capS = e.capS || 'none'; cfg.capE = e.capE || 'none'; }
     else if (ref.kind === 'ink') { cfg.color = e.color; cfg.lw = e.lw; }
-    else if (ref.kind === 'count') { cfg.cat = e.cat; }
+    else if (ref.kind === 'count') { cfg.cat = e.cat; var cE = catCount(e.cat); if (cE) { cfg.catNom = cE.nom; cfg.clase = claseDeCat(cE); } }
     else if (ref.kind === 'area') {
       cfg.pattern = e.pattern || 'none';
       if (e.lineStyle) cfg.lineStyle = e.lineStyle;
       if (e.arco) cfg.arco = e.arco;
       if (e.capE) cfg.capE = e.capE;
+      // (24/12/2026, tercera ronda) lo que decide cuánto se cobra: el tramo de una luminaria lineal, el tubo, el drop y los hilos de una ruta, y de qué es una corrida
+      if (+e.tramo > 0 && (LINE_STYLES[e.lineStyle] || {}).pieza) cfg.props.tramo = +e.tramo;
+      if (e.ruta && e.ruta.tipo) {
+        cfg.tubo = e.ruta.tipo; cfg.drop = +e.ruta.drop || 0;
+        if (+e.ruta.fases > 0) { cfg.hilos = {}; RUTA_HILOS.forEach(function (k) { if (e.ruta[k] != null) cfg.hilos[k] = e.ruta[k]; }); }
+      }
+      if (e.circ) { cfg.circ = materialDeCorrida(e.circ); if (e.circ.spare) cfg.existente = 1; }      // («Breaker existente» no se copia: solo para decirlo, cktDeCofre)
       if (esAreaMedida(e)) cfg.med = e.open ? 'rec' : 'area';      // (D10) para que salga otra medida, y no una línea
     }
     return cfg;
   }
+  var RUTA_HILOS = ['fases', 'calibre', 'mat', 'neu', 'gnd', 'gndCal', 'sets', 'tam'];      // los hilos de una ruta (un feeder), con sus juegos en paralelo
+  // qué clase de cosa cuenta una categoría: un panel, una luz, demolición o una pieza, y en qué unidad (Mi cofre, en otra obra)
+  function esCatDemo(c) { return codigoDeCat(c) === '01-DEMO' || c.set === 'Demolition' || /^DEMO\b/i.test(c.item || c.alias || c.nom || ''); }
+  function claseDeCat(c) { return (c.tablero ? 'panel' : esCatDemo(c) ? 'demo' : esCatLuz(c) ? 'luz' : 'pieza') + '|' + (!c.unidad || c.unidad === 'E' ? 'EA' : c.unidad); }
   function guardaEnCofre(ref) {
     var e = entityOf(ref); if (!e) return;
     var tl = toolDePieza(ref, e);
@@ -17465,23 +18440,99 @@
      para estamparlo en la pieza que se cree ahora. */
   function usaCofre(id) {
     var it = cofreDe(id); if (!it) return;
-    var c = it.cfg || {}, t = it.tool, med = t === 'pline' && c.med === 'rec' || t === 'area' && c.med === 'area' ? c.med : '';
+    var c = it.cfg || {}, t = it.tool, con = '', med = t === 'pline' && c.med === 'rec' || t === 'area' && c.med === 'area' ? c.med : '';
     if (med) { /* (D10) una medida: no toca el patrón de Superficie ni el tipo de línea */ }
     else if (t === 'place') { if (!SYMBOLS[c.key]) { setHint('⚠ Ese símbolo ya no existe en el catálogo'); return; } placingKey = c.key; placingRot = c.rot || 0; }
     else if (t === 'wall') { var wt = $('#wallType'); if (wt && WALL_TYPES[c.type]) { wt.value = c.type; paredCambiada(); } }
     else if (t === 'door') { curDoorType = c.type || 'door'; curDoorW = c.w || 0; var ds = $('#doorSize'); if (ds) ds.value = (c.type === 'door') ? String(curDoorW || 0) : '0'; }
     else if (t === 'window') { curWinType = c.type || 'window'; }
-    else if (t === 'area') { curAreaPattern = c.pattern || 'none'; if (c.lineStyle) curLineStyle = c.lineStyle; }
+    else if (t === 'area') { curAreaPattern = c.pattern || 'none'; }      // (su contorno va en props. Aquí se ponía en Línea ▾, callado: la línea siguiente salía LED y se cobraba)
     else if (t === 'cloud') { if (c.arco && CLOUD_ARCS[c.arco]) curCloudArc = c.arco; }
-    else if (t === 'line' || t === 'pline') { if (c.lineStyle) curLineStyle = c.lineStyle; if (c.capE) curLineCap = c.capE; }
+    // (24/12/2026) una línea sale como se guardó: la lisa no lleva `lineStyle`, y salía con lo último que se hubiera usado (LED, y se cobraba por pie)
+    else if (t === 'line' || t === 'pline') { curLineStyle = LINE_STYLES[c.lineStyle] ? c.lineStyle : 'solid'; curLineCap = c.capE || 'none'; }
+    /* y una ruta, con su tubo y su drop, y una corrida, con su cable, su breaker y su drop: quedan puestos en su ▾, como si se hubieran escogido
+       ahí, y el aviso lo dice (abajo). Las guardadas antes no lo traen: salen con lo que esté puesto, y el aviso dice con qué */
+    else if (t === 'ruta') { if (rutaTipo(c.tubo)) { rutaActiva = c.tubo; if (c.drop != null) rutaDropUlt = Math.max(0, Math.min(200, +c.drop || 0)); } }
+    else if (t === 'homerun') { if (c.circ) ponMaterialCorrida(c.circ); }
     else if (t === 'wire') { lastWireStyle = c.style || 'dashed'; lastWireLw = c.lw || 0.7; lastWireCapS = c.capS || 'none'; lastWireCapE = c.capE || 'none'; }
     else if (t === 'pen' || t === 'hi') { if (c.color) lastInk[t].color = c.color; if (c.lw) lastInk[t].lw = c.lw; }
-    else if (t === 'count') { if (c.cat && catCount(c.cat)) catActiva = c.cat; else setHint('⚠ Esa categoría de conteo no está en este proyecto'); }
+    else if (t === 'count') {
+      // (24/12/2026) sin su categoría en esta obra no se enciende: los toques se contaban en la que estuviera activa. Y un panel se pone, no se cuenta
+      var cg = catCount(c.cat);
+      /* (tercera ronda) guardada en otra obra: vale la de esta que se llame igual y sea la misma clase de cosa (una sola). Si no la hay, se deja
+         de contar: con Count encendido, el toque siguiente se sumaba a la que se estaba contando, y el botón decía otra */
+      if (!cg && c.catNom) { var ig = catsCount().filter(function (k) { return k.nom === c.catNom && claseDeCat(k) === c.clase; }); if (ig.length === 1) { cg = ig[0]; con = 'cuenta en «' + cg.nom + '» de esta obra'; } }
+      if (!cg) {
+        setTool('select'); setHint('⚠ «' + it.nom + '» cuenta una categoría que no está en esta obra: créala, o escoge otra en Count ▾');
+        if (!cartelAviso) ponAviso({ cls: 'ojo', t: '«' + it.nom + '» no está en esta obra', s: 'no se cuenta nada. Escoge qué contar en Count ▾' });
+        return;
+      }
+      if (cg.id === c.cat && (c.catNom !== cg.nom || c.clase !== claseDeCat(cg))) { c.catNom = cg.nom; c.clase = claseDeCat(cg); guardaCofre(); }      // las guardadas antes no lo traían, y a esta le cambiaron el nombre
+      if (cg.tablero) { armaPanel(cg); return; }
+      catActiva = cg.id;
+    }
     cofreEncendiendo = true;
     try { setTool(t, med ? { med: med, num: numCual(c.props || {}) } : null); } finally { cofreEncendiendo = false; }
-    cofrePend = { kind: it.kind, props: c.props || {}, texto: c.texto, nom: it.nom };
+    cofrePend = { kind: it.kind, props: c.props || {}, texto: c.texto, nom: it.nom, hilos: t === 'ruta' && rutaTipo(c.tubo) ? c.hilos : null };
     $$('.dock .cofreBtn').forEach(function (b) { b.classList.toggle('active', b.dataset.cofre === id); });
-    setHint('Mi cofre: ' + it.nom + ' — ' + (HINTS[med === 'area' ? 'marea' : med || t] || 'dibuja en el plano') );
+    // con qué se va a cobrar, donde se ve: en el iPad la barra de abajo se corta, y el nombre del botón lo pone él
+    var ps = med ? null : diceMaterialCofre(t, c); if (ps) con = ps[0] + (ps[1] ? ' · ' + ps[1] : '');
+    setHint('Mi cofre: ' + it.nom + ' — ' + (con ? con + ' · ' : '') + (HINTS[med === 'area' ? 'marea' : med || t] || 'dibuja en el plano') );
+    if (ps && !cartelAviso) avisaCofre(ps, t === 'homerun' ? it : null);
+  }
+  function avisaCofre(ps, it) { ponAviso({ cls: ps[2] ? 'ojo' : '', t: ps[0].charAt(0).toUpperCase() + ps[0].slice(1), s: ps[1], cofre: it }); }
+  /* (24/12/2026, quinta ronda) el cartel de una corrida de Mi cofre dice en qué ckt va, y se le dice que toque «sig.»: al tocarlo, o al cambiar algo
+     en Corrida ▾ o en Propiedades, el cartel seguía con el número de antes. Mientras está, se rehace con lo que hay puesto */
+  function rehaceCofre() {
+    var it = cartelAviso && cartelAviso.cofre; if (!it) return;
+    var ps = diceMaterialCofre('homerun', it.cfg || {}, true);
+    setHint('Mi cofre: ' + it.nom + ' — ' + ps[0] + ' · ' + ps[1]); avisaCofre(ps, it);
+  }
+  // [con qué sale, qué queda puesto, ¿no lo traía guardado?] · null: no hay nada que decir · `otra`: ya se cambió algo desde que se encendió
+  function diceMaterialCofre(t, c, otra) {
+    if (t === 'homerun') {
+      var dD = circDefaults(), k = cktDeCofre(c.existente), dC = diceCorrida(dD);
+      if (otra) return ['sale con ' + dC, k || (+dD.ckts > 1 ? 'va en los ckts ' + rotuloNums(dD) + ': suma sus breakers' : 'va en el ckt ' + rotuloNums(dD) + ': suma su breaker'), !!k];
+      return c.circ ? ['sale con ' + dC, k || 'Corrida ▾ queda así para las próximas', !!k] : ['sale con el cable que está puesto: ' + dC, 'se guardó sin su cable: escógelo en Corrida ▾' + (k ? '. Y ' + k.split('. S')[0] : ''), 1];      // (corto: en el iPad de pie eran cuatro renglones)
+    }
+    if (t === 'wire') { var wo = WIRE_OPTS.filter(function (q) { return q[0] === lastWireStyle; })[0]; return wo ? ['sale con ' + wo[1].replace(/^[^A-Za-z]+/, ''), 'Cable queda así para los próximos'] : null; }
+    if (t === 'ruta') {
+      var r = rutaActivaSegura(), h = c.hilos, suyo = !!rutaTipo(c.tubo), a = { ruta: Object.assign({ tipo: c.tubo }, h) }, R = suyo && h ? resumenNECRuta(a) : null;
+      var cab = (r ? r.nom : 'tipo sin elegir') + (R && R.tam ? ' ' + R.tam + ', ' + (R.h.fases + R.h.neu) + ' hilos ' + h.calibre + (R.mat === 'AL' ? ' AL' : '') + (R.gnd.n ? ' + tierra' : '') + (R.h.sets > 1 ? ', ' + R.h.sets + ' juegos' : '') : '') + ', drop ' + rutaDropUlt + "'";
+      return suyo ? ['sale con ' + cab, 'Ruta ▾ queda así para las próximas' + (R && R.tam ? ' (los hilos, no)' : '')] : ['sale con el tubo que está puesto: ' + cab, 'se guardó sin su tubo: escógelo en Ruta ▾', 1];
+    }
+    var L = t === 'line' || t === 'pline' || t === 'area' ? LINE_STYLES[c.lineStyle] : null;
+    if (!L || !L.ft) return null;
+    // (el tramo no se ve en Línea ▾: las que se hagan desde la barra salen con el de fábrica)
+    if (L.pieza) return ['sale con ' + L.ft + ', luminarias de ' + ((c.props || {}).tramo || L.pieza) + ' ft', t === 'area' ? '' : 'Línea ▾ queda en ' + L.ft + ', y desde la barra salen de ' + L.pieza + ' ft. Se cambia en Propiedades → Tramo'];
+    // (quinta ronda) y las demás que se cobran por pie: la tira LED, el par 0-10V y los cables de alarma. La línea siguiente también se cobraba, callada
+    return ['sale con ' + L.name.replace(/^[^A-Za-zÁ-ú0-9]+/, '').split(' — ')[0].replace(/ \(se mide.*$/, '') + ', y se cobra por pie', t === 'area' ? '' : 'Línea ▾ queda así: las próximas líneas también se cobran, hasta que escojas otra ahí'];
+  }
+  /* las corridas de la obra, en el orden en que las cuenta el takeoff: hoja por hoja, y la abierta en su sitio (no es corridasDeOtrasHojas y las de
+     aquí). Solo para leer: las de las hojas cerradas salen de lo ya leído (lineasPorPie), que esto corre también al pegar en la misma obra */
+  function corridasDeLaObra() {
+    var L = [], S = state.sheets || [];
+    S.forEach(function (sh, i) { L = L.concat(i === state.curSheet ? state.areas || [] : lineasPorPie(i).corridas); });
+    return S.length ? L : state.areas || [];
+  }
+  // los circuitos de la obra, en todas las hojas: { hay: { 'A#1': 2 si pide su breaker · 1 si va solo en un breaker existente }, aqui: los de la hoja abierta }
+  function cktsQueHay() {
+    var C = circuitosDeCorridas(corridasDeLaObra()), hay = {};
+    Object.keys(C).forEach(function (k) { hay[k] = C[k].spare ? 1 : 2; });
+    return { hay: hay, aqui: circuitosDeCorridas(state.areas) };
+  }
+  /* (cuarta ronda) EN QUÉ CIRCUITO VA. Sale con el número en curso; si ese ya está en el plano, el takeoff suma el cable y el tubo, pero no otro
+     breaker, y el cartel decía «30 A, 2 polos». La misma cuenta que breakersDeCircuitos: por panel y número, en todas las hojas, y manda el que
+     no va en un breaker existente. `existente`: la guardada sí iba en uno. '' si no hay nada que decir */
+  function cktDeCofre(existente) {
+    var c = nuevoCirc(), K = clavesDeCkt({ circ: c }), N = numsCirc(c), Q = cktsQueHay(), hay = Q.hay, aqui = K.some(function (k) { return Q.aqui[k]; }), sig = ', «sig.» en Corrida ▾', uno = K.length === 1;
+    var cuales = function (si) { return N.filter(function (n, i) { return si(hay[K[i]] || 0); }).map(function (n) { return numsDeBreaker(c, n).join('-'); }); };
+    var ya = cuales(function (h) { return h === 2; }), no = cuales(function (h) { return h < 2; }), ex = cuales(function (h) { return h === 1; });      // con su breaker · los que lo suman · y de estos, los que están con uno existente
+    if (ya.length && no.length) return (ya.length > 1 ? 'los ckts ' + ya.join(', ') + ' ya están y no suman breaker' : 'el ckt ' + ya[0] + ' ya está y no suma breaker') + '; ' + (no.length > 1 ? 'los ' : 'el ') + no.join(', ') + ', sí. ' + (ya.length > 1 ? 'Si son otros circuitos' : 'Si es otro circuito') + sig;
+    if (ya.length) return ya.length > 1 ? 'va en los ckts ' + ya.join(', ') + ', que ya están' + (aqui ? '' : ' en otra hoja') + ': no suma breakers. Si son otros' + sig : 'va en el ckt ' + ya[0] + ', que ya está' + (aqui ? '' : ' en otra hoja') + ': no suma breaker. Si es otro circuito' + sig;
+    // (quinta ronda) solo los que están: con uno en el plano y el otro libre, decía que estaban los dos
+    if (ex.length) return (ex.length > 1 ? 'los ckts ' + ex.join(', ') + ' ya están, en breakers existentes' : 'el ckt ' + ex[0] + ' ya está, en un breaker existente') + ', pero esta sí suma ' + (uno ? 'el breaker' : 'los breakers') + '. Se marca en Propiedades';
+    return existente ? 'esta sí suma ' + (uno ? 'el breaker' : 'los breakers') + ': la guardada iba en un «Breaker existente». Se marca en Propiedades' : '';
   }
   /* Se estampa en la pieza recién creada lo que no cabía en un "último usado".
      Se llama en cada sitio donde nace una pieza a mano. */
@@ -17585,15 +18636,25 @@
     a.push({ id: 'del', ico: 'papelera', tip: 'Borrar', clase: 'mal' });
     return a;
   }
+  /* (24/12/2026) el ⚙ de la barrita abre la gaveta EN Propiedades. Abierta en otra cosa (en Materiales, de donde viene «Verlas») la cerraba, y al tocarlo
+     otra vez salía Materiales. Con Propiedades a la vista, la cierra, como siempre */
+  function aPropiedades() {
+    var r = $('#rightPanel'), b = $('#btnProps'), s = $('#propsPanel'), abierta, ve; if (!r || !b || !s) return;
+    abierta = r.classList.contains('open'); ve = abierta && s.getBoundingClientRect().bottom > r.getBoundingClientRect().top + 60;
+    if (ve || !abierta) b.click();
+    if (!ve) { if (s.classList.contains('plegada')) pliegaSeccion(s.id, false); r.scrollTop = 0; }
+  }
+  // en el iPad de pie la gaveta tapa media hoja, y el cartel: lo que lleva al plano desde Materiales («Verlas») la cierra. Acostado cabe todo, y se queda
+  function apartaGaveta() { if (gavetaAbierta && $('#rightPanel').offsetWidth > $('#canvasWrap').clientWidth / 3) gavetaAbierta(); }
   function accionFlot(id) {
     var refs = selRefs(); if (!refs.length) return;
     var uno = refs.length === 1 ? refs[0] : null;
-    if (id === 'props') { var bq = $('#btnProps'); if (bq) bq.click(); return; }
+    if (id === 'props') { aPropiedades(); return; }
     if (id === 'del') { if (selGroup) deleteGroup(); else if (sel) deleteSelected(); return; }
     if (id === 'dup') { copySel(); pasteClip(null, 24); return; }
     if (id === 'parecidos') { seleccionaParecidos(); return; }
     if (id === 'fmt') {
-      if (formatoClip) { var n = pegarFormatoEn(refs); if (n) setHint('✔ ' + n + ' con el formato de ' + formatoClip.nom); }
+      if (formatoClip) { var n = pegarFormatoEn(refs); if (n) setHint(conLineaNo('✔ ' + n + ' con el formato de ' + formatoClip.nom)); }
       else if (uno && copiarFormato(uno)) { setTool('match'); showProps(); }
       pintaFlot();
       return;
@@ -17666,9 +18727,19 @@
     var sBot = view.ty + y1 * view.z;
     var w = el.offsetWidth || 300, h = el.offsetHeight || 48;
     var x = Math.max(6, Math.min(sx - w / 2, wrap.width - w - 6));
-    var y = sTop - h - 14;
+    /* (24/12/2026) el asa de girar sale también encima, justo donde iba la barrita: la tapaba, y con el dedo no había manera de cogerla. La
+       barrita va por encima del asa; si no cabe, debajo de la pieza; y si tampoco, se corre a un lado del asa. `aire` = lo que coge
+       tryRotateGrab con el dedo, y un pelo más. */
+    var H = refs.length > 1 || refs[0].kind !== 'opening' ? rotHandleOf(refs) : null, aire = 20 + 4 * view.z, y;
+    if (H) { H = { x: view.tx + H.x * view.z, y: view.ty + H.y * view.z }; if (H.y < -10 || H.y > wrap.height + 10) H = null; }      // fuera de la vista no estorba
+    var tapa = function () { return H && H.x > x - aire && H.x < x + w + aire && H.y > y - aire && H.y < y + h + aire; };
+    y = Math.min(sTop - 14, H ? H.y - aire : Infinity) - h;
     if (y < 6) y = Math.min(sBot + 14, wrap.height - h - 6);
     if (y < 6) y = 6;
+    if (tapa()) {
+      var der = H.x + aire, izq = H.x - aire - w;
+      if (der <= wrap.width - w - 6) x = der; else if (izq >= 6) x = izq;
+    }
     el.style.left = Math.round(x) + 'px';
     el.style.top = Math.round(y) + 'px';
   }
@@ -17900,7 +18971,7 @@
       if (!mejor || s > mejor.s + 1e-6 || s > mejor.s - 1e-6 && a > mejor.a) mejor = { s: s, a: a, antes: txt(a), luego: txt(b) };
     }
     function raya(q) { if (q.plano === undefined) mira(Math.hypot(q.x2 - q.x1, q.y2 - q.y1), Math.hypot((q.x2 - q.x1) * kx, (q.y2 - q.y1) * ky), fmtFtIn); }
-    function linea(q) { if (q.plano === undefined && q.open) mira(perimDe(q), perimDe(Object.assign({}, q, { pts: q.pts.map(function (p) { return [p[0] * kx, p[1] * ky]; }) })), fmtFtIn); }
+    function linea(q) { if (q.plano === undefined && q.open) mira(perimDe(q), perimDe(Object.assign({}, q, { bul: q.bul && flechasAlCambiar(q, kx, ky), pts: q.pts.map(function (p) { return [p[0] * kx, p[1] * ky]; }) })), fmtFtIn); }
     var medidas = state.areas.filter(esAreaMedida);
     state.dims.forEach(raya); medidas.forEach(linea);
     if (!mejor) medidas.forEach(function (q) { if (q.plano === undefined && !q.open && !seCruza(q.pts)) mira(areaDe(q), areaDe(q) * kx * ky, sqft); });
@@ -18025,20 +19096,23 @@
          dedo, sus botones tampoco quedan en la fila ni en la columna del último punto, que es donde suele ir el próximo.
      4 · con la lista de Escala abierta no sale: se está leyendo la escala escrita en el plano.
      Y la lección de N23: midiendo sale corto. Borrar y lo demás, solo en la medida que él tocó para escogerla. */
-  var cartelAviso = null;      // { cls, t, s, b: [acción, letrero], vuelta } lo que acaba de pasar: 6 segundos, o hasta el próximo toque
+  var cartelAviso = null;      // { cls, t, s, b: [acción, letrero], vuelta } lo que acaba de pasar: 6 segundos (o `dura`, si es `largo`: avisoQueCabe), o hasta el próximo toque
   var cartelT = null, cartelRaf = 0, cartelLado = null, quieto = null;
   var cartelFranja = false;    // este trazo lleva el cartel al lado del panel Zonas, y no en la fila de abajo
   var cartelFijo = null;       // dónde estaba «Quitar último» cuando se tocó: ahí se queda hasta el próximo punto
   function ponAviso(o) {
     // (con una pregunta abierta espera: «¿Es la misma hoja en otro papel?» sale encima, y al contestarla el aviso ya no estaba)
     var vence = function () { if (cartelAviso !== o) return; if ($('#askModal').hidden) quitaAviso(); else cartelT = setTimeout(vence, 3000); };
-    clearTimeout(cartelT); cartelAviso = o; cartelT = setTimeout(vence, 6000); cartelLuego();
+    clearTimeout(cartelT); cartelAviso = o; cartelT = setTimeout(vence, o.dura || 6000); cartelLuego();
   }
   function quitaAviso() { clearTimeout(cartelT); cartelAviso = null; cartelLuego(); }
   function avisaBorrada(n) { ponAviso({ t: n > 1 ? n + ' medidas borradas' : 'Medida borrada', b: ['deshaz', 'Deshacer'] }); }
   // se repinta una vez por cuadro, aunque lo pidan veinte sitios
   function cartelLuego() { if (!cartelRaf) cartelRaf = requestAnimationFrame(function () { cartelRaf = 0; pintaCartel(); }); }
   window.addEventListener('resize', cartelLuego);
+  // los paneles que flotan encima del plano: al abrirse, cerrarse o crecer (el cerebro va contestando), el cartel mira si lo tapan (pintaCartel)
+  var FLOTANTES = '#visualBox, #leyBox, #cuentaBox, #rutasBox, #notasBox, #scopeBox, #chkBox, #docBox, #cuadreBox, #buscaBox, #tlibBox, #manoBox, #marcasBox, #chatFlot';
+  if (window.ResizeObserver) (function (ro) { $$(FLOTANTES).forEach(function (b) { ro.observe(b); }); })(new ResizeObserver(cartelLuego));
   // red de seguridad: un trazo que se deja por otro camino (una tecla, otra hoja)
   window.addEventListener('pointerup', cartelLuego); window.addEventListener('keyup', cartelLuego);
 
@@ -18117,7 +19191,7 @@
   // «Quitar último»; y midiendo, la flecha de Deshacer y Ctrl+Z. Con un solo punto, ese también se va
   function quitaUltimo() {
     var d = drawing; if (!d) return;
-    if (d.pts && d.pts.length > 1) { d.pts.pop(); d.cursor = null; d.pid = null; pintaTrazo(); }
+    if (d.pts && d.pts.length > 1) { d.pts.pop(); d.cursor = null; d.pid = d.clic = null; pintaTrazo(); }
     else { drawing = null; G.prev.innerHTML = ''; setHint('Quitado el primer punto: toca otra vez donde empieza'); }
     cartelLuego();
   }
@@ -18149,7 +19223,7 @@
     if (v.med) { if (!q || q.tipo !== v.med.tipo || q.num !== v.med.num) ponMedir(v.med.tipo, v.med.num); }
     else if (tool !== v.tool) setTool(v.tool);
     drawing = v.d; cofrePend = v.pend;
-    drawing.cursor = drawing.mode === 'wallchain' ? drawing.last : null; drawing.ahora = drawing.pid = null;
+    drawing.cursor = drawing.mode === 'wallchain' ? drawing.last : null; drawing.ahora = drawing.pid = drawing.clic = null;
     if (drawing.mode === 'zona') { drawing.abajo = false; drawing.b = null; drawing.puesta = true; zonaDi = 'Ahora toca la esquina de enfrente'; if (zonasAbierto()) pintaZonas(); }      // (N5)
     pintaTrazo(); cartelLuego();
     if (!callado) setHint('Sigue donde ibas');
@@ -18180,7 +19254,7 @@
     function finales() { return bts(bt('fin', 'Terminar', 'pri', 'También con Enter, doble clic o doble toque', !puedeTerminar()) + bt('menos', 'Quitar último', '', '', d.pts.length < 2) + '<span class="cHueco"></span>' + bt('cancela', 'Cancelar', 'mal')); }
     var cancela = bts(bt('cancela', 'Cancelar', 'mal'));
     if (parteEd || !tm.hidden && (tm.dataset.kind === 'calibrate' || tm.dataset.kind === 'bgpaper')) return { s: '' };
-    if (A) return { cls: A.cls || '', s: punto + txt(A.t, A.s) + (A.b ? bts(bt(A.b[0], A.b[1])) : '') };
+    if (A) return { cls: (A.cls || '') + (A.largo ? ' largo' : ''), s: punto + txt(A.t, A.s) + (A.b ? bts(bt(A.b[0], A.b[1])) : '') };
     if (tool === 'calibrate') return { s: !state.bg ? punto + txt('Primero abre un plano', 'con el botón «Abrir»')
       : !d ? punto + txt('Toca dos puntos de algo que conozcas', 'una pared, una puerta, la raya de la escala') + bts(bt('escrita', 'Escala escrita ▾'))
       : punto + txt('Toca el otro punto', 'después escribes cuánto mide') + cancela };
@@ -18275,6 +19349,23 @@
       }
     }
     if (cede !== zonaCede) { zonaCede = cede; zonasAlto(); }
+    /* (24/12/2026) los demás paneles que flotan («Cuéntame los devices», Rutas, Notas…) también van encima del cartel, y él los puede llevar a
+       cualquier sitio: en el iPad de 1024 tapaban «Cancelar» y «Terminar». Los sitios que tapan no cuentan. Si los de siempre están todos tapados,
+       los otros; y si ninguno queda libre, al lado del panel, en lo que deja, y los botones bajan de renglón. */
+    var flotan = $$(FLOTANTES).map(caja).filter(Boolean), tapado = function (k) { var q = SITIO[k]; return flotan.concat(zb && !cede ? [zb] : []).some(function (f) { return q.x < f.x1 + 4 && q.x + w > f.x0 - 4 && q.y < f.y1 + 4 && q.y + al > f.y0 - 4; }); };
+    if (flotan.length && orden.some(tapado)) {
+      var otros = ['abajoIzq', 'izquierda', 'abajoDer', 'derecha'], libre = orden.filter(function (k) { return !tapado(k); });
+      if (!libre.length) libre = otros.filter(function (k) { return !tapado(k); });
+      if (!libre.length) {
+        var aIzq = Math.min.apply(null, flotan.map(function (f) { return f.x0; })) - 6, aDer = Math.max.apply(null, flotan.map(function (f) { return f.x1; })) + 6;
+        if (Math.max(aIzq, W - aDer) >= 170) {
+          if (aIzq >= W - aDer) X1 = Math.min(X1, aIzq); else X0 = Math.max(X0, aDer);
+          c.style.maxWidth = X1 - X0 - 16 + 'px'; sitios(); libre = orden.concat(otros).filter(function (k) { return !tapado(k); });
+          if (!libre.length) { X0 = 0; X1 = W; c.style.maxWidth = ''; sitios(); }
+        }
+      }
+      if (libre.length) { orden = libre; if (orden.indexOf(cartelLado) < 0) cartelLado = null; }
+    }
     var menuAbierto = !$('#toolMenu').hidden && $('#toolMenu').dataset.kind === 'medida';
     if (!cartelLado || !cerca.length && !cartelAviso) cartelLado = orden[0];      // sin nada a medias, a su sitio
     if (!drag && !menuAbierto && !cartelFijo && (pisa(cartelLado) || enFila(cartelLado))) {
@@ -18394,6 +19485,8 @@
     // El nombre sale de la hoja abierta, no de la pestaña: al cambiar de hoja el conteo se pinta
     // ANTES que las pestañas y decía el nombre de la hoja de antes.
     var shAct = state.sheets && state.sheets[state.curSheet];
+    var CC = cosasDeCats();
+    rows += doblesHtml() + sinCatHtml() + cosasDeCatsHtml(CC);      // lo primero: hay algo que se cobra dos veces (F61), que no se cuenta (F71) o que va con la partida o el precio de otra cosa, en cualquier hoja
     if (zV) rows += '<tr class="hojaAviso"><td colspan="2">Solo ' + (zV === ZONA_SIN ? 'lo que <b>no es de ninguna zona</b>' : '<b>' + esc(nomDeZona(zV)) + '</b>') + (state.sheets.length > 1 ? ' · hoja <b>' + esc((shAct && shAct.no) || ('H' + (state.curSheet + 1))) + '</b>' : '') + '</td></tr>';
     else if (shAct && state.sheets.length > 1) rows += '<tr class="hojaAviso"><td colspan="2">Conteo de la hoja <b>' + esc(shAct.no || ('H' + (state.curSheet + 1))) + '</b> · solo esta hoja</td></tr>';
     if (desconocidos) rows += '<tr><td colspan="2" style="color:#a33">⚠ ' + desconocidos + ' símbolo(s) de una versión anterior no reconocidos: no se dibujan ni se cuentan</td></tr>';
@@ -18541,6 +19634,9 @@
     body.innerHTML = rows ? '<table>' + rows + '</table>' : '<span class="muted">Sin elementos aún</span>';
     enganchaConteoPanel();
     enganchaRutasPanel();
+    if ($('#dobleVer')) { $('#dobleVer').addEventListener('click', function () { dobleVer(); }); $('#dobleSolo').addEventListener('click', cobraSoloCorrida); }
+    if ($('#sinCatVer')) $('#sinCatVer').addEventListener('click', function () { sinCatVer(); });
+    $$('#countsBody .deCatVa').forEach(function (b) { b.addEventListener('click', function () { CC[+b.dataset.i].va(); }); });
     $$('#countsBody .btnCkt').forEach(function (bt) {
       bt.addEventListener('click', function () { marcaCktEnHoja(bt.dataset.pan || '', parseInt(bt.dataset.num, 10) || 0); });
     });
@@ -19351,7 +20447,7 @@
     var filtro = (opt && opt.zona) || null, porHoja = opt ? [] : (takeoffPorHoja = []);
     var out = [];
     function add(name, qty, unit, codigo) { if (qty > 0) out.push({ name: name, qty: qty, unit: unit, codigo: codigo || CODIGO_DEFECTO }); }
-    var byKey = {}, oc = {}, wg = {}, pz = {}, pzLum = {}, pzFt = {}, wl = {}, areaSumE = {}, lf = {}, cnt = {}, rt = {}, rp = {}, circAreas = [];   // rp: rutas con hilos y tamaño, por código de partida + item exacto   // lf: líneas que se cotizan por pie (LED strip); cnt: el Count por categoría; rt: las rutas de conduit por tipo (E5)
+    var byKey = {}, oc = {}, wg = {}, pz = {}, pzLum = {}, pzFt = {}, wl = {}, areaSumE = {}, lf = {}, cnt = {}, hayCnt = {}, rt = {}, rp = {}, circAreas = [];   // rp: rutas con hilos y tamaño, por código de partida + item exacto   // lf: líneas que se cotizan por pie (LED strip); cnt: el Count por categoría; rt: las rutas de conduit por tipo (E5)
     var lfCod = {};   // (v36.D) el código de partida de cada estilo medido
     /* (PL-F2, 28/11) LAS CORRIDAS. El estimador ponía straps y conectores por
        pies sumados (1 strap cada 10 ft, 2 conectores por caja) y no sabía cuántas
@@ -19438,7 +20534,7 @@
       (d.walls || []).forEach(function (w) { if (ajeno((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2)) return; var lnW = wallGeom(w).len; if (lnW >= 1) wl[w.type] = (wl[w.type] || 0) + lnW; });
       // el Count: cada marca suma 1 a su categoría; al estimador va con el
       // alias (el Subject de Bluebeam que ya entiende) o con el nombre
-      (d.counts || []).forEach(function (q) { if (q && q.cat) { var cq = catCount(q.cat); if (cq && cq.tablero) return; if (ajeno(q.x, q.y)) return; cnt[q.cat] = (cnt[q.cat] || 0) + 1; } });
+      (d.counts || []).forEach(function (q) { if (q && q.cat) { var cq = catCount(q.cat); if (cq && cq.tablero) return; hayCnt[q.cat] = 1; if (ajeno(q.x, q.y)) return; cnt[q.cat] = (cnt[q.cat] || 0) + 1; } });
       (d.areas || []).forEach(function (a) {
         var estA = LINE_STYLES[a.lineStyle];
         if (estA && estA.ft && Array.isArray(a.pts) && a.pts.length >= 2 && !lineaAjena(a)) {
@@ -19460,7 +20556,7 @@
     // lo puesto a mano en cada categoría entra una vez, sea la hoja o el set
     // (N5: no está en ningún sitio del plano, así que es de «Sin zona»)
     var conMano = !filtro || filtro === ZONA_SIN;
-    if (conMano) catsCount().forEach(function (c) { if (c.manual > 0 && !c.tablero) cnt[c.id] = (cnt[c.id] || 0) + c.manual; });
+    catsCount().forEach(function (c) { if (!(c.manual > 0) || c.tablero) return; hayCnt[c.id] = 1; if (conMano) cnt[c.id] = (cnt[c.id] || 0) + c.manual; });
     // (N5) los breakers se calculan con todos los tramos y cada circuito es de UNA zona: con filtro, solo los suyos
     var cktZ = filtro ? (opt.ckts || zonaDeCircuitos(fuentes, czs)) : null;
     var brkT = breakersDeCircuitos(circAreas, cktZ ? function (k) { return cktZ[k] === filtro; } : null);
@@ -19498,11 +20594,16 @@
       if (ya) { ya.qty += l.ft; ya.aMano = (ya.aMano || 0) + l.ft; }
       else { add(enT ? enT.name : l.item, l.ft, 'FT', (enT && enT.codigo) || l.codigo || '08-ROUGH'); if (out.length) out[out.length - 1].aMano = l.ft; }
     });
-    var cntNom = {};
-    // (v35.Z) la misma luz con decisiones distintas (una con material, otra solo labor) son dos renglones
-    var modoNom = {};
-    Object.keys(cnt).forEach(function (id) { var c = catCount(id); if (!c || c.receta) return; var nm = c.alias || c.nom; if (!nm) return; var kN = nm + '\u0001' + (esCatLuz(c) ? (c.luzModo || '') : ''); cntNom[kN] = (cntNom[kN] || 0) + cnt[id]; });
-    Object.keys(cntNom).forEach(function (kN) { var pN = kN.split('\u0001'), k = pN[0], c0 = null; catsCount().forEach(function (c) { if ((c.alias || c.nom) === k) c0 = c; }); var n0 = out.length; add(k, cntNom[kN], (c0 && c0.unidad && c0.unidad !== 'E') ? c0.unidad : 'EA', codigoDeCat(c0)); if (out.length > n0 && esCatLuz(c0)) { out[out.length - 1].luz = true; if (pN[1]) out[out.length - 1].luzModo = pN[1]; } });
+    /* LAS QUE SE LLAMAN IGUAL VAN EN UN RENGLÓN (claveRenglon). En su clave van el nombre con que salen al estimador y, si es luz, su decisión: (v35.Z) la misma
+       luz con decisiones distintas (una con material, otra solo labor) son dos renglones. (F71) `aparte`: entró pegando y aquí ya había otra que se
+       llama igual y es otra cosa (esOtraCosa): va en el suyo.
+       (Segunda vuelta) La partida, la unidad y si es luz las pone la última DE LAS QUE ESTÁN EN EL RENGLÓN. Las ponía la última con ese nombre,
+       aunque fuera por su receta, llevara otra decisión o no tuviera ni una marca: 5 luces solo labor salían en la partida de otra, y se cobraban.
+       `hayCnt`: lo que tiene algo en lo que se está contando, de cualquier zona, para que cada zona salga con la partida del total */
+    var cntNom = {}, manda = {};
+    Object.keys(cnt).forEach(function (id) { var kN = claveRenglon(catCount(id)); if (kN) cntNom[kN] = (cntNom[kN] || 0) + cnt[id]; });
+    catsCount().forEach(function (c) { var kN = hayCnt[c.id] ? claveRenglon(c) : ''; if (kN) manda[kN] = c; });
+    Object.keys(cntNom).forEach(function (kN) { var pN = kN.split('\u0001'), c0 = manda[kN], n0 = out.length; add(pN[0], cntNom[kN], c0.unidad && c0.unidad !== 'E' ? c0.unidad : 'EA', codigoDeCat(c0)); if (out.length > n0 && esCatLuz(c0)) { out[out.length - 1].luz = true; if (pN[1]) out[out.length - 1].luzModo = pN[1]; } });
     /* Las categorías que son un PUNTO COMPLETO salen aparte, como receta: no
        son un renglón de catálogo, son una receta × cantidad. */
     var recetas = {};
@@ -19523,6 +20624,11 @@
     out.corridas = corr;   // (PL-F2) viaja pegado a ESTE takeoff, no en una variable que otro recálculo pise
     if (opt) out.porHoja = porHoja;
     return out;
+  }
+  // en qué renglón del takeoff van las piezas de una categoría. '' si no lleva: un panel, o la que va por su receta
+  function claveRenglon(c) {
+    var nm = !c || c.tablero || c.receta ? '' : c.alias || c.nom;
+    return nm ? nm + '\u0001' + (esCatLuz(c) ? c.luzModo || '' : '') + (c.aparte ? '\u0001' + c.id : '') : '';
   }
   window.__corridasDbg = function (soloHoja) { var e = buildTakeoffEntries(soloHoja !== false); return e.corridas; };
   /* LUMINARIAS QUE PONE OTRO (v34.C, 17/09). Edgar, con los STAK/SCR/LDN4 de
@@ -19716,12 +20822,13 @@
     p.primera = p.primeraM || p.primeraR;
     return p;
   }
-  function textoPendientesCerebro(p) {
+  function textoPendientesCerebro(p) { return pendientesTxt(p) + ': ¿Revisar o Mandar igual?'; }
+  function pendientesTxt(p) {
     var lista = function (h) { return h.slice(0, 6).join(', ') + (h.length > 6 ? ' y ' + (h.length - 6) + ' más' : ''); };
     var partes = [];
     if (p.marcas) partes.push(p.marcas + (p.marcas === 1 ? ' marca dudosa' : ' marcas dudosas') + ' sin revisar en ' + lista(p.hojasM));
     if (p.rutas) partes.push(p.rutas + (p.rutas === 1 ? ' ruta propuesta' : ' rutas propuestas') + ' sin aceptar en ' + lista(p.hojasR));
-    return partes.join(' · ') + ': ¿Revisar o Mandar igual?';
+    return partes.join(' · ');
   }
   /* «Revisar»: a la hoja de la primera y, si se puede, centrada y seleccionada,
      con su panel abierto (Cerebro: quitarlas o darlas por buenas · Rutas: ✓ o ✗). */
@@ -19783,6 +20890,53 @@
     });
     return v;
   }
+  /* (24/12/2026) ANTES DE MANDAR, UN SOLO CUADRO. Lo que va dos veces, lo que no se cuenta, las que se llaman igual y son otra cosa, la luz sin su partida
+     y lo del cerebro eran cinco preguntas seguidas, y a la tercera se contesta sin leer. Con más de una cosa, y alguna que no sea del cerebro, van juntas,
+     una por renglón y cada una con su botón. Con una sola (o solo las del cerebro), su cuadro de siempre. Ninguna bloquea ni cambia lo que se manda */
+  function avisaAntes(soloHoja, sigue, z) {
+    var D = corridasDobles(soloHoja, z), H = hojasSinCat(soloHoja, z), C = cosasDeCats(soloHoja, z), vuela = pasadasEnVuelo(soloHoja), P = pendientesCerebro(soloHoja, z), ia = vuela.length || P.marcas || P.rutas, L = [], n = D.L.length, m = H.reduce(function (a, q) { return a + q.n; }, 0);
+    if (!n && !m && !C.length) { avisaCerebroAntes(soloHoja, sigue, z); return; }
+    if (!C.length && !ia && !(n && m)) { if (n) avisaDoblesAntes(D, sigue, z); else avisaSinCatAntes(H, m, sigue, soloHoja, z); return; }
+    if (n) L.push({ t: doblesTxt(D) + (state.sheets.length > 1 ? ' en ' + listaY(D.hojas.map(notasHojaNom)) : '') + '.', b: n === 1 ? 'Verla' : 'Verlas', va: function () { dobleVer(D); } });
+    if (m) L.push({ t: sinCatTxt(m) + sinCatDonde(H) + '.', b: m === 1 ? 'Verla' : 'Verlas', va: function () { sinCatVer(soloHoja, z); } });
+    L = L.concat(cosasEnLineas(C));
+    if (vuela.length) L.push({ t: 'El cerebro todavía está ' + vuela.join(' y ') + ': lo que encuentre no irá en este estimado.' });
+    if (P.marcas || P.rutas) L.push({ t: pendientesTxt(P) + '.', b: 'Revisar', va: function () { irAPendienteCerebro(P.primera); } });
+    cuadroAntes(L, sigue, z);
+  }
+  function cosasEnLineas(C) { return C.map(function (q) { return { t: q.h + q.r, b: q.b, va: function () { q.va(true); } }; }); }
+  function cuadroAntes(L, sigue, z) {
+    uiDialog('Antes de mandar' + (z ? ' «' + nomDeZona(z) + '»' : ''), { lineas: L, sinOk: true, tercero: 'Mandar igual', cancelTxt: 'Cancelar' }, function (r) {
+      var q = /^linea\d+$/.test(r) && L[+r.slice(5)];
+      if (r === 'tercero') { sigue(); return; }
+      if (q) q.va(); else setHint('Takeoff NO enviado.');
+    });
+  }
+  /* (F61, 23/12/2026) Antes de mandar, lo que va dos veces en lo que se manda (esta hoja, todo el set o una zona). Solo lo dice, no bloquea:
+     «Mandar igual» manda lo mismo de siempre. */
+  function avisaDoblesAntes(D, va, z) {
+    uiDialog('⚠ ' + (z ? 'En «' + nomDeZona(z) + '»: ' : '') + doblesTxt(D) + '.\n\nVan dos veces en este estimado: como corrida, con su tubo y su cable, y además por lo que mide la línea.' +
+      '\n\nPara quitarlo: «Cobrar solo la corrida», arriba en Materiales, y vuelve a tocar «Al estimador».',
+      { okTxt: D.L.length === 1 ? 'Verla' : 'Verlas', tercero: 'Mandar igual', cancelTxt: 'Cancelar' }, function (r) {
+        if (r === 'tercero') { va(); return; }
+        if (r === true) { dobleVer(D); return; }
+        setHint('Takeoff NO enviado.');
+      });
+  }
+  /* (F71, 24/12/2026) Y lo que NO va en lo que se manda: las marcas en gris. Solo lo decía Materiales, y el estimado salía corto callado. Igual que el
+     de arriba: lo dice, y él decide. */
+  function avisaSinCatAntes(H, n, va, soloHoja, z) {
+    uiDialog('⚠ ' + (z ? 'En «' + nomDeZona(z) + '»: ' : '') + sinCatTxt(n) + sinCatDonde(H) + '.\n\n' + (n === 1 ? 'Está en gris en el plano y no va' : 'Están en gris en el plano y no van') + ' en este estimado.' +
+      '\n\nPara que ' + (n === 1 ? 'cuente: «Verla», dile' : 'cuenten: «Verlas», diles') + ' de qué ' + (n === 1 ? 'es' : 'son') + ' en Propiedades, en «Cuenta como», y vuelve a tocar «Al estimador».',
+      { okTxt: n === 1 ? 'Verla' : 'Verlas', tercero: 'Mandar igual', cancelTxt: 'Cancelar' }, function (r) {
+        if (r === 'tercero') { va(); return; }
+        if (r === true) { sinCatVer(soloHoja, z); return; }
+        setHint('Takeoff NO enviado.');
+      });
+  }
+  function sinCatDonde(H) { return state.sheets.length > 1 ? ' en ' + listaY(H.map(function (q) { return notasHojaNom(q.hoja); })) : ''; }
+  // no hay nada que mandar, pero sí marcas en gris: antes decía solo que el plano no tenía nada
+  function sinCatSolas(soloHoja) { var H = hojasSinCat(soloHoja), n = H.reduce(function (a, q) { return a + q.n; }, 0); return n ? '\n\n⚠ ' + sinCatTxt(n) + sinCatDonde(H) + '. «' + (n === 1 ? 'Verla' : 'Verlas') + '», arriba en Materiales.' : ''; }
   /* Antes de mandar: primero la pasada en marcha («Esperar» no manda; «Mandar
      igual» sigue), luego lo del cerebro sin revisar. */
   function avisaCerebroAntes(soloHoja, sigue, z) {
@@ -19836,6 +20990,8 @@
     state.project.estimateId = estId;
     if (zonasProy().length) state.project.estimateDe = { est: estId, hoja: hoja || '' }; else delete state.project.estimateDe;
   }
+  // una zona que solo tiene marcas en gris salía como «nada todavía», igual que una vacía: '2 marcas sin categoría', o ''
+  function grisesDeZona(id) { var n = hojasSinCat(false, id).reduce(function (a, q) { return a + q.n; }, 0); return n ? sinCatTxt(n).split(':')[0] : ''; }
   function breakersFueraTxt(L) { return L.map(function (q) { return q.n + (q.n === 1 ? ' breaker de un circuito que pasa por aquí va' : ' breakers de circuitos que pasan por aquí van') + ' en «' + q.nom + '», donde ' + (q.n === 1 ? 'empieza' : 'empiezan'); }); }
   /* (N5, 22/12/2026) CON ZONAS EN LA OBRA: ¿todo junto, esta hoja sola, o una zona? cb({ todo }), cb({ hoja }) o cb({ id, nom,
      entries, T, brk }) = esa zona, con todas sus hojas. Cancelar o Esc: no se manda nada. */
@@ -19846,7 +21002,7 @@
     var fila = function (z) {
       var q = man[T.zonas.indexOf(z)], brk = z.entries.length ? breakersEnOtraZona(T, z.id).map(function (o) { return o.n + (o.n === 1 ? ' breaker va' : ' breakers van') + ' en «' + o.nom + '»'; }) : [];
       return b(z.id, z.nom, z.color || '#fff', [z.id === ZONA_SIN ? 'lo que quedó fuera y lo puesto a mano' : hubo ? '' : 'solo esta zona']
-        .concat(q ? 'ya mandada: ' + q.est + (q.cuando ? ' (' + q.cuando + ')' : '') + (q.cambio ? ' · ⚠ cambió después' + (q.antes ? ': mandaste ' + q.antes : '') : '') : hubo && z.entries.length ? 'todavía sin mandar' : '', brk).filter(Boolean).join(' · '),
+        .concat(q ? 'ya mandada: ' + q.est + (q.cuando ? ' (' + q.cuando + ')' : '') + (q.cambio ? ' · ⚠ cambió después' + (q.antes ? ': mandaste ' + q.antes : '') : '') : hubo && z.entries.length ? 'todavía sin mandar' : '', brk, z.entries.length ? '' : grisesDeZona(z.id)).filter(Boolean).join(' · '),
         zonaResumenHtml(zonaResumen(z.entries), z.id === ZONA_SIN ? zonasAMano() : 0), !z.entries.length);
     };
     L.innerHTML = b('__todo', 'Todo junto', '#14161a', 'la obra entera en un borrador' + (varias ? ' (' + state.sheets.length + ' hojas)' : '') + ultimoEnvioTxt() + (sueltas.length ? ' · ⚠ ya mandaste sueltas: ' + sueltas.slice(0, 4).join(', ') + (sueltas.length > 4 ? '…' : '') + '. Irían otra vez' : ''), zonaResumenHtml(zonaResumen(T.total)), !T.total.length);
@@ -19876,8 +21032,9 @@
   function zonaAvisoFinal(zona) {
     var falta = [], ya = [], cambio = [];
     zona.T.zonas.forEach(function (x) {
-      if (x.id === zona.id || !(x.entries.length || x.id === ZONA_SIN)) return;
-      var q = x.entries.length ? zonaMandada(x) : null, hoy = x.entries.length ? zonaCuantoTxt(zonaCuanto(x)) : 'nada';
+      var gris = x.entries.length ? '' : grisesDeZona(x.id);
+      if (x.id === zona.id || !(x.entries.length || gris || x.id === ZONA_SIN)) return;
+      var q = x.entries.length ? zonaMandada(x) : null, hoy = x.entries.length ? zonaCuantoTxt(zonaCuanto(x)) : gris || 'nada';
       if (!q) falta.push('• ' + x.nom + ': ' + hoy);
       else if (q.cambio) cambio.push('• ' + x.nom + ' (' + q.est + '): ' + (q.antes ? 'mandaste ' + q.antes + '; hoy lleva ' + hoy : 'hoy lleva ' + hoy + ', con otras cosas'));
       else ya.push(x.nom + ' (' + q.est + ')');
@@ -19899,6 +21056,7 @@
     if (!SB || typeof fetch === 'undefined') { uiAlert('La conexión al estimador no está configurada.'); return; }
     var entries = null, corridas = null;   // (PL-F2) las corridas del MISMO takeoff que se manda
     var zona = null, unaHoja = '';         // (N5) la zona que se manda sola, o la hoja escogida en el cuadro de las zonas; null y '' = lo de siempre
+    var deHoja = false;                    // solo la hoja abierta, y no todo el set
     // (auditoría takeoff 03/09) con E-1 y E-2 sobre la misma planta, el SET
     // duplicaba paredes, puertas y áreas sin avisar; Materiales y CSV son de
     // la hoja activa. Se pregunta, como al imprimir.
@@ -19911,13 +21069,14 @@
         deUna(!!q.hoja); return;
       }
       zona = q; entries = q.entries; corridas = entries.corridas || null;
-      avisaCerebroAntes(false, function () { if (!sbAuth()) askLogin(go); else go(); }, q.id);
+      avisaAntes(false, function () { if (!sbAuth()) askLogin(go); else go(); }, q.id);
     });
     else deSiempre();
     function deUna(soloHoja) {
       entries = buildTakeoffEntries(!!soloHoja); corridas = entries.corridas || null;
-      if (!entries.length) { uiAlert('No hay nada que contar en ' + (soloHoja ? 'esta hoja' : 'el set') + '.'); return; }
-      avisaCerebroAntes(!!soloHoja, go);   // (P1, 17/12) marcas dudosas y rutas propuestas de lo que se manda
+      if (!entries.length) { uiAlert('No hay nada que contar en ' + (soloHoja ? 'esta hoja' : 'el set') + '.' + sinCatSolas(!!soloHoja)); return; }
+      deHoja = !!soloHoja;
+      avisaAntes(!!soloHoja, go);   // (F61) lo que va dos veces; (P1, 17/12) y las marcas dudosas y rutas propuestas de lo que se manda
     }
     function deSiempre() {
       if (state.sheets.length > 1) {
@@ -19925,14 +21084,20 @@
         return;
       }
       entries = buildTakeoffEntries(true); corridas = entries.corridas || null;
-      if (!entries.length) { uiAlert('El plano no tiene nada que contar todavía — coloca símbolos, paredes o cableado primero.'); return; }
+      if (!entries.length) { uiAlert('El plano no tiene nada que contar todavía — coloca símbolos, paredes o cableado primero.' + sinCatSolas(true)); return; }
       // (P1, 17/12) antes de nada, el aviso de lo del cerebro sin revisar (si no hay, sigue igual que siempre)
-      avisaCerebroAntes(true, function () { if (!sbAuth()) askLogin(go); else go(); });
+      deHoja = true;
+      avisaAntes(true, function () { if (!sbAuth()) askLogin(go); else go(); });
     }
     function go() {
       // (v35.Y) con luces en el takeoff, primero: ¿con precio o solo labor?
       if (entries.some(function (e) { return esEntradaLuz(e) && !modoDeEntrada(e); })) {
-        lucesPregunta(function (m) { if (m) go(); else setHint('💡 Antes de mandar: di si las luces van con material o solo labor (botón «Cambiar» en el panel de conteo)'); }, 'antes de mandar al estimador');
+        lucesPregunta(function (m) {
+          if (!m) { setHint('💡 Antes de mandar: di si las luces van con material o solo labor (botón «Cambiar» en el panel de conteo)'); return; }
+          // acaba de decir «solo labor»: las que parecen luces y no tienen su partida van con su precio, y antes no se podía saber
+          var C = cosasDeCats(deHoja, zona ? zona.id : null).filter(function (q) { return q.luz; });
+          if (C.length) cuadroAntes(cosasEnLineas(C), go, zona ? zona.id : null); else go();
+        }, 'antes de mandar al estimador');
         return;
       }
       var soloLabor = entries.some(function (e) { return esEntradaLuz(e) && modoDeEntrada(e) === 'labor'; });
@@ -20040,7 +21205,8 @@
           if (!target) { target = catByNorm[n]; if (target) factor = factorUnidad(e.unit, target.unidad); }
           if (!target) {
             // una luminaria que no está en el catálogo: la mano por su forma, la luz aparte (v34.C)
-            var luz = luzSoloInstalacion(e.name);
+            // (F77) una de demolición no se instala: queda sin mapear, a la vista, para ponerle su precio
+            var luz = e.codigo === '01-DEMO' || /^DEMO\b/i.test(e.name) ? '' : luzSoloInstalacion(e.name);
             if (luz) {
               var enLuz = ensByNorm2[normTxt2(luz)];
               if (!enLuz) { recSin.push(luz + ' (' + e.qty + ' — para ' + e.name + '; corre docs/sql/e24)'); return; }
@@ -24323,6 +25489,7 @@
       o.num = o.num === false ? false : true;
       ['alias', 'set', 'item', 'unidad', 'codigo', 'receta'].forEach(function (k) { if (o[k] == null || o[k] === '') delete o[k]; else o[k] = String(o[k]).slice(0, 80); });
       if (o.receta && o.recetaFull) o.recetaFull = true; else delete o.recetaFull;
+      if (o.aparte) o.aparte = true; else delete o.aparte;      // (F71) va en su propio renglón del takeoff: catCopiada
       // (E30) un panel localizado es una categoría de conteo, pero no una pieza: no va al estimador
       if (o.tablero) { o.tablero = true; o.panel = String(o.panel || o.nom).replace(/^⚡ (PANEL|XFMR|CUARTO) /, '').slice(0, 24); if (o.tipo && /^(switchboard|transformador|cuarto_electrico|otro)$/.test(String(o.tipo))) o.tipo = String(o.tipo); else delete o.tipo; } else { delete o.tablero; delete o.panel; delete o.tipo; }
       var mn = parseInt(o.manual, 10); if (mn > 0) o.manual = mn; else delete o.manual;
@@ -24368,6 +25535,7 @@
       if (b.sena != null) b.sena = String(b.sena).slice(0, 60);           // (F49) la seña del segundo fondo
     });
     cadaPieza(function (e) { if (e.plano !== undefined && e.plano !== PL_PEND && e.plano !== PL_ANTES && e.plano !== PL_NINGUNO) delete e.plano; if (e.ancla !== undefined && !(typeof e.ancla === 'string' && e.ancla.length < 40 && e.plano > 0)) delete e.ancla; });      // (F52)
+    cadaPieza(function (e) { if (e.rescala !== undefined && !rescalaSana(e.rescala)) delete e.rescala; });      // (F60) dos números de 0 para arriba (el 0 vale)
     state.parte = saneaParte(state.parte);
     saneaZonas();      // (N5) la lista de zonas, los recuadros y la zona de cada hoja y de cada línea
     /* (15/09) Los circuitos de un plano GUARDADO: se les pone el tipo
@@ -24404,7 +25572,7 @@
     state.parte = o.parte || null;
     saneaState();
     if (o.view) { Object.assign(view, o.view); view.z = numSeguro(view.z, 1) || 1; view.tx = numSeguro(view.tx, 0); view.ty = numSeguro(view.ty, 0); }
-    sel = null; selGroup = null; measure = null;
+    sel = null; selGroup = null; measure = null; arrastreAjeno();
     drawing = null; G.prev.innerHTML = '';      // (N5, D10) lo que iba a medias era de la otra hoja: su punto se quedaba pintado
     cotasNuevas = []; cotaTocada = null; if (cartelAviso) quitaAviso();      // (D10) lo que ofrecía deshacer era de la otra hoja
     undoStack.length = 0; redoStack.length = 0; marcoAntes = saneaMarco(o.marco); cruceDicho = null;
@@ -30923,7 +32091,7 @@
     if (st.bg2 != null && (typeof st.bg2 !== 'object' || !st.bg2.url)) st.bg2 = null;
     var cs = st.curSheet;
     if (!(Number.isInteger(cs) && cs >= 0 && (!st.sheets || cs < st.sheets.length))) st.curSheet = 0;
-    if ([8, 4, 2, 1].indexOf(+st.precision) < 0) st.precision = 4;
+    if ([16, 8, 4, 2, 1].indexOf(+st.precision) < 0) st.precision = 4;      // (D11) 16: los cuartos medidos con cinta van a 1/16"
     // ajustes de escala: fuera de rango → por defecto (proyectos viejos no traen el campo)
     if (!(isFinite(+st.symEsc) && +st.symEsc >= 0.3 && +st.symEsc <= 1.5)) st.symEsc = 0.5;
     if (!(isFinite(+st.lwEsc) && +st.lwEsc >= 0.3 && +st.lwEsc <= 1.5)) st.lwEsc = 0.5;
@@ -30944,7 +32112,7 @@
        'bg' heredaba las pestanas y el PDF del anterior. Y pdfLive (el PDF en
        alta resolucion, solo en memoria) se quedaba del proyecto de antes y se
        dibujaba encima del fondo del nuevo. Todo eso se limpia aqui. */
-    undoStack.length = 0; redoStack.length = 0; marcoAntes = null; cruceDicho = null; zonaYas = [];
+    undoStack.length = 0; redoStack.length = 0; marcoAntes = null; cruceDicho = null; zonaYas = []; soloCorridas = [];
     /* (F23, 17/12) los PDF abiertos de la obra que se cierra: los que la obra nueva también usa (una copia
        duplicada trae los mismos pdfId) pasan a sus hojas sin volver a abrirse; los demás se cierran más
        abajo, cuando ya se sabe qué usa la nueva. Antes solo se vaciaba pdfLive y se quedaban en memoria. */
@@ -30963,7 +32131,7 @@
     // (revisión N24-3) las hojas marcadas para sacar: se apuntan con el número que tienen AHORA, antes de que lleguen las hojas nuevas
     var marcAntes = salida && salida.marcas && salida.marcas.gen === genProyecto ? hojasMarcadas().length : 0;
     autosaveFallos = 0; autosaveAvisado = false; clearTimeout(autosaveReintento); genProyecto++;
-    sel = null; selGroup = null; drawing = null; G.prev.innerHTML = '';
+    sel = null; selGroup = null; drawing = null; G.prev.innerHTML = ''; arrastreAjeno();
     cotasNuevas = []; cotaTocada = null; if (cartelAviso) quitaAviso();
     // (F36 · U5) el 📋 Recibo del último escaneo era de la obra que se cierra (si es la misma obra, traída de la nube, se queda)
     if (!mismaObra) { ultimoRecibo = null; escUltimoRec = null; }
@@ -30983,6 +32151,13 @@
     }
     state.project = Object.assign({ name: '', client: '', address: '', job: '', sheetNo: '', sheetTitle: '', drawn: '' }, o.state.project || {});
     sinProto(o.state); sinProto(o.view);
+    /* (24/12/2026, sexta ronda) CON QUÉ SALE LA PRÓXIMA CORRIDA ES DE CADA OBRA. Una obra que nunca tuvo corridas no lo trae, y se quedaba lo de la
+       anterior: su panel, su número, el aluminio, el drop. Sale de fábrica. Lo mismo la zona y el drop de Ruta ▾, que son de esa obra. La herramienta
+       de Mi cofre que lo hubiera puesto se suelta: con su botón encendido saldría otra cosa. La misma obra, traída de la nube, conserva lo suyo. */
+    if (!mismaObra) {
+      delete state.circDefaults; rutaZonaUlt = ''; rutaDropUlt = 0;
+      if (cofrePend && (tool === 'homerun' || tool === 'ruta')) { cofrePend = null; $$('.dock .cofreBtn.active').forEach(function (b) { b.classList.remove('active'); }); }
+    }
     // solo lo ESCALAR y los ajustes (precision, printScale, eqNameOff,
     // circDefaults…): las colecciones ya se copiaron validadas arriba y un
     // Object.assign genérico las volvía a pisar con lo que trajera el archivo
@@ -31451,8 +32626,11 @@
      del Count con su cantidad. Una leyenda que enseña lo que no se usó es
      ruido; una que se olvida de lo que sí, es un plano que no se entiende.
      (N24-2, revisión) `caja`: sale solo esa parte de la hoja, y se cuenta y se nombra solo lo que cae en ella (decía 24
-     luces en un detalle con 3). Una marca del Count cuenta si su centro está dentro. */
-  function leyendaHtml(caja) {
+     luces en un detalle con 3). Una marca del Count cuenta si su centro está dentro.
+     (D11, 24/12/2026) `arq`: la del estilo de arquitecto. Solo lo eléctrico y las marcas (sin muebles, paredes ni pisos), con
+     el nombre en inglés, como el resto de la leyenda ('corto': el de la paleta, si el entero no cabe), y cada línea con su
+     raya y su color de verdad. Sin `arq`, la de siempre. */
+  function leyendaHtml(caja, arq) {
     var items = [];
     var usados = {}, q = caja ? { x0: caja.x, y0: caja.y, x1: caja.x + caja.w, y1: caja.y + caja.h } : null;
     // ¿toca la parte? (`cerrada`: o la rodea entera, como un relleno grande; `g`: medio grueso)
@@ -31470,16 +32648,18 @@
     state.symbols.forEach(function (s) { if (ve(symCorners(s) || [[s.x, s.y]], true)) usados[s.key] = (usados[s.key] || 0) + 1; });
     Object.keys(usados).forEach(function (k) {
       var d = SYMBOLS[k]; if (!d) return;
+      if (arq) { if (d.layer === 'electrical') items.push('<span class="it">' + muestraArq(d) + esc(nombreArq(k, d, arq === 'corto')) + '</span>'); return; }
       items.push('<span class="it">' + symPreviewSvg(d, 26, 20) + esc(d.short || d.name) + '</span>');
     });
-    var wt = {};
-    state.walls.forEach(function (w) { if (WALL_TYPES[w.type] && ve([[w.x1, w.y1], [w.x2, w.y2]], false, (w.t || 0) / 2)) wt[w.type] = 1; });
+    var wt = {}, rayasA = {};      // rayasA (D11): las líneas eléctricas, una por raya y color
+    state.walls.forEach(function (w) { if (!arq && WALL_TYPES[w.type] && ve([[w.x1, w.y1], [w.x2, w.y2]], false, (w.t || 0) / 2)) wt[w.type] = 1; });
     Object.keys(wt).forEach(function (k) {
       items.push('<span class="it">' + wallSwatch(k) + esc(WALL_TYPES[k].name) + '</span>');
     });
     var pat = {}, lin = {};
     state.areas.forEach(function (a) {
       if (q && !ve(lados(a), !a.open)) return;
+      if (arq) { rayaLeyArq(rayasA, a, null); return; }
       if (a.open) { if (a.lineStyle && LINE_STYLES[a.lineStyle]) lin[a.lineStyle] = 1; }
       else if (a.pattern && a.pattern !== 'none' && AREA_PATTERNS[a.pattern]) pat[a.pattern] = 1;
     });
@@ -31491,8 +32671,10 @@
         pts.push([w.x2, w.y2]);
         if (!ve(pts, false)) return;
       }
+      if (arq) { rayaLeyArq(rayasA, null, w); return; }
       if (WIRE_STYLE_NAMES[w.style || 'dashed']) lin['w:' + (w.style || 'dashed')] = 1;
     });
+    if (arq) { Object.keys(rayasA).forEach(function (k) { items.push('<span class="it">' + rayasA[k].svg + esc(rayasA[k].nom) + '</span>'); }); }
     Object.keys(pat).forEach(function (k) {
       items.push('<span class="it">' + patternSwatch(k) + esc(AREA_PATTERNS[k].name) + '</span>');
     });
@@ -31515,7 +32697,7 @@
         '" fill-opacity="0.9" stroke="#fff" stroke-width="1"/></svg>' + esc(c.nom) + ' (' + n + ')</span>');
     });
     if (!items.length) return '';
-    return '<div class="legend"><b style="font-size:8px">LEGEND:</b>' + items.join('') + '</div>';
+    return '<div class="legend' + (arq ? ' arq' : '') + '"><b style="font-size:8px">LEGEND:</b>' + items.join('') + '</div>';
   }
   /* EL SELLO. Un plano de ingeniero dice para qué sirve: FOR PERMIT, AS-BUILT,
      NOT FOR CONSTRUCTION. Va estampado sobre el dibujo, arriba a la derecha,
@@ -32029,7 +33211,7 @@
     }
     pushUndo();
     if (!cat) { cat = nuevaCatCount(q); cat.color = colorSeguro(buscaColor); }
-    catActiva = cat.id;
+    catActiva = cat.id; panelPorPoner = null;
     var otras = {}, n = 0;
     nuevas.forEach(function (nv) {
       var m = nv.m; m.cat = cat.id;
@@ -34091,12 +35273,1181 @@
     });
   }
 
+  /* ==================================================================
+     D11 (24/12/2026) · EL ESTILO DE ARQUITECTO, SOLO EN EL PAPEL
+     El pedido: «planos eléctricos… pero con buen nivel arquitectónico» y «no es que cambies nada de lo que tenías». La pantalla no
+     cambia. Con la casilla del cuadro de Imprimir / Exportar PDF (marcada de fábrica; se recuerda en el aparato) la hoja se arma
+     aquí (hojaArq) en vez de en buildPrintFrame. Sin ella, ni una línea de esto corre y la hoja sale como siempre.
+
+     LA REGLA DEL GRIS (qué es casa, qué es eléctrico y qué es una marca):
+       1. CASA, en gris: paredes, puertas, ventanas, muebles, plomería, equipos de cocina y jardín (los símbolos que no son de la
+          capa eléctrica), las superficies cerradas (piso, mostrador, piscina) y las líneas del lote. Gris de verdad, sin transparencia.
+       2. ELÉCTRICO, en negro: todos los símbolos de la capa eléctrica, los cables con su raya, los homeruns, las líneas abiertas,
+          el recuadro vacío a rayas (el de «cuarto eléctrico» o «existente» en un riser), el número de circuito y la altura de cada aparato (también los de una nevera), las cotas, los textos, las notas y el norte.
+          El aparato es la línea más fuerte de la hoja.
+       3. MARCA, como está, con su color y su grueso: lo que el usuario coloreó (un texto, una nota, una cota con formato, una corrida
+          o un relleno de color), la superficie a la que le puso un grueso a mano o la línea «Gruesa» (en negro), las rutas de conduit (su color dice qué tubo es), las medidas de Medir, las marcas del Count, la tinta
+          y el resaltador. Y la opacidad que él le puso a algo.
+       4. Con el PLANO DEL INGENIERO a la vista, nada cambia de color: ahí el color separa lo que puso el usuario de lo que dibujó el
+          ingeniero. El plano no se toca, ni la escala. Solo cambian el grueso del aparato, las cotas (finas y legibles) y la leyenda.
+     Los gruesos van en MILÍMETROS DE PAPEL, no de la obra: a 1/8" ya no salen de 0.07 mm. El ajuste «Líneas» las mueve todas a la
+     vez (menos las cotas, que son siempre finas), así que un mueble nunca le gana a un aparato.
+     ================================================================== */
+  var arqEnPapel = false;      // vale para una salida, como las casillas de la capa 📷 y del plano atenuado
+  var ARQ = { negro: '#000000', borde: '#80848a', pared: '#dcdee1', bloque: '#ebecee', hilo: '#a6aaaf', mueble: '#8f9398', letra: '#6d7176', patron: '#bcbfc3' };
+  var ARQ_MM = { aparato: 0.35, circuito: 0.25, nota: 0.18, bloque: 0.25, pared: 0.2, puerta: 0.2, fina: 0.13, cota: 0.18, punta: 0.25 };      // con «Líneas» al 50 %, lo de fábrica
+  var ARQ_NEGROS = { site_north: 1, site_north_simple: 1, site_scalebar: 1, site_bench: 1 };      // no son eléctricos, pero son anotación: el norte no va en gris
+  var ARQ_NEGRO_FAB = /^#(14161a|000000|000)$/i;      // el negro de fábrica: ese no lo «coloreó» nadie
+  /* LA RED: si el acomodo de una cota (o el estilo entero) falla por lo que sea, la hoja SALE igual, con el sitio de la pantalla. Aquí queda
+     apuntado qué falló, para que no se esconda una falla nueva: las pruebas exigen que esta lista esté vacía. */
+  var arqFallas = [], arqTruena = null, arqChicas = 0, arqAjusta = false;      // arqTruena: (pruebas) hace fallar un paso a propósito. arqChicas: las medidas de la última hoja armada que salen muy chicas; arqAjusta: esa hoja no salió a la escala pedida, sino a la que cupo
+  function apuntaFalla(donde, e) { arqFallas.push(donde + ': ' + (e && e.message || e)); if (arqFallas.length > 200) arqFallas.shift(); try { console.warn('papel de arquitecto · ' + arqFallas[arqFallas.length - 1]); } catch (z) { } }
+  window.__arqDbg = { pon: function (v) { arqEnPapel = !!v; }, textos: function () { return textosCotas(); }, clase: function (a) { return claseArq(a); },
+    fallas: function () { return arqFallas.slice(); }, limpiaFallas: function () { arqFallas = []; }, truena: function (f) { arqTruena = f || null; }, chicas: function () { return arqChicas; } };
+  function arqPref() { try { return localStorage.getItem('mxp_sal_arquitecto') !== '0'; } catch (e) { return true; } }
+  function papelArq() { return Math.max(1, Math.sqrt(PAPELES[papelActual()].zoom / 1.35)); }      // cuánto crece la letra de la hoja en un papel grande: 1 hasta 11×17, 1.19 y 1.39
+  function fondoALaVista() { return !!layerVisible.background && !!(state.bg || state.bg2); }
+  // una superficie o una línea: 'casa', 'elec' o 'marca' (la regla de arriba)
+  function claseArq(a) {
+    if (a.ruta || a.numCaja || a.med || a.relleno || !(a.color == null || ARQ_NEGRO_FAB.test(colorSeguro(a.color)))) return 'marca';
+    var est = LINE_STYLES[a.lineStyle] || {}, servicio = /^(ohe|uge|ugt|catv|fo)$/.test(a.lineStyle);
+    if (a.open) return est.site && !servicio ? 'casa' : 'elec';
+    if (est.ft || servicio || a.lineStyle === 'cloud') return 'elec';
+    if (gruesoSuyo(a)) return 'marca';
+    // un recuadro vacío con línea discontinua, punteada, de eje o fantasma («cuarto eléctrico», «existente») no es piso ni mostrador: es anotación
+    var vacio = !AREA_PATTERNS[a.pattern] || a.pattern === 'none';
+    return vacio && /^(dashed|dashfina|dotted|centro|fantasma)$/.test(a.lineStyle) ? 'elec' : 'casa';
+  }
+  // ¿el grueso se lo puso él? Cuenta la línea «Gruesa (contorno destacado)» y el que escogió a mano. El que trae de fábrica su tipo de
+  // línea (0.9, «Normal», en una continua) y el 1.1 con que nace un homerun no: escoger «Normal» la devuelve a lo de siempre
+  function gruesoSuyo(a) { var g = numSeguro(a.lw, 0); return a.lineStyle === 'gruesa' || (g > 0 && g !== ((LINE_STYLES[a.lineStyle] || {}).lw || 0.9) && !(a.circ && g === 1.1)); }
+
+  /* LAS CADENAS SUMAN, con las filas que haya (pedazos, intermedias, total). Cada cota se redondea por su lado y una fila podía dar
+     1/8" más que la de encima. Aquí se le pone número entero (en pasos del redondeo) al SITIO de cada punto donde empieza o acaba
+     una cota, y cada cota dice la resta de los suyos: así toda fila suma lo de encima, haya las filas que haya.
+       · De arriba abajo: la que no está dentro de otra (el total) se queda con su redondeo; después las de adentro, y al final los
+         pedazos. En cada nivel se fijan primero las que caen justo en la raya, así que la que cede es la que más cerca quedó de
+         redondear al otro lado. Ninguna se aparta un paso entero de su medida de verdad.
+       · Un hueco entre dos cotas solo amarra si es el grueso de una pared (con su grueso redondeado). Si no, cada lado queda suelto
+         y las cotas dicen lo mismo que en la pantalla.
+       · Si algo no puede cuadrar (dos cadenas que se contradicen), esa cota se queda con el redondeo de la pantalla: no se inventa.
+     Devuelve el número de cada cota, por su posición. */
+  function textosCotas() {
+    var P = state.precision || 4, D = [], rumbos = [], out = {};
+    state.dims.forEach(function (d, i) {
+      if (d.meas) return;
+      var dx = d.x2 - d.x1, dy = d.y2 - d.y1, L = Math.hypot(dx, dy);
+      out[i] = fmtFtIn(L);
+      if (L >= 0.01) D.push({ i: i, d: d, L: L, ux: dx / L, uy: dy / L, r: Math.round(L * P) });
+    });
+    D.sort(function (a, b) { return b.L - a.L; });
+    D.forEach(function (p) {       // las que van en la misma dirección se miden sobre la misma regla
+      var g = rumbos.filter(function (q) { return Math.abs(p.ux * q.uy - p.uy * q.ux) <= 0.003; })[0];
+      if (!g) rumbos.push(g = { ux: p.ux, uy: p.uy, D: [] });
+      g.D.push(p);
+    });
+    rumbos.forEach(function (g) { cuadraCotas(g, P); });
+    D.forEach(function (p) { out[p.i] = fmtFtIn(p.r / P); });
+    // menos de un pie va sin el «0'-», como en un plano: 4 1/2" en la pared. Y menos de una pulgada, sin el «0 »: 13/16"
+    Object.keys(out).forEach(function (i) { out[i] = out[i].replace(/^0'-/, '').replace(/^0 (?=\d+\/)/, ''); });
+    return out;
+  }
+  // un grupo de cotas paralelas (`g.D`, de la más larga a la más corta): deja en cada una su número de pasos (r)
+  function cuadraCotas(g, P) {
+    var N = [], T = [], amarres = {}, en = function (x, y) { return x * g.ux + y * g.uy; };
+    g.D.forEach(function (p) { [[p.d.x1, p.d.y1], [p.d.x2, p.d.y2]].forEach(function (q, j) { T.push({ t: en(q[0], q[1]), p: p, j: j }); }); });
+    T.sort(function (a, b) { return a.t - b.t; });
+    // los puntos (a menos de 0.05" son el mismo), con su sitio redondeado para empezar. El pelito de más: una medida justo en el
+    // medio paso no puede caer a un lado en una punta y al otro en la otra
+    T.forEach(function (q) {
+      var n = N[N.length - 1];
+      if (!n || q.t - n.t > 0.05) N.push(n = { t: q.t, R: Math.floor(q.t * P + 0.50012), e: [] });
+      q.p[q.j ? 'b' : 'a'] = N.length - 1;
+    });
+    g.D.forEach(function (p) { if (p.a > p.b) { var x = p.a; p.a = p.b; p.b = x; } });
+    // mueve el punto b un paso (s = 1 o −1) contra el a, y con él los que haga falta para que nadie se salga de lo suyo. No si llega hasta a
+    function corre(a, b, s) {
+      var van = {}, cola = [b], n; van[b] = 1;
+      while (cola.length) {
+        n = cola.pop();
+        for (var i = 0; i < N[n].e.length; i++) {
+          var e = N[n].e[i], m = e.a === n ? e.b : e.a, dif = N[e.b].R - N[e.a].R + (e.b === n ? s : -s);
+          if (van[m] || (dif >= e.lo && dif <= e.hi)) continue;
+          if (m === a) return false;
+          van[m] = 1; cola.push(m);
+        }
+      }
+      for (n in van) N[n].R += s;
+      return true;
+    }
+    function pasos(e) { return N[e.b].R - N[e.a].R; }
+    function lleva(e, r) { while (pasos(e) !== r) if (!corre(e.a, e.b, pasos(e) < r ? 1 : -1)) return false; return true; }
+    function amarra(e) { N[e.a].e.push(e); N[e.b].e.push(e); return e; }
+    // cada cota puede decir uno de los dos pasos que tiene al lado (uno solo, si cae justo)
+    var vivas = g.D.filter(function (p) { p.e = null; return p.a !== p.b; });
+    vivas.forEach(function (p) { var x = p.L * P; p.e = { a: p.a, b: p.b, lo: Math.ceil(x - 1 + 1e-6), hi: Math.floor(x + 1 - 1e-6) }; });
+    var rebeldes = vivas.filter(function (p) { var v = pasos(p.e); if (v < p.e.lo || v > p.e.hi) return true; amarra(p.e); return false; });
+    rebeldes.forEach(function (p) { if (lleva(p.e, p.r)) amarra(p.e); else p.e = null; });      // la que se contradice con las demás queda suelta
+    // cuántas la tienen dentro: 0 el total, 1 las intermedias…
+    vivas.forEach(function (p, i) { p.nivel = 0; for (var j = 0; j < i; j++) { var q = vivas[j]; if (q.a <= p.a && q.b >= p.b && (q.a !== p.a || q.b !== p.b) && q.nivel >= p.nivel) p.nivel = q.nivel + 1; } });
+    function fija(p) { if (!p.e) return; if (pasos(p.e) !== p.r) lleva(p.e, p.r); p.r = p.e.lo = p.e.hi = pasos(p.e); }
+    var orden = vivas.slice().sort(function (a, b) { return a.nivel - b.nivel || Math.abs(a.L * P - a.r) - Math.abs(b.L * P - b.r) || b.L - a.L; });
+    orden.forEach(function (p) { if (!p.nivel) fija(p); });
+    // las paredes de través con sus dos caras en dos puntos: su grueso amarra el hueco
+    function punto(t) { var a = 0, b = N.length - 1, m; while (a < b) { m = (a + b) >> 1; if (N[m].t < t - 0.06) a = m + 1; else b = m; } while (a + 1 < N.length && Math.abs(N[a + 1].t - t) < Math.abs(N[a].t - t)) a++; return N.length && Math.abs(N[a].t - t) <= 0.06 ? a : -1; }
+    state.walls.forEach(function (w) {
+      var wx = w.x2 - w.x1, wy = w.y2 - w.y1, L = Math.hypot(wx, wy), h = (w.t || 0) / 2; if (L < 0.01 || !(h > 0) || Math.abs(wx * g.ux + wy * g.uy) > 0.003 * L) return;
+      var c = en((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2), a = punto(c - h), b = punto(c + h);
+      if (a < 0 || b < 0 || a === b || amarres[a + '|' + b]) return;
+      amarres[a + '|' + b] = 1;
+      var e = { a: a, b: b }, r = Math.round(w.t * P); if (lleva(e, r)) { e.lo = e.hi = r; amarra(e); }
+    });
+    orden.forEach(function (p) { if (p.nivel) fija(p); });
+  }
+
+  // ¿se tocan dos polígonos convexos? (la caja de un número contra una pared, otra raya, otro número…)
+  function chocanPoli(A, B) {
+    for (var v = 0; v < 2; v++) {
+      var P = v ? B : A;
+      for (var i = 0; i < P.length; i++) {
+        var p = P[i], q = P[(i + 1) % P.length], nx = q[1] - p[1], ny = p[0] - q[0], a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity, k, d;
+        if (Math.abs(nx) + Math.abs(ny) < 1e-9) continue;
+        for (k = 0; k < A.length; k++) { d = A[k][0] * nx + A[k][1] * ny; if (d < a0) a0 = d; if (d > a1) a1 = d; }
+        for (k = 0; k < B.length; k++) { d = B[k][0] * nx + B[k][1] * ny; if (d < b0) b0 = d; if (d > b1) b1 = d; }
+        if (a1 <= b0 + 1e-6 || b1 <= a0 + 1e-6) return false;
+      }
+    }
+    return true;
+  }
+  // `peso`: de 6 para arriba, tacha el número (un texto, un aparato, otra cota); por debajo se deja pisar si no hay otro sitio, primero un
+  // mueble y después un cable. `gr`: los pedazos de una misma cosa llevan el mismo número, para que cuenten una sola vez
+  var PISA_MUEBLE = 3.5, PISA_CABLE = 5.5, grupoEst = 0;
+  function estorboArq(pts, peso, de, gr) {
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    pts.forEach(function (p) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); });
+    return { pts: pts, peso: peso, de: de, gr: gr || 0, x0: x0, y0: y0, x1: x1, y1: y1 };
+  }
+  // una raya (con su medio grueso) como un rectángulo flaco
+  function rayaArq(x1, y1, x2, y2, g) {
+    var L = Math.hypot(x2 - x1, y2 - y1) || 1e-6, nx = -(y2 - y1) / L * g, ny = (x2 - x1) / L * g;
+    return [[x1 + nx, y1 + ny], [x2 + nx, y2 + ny], [x2 - nx, y2 - ny], [x1 - nx, y1 - ny]];
+  }
+  /* LO QUE HAY EN LA HOJA, medido en el clon (en unidades del dibujo): `c` = la caja de toda la tinta que se ve, con su grueso y sin
+     contar las cotas (van aparte, ver cotasArq) ni el plano de fondo; `estorbos` = lo que un número de cota no debe pisar; `muros` = las
+     paredes, que un número no pisa ni cruza nunca (ver murosArq); `letras` = los letreros que la raya de una cota no puede tachar, renglón por
+     renglón y ceñidos a la letra (ver abreRaya): el nombre de un cuarto y sus pies, una nota, un «sq ft», el número de un circuito. */
+  function tintaArq(clone) {
+    var world = clone.querySelector('[id$="_world"]'), inv = world && world.getScreenCTM(), c = null, est = [], letras = [], pt = svg.createSVGPoint();
+    if (!inv) return { c: null, estorbos: est, muros: [], letras: letras };
+    inv = inv.inverse();
+    function letrero(el, bb, m) {
+      // el texto que es parte de un aparato o de un mueble («GFCI», «REF») no: ese es el dibujo
+      if ((el.closest('g.sym') && !el.closest('.symAttrs') && !el.closest('[id$="_gAnnot"]')) || el.closest('[id$="_gCount"]')) return;
+      var pon = function (x0, y0, x1, y1) { letras.push(estorboArq([[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(function (q) { pt.x = q[0]; pt.y = q[1]; var r = pt.matrixTransform(m); return [r.x, r.y]; }), 0)); };
+      var cola = function (t) { return /[gjpqyQ,;()@]/.test(t); }, ts = el.querySelectorAll('tspan'), fs = parseFloat(getComputedStyle(el).fontSize) || 0, an = getComputedStyle(el).textAnchor, y = parseFloat(el.getAttribute('y')) || 0;
+      if (!ts.length || !(fs > 0) || !ts[0].getComputedTextLength) { if (el.textContent.trim()) pon(bb.x, bb.y + bb.height * 0.17, bb.x + bb.width, bb.y + bb.height * (cola(el.textContent) ? 1 : 0.81)); return; }
+      Array.prototype.forEach.call(ts, function (t) {
+        var w = t.getComputedTextLength(), x = parseFloat(t.getAttribute('x')) || 0; y += parseFloat(t.getAttribute('dy')) || 0;
+        if (t.textContent.trim() && w > 0) pon(x - (an === 'middle' ? w / 2 : an === 'end' ? w : 0), y - fs * 0.73, x + (an === 'middle' ? w / 2 : an === 'end' ? 0 : w), y + (cola(t.textContent) ? fs * 0.21 : 0));
+      });
+    }
+    // una línea hecha de tramos: cuenta una sola vez, la pise por donde la pise
+    function traza(ps, g, peso) { var gr = ++grupoEst; for (var i = 0; i + 1 < ps.length; i++) est.push(estorboArq(rayaArq(ps[i][0], ps[i][1], ps[i + 1][0], ps[i + 1][1], g), peso, null, gr)); }
+    Array.prototype.forEach.call(world.querySelectorAll('line, polyline, polygon, rect, circle, ellipse, path, text'), function (el) {
+      if (el.closest('defs, pattern, clipPath, mask, symbol, marker') || el.closest('g.dim:not(.meas)') || !el.getClientRects().length) return;
+      var bb = null; try { bb = el.getBBox(); } catch (e) { }
+      if (!bb || (!bb.width && !bb.height)) return;
+      var m = inv.multiply(el.getScreenCTM()), cs = getComputedStyle(el), g = cs.stroke && cs.stroke !== 'none' ? (parseFloat(cs.strokeWidth) || 0) / 2 : 0;
+      var pts = [[bb.x - g, bb.y - g], [bb.x + bb.width + g, bb.y - g], [bb.x + bb.width + g, bb.y + bb.height + g], [bb.x - g, bb.y + bb.height + g]].map(function (q) {
+        pt.x = q[0]; pt.y = q[1]; var r = pt.matrixTransform(m); return [r.x, r.y];
+      });
+      pts.forEach(function (q) { c = c ? [Math.min(c[0], q[0]), Math.min(c[1], q[1]), Math.max(c[2], q[0]), Math.max(c[3], q[1])] : [q[0], q[1], q[0], q[1]]; });
+      if (String(el.tagName).toLowerCase() === 'text') { est.push(estorboArq(pts, 12)); letrero(el, bb, m); }
+      // la hoja de una puerta y su giro: se dejan pisar como un mueble
+      else if (/door-(arc|leaf)/.test(el.getAttribute('class') || '') && el.getTotalLength) { var tl = el.getTotalLength(), ps = [], i; for (i = 0; i <= 5; i++) { var e = el.getPointAtLength(tl * i / 5).matrixTransform(m); ps.push([e.x, e.y]); } traza(ps, 0.3, PISA_MUEBLE); }
+      // las marquitas que lleva una línea (los conductores de un feeder, la punta de un homerun)
+      else if (!el.getAttribute('data-id') && Math.max(bb.width, bb.height) < 24 && el.closest('[id$="_gAreas"]')) est.push(estorboArq(pts, PISA_CABLE));
+    });
+    state.symbols.forEach(function (s) { var d = SYMBOLS[s.key], q = d && symCorners(s); if (q && layerVisible[d.layer === 'electrical' ? 'electrical' : 'furniture']) est.push(estorboArq(q, d.layer === 'electrical' ? 8 : PISA_MUEBLE)); });
+    if (layerVisible.electrical) state.wires.forEach(function (w) {
+      var wp = wirePath(w), ps = [[w.x1, w.y1]], n = wireEsCurvo(w) ? 6 : 1, i;
+      if (n > 1) for (i = 1; i < n; i++) { var t = i / n, r = 1 - t; ps.push([r * r * w.x1 + 2 * r * t * wp.cx + t * t * w.x2, r * r * w.y1 + 2 * r * t * wp.cy + t * t * w.y2]); } else ps.push([wp.cx, wp.cy]);
+      ps.push([w.x2, w.y2]);
+      traza(ps, 0.3, PISA_CABLE);
+    });
+    // los homeruns, las tiras LED, las rutas, los feeder y las líneas de la calle (OHE, UGE) viven con las superficies: pesan lo que un
+    // cable. El filo de un piso o de un mostrador, y una línea del lote, van en gris: como un mueble
+    if (layerVisible.areas) state.areas.forEach(function (a) {
+      if (!a.pts || a.pts.length < 2) return;
+      traza(a.open ? a.pts : a.pts.concat([a.pts[0]]), Math.max(0.3, (LINE_STYLES[a.lineStyle] || {}).glifo ? 1.6 : 0.4), claseArq(a) === 'casa' ? PISA_MUEBLE : PISA_CABLE);
+    });
+    if (layerVisible.annotation) {
+      state.leaders.forEach(function (l) { var cj = leaderCaja(l); traza([[l.tx < cj.x + cj.w / 2 ? cj.x + 1 : cj.x + cj.w - 1, l.y - (l.size || 7) * 0.35 + (textLineas(l).length - 1) * (l.size || 7) * 1.25 / 2], [l.tx, l.ty]], 0.3, PISA_CABLE); });
+      state.inks.forEach(function (e) { if (e.modo !== 'hi' && e.pts && e.pts.length > 1) traza(e.pts, inkLw(e) / 2, PISA_CABLE); });
+    }
+    return { c: c, estorbos: est, muros: layerVisible.architecture ? murosArq() : [], letras: letras };
+  }
+  /* LAS PAREDES, para el número de una cota: no puede caer encima de una, ni quedar del otro lado. Cada pared cuenta entera, con sus
+     puertas y ventanas: un número no sale por el hueco de una puerta. Y donde dos paredes no llegan a juntarse (una puerta dibujada como
+     un hueco, una esquina abierta), el vano cuenta como si la pared siguiera. Una pared curva son muchas cortas seguidas, y sirve igual.
+     Devuelve [{ pts: su cuerpo, den: su cuerpo un poco adentro, para saber si algo la CRUZA, x0…y1: su caja }]. */
+  function murosArq() {
+    var M = [], rayos = [], out = [];
+    state.walls.forEach(function (w) {
+      var L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1); if (!(L > 0.01)) return;
+      M.push({ x: w.x1, y: w.y1, ax: (w.x2 - w.x1) / L, ay: (w.y2 - w.y1) / L, L: L, h: Math.max(0.5, (w.t || 0) / 2), pega: [0, 0] });
+    });
+    // el pedazo de una recta (x, y, dirección) que tapa una pared con `mas` de sobra por los lados: [desde, hasta], o null
+    function tramoMuro(m, x, y, ux, uy, mas) {
+      var t0 = -Infinity, t1 = Infinity, px = x - m.x, py = y - m.y;
+      [[m.ax, m.ay, -mas, m.L + mas], [-m.ay, m.ax, -m.h - mas, m.h + mas]].forEach(function (q) {
+        var p = px * q[0] + py * q[1], v = ux * q[0] + uy * q[1], a, b;
+        if (Math.abs(v) < 1e-9) { if (p < q[2] || p > q[3]) t1 = -Infinity; return; }
+        a = (q[2] - p) / v; b = (q[3] - p) / v; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b));
+      });
+      return t1 > t0 ? [t0, t1] : null;
+    }
+    M.forEach(function (m) {
+      [0, 1].forEach(function (f) {
+        var x = m.x + m.ax * m.L * f, y = m.y + m.ay * m.L * f, sg = f ? 1 : -1;
+        // ¿esa punta toca otra pared? Entonces la esquina se rellena: el cuerpo llega media pared más allá
+        M.forEach(function (o) { if (o !== m) { var r = tramoMuro(o, x, y, m.ax, m.ay, 1.5); if (r && r[0] <= 0 && r[1] >= 0) m.pega[f] = Math.max(m.pega[f], Math.min(m.h, o.h) + 0.01); } });
+        if (!m.pega[f]) { rayos.push({ x: x, y: y, ux: m.ax * sg, uy: m.ay * sg, de: m, t: 100, hay: false }); m.pega[f] = 1; }      // (1" de más: una raya que pasa rozando su punta también la cruza)
+      });
+    });
+    // la punta suelta mira hacia delante, hasta 100": ahí, otra pared o la mirada de otra punta suelta (una esquina abierta, hasta 48")
+    rayos.forEach(function (r) {
+      M.forEach(function (o) { var q = o !== r.de && tramoMuro(o, r.x, r.y, r.ux, r.uy, 0); if (q && q[0] > 0 && q[0] < r.t) { r.t = q[0] + o.h; r.hay = true; } });
+      rayos.forEach(function (o) {
+        var cr = r.ux * o.uy - r.uy * o.ux, dx = o.x - r.x, dy = o.y - r.y, a, b; if (o === r || Math.abs(cr) < 0.1) return;
+        a = (dx * o.uy - dy * o.ux) / cr; b = (dx * r.uy - dy * r.ux) / cr;
+        if (a > 0 && b > 0 && a <= 48 && b <= 48 && a < r.t) { r.t = a; r.hay = true; }
+      });
+    });
+    M.concat(rayos.filter(function (r) { return r.hay; }).map(function (r) { return { x: r.x, y: r.y, ax: r.ux, ay: r.uy, L: r.t, h: r.de.h, pega: [0, 0] }; })).forEach(function (m) {
+      var cuerpo = function (d, l) { var a = -m.pega[0] + l, b = m.L + m.pega[1] - l; return rayaArq(m.x + m.ax * a, m.y + m.ay * a, m.x + m.ax * b, m.y + m.ay * b, d); };
+      var e = estorboArq(cuerpo(m.h, 0), 0); e.den = cuerpo(m.h - Math.min(0.8, m.h * 0.5), Math.min(0.05, m.L * 0.1)); out.push(e);
+    });
+    return out;
+  }
+  // desde un punto y en una dirección, dónde se sale de las paredes que lo cubren (la rayita de una cota no se dibuja encima de la pared)
+  function saleDeParedes(x, y, ux, uy, tope) {
+    var va = 0, otra = true, vueltas = 0;
+    while (otra && va < tope && vueltas++ < 12) {
+      otra = false;
+      state.walls.forEach(function (w) {
+        var L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1), h = (w.t || 0) / 2; if (L < 0.01 || !(h > 0)) return;
+        var ax = (w.x2 - w.x1) / L, ay = (w.y2 - w.y1) / L, t0 = -Infinity, t1 = Infinity;
+        // el tramo del rayo dentro del cuerpo de la pared (con sus puntas a media pared más, que es lo que tapa la esquina)
+        [[ax, ay, -h, L + h], [-ay, ax, -h, h]].forEach(function (q) {
+          var p0 = (x - w.x1) * q[0] + (y - w.y1) * q[1], v = ux * q[0] + uy * q[1], a, b;
+          if (Math.abs(v) < 1e-9) { if (p0 < q[2] - 0.05 || p0 > q[3] + 0.05) t1 = -Infinity; return; }
+          a = (q[2] - p0) / v; b = (q[3] - p0) / v; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b));
+        });
+        if (t1 > va + 0.05 && t0 <= va + 0.3) { va = t1; otra = true; }
+      });
+    }
+    return Math.min(va, tope);
+  }
+  /* LAS COTAS DEL PAPEL. `k` = milímetros de papel por unidad del dibujo; `O` = lo de tintaArq; `lim` = la caja de la que un número no se
+     puede salir (o null); `marcas` = con el plano del ingeniero, que conserva el rojo. Negras, de 0.18 mm; las puntas, de 0.25. El
+     número va arriba de la raya; en las de lado, a su izquierda y girado −90° (se lee desde la derecha). El formato propio de una cota
+     (color, grueso, tamaño, letra) se respeta. Devuelve { svg: { posición: dibujo }, c: su caja }.
+     LOS NÚMEROS SE REPARTEN POR TANDA: las cotas seguidas de una misma raya, todas a la vez. El que cabe entre sus dos puntas va ahí.
+     El de una corta (un marco, el grueso de una pared) va del lado de afuera, un pelo más separado y con su rayita, que se inclina si
+     tuvo que correrse a lo largo de la fila para no pisar al vecino. Nunca se va a la fila de otra cota. Si a su tamaño no caben
+     limpios, baja la letra de esa tanda, hasta 2 mm; y si ni así, las cortas se turnan en dos renglones, siempre pegadas a su raya.
+     LA REGLA QUE MANDA (tercera ronda): un número nunca queda al otro lado de una pared respecto de su raya, ni encima de una pared, ni
+     con la raya alargada a través de una (ver `valeSitio`); el sitio que la rompe no se prueba siquiera. Una medida en el cuarto equivocado es
+     peor que una hoja fea. Por eso las cotas de ADENTRO (`dentro`: de pared a pared) no salen por la punta si caben en su raya, y
+     tienen más sitios en su cuarto: encima y debajo de la raya, corrido a los lados, en un segundo renglón, o con su rayita inclinada. Si
+     ninguno queda limpio, pisa un mueble (que va en gris claro), y si no, un cable. Y si el cuarto es más angosto que el número, se achica o
+     se pone de pie, pero adentro.
+     DONDE LA APP NO SABE DÓNDE ESTÁN LAS PAREDES (sexta ronda): con el plano del ingeniero a la vista, tenga o no paredes dibujadas encima, y en
+     un dibujo sin plano y sin paredes, el número NO busca sitio: va donde está en la pantalla (comoSiempre) y solo se corre a lo largo de su raya
+     (correSueltas): nunca sale peor que en la hoja de siempre. Menos una cadena de afuera segura (cadenaSegura), que va como arriba.
+     LA LETRA nunca baja de 1.6 mm (ARQ_LETRA_MIN) para librar una raya: antes, el número se queda y la raya de la otra cota se abre para
+     dejarlo leer. Solo baja más si la regla de la pared no deja otra cosa, o si en la pantalla ya es menor. `chicas` = cuántas salieron por debajo.
+     Y LA RAYA SE ABRE donde pasaría por encima del nombre de un cuarto o de una nota (ver abreRaya): el nombre se lee entero.
+     Si algo de esto falla, la cota sale con el sitio de la pantalla y la hoja sale (ver apuntaFalla). */
+  var ARQ_LETRA_MIN = 1.6;
+  // el ancho de un número de cota, por unidad de letra
+  function anchoNum(t, F) { return F.font === 'mono' ? t.length * 0.6 : anchoHelv(t, !!F.bold) / 1000 * (F.font === 'cond' ? 0.84 : 1); }
+  // ¿cae algo de esos puntos (las esquinas de un número) dentro de lo que sale en la hoja? Sin caja, sale todo
+  function saleAlgo(pts, lim) { return !lim || chocanPoli(pts, [[lim.x, lim.y], [lim.x + lim.w, lim.y], [lim.x + lim.w, lim.y + lim.h], [lim.x, lim.y + lim.h]]); }
+  function cotasArq(k, O, lim, marcas) {
+    try { return armaCotasArq(k, O, lim, marcas); } catch (e) { apuntaFalla('las cotas', e); }
+    // ni una se pudo acomodar: se quedan las de la pantalla (ponCotasArq no las toca). Su caja, para que la hoja no las corte
+    var c = null, chicas = 0;
+    if (layerVisible.annotation) state.dims.forEach(function (d) {
+      if (d.meas) return;
+      var L = Math.hypot(d.x2 - d.x1, d.y2 - d.y1) || 1e-6, o = d.off == null ? 14 : d.off, nx = -(d.y2 - d.y1) / L * o, ny = (d.x2 - d.x1) / L * o, s = (+d.size || 7) * 1.6, m = [(d.x1 + d.x2) / 2 + nx, (d.y1 + d.y2) / 2 + ny];
+      if (7 * k < ARQ_LETRA_MIN && saleAlgo([m], lim)) chicas++;
+      [[d.x1, d.y1], [d.x2, d.y2], [d.x1 + nx, d.y1 + ny], [d.x2 + nx, d.y2 + ny]].forEach(function (p) { c = c ? [Math.min(c[0], p[0] - s), Math.min(c[1], p[1] - s), Math.max(c[2], p[0] + s), Math.max(c[3], p[1] + s)] : [p[0] - s, p[1] - s, p[0] + s, p[1] + s]; });
+    });
+    return { svg: {}, c: c, chicas: chicas };
+  }
+  function armaCotasArq(k, O, lim, marcas) {
+    if (!(k > 1e-4)) k = 1e-4;      // una hoja sin hueco para el dibujo (la carátula se lo comió): la cuenta de los sitios no puede dar vueltas sin fin
+    var u = function (mm) { return mm / k; }, n2 = function (v) { return +v.toFixed(3); }, TX = O.TX || (O.TX = textosCotas()), L = [], est = O.estorbos.slice(), out = { svg: {}, c: null, chicas: 0 };
+    if (!layerVisible.annotation) return out;
+    if (arqTruena) arqTruena('todo');
+    // la letra: la de siempre (7" de la obra), sin bajar de 2.5 mm ni pasar de 3.4 en el papel (a 1/8" medía 1.8 y a 1/2", 7.4)
+    // en 18×24 y 24×36, que se miran de más lejos, el tope sube con el papel, como la carátula
+    var mm7 = 7 * k, alta = Math.max(2.5, Math.min(3.4 * papelArq(), mm7));
+    // los tamaños que se prueban, de grande a chico: [el de las que caben, el de las cortas]. A menos de 1/8" las filas van tan juntas
+    // que puede no caber ninguno: entonces las cortas, o todas, se quedan en lo de siempre
+    var tams = [alta].concat([4, 3.4, 3, 2.75, 2.5, 2.25, 2].filter(function (m) { return m < alta - 0.1; })).map(function (m) { return [m, m]; });
+    var baja = Math.max(ARQ_LETRA_MIN, mm7);
+    if (mm7 < 1.8) tams = [[2.5, 2.5], [2.5, 2], [2.5, baja], [2, 2], [baja, baja]];
+    // las puntas y lo que pasan las rayitas; en una hoja a menos de 1/8", en proporción (si no, eran más grandes que el pedazo que marcan)
+    var chica = Math.max(0.45, Math.min(1, mm7 / 1.85)), pasa = 1.3 * chica;
+    function sumaCaja(x, y) { var c = out.c; out.c = c ? [Math.min(c[0], x), Math.min(c[1], y), Math.max(c[2], x), Math.max(c[3], y)] : [x, y, x, y]; }
+    state.dims.forEach(function (d, i) { try { prepara(d, i); } catch (e) { apuntaFalla('una cota', e); } });
+    function prepara(d, i) {
+      if (d.meas || TX[i] == null) return;
+      var F = fmtCota(d) || {}, dx = d.x2 - d.x1, dy = d.y2 - d.y1, len = Math.hypot(dx, dy) || 1e-6, ux = dx / len, uy = dy / len, nx = -uy, ny = ux, o = d.off == null ? 14 : d.off, sg = o < 0 ? -1 : 1;
+      var g = Math.atan2(dy, dx) * 180 / Math.PI, q = { i: i, F: F, len: len, h: len / 2, txt: TX[i], lin: [], lw: F.lw || u(ARQ_MM.cota), o: Math.abs(o), dv: 0 };
+      // el giro: entre −100° y 80°. Una de lado, dibuje como dibuje, a −90°
+      if (g > 80.001) g -= 180; else if (g < -100.001) g += 180;
+      q.ang = g; g = g * Math.PI / 180;
+      q.t = [Math.cos(g), Math.sin(g)]; q.up = [Math.sin(g), -Math.cos(g)];
+      var a = [d.x1 + nx * o, d.y1 + ny * o], b = [d.x2 + nx * o, d.y2 + ny * o];
+      q.m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      q.c = q.m[0] * q.t[0] + q.m[1] * q.t[1]; q.V = q.m[0] * q.up[0] + q.m[1] * q.up[1];      // su sitio a lo largo de la fila, y la altura de la fila
+      q.ambos = Math.abs(o) <= u(1); q.pegada = q.ambos && Math.abs(o) <= 4;      // sin rayitas; y además, la raya va entre los dos puntos medidos (en una hoja muy chica, una de afuera también sale sin rayitas)
+      q.sale = Math.abs(o) > 4 ? ((nx * q.up[0] + ny * q.up[1]) * sg < 0 ? -1 : 1) : 0;      // hacia dónde se apartó de lo que mide (0: va encima)
+      q.lado = q.ambos ? 1 : q.sale || ((nx * q.up[0] + ny * q.up[1]) * sg < 0 ? -1 : 1);      // el lado de afuera: el que no cruzan sus rayitas
+      q.lin.push([a[0], a[1], b[0], b[1], 8]);
+      // las rayitas: nacen fuera de la pared, con 1 mm de aire, y pasan 1.3 mm de la raya
+      if (!q.ambos) [[d.x1, d.y1], [d.x2, d.y2]].forEach(function (p) {
+        var ao = Math.abs(o), va = Math.max(0, Math.min(ao - u(1.5), saleDeParedes(p[0], p[1], nx * sg, ny * sg, ao) + u(1)));
+        q.lin.push([p[0] + nx * sg * va, p[1] + ny * sg * va, p[0] + nx * sg * (ao + u(pasa)), p[1] + ny * sg * (ao + u(pasa)), 6]);
+      });
+      // la punta: una barra a 45°, «/» como en la hoja modelo, también en las de lado
+      var gp = g + (Math.abs(q.ang) <= 45 ? -1 : 1) * Math.PI / 4, h = u(1.25 * chica);
+      q.punta = [a, b].map(function (p) { return [p[0] - Math.cos(gp) * h, p[1] - Math.sin(gp) * h, p[0] + Math.cos(gp) * h, p[1] + Math.sin(gp) * h]; });
+      q.wu = anchoNum(q.txt, F);
+      // (`abre`: la raya de una cota se puede abrir para dejar leer un número; una barra, un aparato o un texto, no)
+      q.lin.forEach(function (l, j) { var e = estorboArq(rayaArq(l[0], l[1], l[2], l[3], u(0.15)), l[4], i); e.linea = !j; e.abre = 1; est.push(e); sumaCaja(l[0], l[1]); sumaCaja(l[2], l[3]); });
+      q.punta.forEach(function (l) { est.push(estorboArq(rayaArq(l[0], l[1], l[2], l[3], u(0.1)), 6, i)); sumaCaja(l[0], l[1]); sumaCaja(l[2], l[3]); });
+      // una cota que queda entera fuera de la parte que sale no tiene por qué meterse en ella
+      q.sinLim = !lim || Math.max(a[0], b[0]) < lim.x || Math.min(a[0], b[0]) > lim.x + lim.w || Math.max(a[1], b[1]) < lim.y || Math.min(a[1], b[1]) > lim.y + lim.h;
+      L.push(q);
+    }
+    // primero las tandas donde caben todas (su sitio es el de siempre), después las que tienen cortas, que buscan. Si alguna de esas no
+    // quedó limpia, se prueba al revés: ella primero, y que se aparte el número de la fila de al lado, que tiene de sobra por dónde
+    // `bolsa`: cuántas combinaciones más se prueban en toda la hoja (menos de medio segundo). A menos de 1/8", ninguna: no hay sitio que ganar
+    var tandas = tandasCotas(L, u(12)), sueltas = [], fijo, bolsa = 0;
+    if (marcas || !(O.muros || []).length) {
+      var totales = []; tandas.forEach(function (z) { z.hasta = cadenaSegura(z, totales); });
+      // (el total de una segura va con ella: con su letra, y hacia afuera no más lejos que en la pantalla)
+      tandas = tandas.filter(function (z) { if (!z.hasta && z.q.length < 2 && totales.indexOf(z.q[0]) >= 0) z.hasta = Infinity; if (!z.hasta) sueltas = sueltas.concat(z.q.map(comoSiempre)); return z.hasta; });
+    }
+    sueltas.forEach(estorba); fijo = est.length;
+    tandas.forEach(function (z) { try { alista(z); } catch (e) { apuntaFalla('las paredes de una tanda', e); z.muros = []; z.alt = z.alt || u(12); z.q.forEach(function (q) { q.muros = []; q.dv = 0; q.libres = [[q.c - q.h, q.c + q.h]]; }); } });
+    // las de adentro, cada cuarto por su lado: dos con una pared en medio no se estorban, y una apretada no le achica la letra a la otra
+    tandas = [].concat.apply([], tandas.map(function (z) {
+      var out = [], y = null;
+      z.q.forEach(function (q, i) {
+        var an = z.q[i - 1], a = an && an.c + an.h, b = q.c - q.h, corta = an && an.dentro && q.dentro && b - a > 0.5 && q.muros.some(function (m) { return m.corte && m.corte[0] < b && m.corte[1] > a; });
+        if (!y || corta) out.push(y = { q: [], r: z.r, ini: b, fin: b, alt: z.alt, muros: z.muros });
+        y.q.push(q); y.fin = Math.max(y.fin, q.c + q.h); y.ini = Math.min(y.ini, b); if (q.dentro) y.dentro = true; if (!letraDe(q, alta).cabe) y.cortas = true;
+      });
+      return out;
+    }));
+    tandas.sort(function (a, b) { return (!!a.cortas - !!b.cortas) || (b.fin - b.ini) - (a.fin - a.ini); });
+    function vuelta(orden) {
+      var r = { c: 0, malo: 0, por: [], sucias: [] };      // malo: cuántas tachadas (y, de lejos, cuántas con una raya que se abre). Manda sobre el precio
+      est.length = fijo;
+      orden.forEach(function (z) { var m = reparte(z); r.c += m.c; r.malo += m.grado > 2 ? 1000 : m.grado > 1 ? 1 : 0; if (!m.limpio && (z.cortas || z.dentro)) r.sucias.push(z); r.por.push({ z: z, m: m }); m.va.forEach(estorba); });
+      return r;
+    }
+    if (mm7 >= 1.8) bolsa = 1200 + 4 * tams.length * tandas.length;
+    var hoy = vuelta(tandas);
+    if (hoy.sucias.length && bolsa > 0) { var otra = vuelta(hoy.sucias.concat(tandas.filter(function (z) { return hoy.sucias.indexOf(z) < 0; }))); if (otra.malo < hoy.malo || (otra.malo === hoy.malo && otra.c < hoy.c)) hoy = otra; }
+    // en un cuarto chico, la que se puso primero no sabía de la otra: las de adentro que están cerca de una tachada vuelven a elegir, cada una
+    // con todas las demás en su sitio (dos repasos, y no más de 160 en toda la hoja: 300 cuartos en una carta tardaban ocho segundos)
+    for (var vez = 0, quedan = 160; vez < 2; vez++) {
+      var malas = hoy.por.filter(function (t) { return t.z.dentro && !t.m.limpio; }); if (!malas.length) break;
+      hoy.por.forEach(function (t) {
+        if (!t.z.dentro || quedan < 1 || !malas.some(function (s) { return s === t || t.z.q.some(function (a) { return s.z.q.some(function (b) { return Math.hypot(a.m[0] - b.m[0], a.m[1] - b.m[1]) < a.h + b.h + u(8); }); }); })) return;
+        quedan--; est.length = fijo; hoy.por.forEach(function (o) { if (o !== t) o.m.va.forEach(estorba); });
+        t.m = reparte(t.z);
+      });
+    }
+    est.length = fijo; hoy.por.forEach(function (t) { t.m.va.forEach(estorba); });
+    try { correSueltas(); } catch (e) { apuntaFalla('las medidas sueltas', e); }
+    // los letreros que una raya no puede tachar: los de la hoja, y los números de las cotas donde quedaron
+    var letreros = (O.letras || []).slice(), puestas = [].concat.apply(sueltas, hoy.por.map(function (t) { return t.m.va; }));
+    puestas.forEach(function (x) { letreros.push(estorboArq(esquinas(x, 0, 0), 0, x.p.q.i)); });
+    puestas.forEach(function (x) { try { pintaCota(x); } catch (e) { apuntaFalla('el dibujo de una cota', e); } });
+    return out;
+
+    // el reparto de una tanda. Si falla, el sitio de la pantalla
+    function reparte(z) {
+      try { if (arqTruena) arqTruena('tanda'); return reparteTanda(z); } catch (e) { apuntaFalla('el acomodo de una cota', e); }
+      return { va: z.q.map(comoSiempre), c: 60 * z.q.length, limpio: true, puro: true, grado: 0 };
+    }
+    function dosPuntas(d) { return [[d.x1, d.y1], [d.x2, d.y2]]; }
+    /* ¿CADENA DE AFUERA SEGURA? Mide 10' o más, se apartó de lo que mide y tiene detrás su total: otra paralela que la abarca y no mide nada más
+       afuera (`totales`: esas). Una corta puede ser la de un clóset, y una sin total, la de un pasillo. Devuelve a cuánto está su total, o 0 */
+    function cadenaSegura(z, totales) {
+      var r = z.q[0], hay = null, total = Infinity; if (z.fin - z.ini < 120 || z.q.some(function (q) { return !q.sale || q.sale !== r.sale; })) return 0;
+      L.forEach(function (o) {
+        var a = (o.V - r.V) * r.sale; if (a < 0.75 || a >= total || Math.abs(o.ang - r.ang) > 0.2 || o.c - o.h > z.ini + 0.5 || o.c + o.h < z.fin - 0.5) return;
+        if (!dosPuntas(state.dims[o.i]).some(function (p) { return (p[0] * r.up[0] + p[1] * r.up[1] - r.V) * r.sale > 1; })) { total = a; hay = o; }
+      });
+      if (hay) totales.push(hay); return hay ? total : 0;
+    }
+    // COMO SIEMPRE: donde lo pone la pantalla (la cuenta de dimMarkup). `suelta`: sus rayitas se abren para él
+    function comoSiempre(q) {
+      var d = state.dims[q.i], dx = (d.x2 - d.x1) / q.len, dy = (d.y2 - d.y1) / q.len, p = Object.assign(letraDe(q, mm7), { q: q }), medio = 0.36 * p.S, g = angCota(dx, dy), r = g * Math.PI / 180;
+      return { p: p, s: q.c, v: q.dv - medio - (dx * q.t[0] + dy * q.t[1]) * (sepCota(q.F, g, -dy, dx) - medio * (Math.cos(r) * dx + Math.sin(r) * dy)), guia: null, suelta: true };
+    }
+    /* Una suelta solo se CORRE a lo largo de su raya, lo menos que se pueda, para no caer encima de otro número, de un aparato, de un nombre ni de una
+       pared suya, sin salirse más que en la pantalla. Si no hay sitio, se queda. Y no pasa de la pared que marcó otra medida: donde acaba (`caras`)
+       una paralela de un cuarto por el que pasa su raya (`alto`: hasta dónde llega, por las que la cruzan) */
+    function correSueltas() {
+      var S = sueltas.map(function (x) { return x.p.q; }), toca = function (c, cosas) { return cosas.some(function (e) { return chocanPoli(c, e.pts); }); };
+      S.forEach(function (q) { q.alto = []; q.caras = dosPuntas(state.dims[q.i]).filter(function (w) { return !state.symbols.some(function (s) { var a = s.x - w[0], b = s.y - w[1]; return Math.hypot(a, b) < 12 && Math.abs(a * q.t[0] + b * q.t[1]) < 1; }); }); });
+      S.forEach(function (q) { S.forEach(function (o) { var a = alMarco(q, o.caras), b = a[1]; a = a[0]; if (b && Math.abs(a[0] - b[0]) < 1 && Math.abs(a[0] - q.c) < q.h + 0.5 && a[1] * b[1] < 0) q.alto.push(a[1], b[1]); }); });
+      sueltas.concat(sueltas).forEach(function (x) {
+        var p = x.p, q = p.q, hasta = Math.max(0, Math.min(q.h, Math.max(q.h, anchoNum(fmtFtIn(q.len), q.F) * p.S / 2) - p.w / 2)), en = function (d) { x.s = q.c + d; return esquinas(x, u(0.4), u(0.15)); };
+        var z = estorboArq(en(-hasta).concat(en(hasta)), 0), alLado = function (e) { return e.x1 > z.x0 && e.x0 < z.x1 && e.y1 > z.y0 && e.y0 < z.y1; }, muros = (O.muros || []).filter(alLado);
+        var cerca = est.filter(function (e) { return e.peso >= 6 && !e.abre && e.de !== q.i && alLado(e); }), corta = [];
+        S.forEach(function (o) {
+          var v = alMarco(o, [q.m])[0][1], mas = o.alto.filter(function (h) { return h > v; }).length, c = alMarco(q, [o.m])[0][0];
+          // (vista desde el otro lado, la pared está antes de su cara: hasta 8")
+          if (Math.abs(o.ang - q.ang) < 0.2 && (!o.alto.length || (mas && mas < o.alto.length))) alMarco(q, o.caras).forEach(function (w) { var t = w[0] - q.c; if (Math.abs(t) < q.h - 0.5) corta.push((c - w[0]) * t > 0 ? Math.sign(t) * Math.max(0.01, Math.abs(t) - 8) : t); });
+        });
+        // (`cede`: 1, pisa la barra de otra; 2, y una pared suya, menos con el centro)
+        var cabe = function (d, cede) { var c = en(d); return !corta.some(function (t) { return t * (t - d) < 0; }) && !toca(c, cede ? cerca.filter(function (e) { return e.peso >= 8; }) : cerca) && !toca(cede < 2 ? c : [aDibujo(q, x.s, x.v + p.alto / 2)], muros); };
+        if (![0, 1, 2].some(function (cede) { for (var d = 0; d <= hasta; d += Math.max(u(0.4), hasta / 60)) if (cabe(d, cede) || cabe(-d, cede)) return true; return false; })) x.s = q.c;
+        Object.assign(x.e, estorboArq(esquinas(x, u(0.5 * p.e), u(0.35 * p.e)), 30, q.i));
+      });
+    }
+    // de dónde a dónde llegan las cotas que van pegadas (a menos de 0.5") a la `i`, contando con ella: [desde, hasta]
+    function seguidas(Q, i) {
+      var a = i, b = i; while (a > 0 && Q[a].c - Q[a].h - Q[a - 1].c - Q[a - 1].h <= 0.5) a--; while (b + 1 < Q.length && Q[b + 1].c - Q[b + 1].h - Q[b].c - Q[b].h <= 0.5) b++;
+      return [Q[a].c - Q[a].h, Math.max(Q[i].c + Q[i].h, Q[b].c + Q[b].h)];
+    }
+
+    // la letra de una cota a `mm` de papel: { S (tamaño), e (lo que se encogen sus aires), w, alto, cabe (entre sus dos puntas) }
+    // `borde`: lo que se queda lejos de cada punta, para no tocar su barra. `justo`: sin su tamaño propio. `echada`: girada un cuarto de vuelta
+    function letraDe(q, mm, justo, echada) {
+      var S = !justo && q.F.size || u(mm), e = Math.min(1, S * k / 2.5), w = q.wu * S, a = S * 0.74, borde = u(Math.max(1.5 * e, 0.95 * chica + 0.5 * e));
+      return { S: S, e: e, w: echada ? a : w, alto: echada ? w : a, borde: borde, cabe: !echada && w + 2 * borde <= q.len, echada: !!echada };
+    }
+    // un punto y un polígono del dibujo, en el marco de una fila: a lo largo y de alto
+    function alMarco(r, pts) { return pts.map(function (p) { return [p[0] * r.t[0] + p[1] * r.t[1], p[0] * r.up[0] + p[1] * r.up[1] - r.V]; }); }
+    // le apunta de qué altura a qué altura va, para no mirar de más
+    function deAlto(c) { var i, y; c.lo = Infinity; c.hi = -Infinity; for (i = 0; i < c.p.length; i++) { y = c.p[i][1]; if (y < c.lo) c.lo = y; if (y > c.hi) c.hi = y; } return c; }
+    // lo que está al alcance de una tanda (`alt` de alto a cada lado de su raya)
+    function alAlcance(z, alt, cosas) {
+      var r = z.r, s0 = z.ini - u(36), s1 = z.fin + u(36), W = [[s0, -alt], [s1, -alt], [s1, alt], [s0, alt]].map(function (p) { return [p[0] * r.t[0] + (p[1] + r.V) * r.up[0], p[0] * r.t[1] + (p[1] + r.V) * r.up[1]]; });
+      var wx = W.map(function (p) { return p[0]; }), wy = W.map(function (p) { return p[1]; }), a0 = Math.min.apply(null, wx), a1 = Math.max.apply(null, wx), b0 = Math.min.apply(null, wy), b1 = Math.max.apply(null, wy);
+      return cosas.filter(function (x) { return x.x1 > a0 && x.x0 < a1 && x.y1 > b0 && x.y0 < b1; });
+    }
+    /* Las paredes de una tanda, y qué pedazos de cada raya quedan a la vista (`libres`; los demás van dentro de una pared). Desde ahí se
+       mira si un número está de su lado. La cota del grueso de una pared va entera dentro de ella (`libres` vacío): esa sale por
+       cualquiera de las dos caras. `dentro`: la cota va de pared a pared, o su raya va entre los dos puntos medidos. `dv`: lo que su raya
+       sube o baja de la de `z.r`, la que hace de regla: dos cotas casi en la misma raya (0.7") van juntas, pero cada una mira la pared desde
+       la suya. `tope`: encima del plano del ingeniero, hasta dónde puede ir el centro del número: a lo largo, dentro de su cadena; hacia adentro, sin
+       pasar de lo que mide; hacia afuera, de su total (y el total, de donde va en la pantalla) */
+    function alista(z) {
+      var corteEn = function (den, v) { return enFranja(den, v - 1e-4, v + 1e-4); };
+      z.r = z.q[0];
+      // (lo más lejos que puede llegar un número de su raya: hay que ver todas las paredes que tenga hasta ahí)
+      z.alt = 0.75 + u(4) + Math.max.apply(null, z.q.map(function (q) { var S = letraDe(q, alta).S; return Math.max((q.ambos ? 3.4 : 1.6) * S, (q.wu + 0.8) * S); }));
+      z.muros = alAlcance(z, z.alt, O.muros || []).map(function (x) {
+        var den = alMarco(z.r, x.den), m = deAlto({ p: den, cuerpo: alMarco(z.r, x.pts), corte: corteEn(den, 0) }), xs = den.map(function (p) { return p[0]; });
+        m.iz = Math.min.apply(null, xs); m.dr = Math.max.apply(null, xs); return m;
+      });
+      z.q.forEach(function (q, i) {
+        var li = [[q.c - q.h, q.c + q.h]], x; q.dv = q.m[0] * z.r.up[0] + q.m[1] * z.r.up[1] - z.r.V; if (Math.abs(q.dv) < 1e-4) q.dv = 0;
+        q.muros = !q.dv ? z.muros : z.muros.map(function (m) { return Object.assign({}, m, { corte: corteEn(m.p, q.dv) }); });
+        x = comoSiempre(q); q.tope = marcas ? seguidas(z.q, i).concat(q.o, z.hasta < Infinity ? z.hasta : (x.v - q.dv + x.p.alto / 2) * q.sale) : null;
+        // (un pedazo de 1" o menos es el borde de la misma pared, no el cuarto)
+        q.muros.forEach(function (m) { if (!m.corte) return; var nu = []; li.forEach(function (l) { if (m.corte[0] >= l[1] || m.corte[1] <= l[0]) { nu.push(l); return; } if (m.corte[0] - l[0] > 1) nu.push([l[0], m.corte[0]]); if (l[1] - m.corte[1] > 1) nu.push([m.corte[1], l[1]]); }); li = nu; });
+        q.libres = li;
+        q.dentro = q.pegada || [1, -1].some(function (s) { return cruzaMuro(q, [q.c + s * q.h, q.dv], [q.c + s * (q.h + u(6)), q.dv]); });
+      });
+    }
+    // ¿la recta de A a B (en el marco de la fila) atraviesa una pared? La que mide el grueso de una pared sale de esa misma
+    function cruzaMuro(q, A, B) {
+      for (var i = 0, m, s0 = Math.min(A[0], B[0]), s1 = Math.max(A[0], B[0]), v0 = Math.min(A[1], B[1]), v1 = Math.max(A[1], B[1]); i < q.muros.length; i++) {
+        m = q.muros[i]; if (m.iz > s1 || m.dr < s0 || m.lo > v1 || m.hi < v0 || (!q.libres.length && m.corte && m.corte[0] <= A[0] + 0.01 && m.corte[1] >= A[0] - 0.01)) continue;
+        if (chocanPoli([A, B], m.p)) return true;
+      }
+      return false;
+    }
+    // el punto de su raya más cercano a `s`, entre lo que queda a la vista
+    function pieCota(q, s) {
+      if (!q.libres.length) return Math.max(q.c - q.h, Math.min(q.c + q.h, s));
+      for (var i = 0, mejor = Infinity, l, a, x; i < q.libres.length; i++) { l = q.libres[i]; a = Math.min(0.9, (l[1] - l[0]) / 2); x = Math.max(l[0] + a, Math.min(l[1] - a, s)); if (Math.abs(x - s) < Math.abs(mejor - s)) mejor = x; }
+      return mejor;
+    }
+    /* LA REGLA: ¿vale este sitio? Ni encima de una pared, ni del otro lado, ni con su rayita a través. `r`: { s, v, guia }; `f`: su
+       franja, que guarda las paredes que la tocan. Y encima del plano del ingeniero, sin salirse de su `tope` (ver alista) */
+    function valeSitio(p, r, f) {
+      var q = p.q, a = u(0.25), sube = (r.v - q.dv + p.alto / 2) * q.sale; if (q.tope && (r.s < q.tope[0] - 1e-6 || r.s > q.tope[1] + 1e-6 || -sube > q.tope[2] || sube > q.tope[3])) return false;
+      if (!q.muros.length) return true;
+      if (!f.muros) { f.muros = []; q.muros.forEach(function (m) { var c = enFranja(m.cuerpo, r.v - u(0.2), r.v + p.alto + u(0.2)); if (c) f.muros.push(c); }); }
+      if (f.muros.some(function (c) { return c[0] < r.s + p.w / 2 + a && c[1] > r.s - p.w / 2 - a; })) return false;
+      return !cruzaMuro(q, [pieCota(q, r.s), q.dv], [r.s, r.v + p.alto / 2]) && !(r.guia && cruzaMuro(q, [r.guia[0], r.guia[1]], [r.guia[2], r.guia[3]]));
+    }
+    // el mejor reparto de una tanda: el primero que queda limpio, del más grande al más chico; si ninguno, el que menos pisa
+    function reparteTanda(z) {
+      var Q = z.q, suyas = {}, m = null, ajenas = [];
+      Q.forEach(function (q) { suyas[q.i] = 1; });
+      // lo que hay alrededor, en el marco de la fila. Solo lo que está a su alcance
+      var cerca = alAlcance(z, z.alt, est).map(function (x) {
+        var c = deAlto({ p: alMarco(z.r, x.pts), peso: x.peso, gr: x.gr, abre: x.abre, suya: x.de != null && !!suyas[x.de] });
+        // las rayas de otras cotas: un número más cerca de una de esas que de la suya parece de la otra. `a`, `b`: de dónde a dónde van;
+        // `en`: a qué altura (las que van en la misma dirección) o a qué distancia a lo largo (`cruza`: las de través, para un número de pie)
+        if (x.linea && !c.suya) [1, 0].forEach(function (e) { var g = c.p.map(function (p) { return p[e]; }), l = c.p.map(function (p) { return p[1 - e]; }), g0 = Math.min.apply(null, g), g1 = Math.max.apply(null, g); if (g1 - g0 < u(0.5)) ajenas.push({ cruza: !e, en: (g0 + g1) / 2, a: Math.min.apply(null, l), b: Math.max.apply(null, l) }); });
+        return c;
+      });
+      cerca.ajenas = ajenas;
+      // `grado`: 0 (`puro`), no pisa nada; 1, a lo más un mueble, un cable o arrimarse a otra raya (hasta ahí, `limpio`); 2, le cruza la raya de otra
+      // cota, que se abre para dejarlo leer; 3, tachado. Achicar cuesta; adentro, más, y sobre todo por debajo de 2.5 mm: ahí gana lo que
+      // menos cueste entre todos los tamaños, y afuera el primero que sale puro
+      var achica = function (mm) { return (z.dentro ? 0.9 * (alta - mm) + 3 * Math.max(0, 2.5 - mm) : 0.4 * (alta - mm)) * Q.length; };
+      // (el grado manda sobre el precio: una tachada, por barata que salga, nunca le quita el sitio a una limpia)
+      var gana = function (r, m) { return r.limpio !== m.limpio ? r.limpio : !r.limpio && r.grado !== m.grado ? r.grado < m.grado : r.c < m.c - 1e-9; };
+      var modos = [], prueba = function (r, tam) { r.c += achica(tam[1]); if (!m || (r.puro && !z.dentro) || gana(r, m)) m = r; return r.puro && (!z.dentro || r.c < 2.5); };
+      // el que reparte con ese tamaño y esa altura: se arma la primera vez que hace falta (el primer repaso se salta los que ya no valen la pena)
+      var ponDe = function (o) { return o.pon || (o.pon = acomodaTanda(Q, cerca, o.tam, o.base, o.ida)); };
+      // `ida`: cuánto se puede inclinar una rayita (mm). Antes de bajar de 2.5 mm de letra se prueba con la rayita más inclinada
+      var modo = function (tam, ida) { (mm7 < 1.8 ? [0.25] : [0.8, 0.25]).slice(0, z.cortas ? 2 : 1).forEach(function (aire) { modos.push({ tam: tam, base: u(pasa + aire * Math.min(1, tam[1] / 2.5)), ida: ida }); }); };
+      [[1, 1.4], [1, 2.8], [0, 1.4]].forEach(function (v) { if (v[1] === 1.4 || (z.cortas && mm7 >= 1.8)) tams.forEach(function (tam) { if ((tam[1] >= 2.5 ? 1 : 0) === v[0]) modo(tam, v[1]); }); });
+      // primero, todas en su renglón
+      // (si nada está tachado, no hace falta inclinar más las rayitas; y si solo con achicar la letra ya cuesta más que lo que hay, ni se prueba)
+      if (modos.some(function (o) { if (m && m.limpio && (o.ida > 2 || achica(o.tam[1]) >= m.c)) return false; return prueba(ponDe(o)([]), o.tam); }) || m.limpio) return m;
+      // en un cuarto chico, donde la otra cota cruza de lado a lado: antes que tachado, un poco más chico, pero que se lea
+      if (z.dentro && [1.75, ARQ_LETRA_MIN].some(function (t) { if (t < tams[tams.length - 1][1]) prueba(acomodaTanda(Q, cerca, [t, t], u(pasa + 0.25 * t / 2.5), 1.4)([]), [t, t]); return m.limpio; }) || !z.cortas) return m;
+      // si no, cada seguidilla de cortas por turnos: 0 su renglón, 1 uno más arriba, 2 del otro lado de la raya
+      // (con los números lo más pegados a su raya, y la rayita lo inclinada que haga falta: es donde más sitio hay)
+      modos.filter(function (o, i) { return i % 2 && (o.tam[1] < 2.5 || o.ida > 2); }).some(function (o) {
+        if (bolsa <= 0) return true;
+        var pon = ponDe(o), R = [], mejor = pon(R), ya = 0, j;
+        while (ya < Q.length) {
+          if (pon.P[ya].cabe) { ya++; continue; }
+          for (j = ya; j < Q.length && !pon.P[j].cabe; j++);
+          TURNOS_COTA.forEach(function (t) {
+            if (mejor.limpio || bolsa <= 0 || (t.length > j - ya && t.length > 1)) return;
+            var S = R.slice(), i, r; for (i = ya; i < j; i++) S[i] = t[(i - ya) % t.length];
+            r = pon(S); if (gana(r, mejor)) { mejor = r; R = S; }
+          });
+          ya = j;
+        }
+        // y si todavía no queda limpio, una por una (también las que caben, que pueden ir debajo de su raya)
+        for (var otraVez = true, vez = 0; otraVez && !mejor.limpio && vez < 2; vez++) {
+          otraVez = false;
+          pon.P.forEach(function (p, x) {
+            [0, 1, 2].forEach(function (n) {
+              if (mejor.limpio || bolsa <= 0 || n === (R[x] || 0) || (n === 1 && p.cabe)) return;
+              var S = R.slice(), r; S[x] = n; r = pon(S); if (gana(r, mejor)) { mejor = r; R = S; otraVez = true; }
+            });
+          });
+        }
+        prueba(mejor, o.tam); return mejor.limpio;
+      });
+      return m;
+    }
+    /* Una tanda a un tamaño (`tam`) y con los números de las cortas a una altura (`base`): el sitio de cada número a lo largo de su fila,
+       todos juntos y en orden, así ninguna rayita cruza a otra. Para cada número se apuntan sus sitios posibles con lo que cuesta cada
+       uno (correrse, inclinar la rayita, pisar algo), y se escoge la combinación más barata donde ningún vecino se toca. Devuelve la
+       función que reparte: ponTanda(R), con el renglón de cada corta en R (0, 1 o 2) → { va: [sitio de cada una], c: lo que cuesta, limpio }. */
+    function acomodaTanda(Q, cerca, tam, base, idaMax) {
+      var hechos = {}, P = Q.map(function (q, j) {
+        var l = letraDe(q, tam[0]); if (!l.cabe && tam[1] !== tam[0]) l = letraDe(q, tam[1]);
+        l = cabeAdentro(q, l);
+        l.q = q; l.j = j;
+        return l;
+      });
+      // un cuarto más angosto que su número (un clóset a 1/8"): la letra más grande que tenga un sitio adentro. A lo largo hasta 1.75 mm (hasta
+      // 1.6 en una raya acostada); después girado (negativo), también hasta 1.6; y solo si ni así cabe entre sus paredes, más chica. `nada`: ni
+      // eso, y va el sitio de la pantalla, en la mitad de su raya. (Una cadena de afuera, encima del plano, no va en un cuarto: no se achica así)
+      function cabeAdentro(q, l) {
+        if (marcas || !q.muros.length || haySitio(q, l)) return l;
+        var mm = l.S * k, x = null, gira = [-mm, -2.5, -2, -1.75, -ARQ_LETRA_MIN], poco = Math.abs(q.ang) > 45 ? gira.concat(ARQ_LETRA_MIN) : [ARQ_LETRA_MIN].concat(gira);
+        [2.25, 2, 1.75].concat(poco, [1.5, -1.5, 1.25, -1.25, 1, -1, 0.8, -0.8, 0.65, -0.65]).some(function (t) { if (Math.abs(t) > mm + 1e-6 || t === mm) return false; x = letraDe(q, Math.abs(t), true, t < 0); if (!haySitio(q, x)) x = null; return !!x; });
+        return x || Object.assign(letraDe(q, Math.min(mm, 0.65), true), { nada: true });
+      }
+      function haySitio(q, l) { var p = Object.assign({ q: q, renglon: 0 }, l), de = {}; return sitiosPosibles(p, function (d, v, cuesta, guia) { var r = ponGuia({ p: p, s: q.c + d, v: v + q.dv }, guia); return valeSitio(p, r, de[v] || (de[v] = {})); }); }
+      // qué hay entre dos alturas de la fila: [desde, hasta, peso, grupo, si es una raya que se puede abrir]
+      function franja(cosas, va, vb, ajenas) {
+        var out = [];
+        cosas.forEach(function (x) { if (x.lo >= vb || x.hi <= va || (ajenas && (x.suya || x.peso < 6))) return; var r = enFranja(x.p, va, vb); if (r) out.push([r[0], r[1], x.peso, x.gr, x.abre]); });
+        return out;
+      }
+      // la rayita de un número: 'corta', de la mitad de la raya al número (derecha si está encima; si se corrió, inclinada hasta su esquina);
+      // 'recta', de la raya al número que va en un segundo renglón; 1 o −1, la raya alargada por esa punta
+      function ponGuia(r, guia) {
+        var p = r.p, q = p.q, v = r.v - q.dv; r.guia = null; if (!guia) return r;
+        if (guia === 1 || guia === -1) { r.guia = [q.c + guia * q.h, q.dv, r.s + guia * (p.w / 2 + u(0.4)), q.dv]; return r; }
+        // (si bajaba en el hueco de un nombre se corre a la orilla, y eso cuesta: queda un nombre entre el número y su raya)
+        var fin = v > 0 ? v - u(0.45 * p.e) : v + p.alto + u(0.45 * p.e), x0 = pieCota(q, guia === 'recta' ? r.s : q.c), x = fueraDeHueco(q, x0), m = Math.min(u(0.2), p.w / 2), en = Math.max(r.s - p.w / 2 + m, Math.min(r.s + p.w / 2 - m, x));
+        r.guia = [x, q.dv, en, fin + q.dv]; r.ida = Math.abs(en - x) * k; if (x !== x0 && r.c0 != null) r.c0 += 2 + 0.3 * Math.abs(x - x0) * k; r.ra = Math.min(en, x) - u(0.1); r.rb = Math.max(en, x) + u(0.1);
+        return r;
+      }
+      /* LOS SITIOS POSIBLES del número de una cota: pon(corrido a lo largo, altura, lo que cuesta, rayita, nivel). Si pon devuelve algo, ahí se
+         para. Lo que cuesta: quedarse pegado a su raya y cerca del centro es lo más barato. `basta`: si dice que sí, con los de su renglón sobra */
+      function sitiosPosibles(p, pon, basta) {
+        var q = p.q, h = q.h, sep = u(0.8 * p.e) + q.lw / 2, aire = u(0.3 * p.e), otroR = (p.echada ? p.w : p.alto) + u(0.9 * p.e), d, tope, paso, ya = false;
+        var mete = function (d, v, cuesta, guia, nivel) { return ya || (ya = !!pon(d, v, cuesta, guia, nivel)); };
+        // a qué altura va el de una corta por un lado (z = 1 arriba, −1 abajo): afuera libra lo que pasan las rayitas; adentro, las barras de las puntas
+        var alza = function (z, mas) { var v = q.lw / 2 + (z === q.lado || q.ambos ? base + (p.renglon === 1 ? otroR : 0) : u(chica) + aire) + (mas || 0); return z > 0 ? v : -v - p.alto; };
+        var hueco = function (z) { var x = Q[p.j + z]; return !x || (z > 0 ? x.c - x.h - q.c - h : q.c - h - x.c - x.h) > p.w + u(3); };      // ¿está libre lo que sigue por esa punta?
+        // a los dos lados de la mitad de su raya, cada vez más lejos
+        var barre = function (hasta, paso, v, cuesta, porMm, guia) { for (var d = 0; d <= hasta && !ya; d += paso(d)) { mete(d, v, cuesta + d * k * porMm, guia); if (d) mete(-d, v, cuesta + d * k * porMm, guia); } }, fino = function (d) { return u(d < u(5) ? 0.25 : 0.5); }, grueso = function () { return u(1); };
+        if (p.cabe) {
+          var bajo = p.renglon === 2, pega = function (v, cuesta, mas) { mete(0, v, cuesta); for (d = paso; d <= tope && !ya; d += paso) { mete(d, v, cuesta + mas * d / tope); mete(-d, v, cuesta + mas * d / tope + 0.1); } };
+          tope = Math.max(0, h - p.w / 2 - p.borde); paso = Math.max(u(0.4), tope / 24);
+          pega(bajo ? -sep - p.alto : sep, bajo ? 2 : 0, 2.4);
+          if (q.dentro) {
+            // en su cuarto: también debajo, y en un segundo renglón por los dos lados. Nunca por la punta
+            if (!bajo) pega(-sep - p.alto, 2.6, 0.8);
+            if (!basta || !basta()) [0.55, 1, 1.7, 2.5].forEach(function (r, j) { var v = sep + r * otroR; barre(h, grueso, v, 3 + 0.4 * j, 0.03, 'recta'); barre(h, grueso, -v - p.alto, 3.2 + 0.4 * j, 0.03, 'recta'); });
+          } else if (!bajo) {
+            // si otra raya la cruza justo ahí (dos cotas en un rincón), por la punta, o debajo (primero debajo, si ese es el lado de afuera)
+            [1, -1].forEach(function (z) { if (hueco(z)) mete(z * (h + u(1.6) + p.w / 2), sep, z > 0 ? 3.4 : 3.5, z); });
+            mete(0, -sep - p.alto, q.lado < 0 ? 3 : 5);
+            if (Q.length > 1) for (d = -u(12); d <= u(12); d += u(1)) mete(d, alza(q.lado), 6 + Math.abs(d) * k * 0.08, 'corta', 2);
+          }
+          return ya;
+        }
+        var ls = p.renglon === 2 ? [-q.lado] : [q.lado, -q.lado], de = p.echada ? 3 + (p.masCara || 0) : 0;
+        // la que casi cabe, sin rayitas en las puntas: pegada a su raya, por encima de las barras
+        if (q.ambos && !p.echada && p.w <= q.len - u(0.4)) ls.forEach(function (z, j) { var v = q.lw / 2 + u(0.9 * chica + 0.35 * p.e); barre((q.len - p.w) / 2, fino, z > 0 ? v : -v - p.alto, 0.1 + 0.7 * j, 0.08); });
+        // girado, primero al costado de su raya y unido a ella: con otra cota cerca, uno suelto parecería el número de esa
+        tope = h - p.w / 2; if (p.echada && tope > 0) ls.forEach(function (z, j) { var v = sep + u(0.7 * p.e); barre(tope, fino, z > 0 ? v : -v - p.alto, de - 0.5 + 0.2 * j, 0.08, 'recta'); });
+        ls.forEach(function (z, otro) { barre(u(otro && !q.dentro ? 8 : 24), fino, alza(z), de + (otro ? q.ambos ? 0.9 : 1.6 : 0.4), 0.08, 'corta'); });
+        if (q.dentro && !p.renglon && !(basta && basta())) ls.forEach(function (z, otro) { barre(u(16), grueso, alza(z, otroR), de + 2.6 + 0.4 * otro, 0.08, 'corta'); });
+        // por la punta; en un cuarto, después de probar a los lados (encima del plano del ingeniero, nunca: se sale de su `tope`)
+        if (!p.renglon && !p.echada) [1, -1].forEach(function (z) { if (hueco(z)) mete(z * (h + u(1.6) + p.w / 2), sep, (z > 0 ? 1 : 1.1) + (q.dentro ? 1.5 : 0), z); });
+        return ya;
+      }
+      function sitiosDe(p) {
+        var q = p.q, cs = [], aire = u(0.3 * p.e), pad = u(0.5 * p.e), de = {}, x, hayPuro = false;
+        // cuánto se arrima a una raya ajena un número que empieza en `desde` y mide `alto`, si de la suya está a `mia`: 0, está más lejos; 1, la toca
+        function arrima(x, desde, alto, mia) { var hay = x.en > desde ? x.en - desde - alto : desde - x.en; return hay > -alto && hay < 1.15 * mia && hay < u(2.5) ? 1 - Math.max(0, hay) / (1.15 * mia) : 0; }
+        function meteSitio(d, v, cuesta, guia, nivel) {
+          // su franja: de qué altura a qué altura van el número y su rayita, y lo que hay ahí
+          // (`v` se mide desde su raya; todo lo demás, y r.v, en el marco de la tanda: con lo que su raya sube o baja, dv)
+          var y = v + q.dv, fin = v > 0 ? y - u(0.45 * p.e) : y + p.alto + u(0.45 * p.e), f = de[v] || (de[v] = { caja: [y - aire, y + p.alto + aire], raya: v > 0 ? [q.dv + u(0.2), fin] : [fin, q.dv - u(0.2)] });
+          var r = ponGuia({ p: p, f: f, s: q.c + d, v: y, c0: cuesta, feo0: nivel || 0 }, guia); if (!p.nada && !valeSitio(p, r, f)) return;
+          if (!f.en) { f.en = franja(cerca, f.caja[0], f.caja[1]); f.enRaya = franja(cerca, f.raya[0], f.raya[1], true); }
+          r.a = r.s - p.w / 2 - pad; r.b = r.s + p.w / 2 + pad;
+          if (guia === 'corta') { r.c0 += 0.25 * r.ida + 0.06 * r.ida * r.ida; if (r.ida > idaMax) { r.c0 += 2; r.feo0 = 2; } }
+          // pegado a una pared, un poco más caro que con su aire
+          if (f.muros && f.muros.some(function (c) { return c[0] < r.b && c[1] > r.a; })) r.c0 += 0.5;
+          sumaPisadas(r, f.en, f.enRaya, 'c0', 'feo0');
+          // más cerca de la raya de otra cota que de la suya: parece el número de la otra
+          var mia = v > 0 ? v : -v - p.alto, peor = 0;
+          if (p.echada) cerca.ajenas.forEach(function (x) { if (x.cruza && y + p.alto / 2 > x.a && y + p.alto / 2 < x.b) peor = Math.max(peor, arrima(x, r.s - p.w / 2, p.w, mia)); });
+          else {
+            if (!f.aj) { f.aj = []; cerca.ajenas.forEach(function (x) { var n = x.cruza ? 0 : arrima(x, y, p.alto, mia); if (n) f.aj.push([x.a, x.b, n]); }); }
+            f.aj.forEach(function (x) { if (r.s > x[0] && r.s < x[1]) peor = Math.max(peor, x[2]); });
+          }
+          if (peor) { r.c0 += 1.5 + 4 * peor; if (mm7 >= 1.8) r.feo0 = Math.max(r.feo0, 1); }
+          if (!q.sinLim && esquinas(r, pad, aire).some(function (w) { return w[0] < lim.x || w[1] < lim.y || w[0] > lim.x + lim.w || w[1] > lim.y + lim.h; })) { r.c0 += 25; r.feo0 = 3; }
+          cs.push(r); if (!r.feo0) hayPuro = true;
+        }
+        if (!p.nada) sitiosPosibles(p, meteSitio, function () { return hayPuro; });
+        // el de una raya de lado, en su cuarto y tachado en todos: también derecho, al costado de su raya (en un clóset, donde la otra cota
+        // cruza de lado a lado). Es otra letra del mismo número. Al revés no: de pie encima de una raya acostada parece la otra medida
+        if (q.dentro && Math.abs(q.ang) > 45 && !p.renglon && !p.echada && !p.nada && !cs.some(function (r) { return r.feo0 < 2; })) {
+          x = p; p = Object.assign(letraDe(q, x.S * k, true, true), { q: q, j: x.j, renglon: 0, masCara: x.cabe ? 2 : 0 }); de = {}; aire = u(0.3 * p.e); pad = u(0.5 * p.e);
+          sitiosPosibles(p, meteSitio); p = x; cs.mezcla = true;
+        }
+        // ni un sitio que valga: en la mitad de su raya, como en la pantalla. (Rompe la regla de la pared: grado 4 y carísimo, para que en otro
+        // renglón nunca le gane a uno que vale, por tachado que salga)
+        if (!cs.length) { p.nada = true; meteSitio(0, p.renglon === 2 ? -u(0.8 * p.e) - p.alto : u(0.8 * p.e), 500, 0, 4); if (p.renglon) p.nada = false; }
+        return cs.sort(function (a, b) { return a.s - a.p.w / 2 - b.s + b.p.w / 2; });      // por donde empieza cada uno
+      }
+      // le suma a un sitio lo que pisan su número y su rayita. Un número tachado no se lee: cuesta el triple, para que antes se achique o se corra.
+      // Un mueble o un cable, lo suyo, una sola vez cada uno (sus pedazos van seguidos en la lista). La raya de otra cota, también caro, pero ahí
+      // el número se lee: la raya se abre (ver abreRaya)
+      function sumaPisadas(r, en, enRaya, c, feo) {
+        var gr = 0;
+        en.forEach(function (x) { if (x[0] < r.b && x[1] > r.a) { if (x[3] && x[3] === gr) return; gr = x[3]; r[c] += x[2] < 6 ? x[2] : x[4] ? 18 : x[2] * 3; r[feo] = Math.max(r[feo], x[2] < 6 ? 1 : x[4] ? 2 : 3); } });
+        if (r.rb != null) enRaya.forEach(function (x) { if (x[0] < r.rb && x[1] > r.ra) { r[c] += x[2]; r[feo] = Math.max(r[feo], x[4] ? 2 : 3); } });
+      }
+      // la combinación más barata, en orden: el de la derecha no empieza hasta que acaba el de la izquierda. `mas`: lo ya puesto de esta tanda
+      function elige(G, mas, va) {
+        var filas = [];
+        G.forEach(function (p, j) {
+          var clave = p.j + '|' + p.renglon, cs = hechos[clave] || (hechos[clave] = sitiosDe(p)), an = filas[j - 1], i = 0, mejor = null, suyo = null, f = null;
+          cs.forEach(function (x) {
+            x.c = x.c0; x.feo = x.feo0;
+            if (!mas.length) return;
+            if (x.f !== f) { f = x.f; if (f.mas !== mas) { f.mas = mas; f.de = [franja(mas, f.caja[0], f.caja[1]), franja(mas, f.raya[0], f.raya[1], true)]; } suyo = f.de; }
+            sumaPisadas(x, suyo[0], suyo[1], 'c', 'feo');
+          });
+          if (an && an.mezcla) an = an.slice().sort(function (a, b) { return a.s + a.p.w / 2 - b.s - b.p.w / 2; });      // los de antes, por donde acaban
+          cs.forEach(function (x) {
+            if (!an) { x.t = x.c; return; }
+            while (i < an.length && an[i].s + an[i].p.w / 2 + 0.45 * Math.min(p.S, an[i].p.S) <= x.s - x.p.w / 2 + 1e-6) { if (an[i].t < (mejor ? mejor.t : Infinity)) mejor = an[i]; i++; }
+            x.an = mejor; x.t = mejor ? mejor.t + x.c : Infinity;
+          });
+          // no hay sitio en orden (cotas encimadas): cada una por su lado
+          if (!cs.some(function (x) { return x.t < Infinity; })) cs.forEach(function (x) { x.an = an.reduce(function (a, b) { return b.t < a.t ? b : a; }); x.c += 30; x.t = x.an.t + x.c; x.feo = 3; });
+          filas.push(cs);
+        });
+        for (var x = filas.length ? filas[filas.length - 1].reduce(function (a, b) { return b.t < a.t ? b : a; }) : null; x; x = x.an) va[x.p.j] = x;
+      }
+      function ponTanda(R) {
+        var va = [], mas = [], c = 0, grado = 0; bolsa--;
+        // tres filas de números que no se estorban: el segundo renglón, lo que va abajo de la raya y lo que va arriba
+        P.forEach(function (p) { p.renglon = R[p.j] || 0; p.va = p.renglon === 1 ? 0 : (p.cabe ? !p.renglon : (p.renglon ? -p.q.lado : p.q.lado) > 0) ? 2 : 1; });
+        [0, 1, 2].forEach(function (n) {
+          var G = P.filter(function (p) { return p.va === n; }); if (!G.length) return;
+          elige(G, mas, va); mas = mas.slice();
+          G.forEach(function (p) { var x = va[p.j]; mas.push(deAlto({ p: marcoDe(x), peso: 30 })); if (x.guia) mas.push(deAlto({ p: rayaArq(x.guia[0], x.guia[1], x.guia[2], x.guia[3], u(0.3)), peso: 12 })); });
+        });
+        va.forEach(function (x, j) {
+          c += x.c; grado = Math.max(grado, x.feo);
+          // y ninguna rayita por encima de un número de la misma tanda
+          if (x.guia) { var g = rayaArq(x.guia[0], x.guia[1], x.guia[2], x.guia[3], u(0.1)); va.forEach(function (y, i) { if (i !== j && chocanPoli(g, marcoDe(y))) { c += 12; grado = 3; } }); }
+        });
+        return { va: va, c: c, grado: grado, limpio: grado < 2, puro: !grado };
+      }
+      ponTanda.P = P;
+      return ponTanda;
+    }
+    function marcoDe(x) { var p = x.p, a = u(0.15 * p.e); return [[x.s - p.w / 2 - a, x.v - a], [x.s + p.w / 2 + a, x.v - a], [x.s + p.w / 2 + a, x.v + p.alto + a], [x.s - p.w / 2 - a, x.v + p.alto + a]]; }
+    // de la fila al dibujo (`v`, en el marco de la tanda)
+    function aDibujo(q, s, v) { v -= q.dv; return [q.m[0] + q.t[0] * (s - q.c) + q.up[0] * v, q.m[1] + q.t[1] * (s - q.c) + q.up[1] * v]; }
+    function esquinas(x, pad, aire) { var p = x.p; return [aDibujo(p.q, x.s - p.w / 2 - pad, x.v - aire), aDibujo(p.q, x.s + p.w / 2 + pad, x.v - aire), aDibujo(p.q, x.s + p.w / 2 + pad, x.v + p.alto + aire), aDibujo(p.q, x.s - p.w / 2 - pad, x.v + p.alto + aire)]; }
+    function guiaDe(x) { return x.guia && [aDibujo(x.p.q, x.guia[0], x.guia[1]), aDibujo(x.p.q, x.guia[2], x.guia[3])]; }
+    // un número ya puesto (y su rayita) estorba a los que vienen
+    function estorba(x) {
+      var gu = guiaDe(x); est.push(x.e = estorboArq(esquinas(x, u(0.5 * x.p.e), u(0.35 * x.p.e)), 30, x.p.q.i));
+      if (gu) est.push(estorboArq(rayaArq(gu[0][0], gu[0][1], gu[1][0], gu[1][1], u(0.1)), 6, x.p.q.i));
+    }
+    /* LA RAYA SE ABRE donde pasaría por encima de un letrero (el nombre de un cuarto, sus pies, una nota, el número de otra cota), con un poco de
+       aire a cada lado: así lo parte un arquitecto, y no se tapa nada de lo que hay debajo (ni el plano del ingeniero, ni un aparato). Va
+       como una raya discontinua hecha a la medida, y sale igual en el papel y en el PDF: sigue siendo UNA línea. `de`: la cota de la que es, que
+       a su propio número no le abre; `cabo`: lo que se deja junto a cada punta, para que la barra no quede suelta. Devuelve los tramos, o '' */
+    function abreRaya(l, de, cabo) {
+      var t = [], va = 0, H = huecosEnRaya(l, de, cabo, letreros), L = Math.hypot(l[2] - l[0], l[3] - l[1]);
+      H.forEach(function (h) { t.push(h[0] - va, h[1] - h[0]); va = h[1]; });
+      return t.length ? t.concat(L - va, L * 2).map(n2).join(' ') : '';
+    }
+    // los huecos de una raya, desde su principio: [[desde, hasta]]. Un pedacito de menos de 0.8 mm entre dos no se ve como raya: se juntan
+    function huecosEnRaya(l, de, cabo, letreros) {
+      var L = Math.hypot(l[2] - l[0], l[3] - l[1]), ux = (l[2] - l[0]) / L, uy = (l[3] - l[1]) / L, H = [], out = [], x0 = Math.min(l[0], l[2]), x1 = Math.max(l[0], l[2]), y0 = Math.min(l[1], l[3]), y1 = Math.max(l[1], l[3]);
+      if (!(L > 2 * cabo)) return out;
+      letreros.forEach(function (e) {
+        if (e.de === de || e.x1 < x0 || e.x0 > x1 || e.y1 < y0 || e.y0 > y1) return;
+        var c = enFranja(e.pts.map(function (p) { return [(p[0] - l[0]) * ux + (p[1] - l[1]) * uy, (p[1] - l[1]) * ux - (p[0] - l[0]) * uy]; }), -u(0.12), u(0.12));
+        if (c && c[1] > 0 && c[0] < L) H.push([Math.max(cabo, c[0] - u(0.6)), Math.min(L - cabo, c[1] + u(0.6))]);
+      });
+      H.sort(function (a, b) { return a[0] - b[0]; }).forEach(function (h) {
+        var an = out[out.length - 1];
+        if (h[1] <= h[0]) return;
+        if (an && h[0] - an[1] < u(0.8)) an[1] = Math.max(an[1], h[1]); else out.push(h);
+      });
+      return out;
+    }
+    // la rayita de un número baja donde la raya se ve, no en el hueco que se le abrió para un nombre: el punto más cercano a `x` fuera de ellos
+    function fueraDeHueco(q, x) {
+      var l = q.lin[0], alReves = (l[2] - l[0]) * q.t[0] + (l[3] - l[1]) * q.t[1] < 0, mejor = x;
+      if (!q.huecos) q.huecos = huecosEnRaya(l, q.i, u(1.2 * chica), O.letras || []).map(function (h) { return alReves ? [q.c + q.h - h[1], q.c + q.h - h[0]] : [q.c - q.h + h[0], q.c - q.h + h[1]]; });
+      q.huecos.forEach(function (h) { if (x > h[0] - u(0.4) && x < h[1] + u(0.4)) mejor = x - h[0] < h[1] - x ? h[0] - u(0.8) : h[1] + u(0.8); });
+      return mejor > q.c - q.h && mejor < q.c + q.h ? mejor : x;
+    }
+    function pintaCota(x) {
+      var p = x.p, q = p.q, gu = guiaDe(x);
+      if (p.S * k < ARQ_LETRA_MIN - 0.01 && saleAlgo(esquinas(x, 0, 0), lim)) out.chicas++;      // (con «Una parte», las de fuera no salen: no se cuentan)
+      esquinas(x, u(0.5 * p.e), u(0.25 * p.e)).forEach(function (w) { sumaCaja(w[0], w[1]); });
+      // de pie: girado un cuarto de vuelta, y se sigue leyendo derecho o desde la derecha. (p0: la mitad de su línea base)
+      var ang = p.echada ? (q.ang - 90 < -100.001 ? q.ang + 90 : q.ang - 90) : q.ang, lado = p.echada ? (ang < q.ang ? 1 : -1) * p.w / 2 : 0;
+      var col = q.F.color || (marcas ? cotaFabrica(false).color : ARQ.negro), p0 = aDibujo(q, x.s + lado, x.v + (p.echada ? p.alto / 2 : 0)), ln = function (l, w, da) { return '<line x1="' + n2(l[0]) + '" y1="' + n2(l[1]) + '" x2="' + n2(l[2]) + '" y2="' + n2(l[3]) + '"' + (w ? ' style="stroke-width:' + w + '"' : '') + (da ? ' stroke-dasharray="' + da + '"' : '') + '/>'; };
+      out.svg[q.i] = '<g class="dim dimArq" data-cota="' + esc(state.dims[q.i].id) + '" style="stroke:' + col + ';stroke-width:' + (+q.lw.toFixed(4)) + '">' + q.lin.map(function (l, j) { return ln(l, 0, j && x.suelta ? abreRaya(l, null, 0) : abreRaya(l, q.i, u(j ? 0.3 : 1.2 * chica))); }).join('') +
+        (gu ? ln(gu = [gu[0][0], gu[0][1], gu[1][0], gu[1][1]], 0, abreRaya(gu, q.i, u(0.3))) : '') +
+        q.punta.map(function (l) { return ln(l, q.F.lw ? 0 : +u(ARQ_MM.punta).toFixed(4)); }).join('') +
+        '<text x="0" y="0" font-size="' + n2(p.S) + '" text-anchor="middle" transform="translate(' + n2(p0[0]) + ' ' + n2(p0[1]) + ') rotate(' + n2(ang) + ')" style="fill:' + col +
+        (q.F.font ? ';font-family:' + TEXT_FONTS[q.F.font].ff : '') + (q.F.bold != null ? ';font-weight:' + (q.F.bold ? 700 : 400) : '') + (q.F.italic ? ';font-style:italic' : '') + '">' + esc(q.txt) + '</text></g>';
+    }
+  }
+  var TURNOS_COTA = [[1], [2], [0, 1], [1, 0], [0, 2], [2, 0], [0, 1, 2], [1, 0, 2], [2, 0, 1], [0, 2, 1]];      // los turnos de renglón que se prueban (ver reparteTanda)
+  // las tandas: las cotas de una misma raya (misma dirección, misma altura) que van seguidas, con menos de `salto` entre una y otra
+  function tandasCotas(L, salto) {
+    var filas = [], out = [];
+    L.forEach(function (q) {
+      var f = filas.filter(function (x) { return Math.abs(x.ang - q.ang) < 0.2 && Math.abs(x.V - q.V) < 0.75; })[0];
+      if (f) f.q.push(q); else filas.push({ ang: q.ang, V: q.V, q: [q] });
+    });
+    filas.forEach(function (f) {
+      var z = null;
+      f.q.sort(function (a, b) { return a.c - b.c; }).forEach(function (q) {
+        if (!z || q.c - q.h - z.fin > salto) out.push(z = { q: [], ini: q.c - q.h, fin: -Infinity });
+        z.q.push(q); z.ini = Math.min(z.ini, q.c - q.h); z.fin = Math.max(z.fin, q.c + q.h);
+      });
+    });
+    return out;
+  }
+  // el pedazo de un polígono ([a lo largo, de alto]) que cae entre dos alturas: [desde, hasta], o null
+  function enFranja(p, va, vb) {
+    var a = Infinity, b = -Infinity, i, j, q, r, v, s;
+    for (i = 0; i < p.length; i++) {
+      q = p[i]; r = p[(i + 1) % p.length];
+      if (q[1] > va && q[1] < vb) { a = Math.min(a, q[0]); b = Math.max(b, q[0]); }
+      for (j = 0; j < 2; j++) { v = j ? vb : va; if ((q[1] - v) * (r[1] - v) < 0) { s = q[0] + (r[0] - q[0]) * (v - q[1]) / (r[1] - q[1]); a = Math.min(a, s); b = Math.max(b, s); } }
+    }
+    return b >= a ? [a, b] : null;
+  }
+  // cambia las cotas del clon por las del papel (cada una en su sitio: la opacidad que tenga la lleva el grupo de fuera)
+  function ponCotasArq(clone, svgs) {
+    var vie = Array.prototype.slice.call(clone.querySelectorAll('[id$="_gAnnot"] g.dim'));
+    vie.forEach(function (g, i) { if (svgs[i]) { g.insertAdjacentHTML('afterend', svgs[i]); g.parentNode.removeChild(g); } });
+  }
+
+  /* LAS PLUMAS Y LOS COLORES, en el clon. `k` = mm de papel por unidad; `marcas` = con el plano del ingeniero a la vista (regla 4).
+     Las reglas de estilo van con el id del clon delante: una hoja de estilos dentro de un SVG vale para toda la página, y sin eso
+     cambiaban la pantalla mientras la hoja está armada. */
+  function visteArq(clone, k, marcas) {
+    // de 1/4" para arriba las plumas suben un poco con la escala (0.35 a 1/4", 0.5 a 1/2", como la hoja modelo); de ahí para abajo, igual
+    var u = function (mm) { return +(mm / k).toFixed(4); }, q = escLw() / 0.5 * Math.max(1, Math.min(1.45, Math.sqrt(k / 0.5292))), I = '#' + clone.id + ' ', pfx = clone.id.replace(/canvas$/, ''), css = '';
+    var gr = function (id) { return clone.querySelector('#' + pfx + id); }, gE = gr('gElectrical'), gF = gr('gFurniture'), gW = gr('gWalls'), gA = gr('gAreas'), gN = gr('gAnnot'), por = {};
+    // el aparato: 0.35 mm, pero sin empastar el símbolo cuando sale muy chico. Lo demás va por debajo de él
+    var F0 = escSym(), apar = Math.max(0.21, Math.min(ARQ_MM.aparato * q, 2 * F0 * k)), pluma = function (mm, parte) { return Math.min(mm * q, apar * parte); };
+    var fina = pluma(ARQ_MM.fina, 0.55), circ = pluma(ARQ_MM.circuito, 0.8);
+    state.symbols.forEach(function (s) { por[s.id] = s; });
+    function regla(sel, p) { css += I + sel + '{' + p + '}\n'; }
+    function tinta(raiz, de, a) {      // un color escrito en la pieza (no en la hoja de estilos)
+      if (raiz) ['fill', 'stroke'].forEach(function (at) { Array.prototype.forEach.call(raiz.querySelectorAll('[' + at + '="' + de + '"]'), function (n) { n.setAttribute(at, a); }); });
+    }
+    // el grueso de cada símbolo, en papel: se deshace lo que lo encoge su propia escala. Los detalles de adentro, en proporción
+    function simbolo(g, mm, tope) {
+      var s = por[g.getAttribute('data-id')], d = s && SYMBOLS[s.key]; if (!d) return;
+      var suya = (s.scale || 1) * Math.sqrt(Math.abs((s.sx || 1) * (s.sy || 1))) || 1, f = symK(d) * suya, base = d.lw || 1, w;
+      if (suya < 1) mm = Math.max(Math.min(mm, 0.13), mm * Math.max(0.45, suya));      // el que él achicó lleva la línea más fina, o salía una mancha
+      w = mm / k / f;
+      g.style.strokeWidth = +w.toFixed(4);
+      Array.prototype.forEach.call(g.querySelectorAll('[stroke-width]'), function (n) { n.setAttribute('stroke-width', +(w * Math.min(tope, (parseFloat(n.getAttribute('stroke-width')) || 0) / base)).toFixed(4)); });
+    }
+    if (gE) Array.prototype.forEach.call(gE.querySelectorAll('g.sym'), function (g) {
+      var s = por[g.getAttribute('data-id')], d = s && SYMBOLS[s.key];
+      if (d) simbolo(g, d.cat === 'notas' ? Math.min(0.2 * q, apar * 0.8) : apar, 1.6);
+    });
+    if (!marcas) {
+      // --- eléctrico y anotación: negro ---
+      regla('.sym', 'stroke:' + ARQ.negro); regla('.sym text', 'fill:' + ARQ.negro); regla('text.lbl', 'fill:' + ARQ.negro);
+      regla('.wire', 'stroke:' + ARQ.negro + ';stroke-width:' + u(circ)); regla('.wire-conduit-outer', 'stroke:' + ARQ.negro);
+      regla('.leader-line', 'stroke:' + ARQ.negro + ';stroke-width:' + u(ARQ_MM.nota)); regla('.leader-head', 'fill:' + ARQ.negro);
+      regla('[id$="_gAnnot"] .sym', 'stroke-width:' + u(ARQ_MM.nota));
+      // el cable nace con su grueso escrito (0.7, «Fina, por defecto»): ese no lo escogió nadie, y con él pesaba más que un aparato. Lleva
+      // la pluma de los circuitos; un tubo, su mismo ancho con las dos rayas finas. El que él cambió se queda como lo puso
+      var deCable = {}; state.wires.forEach(function (w) { if (+w.lw === LW_BASE) deCable[w.id] = 1; });
+      if (gE) Array.prototype.forEach.call(gE.querySelectorAll('path[data-id]'), function (p) {
+        if (!deCable[p.getAttribute('data-id')]) return;
+        if (p.classList.contains('wire')) p.style.strokeWidth = ''; else if (p.classList.contains('wire-conduit-inner')) p.style.strokeWidth = Math.max(2, 3.6 - 2 * circ / k).toFixed(3);
+      });
+      [gE, gN].forEach(function (g) { tinta(g, '#14161a', ARQ.negro); });
+      [gE, gF].forEach(function (g) { if (g) Array.prototype.forEach.call(g.querySelectorAll('.symAttrs text'), function (t) { t.setAttribute('fill', ARQ.negro); }); });
+      // --- la casa: gris ---
+      regla('.wall-edge', 'stroke:' + ARQ.borde + ';stroke-width:' + u(pluma(ARQ_MM.bloque, 0.75)));
+      regla('.wall-edge.dry', 'stroke-width:' + u(pluma(ARQ_MM.pared, 0.7)));
+      // un filo del mismo gris tapa la costura entre dos paredes, que en el PDF se veía como un hilo blanco en las esquinas
+      regla('.wall-fill-drywall', 'fill:' + ARQ.pared + ';stroke:' + ARQ.pared + ';stroke-width:' + u(0.05)); regla('.wall-fill-block', 'stroke:' + ARQ.bloque + ';stroke-width:' + u(0.05));
+      regla('.jamb', 'stroke:' + ARQ.borde + ';stroke-width:' + u(pluma(ARQ_MM.pared, 0.7)));
+      regla('.door-leaf', 'stroke:' + ARQ.borde + ';stroke-width:' + u(pluma(ARQ_MM.puerta, 0.7)));
+      regla('.furr-line', 'stroke:' + ARQ.borde + ';stroke-width:' + u(fina)); regla('.win-line', 'stroke:' + ARQ.borde + ';stroke-width:' + u(fina));
+      regla('.sgd-panel', 'stroke:' + ARQ.borde + ';stroke-width:' + u(fina)); regla('.screen-tick', 'stroke:' + ARQ.borde + ';stroke-width:' + u(fina));
+      // el giro de la puerta, fino y continuo (discontinuo se confundía con un switch leg); el hueco, el riel y el bolsillo siguen discontinuos
+      regla('.door-arc', 'stroke:' + ARQ.borde + ';stroke-width:' + u(fina)); regla('path.door-arc', 'stroke-dasharray:none');
+      if (gW) Array.prototype.forEach.call(gW.querySelectorAll('pattern'), function (p) { tinta(p, '#efede6', ARQ.bloque); tinta(p, '#8f8b7e', ARQ.hilo); Array.prototype.forEach.call(p.querySelectorAll('line'), function (l) { l.setAttribute('stroke-width', u(fina)); }); });
+      regla('[id$="_gFurniture"] .sym', 'stroke:' + ARQ.mueble); regla('[id$="_gFurniture"] .sym text', 'fill:' + ARQ.letra);
+      if (gF) Array.prototype.forEach.call(gF.querySelectorAll('g.sym'), function (g) {
+        var s = por[g.getAttribute('data-id')], nota = s && ARQ_NEGROS[s.key];
+        simbolo(g, nota ? Math.min(0.2 * q, apar * 0.8) : fina, nota ? 1.6 : 1);
+        tinta(g, '#14161a', nota ? ARQ.negro : ARQ.mueble); tinta(g, '#d9d7cf', ARQ.pared);
+        if (nota) { g.style.stroke = ARQ.negro; Array.prototype.forEach.call(g.querySelectorAll('text'), function (t) { t.style.fill = ARQ.negro; }); }
+      });
+      // --- pisos, mostradores y líneas ---
+      if (gA) gA.innerHTML = areasArq(k, q, circ, fina, pluma(0.18, 0.7)).replace(/url\(#/g, 'url(#' + pfx);
+      Array.prototype.forEach.call(clone.querySelectorAll('pattern[id*="pat_"]'), function (p) {
+        tinta(p, '#8a8578', ARQ.patron); Array.prototype.forEach.call(p.querySelectorAll('[stroke-width]'), function (l) { l.setAttribute('stroke-width', u(fina * 0.85)); });
+      });
+      [gE, gF, gA].forEach(function (g) { tinta(g, PAPEL, '#ffffff'); tinta(g, '#e9e7e1', ARQ.bloque); });
+    }
+    var st = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+    st.textContent = css; clone.insertBefore(st, clone.querySelector('style') ? clone.querySelector('style').nextSibling : clone.firstChild);
+  }
+  /* Las superficies y las líneas, dibujadas otra vez con la misma función de la pantalla (renderAreas) pero aparte y con copias: el
+     color y el grueso de cada una según la regla. Devuelve el dibujo; ni la pantalla ni la obra se tocan. */
+  function areasArq(k, q, circ, fina, tope) {
+    var reales = state.areas, gReal = G.areas, g = document.createElementNS('http://www.w3.org/2000/svg', 'g'), out = '';
+    try {
+      G.areas = g;
+      reales.forEach(function (a) {
+        var c = claseArq(a), suyo = gruesoSuyo(a), o = Object.assign({}, a), est = LINE_STYLES[a.lineStyle] || {}, raya = 0;
+        if (c === 'casa') { o.color = ARQ.mueble; if (!suyo) o.lw = fina / k; }
+        else if (a.color == null || ARQ_NEGRO_FAB.test(colorSeguro(a.color))) o.color = ARQ.negro;
+        if (c === 'elec' && !suyo) {
+          var mm = Math.max(fina, Math.min(circ * 1.15, 0.2 * q * (est.lw || a.lw || 0.9) / 0.9));
+          // con flecha, el grueso va solo en la raya: la flecha se mide por él y quedaba enana
+          if ((a.capS && a.capS !== 'none') || (a.capE && a.capE !== 'none')) raya = mm / k; else o.lw = mm / k;
+        }
+        state.areas = [o]; renderAreas();
+        if (raya) Array.prototype.forEach.call(g.querySelectorAll('path[data-id]'), function (p) { p.setAttribute('stroke-width', raya); });
+        // el tope de los muebles (el filo de una piscina, los dibujitos de una cerca), menos en lo que lleva un grueso puesto a mano
+        if (c === 'casa' && !suyo) Array.prototype.forEach.call(g.querySelectorAll('[stroke="' + ARQ.mueble + '"]'), function (n) { n.setAttribute('stroke-width', Math.min(parseFloat(n.getAttribute('stroke-width')) || 0, tope / k)); });
+        // su medida escrita («41.7 sq ft») en negro, como los demás números; la de Medir se queda con el color que lleva
+        if (a.showLabel && !a.numCaja && !a.med && g.lastChild && g.lastChild.tagName === 'text') g.lastChild.setAttribute('fill', ARQ.negro);
+        out += g.innerHTML;
+      });
+    } finally { G.areas = gReal; state.areas = reales; }
+    return out;
+  }
+
+  /* LA ESCALA GRÁFICA en medida de papel (la de siempre crece con el plano): una barra de 5 cm o menos con pies redondos, y al lado
+     la escala. Devuelve { svg, alto } en unidades del dibujo; null si ni un pie cabe. */
+  function barraArq(x, y, ancho, texto, k) {
+    var z = papelArq(), u = function (mm) { return mm * z / k; }, ft = 0, h = u(1.3), fs = u(2.3), g, i;
+    ESC_GRAF_FT.forEach(function (f) { if (f * 12 <= Math.min(u(50), ancho * 0.5)) ft = f; });
+    if (!ft) return null;
+    var seg = ft * 3; y += u(0.8);
+    g = '<g id="escalaGraf" font-family="Arial, Helvetica, sans-serif">';
+    for (i = 0; i < 4; i++) g += '<rect x="' + (x + seg * i).toFixed(3) + '" y="' + y.toFixed(3) + '" width="' + seg.toFixed(3) + '" height="' + h.toFixed(3) + '" fill="' + (i % 2 ? '#ffffff' : ARQ.negro) + '" stroke="' + ARQ.negro + '" stroke-width="' + u(0.15).toFixed(4) + '"/>';
+    [0, 2, 4].forEach(function (j) {
+      var v = ft * j / 4;
+      g += '<text x="' + (x + seg * j).toFixed(3) + '" y="' + (y + h + fs * 1.05).toFixed(3) + '" font-size="' + fs.toFixed(3) + '" fill="' + ARQ.negro + '" text-anchor="' + (j ? 'middle' : 'start') + '">' + (Math.round(v * 10) / 10) + (j === 4 ? ' FT' : '') + '</text>';
+    });
+    g += '<text x="' + (x + seg * 4 + u(4.5)).toFixed(3) + '" y="' + (y + h * 0.5 + fs * 0.36).toFixed(3) + '" font-size="' + fs.toFixed(3) + '" fill="' + ARQ.negro + '" font-weight="bold">SCALE: ' + esc(texto) + '</text></g>';
+    return { svg: g, alto: u(0.8) + h + fs * 1.35, ancho: seg * 4 + u(4.5) + anchoHelv('SCALE: ' + texto, true) / 1000 * fs };
+  }
+
+  /* LA HOJA DEL ARQUITECTO. Lo mismo que buildPrintFrame (papel, hoja, escala, sello, carátula), con tres diferencias:
+       · el plano va en el centro, y el aire es de papel (6 mm por lado) en vez de 30" de la obra;
+       · la caja es la de la tinta de verdad, con los números de las cotas donde quedaron;
+       · la leyenda es la eléctrica.
+     LA ESCALA NO BAJA NUNCA por esto: la leyenda nueva no puede quitarle alto al plano (si el nombre entero no cabe, va el corto), y
+     si con los 6 mm no cabe a la escala que daba la hoja de siempre, el aire se encoge, y en último caso queda la caja de siempre.
+     Con el plano del ingeniero de fondo, o con «una parte», la caja, la barra y la escala son las de siempre. */
+  function hojaArq(container, opt) {
+    // (el plano ROJO de «Comparar» cuenta como fondo aunque falte el azul: entra entero en la caja y no se mueve)
+    var parte = opt && opt.caja, marcas = fondoALaVista(), fija = !!parte || !!state.bg || marcas, vieja = parte || conRojo(cajaPapel()), vert = vieja.h > vieja.w * 1.02;
+    ponOrientacion(vert);
+    var modo = ($('#pjSheet') || {}).value || 'limpia', llena = modo === 'limpia' && !!state.bg, pide = $('#pjScale').value, f0 = PRINT_SCALES[pide] ? +pide : 0;
+    var no = state.project.sheetNo || 'E-1', tit = state.project.sheetTitle || 'PLANO', frame = document.createElement('div');
+    state.printScale = pide; state.printSheet = modo; state.printSello = ($('#pjSello') || {}).value || '';
+    frame.className = 'sheetFrame' + (modo === 'limpia' ? ' sinMarco' : '') + (vert ? ' pagPie' : ' pagLado');
+    frame.style.height = altoHoja(vert, llena).toFixed(1) + 'mm';
+    frame.innerHTML = '<div class="drawArea">' + (modo !== 'limpia' ? selloHtml(!!state.bg) : '') + '</div>' + (modo === 'full' ? leyendaHtml(parte) + titleBlockHtml(no, tit, PRINT_SCALES[f0]) : '');
+    container.appendChild(frame);
+    container.style.width = anchoPapelPx(vert).toFixed(3) + 'px';
+    var area = frame.querySelector('.drawArea'), ut = utilPapel(vert, llena), alto = function () { var i = interiorDe(area); return (i.b - i.t) / 96; }, HV = alto();
+    if (modo === 'full') {
+      var pieza = frame.querySelector('.legend'), alta = area.getBoundingClientRect().height, tb = frame.querySelector('.titleBlock');
+      if (pieza) pieza.parentNode.removeChild(pieza);
+      ['entero', 'corto'].some(function (como) {
+        var l = frame.querySelector('.legend'); if (l) l.parentNode.removeChild(l);
+        tb.insertAdjacentHTML('beforebegin', leyendaHtml(parte, como) || (state.bg && pieza ? '<div class="legend arq"></div>' : ''));
+        return alto() >= HV - 0.005;
+      });
+      // con el plano del ingeniero, ni crece: el hueco se queda como estaba
+      if (state.bg) { area.style.flex = '0 1 ' + alta.toFixed(2) + 'px'; var lb = frame.querySelector('.legend'); if (lb) lb.style.flex = '1 0 auto'; }
+    }
+    var hu = interiorDe(area), W = (hu.r - hu.l) / 96, H = (hu.b - hu.t) / 96;
+    // lo que cabía en la hoja de siempre (en pulgadas), con su barra
+    var barV = modo !== 'limpia' && !(parte && vieja.w < 40) ? escalaGrafica(vieja, null) : null, vh = vieja.h + (barV ? barV.alto : 0), utH = modo === 'full' ? Math.min(ut.h, HV) : ut.h;
+    var fV = !f0 ? 0 : Object.keys(PRINT_SCALES).map(Number).sort(function (a, b) { return a - b; }).filter(function (x) { return x >= f0 && vieja.w / x <= ut.w && vh / x <= utH; })[0] || 0;
+    var clone = cleanSvgClone(vieja);
+    if (parte) recortaClon(clone, parte);
+    clone.removeAttribute('width'); clone.removeAttribute('height');
+    clone.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    area.appendChild(clone);
+    var O = tintaArq(clone), k = 0, f = 0, b = vieja, bar = barV, C = null, txt = 'Graphic / N.T.S.';
+    if (fija) {
+      f = fV;
+      k = f ? 25.4 / f : Math.min(W / vieja.w, H / vh) * 25.4;
+      if (f) txt = PRINT_SCALES[f];
+      C = cotasArq(k, O, vieja, marcas);
+      if (bar) bar = escalaGrafica(vieja, txt);
+    } else {
+      // la caja a `kk` mm por unidad y con `mm` de aire: { b, bar, C }. La barra va debajo, a la izquierda del dibujo
+      var hechas = {}, arma = function (kk, mm, letrero) {
+        var c = hechas[kk] || (hechas[kk] = cotasArq(kk, O, null, marcas)), t = O.c && c.c ? [Math.min(O.c[0], c.c[0]), Math.min(O.c[1], c.c[1]), Math.max(O.c[2], c.c[2]), Math.max(O.c[3], c.c[3])] : O.c || c.c, m = mm / kk;
+        if (!t) return null;
+        // la barra, a 3 mm del dibujo; y debajo de ella el mismo aire que arriba
+        var r = { x: t[0] - m, y: t[1] - m, w: t[2] - t[0] + 2 * m, h: t[3] - t[1] + 2 * m }, y = t[3] + Math.min(m, 3 / kk), ba = modo === 'limpia' ? null : barraArq(t[0], y, t[2] - t[0], letrero, kk), sobra;
+        if (ba && (sobra = ba.ancho + 2 * m - r.w) > 0) { r.x -= sobra / 2; r.w += sobra; ba = barraArq(r.x + m, y, r.w - 2 * m, letrero, kk); }
+        if (ba) ba.alto += Math.min(m, 3 / kk);
+        return { b: r, bar: ba, C: c, h: r.h + (ba ? ba.alto : 0) };
+      }, sale = null, x;
+      if (f0) {
+        // lo menos que ocupa: la tinta y las rayas de las cotas, sin contar sus números. Si a una escala ni eso cabe, no se reparte nada
+        var me = O.c && O.c.slice();
+        if (me && layerVisible.annotation) state.dims.forEach(function (d) { if (d.meas) return; var L = Math.hypot(d.x2 - d.x1, d.y2 - d.y1) || 1e-6, of = d.off == null ? 14 : d.off, nx = -(d.y2 - d.y1) / L * of, ny = (d.x2 - d.x1) / L * of; [[d.x1 + nx, d.y1 + ny], [d.x2 + nx, d.y2 + ny]].forEach(function (p) { me = [Math.min(me[0], p[0]), Math.min(me[1], p[1]), Math.max(me[2], p[0]), Math.max(me[3], p[1])]; }); });
+        Object.keys(PRINT_SCALES).map(Number).sort(function (a, z) { return a - z; }).some(function (fc) {
+          if (fc < f0) return false;
+          if (!me || ((me[2] - me[0]) / fc <= W && (me[3] - me[1]) / fc <= H)) [6, 4, 2.5, 1].some(function (mm) {
+            x = arma(25.4 / fc, mm, PRINT_SCALES[fc]);
+            if (x && x.b.w / fc <= W && x.h / fc <= H) { sale = x; f = fc; }
+            return !!sale;
+          });
+          if (!sale && fc === fV) f = fc;      // cabía la de siempre: con su caja, pero no se baja la escala
+          return !!f;
+        });
+      }
+      if (f) txt = PRINT_SCALES[f];
+      if (!f) {
+        // ajustada a la hoja: el tamaño de la letra depende de la escala y la escala de la caja. Se afina en unas vueltas
+        var kV = Math.min(W / vieja.w, H / vh) * 25.4, kMax = Math.max(kV, 25.4 / 24);
+        [6, 4, 2.5, 1].some(function (mm) {
+          var kk = kV, v, k2;
+          for (v = 0; v < 6; v++) { x = arma(kk, mm, txt); if (!x) return true; k2 = Math.min(W * 25.4 / x.b.w, H * 25.4 / x.h, kMax); if (Math.abs(k2 / kk - 1) < 0.003) break; kk = k2; }
+          if (Math.min(W * 25.4 / x.b.w, H * 25.4 / x.h) >= kV * 0.9995) { sale = x; k = Math.min(kMax, kk); }
+          return !!sale;
+        });
+      } else k = 25.4 / f;
+      if (sale) { b = sale.b; bar = sale.bar; C = sale.C; } else { if (!k) k = Math.min(W / vieja.w, H / vh) * 25.4; C = cotasArq(k, O, vieja, marcas); if (bar) bar = escalaGrafica(vieja, txt); }
+    }
+    escSalio = null;
+    if (f0 && f !== f0) {
+      var nomP = PAPELES[papelActual()].nom;
+      escSalio = { pide: PRINT_SCALES[f0], sale: f ? PRINT_SCALES[f] : null };
+      setHint(f ? '⚠️ A ' + PRINT_SCALES[f0] + ' el plano no cabe en la hoja ' + nomP + ': se imprime a ' + PRINT_SCALES[f] + ', la mayor que cabe. Para ' + PRINT_SCALES[f0] + ' hace falta papel más grande (Papel, en Imprimir y exportar).'
+        : '⚠️ El plano no cabe a ninguna escala estándar en papel ' + nomP + ': se imprime a escala gráfica (ajustado a la hoja).');
+    }
+    // la caja del papel: el dibujo y su barra
+    var T = { x: b.x, y: b.y, w: b.w, h: b.h + (bar ? bar.alto : 0) };
+    if (!f && !fija && k) { var mx = Math.max(T.w, W * 25.4 / k), my = Math.max(T.h, H * 25.4 / k); T = { x: T.x - (mx - T.w) / 2, y: T.y - (my - T.h) / 2, w: mx, h: my }; }
+    clone.setAttribute('viewBox', T.x + ' ' + T.y + ' ' + T.w + ' ' + T.h);
+    Array.prototype.forEach.call(clone.children, function (e) { if (String(e.tagName).toLowerCase() === 'rect') { e.setAttribute('x', T.x); e.setAttribute('y', T.y); e.setAttribute('width', T.w); e.setAttribute('height', T.h); } });
+    if (f) {
+      clone.style.width = (T.w / f) + 'in'; clone.style.height = (T.h / f) + 'in'; clone.style.display = 'block';
+      clone.style.position = 'absolute'; ['left', 'top', 'right', 'bottom'].forEach(function (l) { clone.style[l] = '0'; }); clone.style.margin = 'auto';
+    }
+    arqChicas = C.chicas; arqAjusta = !f || f !== f0;
+    if (arqMirando) return;      // solo se preguntaba cuántas medidas salen muy chicas
+    if (arqTruena) arqTruena('hoja');
+    visteArq(clone, k, marcas);
+    ponCotasArq(clone, C.svg);
+    if (bar) clone.insertAdjacentHTML('beforeend', bar.svg);
+    if (modo === 'full') frame.querySelector('.titleBlock').outerHTML = titleBlockHtml(no, tit, txt);
+    // el sello, arriba a la derecha como siempre; si el plano (ahora en el centro) llega hasta ahí, abajo
+    var se = frame.querySelector('.selloPlano'), mt = clone.getScreenCTM();
+    if (se && mt && !fija && O.c) {
+      var tapa = function () { var r = se.getBoundingClientRect(), c = C.c ? [Math.min(O.c[0], C.c[0]), Math.min(O.c[1], C.c[1]), Math.max(O.c[2], C.c[2]), Math.max(O.c[3], C.c[3])] : O.c; return r.left < mt.a * c[2] + mt.e && r.right > mt.a * c[0] + mt.e && r.top < mt.d * c[3] + mt.f && r.bottom > mt.d * c[1] + mt.f; };
+      if (tapa()) { se.classList.add('abajo'); if (tapa()) se.classList.remove('abajo'); }
+    }
+  }
+  // «Original»: la página ya mide lo que el plano; solo se visten las marcas
+  function arqOriginal(container, b, m) {
+    var clone = container.lastElementChild.querySelector('svg'), k = b && m.kx * m.uu / 72 * 25.4, marcas = fondoALaVista();
+    var C = cotasArq(k, tintaArq(clone), b, marcas);
+    arqChicas = C.chicas; arqAjusta = false; if (arqMirando) return;
+    visteArq(clone, k, marcas); ponCotasArq(clone, C.svg);
+  }
+  /* CUÁNTAS MEDIDAS SALEN MUY CHICAS (de menos de 1.6 mm), para decirlo en el cuadro de Imprimir y en el de Exportar ANTES de gastar el papel. Se
+     arma la hoja aparte, sin vestirla, con lo que hay escogido, y se tira: ni la que se está imprimiendo, ni el aviso de abajo, ni la
+     obra se tocan. Solo la hoja abierta: las demás se dicen al terminar. `trabajo`: lo mismo que recibe Imprimir. -1 si no se pudo. */
+  var arqMirando = false;
+  function chicasEnPapel(trabajo) {
+    var ps = document.createElement('div'), hint = $('#hint'), t0 = hint && hint.textContent, c0 = hint && hint.className, a0 = arqEnPapel, e0 = escSalio, h0 = arqChicas, n = -1;
+    var real = $('#printSheet'), rc = real.className, css = document.getElementById('printPageCss'), css0 = css && css.textContent, st0 = {}; ['printScale', 'printSheet', 'printSello'].forEach(function (k) { if (k in state) st0[k] = state[k]; });
+    ps.id = 'printSheet';      // el mismo nombre: las medidas de la hoja viven en su hoja de estilos (y $('#printSheet') sigue dando la de verdad, que va antes)
+    ps.style.cssText = 'position:fixed;left:-60000px;top:0;pointer-events:none;';
+    document.body.appendChild(ps);
+    try { arqEnPapel = arqMirando = true; buildPrintFrame(ps, opcDeHoja(trabajo)); n = arqChicas; } catch (e) { apuntaFalla('la cuenta de las chicas', e); }
+    finally {
+      arqMirando = false; arqEnPapel = a0; escSalio = e0; arqChicas = h0; document.body.removeChild(ps); if (hint) { hint.textContent = t0; hint.className = c0; }
+      real.className = rc; if (css) css.textContent = css0; ['printScale', 'printSheet', 'printSello'].forEach(function (k) { if (k in st0) state[k] = st0[k]; else delete state[k]; });
+    }
+    return n;
+  }
+  // «3 medidas salen muy chicas: usa una escala más grande», y si va ajustada a la hoja (o a la escala pedida no cupo), «usa un papel más grande».
+  // `L`: [{ hoja, n, ajustada }]; con más de una hoja, dice cuál
+  function avisoChicas(L, varias) {
+    L = L.filter(function (q) { return q.n > 0; });
+    return !L.length ? '' : L.slice(0, 4).map(function (q) { return (varias ? nomHojas([q.hoja]) + ': ' : '') + q.n + (q.n === 1 ? ' medida sale muy chica' : ' medidas salen muy chicas'); }).join(', ') + (L.length > 4 ? ' (y en ' + (L.length - 4) + ' hojas más)' : '') + ': usa ' + (L.some(function (q) { return q.ajustada; }) ? 'un papel' : 'una escala') + ' más grande';
+  }
+
+  /* LA LEYENDA ELÉCTRICA: los nombres en inglés, que es el idioma que ya usa. En la biblioteca muchos están en español o con la nota
+     del equipo («Siemens PL 3R…»): aquí está el que va al papel. El que no sale en la lista usa su nombre de la biblioteca. */
+  var ARQ_NOM = {
+    subpanel: 'Subpanel', riser_meter: 'Meter Can 200A', riser_meter_320: 'Meter Can 320A', riser_meter_main: 'Meter Combo 200A', riser_meter_main40: 'Meter Combo 200A 40/40', riser_ct: 'CT Cabinet', riser_wh: 'Weatherhead',
+    riser_mast: 'Service Mast (RMC)', riser_panel_125: 'Panel 125A', riser_subpanel: 'Subpanel 100A', riser_panel_100: 'Panel 100A', riser_panel: 'Panel 200A', riser_panel_200_30: 'Panel 200A, 30 Spaces', riser_panel_400: 'Panel 400A',
+    riser_gutter: 'Wireway (vertical)', riser_gutter_h: 'Wireway (horizontal)', riser_jbox: 'Junction Box 12×12', riser_disc60: 'Disconnect up to 100A', riser_disc100: 'Disconnect 100–150A', riser_disc: 'Disconnect 200–250A',
+    riser_disc400: 'Disconnect 400A', riser_disc600: 'Disconnect over 400A', riser_ats: 'ATS 200A', riser_ats400: 'ATS 400A', riser_gen: 'Standby Generator', riser_bat: 'Battery / ESS', riser_pv: 'PV Inverter', riser_xfmr: 'Transformer 75kVA',
+    riser_xfmr_30_480: 'Transformer 30kVA', riser_xfmr_45_480: 'Transformer 45kVA', riser_xfmr_75_480: 'Transformer 75kVA (480V)', riser_xfmr_112_480: 'Transformer 112.5kVA', riser_panel_480_100: 'Panel 100A 480V', riser_panel_480_225: 'Panel 225A 480V',
+    riser_panel_480_400: 'Panel 400A 480V', riser_panel_480_600: 'Panel 600A 480V', riser_vfd_10: 'VFD 10HP', riser_vfd_25: 'VFD 25HP', riser_vfd_50: 'VFD 50HP', riser_padmount: 'Pad-Mount Transformer', riser_ev: 'EV Charger', riser_pool: 'Pool Panel / Time Clock',
+    riser_spd: 'Surge Protector (SPD)', riser_ground: 'Ground Rods', riser_ground_esc: 'Ground Rods (to scale)',
+    site_pole: 'Utility Pole (existing)', site_pole_new: 'Utility Pole (new)', site_handhole: 'Handhole', site_pullbox: 'Pull Box', site_trench: 'Trench Marker', site_lightpole2: 'Light Pole (2 heads)', site_gate: 'Gate Operator', site_guy: 'Guy Wire / Anchor',
+    ol_brk_1p: 'Breaker 1P', ol_brk_2p: 'Breaker 2P', ol_brk_3p: 'Breaker 3P', ol_disc_nf: 'Non-Fused Disconnect 3P', ol_disc_f: 'Fused Disconnect 3P', ol_fuse: 'Fuse', ol_spd_ol: 'SPD', ol_panelboard: 'Panelboard', ol_loadcenter: 'Load Center', ol_neutral_bar: 'Neutral Bar',
+    ol_ground_bar: 'Equipment Ground Bar', ol_contactor: 'Contactor 3P', ol_light_contactor: 'Lighting Contactor', ol_overload: 'Overload Relay 3P', ol_starter: 'Combination Starter', ol_motor: 'Motor', ol_motor_sub: 'Submersible Motor', ol_vmonitor: '3-Phase Voltage Monitor',
+    ol_cpt: 'Control Power Transformer (CPT)', ol_xfmr_1p: 'Dry-Type Transformer 1-Phase', ol_hoa: 'Hand-Off-Auto Selector', ol_pb_start: 'START Pushbutton', ol_pb_stop: 'STOP Pushbutton', ol_pilot: 'Pilot Light', ol_press_sw: 'Pressure Switch', ol_float_sw: 'Float Switch',
+    ol_xfmr_dy: 'Utility Transformer Delta-Wye',
+    lbl_tag: 'Equipment Tag', lbl_feeder: 'Feeder Tag', lbl_keynote: 'Keynote', lbl_delta: 'Revision', lbl_arcflash: 'Arc Flash Label', lbl_fault: 'Available Fault Current Label', lbl_two_volt: 'Two Voltages Label',
+    lut_kp2: 'Lutron Keypad, 2-Button', lut_kp4: 'Lutron Keypad, 4-Button', lut_kp5: 'Lutron Keypad, 5-Button', lut_kp6: 'Lutron Keypad, 6-Button', lut_pico: 'Lutron Pico Remote', lut_pico_ped: 'Lutron Pico on Pedestal', lut_dim: 'Lutron Dimmer', lut_occ: 'Lutron Occupancy Sensor',
+    lut_rep: 'Lutron Main Repeater', lut_panel: 'Lutron Power Panel', lut_shade: 'Lutron Motorized Shade'
+  };
+  // los que solo tienen en español el nombre corto (el que va cuando la leyenda no cabe con los enteros)
+  var ARQ_CORTO = { site_pole_xfmr: 'Pole Xfmr', site_pole_luz: 'Street Light Pole', site_service_pt: 'Service Point', site_lightpole: 'Light Pole' };
+  function nombreArq(k, d, corto) { return ARQ_NOM[k] || (corto ? ARQ_CORTO[k] || d.short : '') || d.name; }
+  // la muestra del símbolo, con la línea fuerte que lleva en el plano
+  function muestraArq(d) {
+    var z = Math.min(26 / (d.w + 8), 20 / (d.h + 8)), w = Math.min(1.15 / z, Math.max(d.w, d.h) * 0.12);
+    return symPreviewSvg(d, 26, 20).replace(/style="stroke-width:[\d.]+"/, 'style="stroke:' + ARQ.negro + ';stroke-width:' + w.toFixed(2) + '"').replace(/#14161a/g, ARQ.negro).replace(/<text/g, '<text style="fill:' + ARQ.negro + '"');
+  }
+  var ARQ_CABLE = { dashed: 'Switch Leg', solid: 'Circuit', conduit: 'Conduit', conduitortho: 'Conduit', emt: 'EMT Conduit', emtortho: 'EMT Conduit', pvc: 'PVC Conduit', pvcortho: 'PVC Conduit', ug: 'Underground Conduit', ugortho: 'Underground Conduit',
+    straight: 'Conductor', straightdashed: 'GEC / Ground', ortho: 'Conductor', orthodashed: 'Ground / Dashed Conductor' };
+  var ARQ_LINEA = { ledstrip: 'LED Strip Light', ledlinear: 'LED Linear Light', feeder: 'Feeder / Conduit Run', dim010: '0-10V Dimming Cable 18/2', fa182: 'Fire Alarm Cable 18/2', fa144: 'Fire Alarm Cable 14/4', fa182wp: 'Fire Alarm Cable 18/2 (WP)', fa144wp: 'Fire Alarm Cable 14/4 (WP)',
+    ohe: 'Overhead Electric', uge: 'Underground Electric', ugt: 'Underground Telephone', catv: 'Cable / Internet', fo: 'Fiber Optic', homerun: 'Homerun to Panel', rutaRig: 'Conduit (exposed)', rutaEmb: 'Conduit (embedded)', rutaFlex: 'Flexible Conduit / Cable', rutaLV: 'Low Voltage Cable' };
+  /* Una línea eléctrica en la leyenda: su nombre y una muestra de 38 × 14 px con SU raya y SU color. `m`: donde se apunta, una por
+     clase. De una línea suelta sin tipo (continua, discontinua) no se dice nada: puede ser cualquier cosa. */
+  function rayaLeyArq(m, a, w) {
+    var col = ARQ.negro, d = 'M1.5 7H36.5', da = '', nom, clave, mas = '', flecha = false, tubo = false, est;
+    if (w) {
+      var st = w.style || 'dashed'; nom = ARQ_CABLE[st]; if (!nom) return;
+      flecha = /^arrow/.test(w.capS || '') || /^arrow/.test(w.capE || '');
+      // un homerun es el cable curvo con flecha. El recto y el que va en L (los del riser y el one-line) siguen con su nombre, y la flecha se ve en la muestra
+      if (flecha && wireEsCurvo(w)) nom = 'Homerun to Panel';
+      tubo = ES_TUBO[st] != null; da = tubo ? ES_TUBO[st] : /dashed/.test(st) ? '5 3.6' : '';
+      if (wireEsCurvo(w)) d = 'M1.5 11Q19 -1 36.5 11'; else if (ES_L[st]) d = 'M1.5 3.5H31V13';
+      clave = (nom === 'Homerun to Panel' ? 'a' + nom + col : 'w' + nom + (flecha && !tubo ? 'f' : '')) + (da ? 'r' : '');      // un homerun hecho con Cable y otro con Homerun, los dos negros: una sola línea en la leyenda
+    } else {
+      est = LINE_STYLES[a.lineStyle] || {};
+      var t = a.ruta && rutaTipo(a.ruta.tipo), clase = claseArq(a);
+      nom = a.circ ? (tipoCorrida(a.circ) === 'feeder' ? 'Feeder' : 'Homerun to Panel') + (a.propuesta ? ' (proposed)' : '') : t ? t.nom : a.ruta ? 'Conduit Run' : ARQ_LINEA[a.lineStyle];
+      if (!nom || clase === 'casa') return;
+      if (clase === 'marca' && a.color) col = colorSeguro(a.color);
+      flecha = !!a.circ; da = a.propuesta ? '6 4' : est.glifo && !est.paso ? '' : est.dash || '';
+      if (da) { var ds = da.split(/\s+/).map(parseFloat), fk = Math.min(1.1, 17 / ds.reduce(function (p, v) { return p + v; }, 0)); da = ds.map(function (v) { return +(v * fk).toFixed(2); }).join(' '); }
+      clave = 'a' + nom + col + da;
+      if (est.glifo === 'led') mas = '<path d="M7 4.6V9.4M13 4.6V9.4M19 4.6V9.4M25 4.6V9.4M31 4.6V9.4" stroke="' + col + '" stroke-width="0.9" fill="none"/>';
+      else if (est.glifo && !est.paso) { d = 'M1.5 7H10M28 7H36.5'; mas = '<text x="19" y="9.6" font-size="7" font-weight="bold" text-anchor="middle" fill="' + col + '" stroke="none" font-family="Arial, sans-serif">' + esc(est.glifo) + '</text>'; }
+      else if (est.ticks) mas = '<path d="M13 11L17 3M17.5 11L21.5 3M22 11L26 3" stroke="' + col + '" stroke-width="0.9" fill="none"/>';
+    }
+    if (m[clave]) return;
+    if (flecha) mas += '<path d="' + (w && wireEsCurvo(w) ? 'M36.5 11L30.4 9.4L32.6 6.1Z' : w && ES_L[w.style] ? 'M31 13.8L28.9 7.8H33.1Z' : 'M37 7L31 4.9V9.1Z') + '" fill="' + col + '" stroke="none"/>';
+    var raya = function (c, g) { return '<path d="' + d + '" fill="none" stroke="' + c + '" stroke-width="' + g + '"' + (da ? ' stroke-dasharray="' + da + '"' : '') + '/>'; };
+    m[clave] = { nom: nom, svg: '<svg class="rayaLey" width="38" height="14">' + (tubo ? raya(col, 4.6) + raya('#ffffff', 2.8) : raya(col, 1.05)) + mas + '</svg>' };
+  }
+
   var escSalio = null;     // (revisión F40) la última hoja armada no cupo a la escala pedida: { pide, sale } (sale null = ajustada)
   /* (N24-2) `opt` (opcDeHoja; sin él, la hoja de siempre): caja = solo esa parte del dibujo · original = la página mide lo
      que mide el plano (escalaOriginal), sin margen, marco ni carátula. */
   function buildPrintFrame(container, opt) {
     var b = (opt && opt.caja) || cajaPapel(), vert = b.h > b.w * 1.02;
-    if (opt && opt.original) { hojaOriginal(container, b, opt.original); return; }
+    arqChicas = 0;
+    // (D11) con la casilla «Estilo de arquitecto». Si el estilo entero falla, la hoja sale como siempre: nunca se queda sin salir
+    if (opt && opt.original) {
+      hojaOriginal(container, b, opt.original);
+      if (arqEnPapel) try { arqOriginal(container, b, opt.original); } catch (e) { apuntaFalla('la hoja original', e); container.removeChild(container.lastElementChild); hojaOriginal(container, b, opt.original); }
+      return;
+    }
+    if (arqEnPapel && container.isConnected) {
+      var hojasA = container.children.length;
+      try { hojaArq(container, opt); return; } catch (e) { apuntaFalla('la hoja', e); while (container.children.length > hojasA) container.removeChild(container.lastElementChild); }
+    }
     ponOrientacion(vert);
     var hojaSel0 = $('#pjSheet');
     var modo0 = hojaSel0 ? hojaSel0.value : 'limpia';
@@ -34752,7 +37103,7 @@
 
   function imprimeHojas(trabajo) {
     trabajo = trabajoDe(trabajo, 'imprimir');
-    var ps = $('#printSheet'), trabajos = [], avisos = [], bajan = [], gen = genProyecto, hint = $('#hint');
+    var ps = $('#printSheet'), trabajos = [], avisos = [], bajan = [], chicas = [], gen = genProyecto, hint = $('#hint');
     recogeImpresion();
     var im = impresion = { urls: [] }, faltan = [], vistas = [], cortas = [], k = 0, pesan = 0, cierraPdfs = function () { };
     impInfo = { hojas: 0, planos: 0, faltan: faltan, vistas: vistas, ppp: [], impresas: 0, calidad: trabajo.calidad };
@@ -34761,6 +37112,7 @@
       var h0 = hint ? hint.textContent : '';
       var opt = opcDeHoja(trabajo);
       buildPrintFrame(ps, opt);
+      if (arqChicas) chicas.push({ hoja: i, n: arqChicas, ajustada: arqAjusta });      // (D11)
       if (escSalio) bajan.push({ hoja: i, pide: escSalio.pide, sale: escSalio.sale });
       if (hint && hint.textContent !== h0 && hint.className === 'aviso' && avisos.indexOf(hint.textContent) < 0) avisos.push(hint.textContent);
       var j = sitioDelPlano(ps, ps.lastElementChild, i, opt);
@@ -34771,7 +37123,7 @@
       ps.innerHTML = ''; ps.hidden = false; ps.style.cssText = 'position:fixed;left:-60000px;top:0;pointer-events:none;';
       try {
         cadaHojaDe(trabajo, una);
-      } finally { escEnPapel = false; tenueEnPapel = true; ps.style.cssText = ''; }     // (F36) las casillas valen para esta salida, no para la siguiente
+      } finally { escEnPapel = arqEnPapel = false; tenueEnPapel = true; ps.style.cssText = ''; }     // (F36) las casillas valen para esta salida, no para la siguiente
       var mezcla = !!ps.querySelector('.pagPie') && !!ps.querySelector('.pagLado');
       ps.classList.toggle('mezcla', mezcla);
       // un navegador que no sabe de páginas distintas en el mismo documento (Safari): todas del alto de la misma página, como antes
@@ -34783,7 +37135,7 @@
     function termina(msg) { cierraPdfs(); salidaOcupada(false, ''); $('#salidaModal').hidden = true; if (msg != null) setHint(msg); }
     function noSale(msg) { if (impresion === im) { recogeImpresion(); ps.innerHTML = ''; } termina(msg); }     // vacía: que un Ctrl+P del menú no la saque a medias
     // lo que hay que decirle de los planos: la imagen guardada, o que bajó la nitidez
-    function ojos() { return [avisoVista(vistas), avisoCorta(cortas)].filter(Boolean); }
+    function ojos() { return [avisoVista(vistas), avisoCorta(cortas), avisoChicas(chicas, trabajo.hojas.length > 1)].filter(Boolean); }
     // y todo, después de imprimir
     function resumen() { var a = avisos.concat(ojos().map(function (t) { return 'Ojo: ' + t; })); return a.length ? '⚠ ' + a.join(' · ') : ''; }
     var OTRA = '⚠ La obra se volvió a cargar mientras se preparaba la hoja: no se imprimió nada. Toca Imprimir otra vez.';
@@ -34834,14 +37186,16 @@
     /* Sin plano de fondo no hay nada que esperar: se imprime al momento, dentro del toque. Con plano, primero el
        aviso y después las hojas (revisión F40: armar un set de 30 congela la app 2 s, y el aviso salía después). */
     if (!trabajo.hojas.some(function (i) { return !!fondoDeHoja(i); })) {
-      arma(); $('#salidaModal').hidden = true; impInfo.impresas++; mandaAlPapel(); return;
+      arma(); $('#salidaModal').hidden = true; impInfo.impresas++;
+      if (chicas.length) setHint('⚠ ' + avisos.concat(avisoChicas(chicas, trabajo.hojas.length > 1)).join(' · '));      // (D11)
+      mandaAlPapel(); return;
     }
     if ($('#salidaModal').hidden) { abreSalida('imprimir'); salida.que = trabajo.que; marcaSalida(); }
     salidaOcupada(true, trabajo.hojas.length > 1 ? '⏳ Preparando las hojas…' : '⏳ Preparando la hoja…');
     setHint('⏳ Preparando la hoja…');
     setTimeout(function () {
       if (impresion !== im) { termina(null); return; }
-      if (salida.cancelado || gen !== genProyecto) { escEnPapel = false; tenueEnPapel = true; }
+      if (salida.cancelado || gen !== genProyecto) { escEnPapel = arqEnPapel = false; tenueEnPapel = true; }
       else try { arma(); } catch (e) { noSale('⚠ No pude armar la hoja (' + (e && e.message || e) + '): no se imprimió nada.'); return; }
       sigue();
     }, 40);
@@ -35078,7 +37432,27 @@
     $$('#salQue button').forEach(function (b) { var on = b.dataset.v === salida.que; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     $$('#salCal button').forEach(function (b) { var on = b.dataset.v === calidadActual(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     var nt = $('#salNota'); if (nt) nt.textContent = notaSalida();
-    pintaCalidad();
+    pintaCalidad(); pintaChicas();
+  }
+  /* (D11) LAS MEDIDAS QUE SALEN MUY CHICAS (menos de 1.6 mm), dichas antes de gastar el papel. El renglón tiene su sitio guardado desde que se
+     abre el cuadro: cuando llega la cuenta, los botones no se mueven debajo del dedo. La cuenta se hace un momento después de abrir o
+     de cambiar algo, y no frena nada: si él ya tocó Imprimir, ni se hace. En un dibujo donde tardaría (más de 200 medidas, o más de 2
+     segundos la última vez) no se hace: se dice al terminar, abajo. */
+  var CHICAS_ESPERA = 'mirando el tamaño de las medidas…';
+  function pintaChicas() {
+    var el = $('#salChicas'), cb = $('#salArq'), nD = state.dims.filter(function (d) { return !d.meas; }).length; if (!el) return;
+    clearTimeout(salida.mirando);
+    el.textContent = '';
+    el.hidden = !(nD && nD <= 200 && cb && cb.checked && layerVisible.annotation && hojasQueSalen().indexOf(state.curSheet) >= 0);
+    if (el.hidden || (salida.tardoEn === state.project.id && salida.tardo > 2000)) return;
+    salida.mirando = setTimeout(function mira() {
+      if (!salidaAbierta() || salida.ocupado || salida.listo || salida.hojaLista || el.hidden) { el.textContent = ''; return; }
+      // la hoja de antes todavía va para la impresora: no se le toca nada. En el iPad y el teléfono son unos 16 segundos, y se dice que falta
+      if (impresion) { el.textContent = CHICAS_ESPERA; salida.mirando = setTimeout(mira, 300); return; }
+      var rP = salida.que === 'parte' ? parteMundo() : null, t0 = performance.now(), n = chicasEnPapel({ original: !!salida.original, parte: rP ? Object.assign({ hoja: state.curSheet }, rP) : null });
+      salida.tardo = performance.now() - t0; salida.tardoEn = state.project.id;
+      el.textContent = n > 0 ? '⚠ ' + avisoChicas([{ hoja: state.curSheet, n: n, ajustada: arqAjusta }], hojasQueSalen().length > 1) + '.' : '';
+    }, 180);
   }
   // los fondos de una hoja, leídos una sola vez; y sus datos sin la imagen (30 hojas con su imagen son muchos megas)
   function fondosDeHoja(i) {
@@ -35152,7 +37526,7 @@
   function salidaOcupada(si, txt) {
     salida.ocupado = !!si;
     // (revisión F40) las casillas también: tocarlas mientras se prepara no cambiaba nada en el papel
-    $$('#salPapel button, #salQue button, #salCal button, #salEscaneo, #salTenue, #salHojasCaja button, #salHojasCaja input').forEach(function (b) { b.disabled = !!si; });
+    $$('#salPapel button, #salQue button, #salCal button, #salEscaneo, #salTenue, #salArq, #salHojasCaja button, #salHojasCaja input').forEach(function (b) { b.disabled = !!si; });
     var ya = $('#salYa'); if (ya) ya.hidden = true;
     var okB = $('#salOk'); if (okB) okB.disabled = !!si || sinHojas();
     var es = $('#salEstado'); if (es) { es.hidden = !txt; es.textContent = txt || ''; }
@@ -35182,6 +37556,7 @@
     var cbE = $('#salEscaneo'); if (cbE) cbE.checked = false;
     rotulosSalida();
     var cbT = $('#salTenue'); if (cbT) cbT.checked = true;     // (F40)
+    var cbA = $('#salArq'); if (cbA) cbA.checked = arqPref();     // (D11) marcada de fábrica; después, como él la dejó
     salidaOcupada(false, '');
     $('#salidaModal').hidden = false;
     marcaSalida();
@@ -35323,12 +37698,16 @@
   $('#salidaModal').addEventListener('click', function (ev) {
     if (ev.target !== this || salida.ocupado) return;
     if (salida.hojaLista) return;     // (revisión F40, iPad) un toque fuera tiraba el set ya preparado: solo Cancelar o Esc
-    if (Date.now() - (salida.abiertoEn || 0) < 500) return;
+    // (D11) con el PDF recién listo, un poco más: con una fila más en el cuadro, al encogerse, el 2º toque de un doble toque caía fuera
+    if (Date.now() - (salida.abiertoEn || 0) < (salida.listo ? 1500 : 500)) return;
     cierraSalida();
   });
   // (revisión F40) con la señal floja: seguir ya, sin esperar a que baje el PDF (lo mira pdfDelPlano)
   $('#salYa').addEventListener('click', function () { salida.sinNube = true; this.hidden = true; });
   ['#salEscaneo', '#salTenue'].forEach(function (id) { var c = $(id); if (c) c.addEventListener('change', function () { tiraHojaLista(); pintaCalidad(); }); });
+  (function () {      // (D11) se recuerda en el aparato, como la calidad: es costumbre de quien imprime, no de la obra
+    var c = $('#salArq'); if (c) c.addEventListener('change', function () { try { localStorage.setItem('mxp_sal_arquitecto', c.checked ? '1' : '0'); } catch (e) { } tiraHojaLista(); pintaChicas(); });
+  })();
   $('#salOk').addEventListener('click', function () {
     if (salida.ocupado || salida.listo) return;
     if (salida.hojaLista) { var sale = salida.hojaLista; quitaListo(); sale(); return; }     // (F40, iPad) la hoja ya está lista: se imprime en este toque
@@ -35341,6 +37720,7 @@
     var todas = salida.que === 'set' && state.sheets.length > 1;
     escEnPapel = !!($('#salEscaneo') && $('#salEscaneo').checked && !($('#salEscFila') || {}).hidden);   // (F36) con la casilla, la capa 📷 va al papel
     tenueEnPapel = !($('#salTenue') && !$('#salTenue').checked);                                         // (F40) sin la casilla, el plano atenuado va al 100 %
+    arqEnPapel = !!($('#salArq') && $('#salArq').checked);                                               // (D11) el estilo de arquitecto
     var trabajo = trabajoDe(todas, salida.modo), rP = salida.que === 'parte' ? parteMundo() : null;
     if (rP) { trabajo.que = 'parte'; trabajo.parte = Object.assign({ hoja: state.curSheet }, rP); }
     if (salida.que === 'hojas') { trabajo.que = 'hojas'; trabajo.hojas = hojasMarcadas(); }
@@ -36032,7 +38412,7 @@
   // las recetas de todas las páginas, con la hoja de Edgar devuelta a su sitio al terminar
   function recetasPdf(trabajo, avisos) {
     recogeImpresion();       // (F40) si quedaba una hoja impresa en #printSheet, se recoge antes
-    var ps = $('#printSheet'), pags = [];
+    var ps = $('#printSheet'), pags = [], chicas = [];
     var css0 = ps.style.cssText, hint = $('#hint');
     ps.innerHTML = ''; ps.hidden = false;
     // fuera de la pantalla pero con su tamaño (si estuviera escondida no se podría medir)
@@ -36043,13 +38423,15 @@
       buildPrintFrame(ps, opt);
       // el aviso de buildPrintFrame («a 1/4" no cabe: sale a 1/8"») no se pierde
       if (hint && hint.textContent !== h0 && hint.className === 'aviso' && avisos.indexOf(hint.textContent) < 0) avisos.push(hint.textContent);
+      if (arqChicas) chicas.push({ hoja: i, n: arqChicas, ajustada: arqAjusta });      // (D11)
       pags.push(recetaDeHoja(ps, i, opt));
     }
     try {
       cadaHojaDe(trabajo, una);
+      if (chicas.length) avisos.push(avisoChicas(chicas, pags.length > 1));
     } finally {
       ps.innerHTML = ''; ps.style.cssText = css0; ps.hidden = true;
-      escEnPapel = false; tenueEnPapel = true;     // (F36) las casillas del cuadro valen para esta salida, no para la siguiente
+      escEnPapel = arqEnPapel = false; tenueEnPapel = true;     // (F36) las casillas del cuadro valen para esta salida, no para la siguiente
     }
     return pags;
   }
@@ -36847,7 +39229,7 @@
     salidaOcupada(true, '⏳ Armando el PDF…');
     setHint('⏳ Armando el PDF…');
     var avisos = [], pags = null, nombre = nombrePdf(trabajo), papel = PAPELES[papelActual()].nom;
-    var gen = genProyecto, conEsc = escEnPapel, conTenue = tenueEnPapel, sinPlano = [], vistas = [], noPinto = [], cortas = { ids: [], ppp: [] }, flojas = { ids: [], ppp: [] }, planos = [];
+    var gen = genProyecto, conEsc = escEnPapel, conTenue = tenueEnPapel, conArq = arqEnPapel, sinPlano = [], vistas = [], noPinto = [], cortas = { ids: [], ppp: [] }, flojas = { ids: [], ppp: [] }, planos = [];
     var cierraPdfs = function () { };
     var OTRA = '⚠ La obra se volvió a cargar mientras se armaba el PDF: no se bajó nada. Toca PDF otra vez.';
     function termina(msg) { cierraPdfs(); salidaOcupada(false, ''); $('#salidaModal').hidden = true; if (msg != null) setHint(msg); }
@@ -36855,7 +39237,7 @@
       termina('');
       uiDialog('No pude armar el PDF bien, así que NO se bajó nada.\n\nDetalle: ' + detalle +
         '\n\n¿Lo imprimes en su lugar? (en el imprimir también se puede «Guardar como PDF»)', { okTxt: 'Imprimir', cancelTxt: 'Cerrar' },
-        function (ok) { if (ok) { escEnPapel = conEsc; tenueEnPapel = conTenue; imprimeHojas(trabajo); } });     // con las mismas casillas
+        function (ok) { if (ok) { escEnPapel = conEsc; tenueEnPapel = conTenue; arqEnPapel = conArq; imprimeHojas(trabajo); } });     // con las mismas casillas
     }
     // un respiro para que se pinte el aviso antes del trabajo pesado
     setTimeout(function () {
@@ -37484,7 +39866,7 @@
       wallDown(B, evF);
     } else if (drawing.mode === 'areachain') {
       drawing.cursor = B;         // areaDown guarda el punto YA GUIADO (drawing.cursor), no el que se le pasa
-      areaDown(B);
+      areaDown(B); if (drawing) drawing.clic = null;      // (ese punto no lo puso un clic)
     } else if (drawing.mode === 'twopoint') {
       twoPointDown(B, drawing.kind);
     } else if (drawing.mode === 'mover') {
@@ -38173,12 +40555,23 @@
     return n;
   }
   function enMenu(id) { return !!$('#dockMenu .barra[data-barra="' + id + '"]'); }
+  /* (24/12/2026) En un iPad de 1024, con Mis herramientas a un lado, Grupos no cabía en la fila y abría otra para él solo: el plano perdía 74 px de
+     alto. Ahí se queda en la fila y se corre de lado con el dedo, como las barras de los costados hacia abajo. Los demás botones no se mueven.
+     Solo si arriba no hay otra barra (si la hay, Grupos va con ella, entero), y si se ven por lo menos dos. En la PC no: con el ratón no se desliza. */
+  function puedeCorrer(ids) {
+    return document.body.classList.contains('touch') && ids.length === 1 && ids[0] === 'grupos' && !layout.docks.top.some(function (b) { return b !== 'grupos' && barraVisible(b); });
+  }
+  function miraMenu() {
+    var m = $('#dockMenu'), corre = m.closest('.tbRow1').classList.contains('corre');
+    m.classList.toggle('masDer', corre && m.scrollLeft + m.clientWidth < m.scrollWidth - 2); m.classList.toggle('masIzq', corre && m.scrollLeft > 2);
+  }
+  $('#dockMenu').addEventListener('scroll', miraMenu);
   /* pone en la fila (m = #dockMenu, vacío) las barras `els` y deja las clases con las que caben. Devuelve cuántas caben,
-     quitando desde la última. */
-  function ponEnFila(els, m, g) {
+     quitando desde la última. `corre`: si no cabe entera, que se quede en lo que haya y se corra de lado (puedeCorrer) */
+  function ponEnFila(els, m, g, corre) {
     var fila = m.closest('.tbRow1'), o = $('#grpOpc'), fijos = [$('#btnOrtho'), $('#btnImanes')], dedo = document.body.classList.contains('touch');
     var paso = function (n) { for (var i = 1; i <= 4; i++) fila.classList.toggle('ced' + i, i <= n); };
-    fila.classList.remove('unaLinea', 'conBarra', 'suelta'); g.style.flexBasis = ''; opcAncho = 0; paso(0);
+    fila.classList.remove('unaLinea', 'conBarra', 'suelta', 'corre'); g.style.flexBasis = ''; m.style.width = ''; opcAncho = 0; paso(0);
     els.forEach(function (b) { m.appendChild(b); });
     if (!els.length) return 0;
     var oculto = g.hidden, ocultos = fijos.map(function (b) { return b.hidden; }), caben, ok = null;
@@ -38203,6 +40596,12 @@
       if (ok) break;
       els[caben - 1].hidden = true;
     }
+    if (!ok && corre && lin === 1) {
+      paso(0); els[0].hidden = false; fila.classList.add('corre', 'unaLinea'); o.style.flex = '0 0 ' + justo + 'px'; m.style.width = '60px';
+      // lo que sobra en el grupo, después de guardarles su sitio a las opciones de la herramienta, es para la barra
+      var an = Math.floor(60 + g.getBoundingClientRect().right - o.getBoundingClientRect().right);
+      if (an >= 114) { m.style.width = an + 'px'; ok = [0, justo]; caben = 1; } else { m.style.width = ''; fila.classList.remove('corre', 'unaLinea'); els[0].hidden = true; }
+    }
     if (!ok) { paso(0); fila.classList.remove('conBarra', 'suelta'); }
     else if (!ok[2]) g.style.flexBasis = Math.floor(o.getBoundingClientRect().right - g.getBoundingClientRect().left) + 'px';
     o.style.flex = ''; fila.style.height = '';
@@ -38210,16 +40609,17 @@
     opcAncho = ok ? o.getBoundingClientRect().width : 0;
     els.forEach(function (b) { b.hidden = false; });   // la que no cupo la pasa arriba acomodaMenu
     g.hidden = oculto; fijos.forEach(function (b, i) { b.hidden = ocultos[i]; });
+    miraMenu();
     return caben;
   }
   // ¿cabe esta barra en la fila del menú con las que él ya tiene ahí? Con copias: puede que la estén arrastrando
   function cabeEnMenu(id) {
     if (enMenu(id) || !barraVisible(id)) return true;
-    var m = $('#dockMenu'), g = $('#grpAjustes'), fila = m.closest('.tbRow1'), hay = Array.from(m.children), clase = fila.className, ancho = g.style.flexBasis, opc = opcAncho;
+    var m = $('#dockMenu'), g = $('#grpAjustes'), fila = m.closest('.tbRow1'), hay = Array.from(m.children), clase = fila.className, ancho = g.style.flexBasis, opc = opcAncho, anM = m.style.width;
     var ids = layout.docks.menu.filter(function (b) { return b !== id && barraVisible(b); }).concat(id);
     m.replaceChildren();
-    var todas = ponEnFila(ids.map(function (b) { return elBarra(b, 'menu'); }), m, g) === ids.length;
-    m.replaceChildren.apply(m, hay); fila.className = clase; g.style.flexBasis = ancho; opcAncho = opc;
+    var todas = ponEnFila(ids.map(function (b) { return elBarra(b, 'menu'); }), m, g, puedeCorrer(ids)) === ids.length;
+    m.replaceChildren.apply(m, hay); fila.className = clase; g.style.flexBasis = ancho; opcAncho = opc; m.style.width = anM; miraMenu();
     return todas;
   }
   var menuAncho = 0, menuFoto = '';
@@ -38230,7 +40630,7 @@
     menuAncho = window.innerWidth;
     var era = menuFoto;
     var els = layout.docks.menu.filter(barraVisible).map(function (id) { return $('.dock:not(.fantasma) .barra[data-barra="' + id + '"]'); }).filter(Boolean);
-    var caben = ponEnFila(els, m, g);
+    var caben = ponEnFila(els, m, g, puedeCorrer(els.map(function (b) { return b.dataset.barra; })));
     // las que no caben, arriba, en el orden de siempre: Mis herramientas, Grupos, Mi cofre
     var orden = Object.keys(BARRAS);
     els.forEach(function (b, i) {
@@ -38274,8 +40674,10 @@
   function opcTxt(t) {
     if (t === 'count') {
       // lo mismo que hará catActivaSegura() con el primer toque (la activa, o la primera que no sea un ⚡ PANEL), pero sin crear nada
-      var c = catCount(catActiva);
-      if (!c || c.tablero) c = catsCount().filter(function (k) { return !k.tablero; })[0] || null;
+      var c = catPorPoner(); if (c) return c.nom;      // el próximo toque pone este panel
+      if (tool === 'count' && (panelPorPoner || catPerdida())) return 'Elegir qué contar';      // (el próximo toque no pone nada: noSePone)
+      c = catCount(catActiva);
+      if (!c || c.tablero) c = catDeSalida();
       // (D4-2) solo el nombre: con «Contando: » delante, en el iPad dos categorías parecidas se cortaban igual
       return c ? c.nom : 'Elegir qué contar';
     }
@@ -39006,7 +41408,7 @@
     try { escReencaja(function (x) { return n.x + (x - v.x) * sx; }, function (y) { return n.y + (y - v.y) * sy; }, sx, sy); } catch (eF36) { }
     var mueve = function (e) {
       if (!e || typeof e !== 'object') return;
-      if (Array.isArray(e.pts)) { e.pts = e.pts.map(function (q) { return [X(q[0]), Y(q[1])]; }); cnt++; return; }
+      if (Array.isArray(e.pts)) { if (e.bul) e.bul = flechasAlCambiar(e, sx, sy); e.pts = e.pts.map(function (q) { return [X(q[0]), Y(q[1])]; }); cnt++; return; }
       if (e.x1 != null && e.y1 != null) { e.x1 = X(e.x1); e.y1 = Y(e.y1); e.x2 = X(e.x2); e.y2 = Y(e.y2); cnt++; return; }
       if (e.x != null && e.y != null) { e.x = X(e.x); e.y = Y(e.y); if (e.tx != null) { e.tx = X(e.tx); e.ty = Y(e.ty); } cnt++; }
     };
@@ -39067,6 +41469,7 @@
          se sale del plano, es que ya se marcaron en su sitio, y se quedan */
       var zonas = zonaDeCadaCosa(), R = zonaRectsHoja(), eran = R.map(function (r) { return Object.assign({}, r); });
       var n = reencajaParte(viejo, bg, quedan ? PL_ANTES : undefined);
+      if (aEscala(bg)) apuntaEscala(quedan ? PL_ANTES : undefined, bg.w / viejo.w, bg.h / viejo.h, !!quedan);      // (F60) la copia sigue a la suya: siguenALaSuya
       if (!quedan && R.some(function (r) { return r.x0 < bg.x - bg.w * 0.02 || r.y0 < bg.y - bg.h * 0.02 || r.x1 > bg.x + bg.w * 1.02 || r.y1 > bg.y + bg.h * 1.02; })) state.zonaRects = eran;
       if (quedan) { vaPorSuCentro(bg, viejo, PL_ANTES); marcaPlano(PL_ANTES); marcoAntes = null; }       // desde aquí es de este plano. (F58) Lo que ya se había puesto en su sitio de este crece ahí mismo: se iba al doble de lejos
       var resto = conSusPies();                                      // no son de ningún plano: no se movieron, y se dice
@@ -39294,7 +41697,7 @@
       catsM.forEach(function (c) {
         var nH = 0;
         state.counts.forEach(function (q) { if (q.cat === c.id) nH++; });
-        html += '<div class="tmItem' + (catActiva === c.id ? ' cur' : '') + '" data-k="' + esc(c.id) + '">' +
+        html += '<div class="tmItem' + ((catPorPoner() || { id: catActiva }).id === c.id ? ' cur' : '') + '" data-k="' + esc(c.id) + '">' +
           '<span class="cntChip" style="background:' + esc(c.color) + '"></span><span>' + esc(c.nom) +
           ' <span class="muted">· ' + nH + ' en esta hoja</span></span></div>';
       });
@@ -39368,7 +41771,7 @@
         lstC.map(function (q, i) {
           return '<input class="tmCircN ckNum" data-i="' + i + '" type="number" inputmode="numeric" min="1" max="84" value="' + esc(String(q || '')) + '">';
         }).join('') +
-        '<button id="tmCircSig" class="small" title="Pasar al siguiente circuito libre del plano">› sig.</button></span></div>' +
+        '<button id="tmCircSig" class="small" title="Pasar al siguiente circuito libre de ese panel, mirando todas las hojas">› sig.</button></span></div>' +
         '<div class="row"><label>Color</label><div class="swRow" id="tmCircColor">' +
         COLOR_PRESETS.map(function (cc) { return '<span class="sw' + ((dC.color || '#14161a') === cc[0] ? ' cur' : '') + '" data-c="' + cc[0] + '" title="' + cc[1] + '" style="background:' + cc[0] + '"></span>'; }).join('') +
         '</div></div>';
@@ -39468,7 +41871,7 @@
             lN[iN] = (vN > 0 && vN <= 84) ? vN : 0;
             if (iN === 0) for (var jN = 1; jN < lN.length; jN++) lN[jN] = 0;   // la pareja se rederiva
             d.nums = lN; if (lN[0]) d.num = lN[0];
-            sincronizaNums(d, null);
+            sincronizaNums(d, null, true);
           }
           else if (id === 'tmCircPoles') aplicaCambioNEC(d, 'poles', el.value);
           else {
@@ -39476,7 +41879,7 @@
             if (campo) aplicaCambioNEC(d, campo, el.value);
           }
           scheduleAutosave();
-          showToolMenu('homerun', anchor);
+          showToolMenu('homerun', anchor); rehaceCofre();
         });
       });
       var selRot = $('#tmCircRot');
@@ -39492,11 +41895,11 @@
       // «› sig.»: pasa al siguiente circuito libre del plano, sin cerrar el menú
       var bSig = $('#tmCircSig');
       if (bSig) bSig.addEventListener('click', function () {
-        var d = circDefaults(), k = Math.max(1, +d.ckts || 1), lista = [], desde = +d.num || 0;
-        for (var i = 0; i < k; i++) { desde = proximoCircLibre(desde, null); lista.push(desde); }
+        var d = circDefaults(), lista = siguientesCkts(d, null);
         d.nums = lista; d.num = lista[0];
         scheduleAutosave();
-        showToolMenu('homerun', anchor);
+        showToolMenu('homerun', anchor); rehaceCofre();
+        setHint('La próxima corrida va en ' + (lista.length > 1 ? 'los ckts ' : 'el ckt ') + rotuloNums(d) + (d.panel ? ' del panel ' + d.panel : '') + ', que no ' + (lista.length > 1 ? 'están' : 'está') + ' en ninguna hoja');
       });
     }
     $$('#toolMenu .tmItem').forEach(function (it) {
@@ -39595,9 +41998,10 @@
           if (k === '__reencaja') { tm.hidden = true; reencajaDesdeHistorial(); return; }
           if (k === '__luces') { tm.hidden = true; lucesCambia(); return; }
           if (k === '__borra') { tm.hidden = true; borraCat(catActivaSegura().id); return; }
+          var cSel = catCount(k);
+          if (esTablero(cSel)) { cierraToolMenu(); armaPanel(cSel); return; }      // un panel se pone, no se cuenta
           catActiva = k;
           setTool('count');
-          var cSel = catCount(k);
           refreshCounts();
           setHint('Contando ' + (cSel ? cSel.nom : '') + ' — toca cada uno en el plano · Esc para salir');
         } else if (kind === 'homerun') {

@@ -606,6 +606,11 @@ body.touch #pjEntrar { min-height: 40px; padding: 6px 14px; font-size: 14px; }
 #countsBody tr.hojaAviso td { background: var(--mp-sky-2); font-size: 12px; color: var(--mp-ink); padding: 4px 6px; border-left: 3px solid var(--mp-blue); }
 #countsBody tr.hojaAviso td b { font-weight: 700; }
 #countsBody td.n { font-size: 12.5px; }
+/* (F61) corridas que además se cobran por pie: arriba de todo en Materiales, con sus dos botones */
+#countsBody tr.dobleAviso td { background: #fff4e0; font-size: 12.5px; line-height: 1.4; color: #6b3f00; padding: 7px 8px; border-left: 3px solid #d98200; }
+#countsBody tr.dobleAviso div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+body.touch #countsBody tr.dobleAviso td { font-size: 14px; }
+body.touch #countsBody tr.dobleAviso button { min-height: 44px; font-size: 14px; }
 
 /* Count (fase 5.5): el conteo manual dentro del panel Materiales */
 .cntCod { display: inline-block; font-size: 9.5px; font-weight: 600; letter-spacing: .03em; color: var(--mp-teal-text, #0b7285); background: var(--mp-sky-3, #DCEEF7); border-radius: 4px; padding: 0 4px; margin-left: 4px; vertical-align: 1px; white-space: nowrap; }
@@ -814,6 +819,12 @@ body.sumandoSel #btnSumar { background: rgba(140,240,106,.18); color: var(--mp-l
 #printSheet .selloPlano.abajo { top: auto; bottom: 6px; }   /* (F40) con plano de fondo: junto a la escala gráfica, sin tapar su esquina */
 #printSheet .legend .it { display: flex; align-items: center; gap: 3px; }
 
+/* (D11, 24/12/2026) la leyenda del estilo de arquitecto: el nombre entero (no se parte ni se corta) y la muestra de la
+   línea más larga, para que se le vea la raya */
+#printSheet .legend.arq { gap: 3px 12px; }
+#printSheet .legend.arq .it { white-space: nowrap; }
+#printSheet .legend.arq svg.rayaLey { width: 38px; height: 14px; }
+
 /* E-2 print tables */
 #printSheet .e2Area { padding: 8px 14px; overflow: hidden; }
 #printSheet .e2band { background: #1e2a45; color: #fff; font-weight: 700; letter-spacing: 1.2px; padding: 3px 10px; font-size: 10px; margin: 6px 0 4px; }
@@ -913,6 +924,15 @@ body.touch .tbRow1.conBarra #grpOpc { --lista: 125px; }
 .tbRow1.ced2 #grpArchivo button { min-width: 46px; padding: 3px 5px !important; }
 body:not(.touch) .tbRow1.ced4 #dockMenu .barra .bBtns button { min-width: calc(36px * var(--tb)); }
 .tbRow1.ced4 #dockMenu .barra .bBtns button label { display: none; }
+/* (24/12) en el iPad de 1024, con Mis herramientas a un lado: Grupos se queda en la fila y se corre de lado con el dedo (ponEnFila), en vez de
+   abrir otra fila para él solo. La flecha pegada al borde dice que hay más, como la ▾ de las barras de los costados */
+.tbRow1.corre #dockMenu { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; touch-action: pan-x; }
+.tbRow1.corre #dockMenu::-webkit-scrollbar { display: none; }
+.tbRow1.corre #dockMenu:is(.masDer, .masIzq)::before, .tbRow1.corre #dockMenu.masDer::after {
+  position: sticky; z-index: 2; flex: none; width: 20px; height: 46px; line-height: 44px; font-size: 20px; color: var(--mp-cyan); pointer-events: none;
+}
+.tbRow1.corre #dockMenu.masDer::after { content: '›'; right: 0; margin-left: -20px; text-align: right; background: linear-gradient(90deg, rgba(7,26,46,0), var(--mp-deep) 75%); }
+.tbRow1.corre #dockMenu.masIzq::before { content: '‹'; left: 0; margin-right: -20px; background: linear-gradient(270deg, rgba(7,26,46,0), var(--mp-deep) 75%); }
 /* mientras se arrastra una barra se enciende la fila entera, también vacía, sin mover ningún botón */
 body.moviendoBarra #dockMenu { outline: none; background: transparent; }
 body.moviendoBarra #dockMenu:empty { display: none; }
@@ -1884,6 +1904,11 @@ body.touch .escLista .escBtns button { min-height: 40px; padding: 4px 12px; font
 /* (F40) la capa del plano apagada, dicho antes de gastar el papel; y seguir sin esperar a la nube */
 .salAviso { font-size: 13px; font-weight: 650; color: #7a4b00; background: #fff4dc; border: 1px solid #ecc36f; border-radius: 10px; padding: 8px 10px; margin: 10px 0 2px; line-height: 1.4; }
 .salAviso[hidden], #salidaModal.listo .salAviso { display: none; }
+/* (D11) las medidas que salen muy chicas: un renglón con su sitio guardado (dos en el teléfono), para que los botones no se muevan
+   cuando llega la cuenta */
+.salChicas { font-size: 13px; font-weight: 650; color: #7a4b00; line-height: 18px; min-height: 18px; margin: 2px 0 0; }
+.salChicas[hidden], #salidaModal.listo .salChicas { display: none; }
+@media (max-width: 560px) { .salChicas { min-height: 36px; } }
 #salidaModal #salYa { width: 100%; min-height: 44px; margin-top: 8px; padding: 8px 12px; border: 1.5px solid var(--mp-blue); background: var(--mp-card); color: var(--mp-ink); border-radius: 10px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 #salidaModal #salYa[hidden] { display: none; }
 .salBtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
@@ -2096,10 +2121,20 @@ body.touch #cartel button { height: 44px; min-width: 44px; font-size: 14px; }
 #cartel, #cartel .cBtns { flex-wrap: wrap; }
 #cartel { row-gap: 6px; }
 @media (max-width: 900px) { #cartel .cTxt small { max-width: 40ch; } }
+/* (24/12/2026) el de pegar, cuando dice varias cosas: más ancho, para que no pase de cinco renglones en el iPad de pie, y el título también baja de renglón */
+#cartel.largo .cTxt { white-space: normal; max-width: 530px; }
+#cartel.largo .cTxt small { max-width: none; }
 @media print { #cartel { display: none !important; } }
 /* una pregunta con cuidado (cambiar la escala con medidas hechas): resalta la respuesta que no toca nada. (Los botones llevan su estilo en el HTML.) */
 #askCancel.cuida { background: #1e2530 !important; border-color: #1e2530 !important; color: #fff !important; font-weight: 700; }
 #askOk.cuida { background: #fff !important; border: 1px solid #c9c9c3 !important; color: #1e2530 !important; font-weight: 400 !important; }
+/* (24/12/2026) «Antes de mandar»: varias cosas en un solo cuadro, una por renglón, cada una con su botón a la derecha. Si no cabe, el botón baja */
+#askTitle.conLineas::first-line { font-size: 15px; font-weight: 700; }
+#askTitle .askLinea { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 10px; white-space: normal; line-height: 1.4; padding: 9px 0; border-top: 1px solid var(--mp-line, #ddd); }
+#askTitle .askLinea:first-of-type { margin-top: 8px; }
+#askTitle .askLinea span { flex: 1 1 230px; }
+#askTitle .askLinea button { flex: none; max-width: 100%; padding: 6px 12px; border: 1px solid #1e2530; background: #fff; color: #1e2530; border-radius: 6px; cursor: pointer; font-size: 13px; }
+body.touch #askTitle .askLinea button { min-height: 44px; }
 
 /* 3 · la muestra del número, dibujada como va a salir */
 .mu { display: inline-flex; align-items: center; justify-content: center; background: #f5f4ef; border-radius: 5px; width: 38px; height: 26px; position: relative; font-family: Arial, sans-serif; line-height: 1; flex: none; }

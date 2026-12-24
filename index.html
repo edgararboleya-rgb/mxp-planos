@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#071A2E">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=v36.N">
+<link rel="stylesheet" href="css/app.css?v=v36.O">
 </head>
 <body>
 <div id="app">
@@ -198,7 +198,7 @@
           <g id="gBusca"></g>
           <g id="gVisual"></g>
           <g id="gMeasure"></g>
-          <g id="gPreview"></g>
+          <g id="gPreview" pointer-events="none"></g>
           <g id="gSel"></g>
           <g id="gParte" pointer-events="none"></g>
         </g>
@@ -290,6 +290,7 @@
               </div>
               <div class="row" title="A cuánto se redondean las medidas que se ven y se imprimen"><label>Redondear a</label>
                 <select id="pjPrec" style="flex:1">
+                  <option value="16">1/16" (como la cinta)</option>
                   <option value="8">1/8"</option>
                   <option value="4" selected>1/4"</option>
                   <option value="2">1/2"</option>
@@ -749,8 +750,12 @@
       </div>
     </div>
     <div class="salCalTxt" id="salCalTxt"></div>
+    <!-- (D11, 24/12) solo en el papel: la pantalla no cambia. Se recuerda en el aparato; sin la marca, la hoja sale como siempre -->
+    <label class="salEsc" id="salArqFila" title="Solo cambia el papel, no la pantalla: la casa en gris, los aparatos y circuitos en negro, las cotas finas y negras (y las cadenas suman exacto con su total), el plano centrado y la leyenda solo con lo eléctrico. Los colores que tú pusiste se quedan. El plano del ingeniero no se toca."><input type="checkbox" id="salArq" checked> Estilo de arquitecto (casa en gris, lo eléctrico en negro)</label>
     <label class="salEsc" id="salEscFila" hidden title="La capa gris 📷 del escaneo (lo que trajo MXP Scan, tal cual). De fábrica no sale en el papel."><input type="checkbox" id="salEscaneo"> 📷 Incluir la capa del escaneo (gris)</label>
     <label class="salEsc" id="salTenueFila" hidden title="Le bajaste la opacidad al plano con el deslizador (Plano y capas → Plano del ingeniero). En el papel se respeta; quita la marca para que salga al 100 %."><input type="checkbox" id="salTenue" checked> <span id="salTenueTxt"></span></label>
+    <!-- (D11, 24/12) las medidas que salen de menos de 1.6 mm: el renglón guarda su sitio, para que los botones no se muevan al llegar la cuenta -->
+    <div class="salChicas" id="salChicas" role="status" hidden></div>
     <div class="salAviso" id="salAviso" hidden></div>
     <div class="salNota" id="salNota"></div>
     <div class="salEstado" id="salEstado" hidden></div>
@@ -841,13 +846,13 @@
 <!-- ======= HOJA DE IMPRESIÓN ======= -->
 <div id="printSheet" hidden></div>
 
-<script src="js/icons.js?v=v36.N"></script>
-<script src="js/vendor/pdf.min.js?v=v36.N"></script>
-<script src="js/logo.js?v=v36.N"></script>
-<script src="js/config.js?v=v36.N"></script>
-<script src="js/symbols.js?v=v36.N"></script>
-<script src="js/takeoff-lib.js?v=v36.N"></script>
-  <script src="js/nec.js?v=v36.N"></script>
-<script src="js/app.js?v=v36.N"></script>
+<script src="js/icons.js?v=v36.O"></script>
+<script src="js/vendor/pdf.min.js?v=v36.O"></script>
+<script src="js/logo.js?v=v36.O"></script>
+<script src="js/config.js?v=v36.O"></script>
+<script src="js/symbols.js?v=v36.O"></script>
+<script src="js/takeoff-lib.js?v=v36.O"></script>
+  <script src="js/nec.js?v=v36.O"></script>
+<script src="js/app.js?v=v36.O"></script>
 </body>
 </html>
