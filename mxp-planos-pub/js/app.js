@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v36.O';
+  var APP_VERSION = 'v36.P';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -92,13 +92,22 @@
     // importación quedaba tapado por los tips NEC). Ahora se encolan.
     if (!document.getElementById('askModal').hidden) { askCola.push([title, opts, cb]); return; }
     askCb = cb || function () { }; askEsc = !!opts.esc;
-    var tit = document.getElementById('askTitle'); tit.textContent = title; tit.classList.toggle('conLineas', !!opts.lineas);
+    var tit = document.getElementById('askTitle'); tit.textContent = title; tit.classList.toggle('conLineas', !!(opts.lineas || opts.tabla));
     // (24/12/2026) `lineas`, [{ t, b }…]: varias cosas en un solo cuadro, una por renglón, con su botón si lo lleva (contesta 'linea0', 'linea1'…)
     (opts.lineas || []).forEach(function (q, i) {
       var d = document.createElement('div'), s = document.createElement('span'), b; d.className = 'askLinea'; s.textContent = '\n⚠ ' + q.t; d.appendChild(s);
       if (q.b) { b = document.createElement('button'); b.type = 'button'; b.textContent = q.b; b.addEventListener('click', function () { askClose('linea' + i); }); d.appendChild(b); }
       tit.appendChild(d);
     });
+    // (F67) `tabla`, { cab: [títulos], filas: [[celda…]…] }: una lista corta de números debajo de la pregunta (una celda de más va en letra chica, con la primera). `mas`, { t, L }: otra lista detrás, un texto por renglón. `pie`: lo que va detrás
+    if (opts.tabla) {
+      var cT = document.createElement('div'), nc = opts.tabla.cab.length; cT.className = 'askTabla';
+      cT.innerHTML = '<table><tr>' + opts.tabla.cab.map(function (t) { return '<th>' + esc(t) + '</th>'; }).join('') + '</tr>' + opts.tabla.filas.map(function (f) {
+        return '<tr>' + f.slice(0, nc).map(function (t, i) { return '<td>' + esc(t) + (!i && f[nc] ? '<small>' + esc(f[nc]) + '</small>' : '') + '</td>'; }).join('') + '</tr>';
+      }).join('') + (opts.tabla.mas ? '<tr><th colspan="' + nc + '">' + esc(opts.tabla.mas.t) + '</th></tr>' + opts.tabla.mas.L.map(function (t) { return '<tr><td colspan="' + nc + '" class="uno">' + esc(t) + '</td></tr>'; }).join('') : '') + '</table>';
+      tit.appendChild(cT);
+    }
+    if (opts.pie) { var dP = document.createElement('div'); dP.className = 'askPie'; dP.textContent = opts.pie; tit.appendChild(dP); }
     var inp = document.getElementById('askInput');
     var ar = document.getElementById('askArea');
     // 'area' = texto de VARIAS LINEAS: ahi el Enter hace renglon, no acepta
@@ -453,8 +462,8 @@
   // precImp = [antes, después]: solo lo lleva el paso de una importación que cambió la precisión (precDeSnap)
   // zonaTxt: solo lo lleva el paso de renombrar una zona que tocó rutas de otras hojas (zonaTxtPon)
   // zonaYa: solo el de «Ya están todos», que también toca otras hojas (zonaYaPon)
-  // soloCorr: solo el de «Cobrar solo la corrida», lo mismo (soloCorridaPon)
-  function snapshot(precImp, zonaTxt, zonaYa, soloCorr) {
+  // soloCorr: solo el de «Cobrar solo la corrida», lo mismo (soloCorridaPon). alDia: solo el de «Ponerla al día», lo mismo (alDiaPon)
+  function snapshot(precImp, zonaTxt, zonaYa, soloCorr, alDia) {
     return JSON.stringify({
       walls: state.walls, openings: state.openings, symbols: state.symbols,
       texts: state.texts, dims: state.dims, areas: state.areas,
@@ -465,6 +474,7 @@
       inks: state.inks,
       counts: state.counts, countCats: state.countCats,
       linMano: (state.project && state.project.linMano) || [],
+      sinCableBien: (state.project && state.project.sinCableBien) || undefined,      // (F82) los pedazos sin cable que están bien así
       zonaRects: zonaRectsHoja().length ? state.zonaRects : undefined,   // (N5) los recuadros de zona de la hoja…
       zonas: zonasProy().length ? state.project.zonas : undefined,       // …la lista de zonas del proyecto (y las borradas)…
       zonasIdas: zonasBorradas().length ? state.project.zonasIdas : undefined,
@@ -475,6 +485,7 @@
       zonaTxt: zonaTxt || undefined,
       zonaYa: zonaYa || undefined,
       soloCorr: soloCorr || undefined,
+      alDia: alDia || undefined,
       precImp: precImp || undefined      // siempre el último (precDeSnap lo lee del final)
     });
   }
@@ -881,7 +892,9 @@
   function pushUndo(snap) {
     var t0 = ultimoPushT; ultimoPushT = Date.now();
     if (cartelAviso && cartelAviso.b) quitaAviso();      // (D10) cambió otra cosa: el «Deshacer» del cartel ya no es de lo último
+    var ajeno = !!drag && !!drag.snap && !snap;      // (F69) entró otra cosa a medio arrastre: el paso del arrastre siempre trae su foto (pasoDeArrastre)
     snap = snap || snapshot(); if (primerPaso === null) primerPaso = snap;
+    if (ajeno) (drag.otros = drag.otros || []).push(snap);
     undoStack.push(snap); pasosHechos++;
     pushPerdio = { fuera: recortaPasos(), redo: redoStack.slice(), t: t0 };
     redoStack.length = 0;
@@ -894,10 +907,11 @@
     var peso = 0;
     for (var i = undoStack.length - 1; i >= 0; i--) {
       peso += undoStack[i].length;
-      if (peso > 6e6 || undoStack.length - i > 80) return undoStack.splice(0, i + 1);
+      if (peso > PASO_TOPE || undoStack.length - i > 80) return undoStack.splice(0, i + 1);
     }
     return [];
   }
+  var PASO_TOPE = 6e6;      // lo que pesan juntos, en letras: un paso que solo ya pesa más no se guarda
   /* El paso que se acaba de meter no cambió nada: se quita, y el historial queda como estaba. (24/12/2026) También el paso más viejo, que
      con el historial lleno se había ido para hacerle sitio, y el «Rehacer», que se había gastado. Solo vale justo después de pushUndo. */
   function popUndoVacio() {
@@ -2351,8 +2365,8 @@
     state.inks = o.inks || [];
     state.counts = o.counts || [];
     state.countCats = o.countCats || [];
-    if (state.project) { if (o.linMano && o.linMano.length) state.project.linMano = o.linMano; else delete state.project.linMano; }
-    zonasDePaso(o);                 // (N5) la lista de zonas, los recuadros de la hoja y la zona de la hoja entera
+    if (state.project) { if (o.linMano && o.linMano.length) state.project.linMano = o.linMano; else delete state.project.linMano; if (o.sinCableBien) state.project.sinCableBien = o.sinCableBien; else delete state.project.sinCableBien; }
+    zonasDePaso(o);                // (N5) la lista de zonas, los recuadros de la hoja y la zona de la hoja entera
     state.panels = o.panels || [];
     state.guia = o.guia || [];
     state.huecos = o.huecos || [];
@@ -2394,11 +2408,12 @@
     if (cartelAviso && cartelAviso.vuelta && devuelveTrazo()) return;      // (D10) lo último fue cancelar un trazo: vuelve el trazo
     if (cartelAviso) quitaAviso();
     if (!undoStack.length) return;
-    var s = undoStack.pop(), pr = precDeSnap(s), zt = zonaTxtDeSnap(s), zy = zonaYaDeSnap(s), sc = soloCorridaDeSnap(s);
-    redoStack.push(snapshot(pr, zt, zy, sc));
+    var s = undoStack.pop(), pr = precDeSnap(s), zt = zonaTxtDeSnap(s), zy = zonaYaDeSnap(s), sc = soloCorridaDeSnap(s), ad = alDiaDeSnap(s);
+    redoStack.push(snapshot(pr, zt, zy, sc, ad));
     if (zt) zonaTxtPon(zt, true);
     if (zy) zonaYaPon(zy, true);
     if (sc) soloCorridaPon(sc, true);
+    if (ad) alDiaPon(ad, true);
     if (pr) precSalta(pr[1], pr[0]);
     setHint(applySnap(s) || 'Deshecho' + quedaPorPoner());
     if (zonaMarcando()) zonaReposo();
@@ -2412,11 +2427,12 @@
     if (parteEd) { setHint(PARTE_SIN_DESHACER); return; }
     if (cartelAviso) quitaAviso();
     if (!redoStack.length) return;
-    var s = redoStack.pop(), pr = precDeSnap(s), zt = zonaTxtDeSnap(s), zy = zonaYaDeSnap(s), sc = soloCorridaDeSnap(s);
-    undoStack.push(snapshot(pr, zt, zy, sc));
+    var s = redoStack.pop(), pr = precDeSnap(s), zt = zonaTxtDeSnap(s), zy = zonaYaDeSnap(s), sc = soloCorridaDeSnap(s), ad = alDiaDeSnap(s);
+    undoStack.push(snapshot(pr, zt, zy, sc, ad));
     if (zt) zonaTxtPon(zt, false);
     if (zy) zonaYaPon(zy, false);
     if (sc) soloCorridaPon(sc, false);
+    if (ad) alDiaPon(ad, false);
     if (pr) precSalta(pr[0], pr[1]);
     applySnap(s);
     if (zonaMarcando()) zonaReposo();
@@ -3518,9 +3534,11 @@
     });
     return L;
   }
+  /* (F82, 24/12/2026) EL 0 QUE PUSO «SEPARAR ESTE PEDAZO» NO SE APRENDE (`sinDrop`: hasta que se escriba su drop). Al cambiarle el tubo a ese pedazo, todas las
+     corridas que seguían salían sin su drop, y cada una se cobraba corta. El 0 que escribe él, sí, como siempre */
   function recuerdaCirc(c) {
     var d = circDefaults();
-    d.panel = c.panel; d.cable = c.cable; d.amps = c.amps; d.poles = c.poles; d.drop = c.drop;
+    d.panel = c.panel; d.cable = c.cable; d.amps = c.amps; d.poles = c.poles; if (!c.sinDrop) d.drop = c.drop;
     d.sistema = c.sistema || d.sistema; d.tubo = c.tubo || d.tubo; d.calibre = c.calibre || d.calibre;
     d.ckts = c.ckts || d.ckts; d.neutro = c.neutro || d.neutro; d.tam = c.tam || null;
     d.gnd = c.gnd || 'si'; d.gndCal = c.gndCal || null;
@@ -3537,8 +3555,8 @@
   function clavesDeCkt(ar) {
     var c = ar.circ, pan = clavePanelDe(c);
     var lista = numsCirc(c).filter(function (n) { return n > 0; });
-    // una corrida sin número no se puede agrupar: cuenta sola
-    if (!lista.length) lista = ['\u0001' + ar.id];
+    // una corrida sin número no se puede agrupar: cuenta sola. (F82) Partida en dos, sigue siendo una
+    if (!lista.length) lista = ['\u0001' + (ar.tirada || ar.id)];
     return lista.map(function (n) { return pan + '#' + n; });
   }
   /* LOS BREAKERS, UNA SOLA VEZ POR CIRCUITO (15/09).
@@ -3668,6 +3686,10 @@
     if (!min) return null;   // no cabe ni en 4" de LFMC: no se inventa
     return T.indexOf(tamCorrida) > T.indexOf(min) && window.NEC.tamanosQueCabenMixto('LFMC', gruposCirc(c, h)).indexOf(tamCorrida) >= 0 ? tamCorrida : min;
   }
+  /* (F82, 24/12/2026) DE PULGADAS A PIES ENTEROS, HACIA ARRIBA: todo lo que se cobra por pie pasa por aquí. Antes se redondea a la millonésima: sumando los
+     pedazos de una corrida partida salían 1524.0000000000002 pulgadas, y se cobraba 1 ft de más */
+  function aMillonesima(n) { return Math.round(n * 1e6) / 1e6; }
+  function pieEntero(pulg) { return Math.ceil(aMillonesima(pulg) / 12); }
   // que cantidades salen de un homerun para materiales / CSV / estimador.
   // `ft` va en PULGADAS (como todo el plano); `n` son piezas (los conectores)
   function partidasHomerun(a) {
@@ -3711,9 +3733,121 @@
     }
     return out;
   }
+  /* ---------- (F82, 24/12/2026) UNA CORRIDA PARTIDA: CADA PEDAZO LO LLEVA TODO, Y AL CONTAR SE COBRA UNA VEZ ----------
+     Partir, o recortar por el medio, deja pedazos iguales a la corrida (circuito, drop, desconectivos, hilos, × unidades…) con la misma `tirada`. No se muda
+     nada de uno a otro: el que queda, si el otro se borra o cambia de circuito, ya es una corrida entera. Lo que se cobra una vez se quita aquí:
+       · el drop y el whip: una vez por tirada, con su primer pedazo (el orden en que están guardados), se toquen o no;
+       · las luminarias de un LED lineal, y los conectores y grapas del estimador: una cuenta por cada grupo de pedazos que se tocan punta con punta (`junta`).
+     Todo lo que cuenta pasa por comoSeCobra. docs/F82-PARTIR-Y-RECORTAR.md · tools/prueba-partir.js */
+  var SE_TOCAN = 1.5;      // pulgadas: hasta aquí, dos puntas son la misma
+  // qué pedazos de una tirada siguen siendo la misma corrida: los del mismo panel y números, y con los mismos datos (los que cambian lo que se compra)
+  function claveDePedazo(a) {
+    var c = a.open && a.circ, r = a.open && a.ruta;
+    return [a.tirada, a.propuesta ? 1 : 0].concat(c ? [clavePanelDe(c), numsCirc(c).sort(), +c.drop || 0, +c.mult || 1, partidasTxt(c)] : r ? JSON.stringify(Object.assign({}, r, { zona: '' })) : [a.lineStyle, a.tramo, a.style, a.label]).join('\u0001');
+  }
+  /* Las líneas `A` de una hoja como se cobran, en el mismo orden. La que no está partida sale tal cual. Cada pedazo es una copia, con `junta` (el grupo que se
+     toca) y `clave`; los que no son el primero van sin drop ni desconectivos, y dicen cuál es (`primero`) */
+  function comoSeCobra(A) {
+    A = Array.isArray(A) ? A : []; if (!A.some(function (a) { return !!a && !!a.tirada; })) return A;
+    var G = {}, puntas = function (e) { var P = puntosDePieza(e); return [P[0], P[P.length - 1]]; };
+    var tocan = function (a, b) { return puntas(a).some(function (p) { return puntas(b).some(function (q) { return !!p && !!q && Math.hypot(p[0] - q[0], p[1] - q[1]) <= SE_TOCAN; }); }); };
+    return A.map(function (a) {
+      if (!a || !a.tirada) return a;
+      var k = claveDePedazo(a), L = G[k] || (G[k] = []), v = Object.assign({}, a, { clave: k, junta: String(a.id) }), c = !a.open ? '' : a.circ ? 'circ' : a.ruta ? 'ruta' : '';
+      if (L.length) { v.primero = L[0]; if (c) { v[c] = Object.assign({}, a[c], { drop: 0 }); delete v[c].lt; } }
+      L.forEach(function (b) { if (b.junta !== v.junta && tocan(a, b)) { var de = v.junta, va = b.junta; v.junta = va; L.forEach(function (q) { if (q.junta === de) q.junta = va; }); } });
+      L.push(v); return v;
+    });
+  }
+  // los otros pedazos de la corrida de `e`, en la hoja abierta (de una copia que todavía no está puesta, ninguno)
+  function otrosPedazos(e) {
+    if (!e || !e.tirada || state.areas.indexOf(e) < 0) return []; var k = claveDePedazo(e);
+    return state.areas.filter(function (q) { return q && q !== e && q.tirada === e.tirada && claveDePedazo(q) === k; });
+  }
+  // cuántas corridas son, si la que está partida cuenta como una
+  function cuentaCorridas(L) { return sinRepetir(L.map(function (a) { return a.clave || (a.tirada ? claveDePedazo(a) : a.id); })).length; }
+  /* Lo que se cambió en el pedazo `e`, en los demás de su corrida (`H`: otrosPedazos, de antes del cambio). Con otro panel o número (`otra`) no: ya es otra
+     corrida, entera. Cada uno conserva lo que dice su rótulo (el cuarto) y la zona escrita de una ruta. Devuelve lo que dice la barra, o '' */
+  function aSusPedazos(e, H, otra) {
+    var J = otra ? otrosPedazos(e) : [], n = H.length + 1;
+    if (J.length) return '✔ Vuelve a ser un pedazo de la corrida del ckt ' + cktTxt(e) + (unaVezTxt(e) ? ': ' + unaVezTxt(e) : '');
+    if (!H.length) return otra && e.tirada && +e.circ.drop > 0 && state.areas.some(function (q) { return q && q !== e && q.tirada === e.tirada && q.open && q.circ && cktTxt(q) === cktTxt(e); }) ?
+      '⚠ Es del ckt ' + cktTxt(e) + ' como su otro pedazo, pero con otros datos: es otra corrida, con su drop de ' + +e.circ.drop + "'" : '';
+    if (otra) return '⚠ Este pedazo ya es otra corrida, la del ckt ' + cktTxt(e) + (+e.circ.drop > 0 ? ', con su drop de ' + +e.circ.drop + "'" : '') + '. ' + (n > 2 ? 'Los otros siguen' : 'El otro sigue') + ' en el ' + cktTxt(H[0]);
+    H.forEach(function (q) { if (e.circ) q.circ = Object.assign(JSON.parse(JSON.stringify(e.circ)), { desc: q.circ.desc }); else q.ruta = Object.assign({}, e.ruta, { zona: q.ruta.zona }); });
+    return '✔ Está partida en ' + n + ': cambió en ' + (n > 2 ? 'todos sus pedazos' : 'los dos pedazos');
+  }
+  /* Eso, en la barra (`mas`: lo que sigue detrás). Los ⚠ hablan de dinero y en el iPad de pie la barra los corta: también en el cartel. Y al cambiar otra cosa,
+     el cartel de antes ya no es verdad: se quita */
+  function dicePedazos(t, mas) {
+    var m = /^⚠ (.+?)(?:\. |: )(.+)$/.exec(t || ''); if (t) setHint(t + (mas || ''));
+    if (m && !drawing) ponAviso({ cls: 'ojo', largo: 1, pedazos: 1, t: m[1], s: m[2].charAt(0).toUpperCase() + m[2].slice(1), dura: 9000 });
+    else if (cartelAviso && cartelAviso.pedazos) quitaAviso();
+  }
+  /* (24/12/2026) SEPARAR ESTE PEDAZO, para ponerle otro tubo u otro cable desde un punto. Le quita la tirada: ya es otra corrida del mismo circuito. Separar NO
+     mueve el total: lo que se cobraba una vez se queda en uno solo de los dos, y el otro va en 0:
+       · el drop, en este si toca un panel o un equipo; si no, en el otro (lo normal: donde cambia el tubo no baja nada);
+       · los desconectivos, en el que toca el equipo; si los dos o ninguno, en el primero.
+     Lo único que suma son los conectores de una corrida más, si es tubo y se tocaban. Se comprueba con el takeoff de la hoja, como al partir */
+  function separaPedazo() {
+    var e = findSel(), H = otrosPedazos(e), k = e && e.circ ? 'circ' : 'ruta'; if (!H.length || !e[k]) return;
+    var c = e[k], hayD = +c.drop > 0, nW = k === 'circ' && esTuboCirc(c) ? parseInt(c.lt, 10) || 0 : 0, yo = loQueTocan([e]), el = loQueTocan(H), D = !!(yo.panel || yo.equipo);
+    var W = yo.equipo !== el.equipo ? yo.equipo : H.every(function (q) { return state.areas.indexOf(e) < state.areas.indexOf(q); });
+    var con = function (q, drop, whip) { var x = Object.assign({}, q[k]), o = Object.assign({}, q); if (!drop && +x.drop > 0) { x.drop = 0; if (k === 'circ') x.sinDrop = true; } if (!whip) delete x.lt; o[k] = x; return o; };
+    var yoN = con(e, D, W), elN = H.map(function (q) { return con(q, !D, !W); }); ponTirada([yoN], '');
+    /* (con zonas) el drop y el whip van a la zona del pedazo que los lleva: antes, el primero de la corrida; ahora, el que se los queda. Si cambia, se dice */
+    var cz = zonasProy().length ? zonasDeFuente(state, (state.sheets[state.curSheet] || {}).zona) : null, enZ = function (q) { return (zonaPorId(zonaDeLineaVista(cz, q)) || { nom: 'Sin zona' }).nom; }, pri = state.areas.indexOf(e) < state.areas.indexOf(H[0]) ? e : H[0];
+    var muda = [[hayD, D ? e : H[0], 'el drop'], [nW, W ? e : H[0], nW > 1 ? 'los whips' : 'el whip']].filter(function (q) { return cz && q[0] && enZ(q[1]) !== enZ(pri); }), aZ = muda.length ? enZ(muda[0][1]) : '';
+    var F = fuentesTakeoff(true)[0], era = JSON.parse(cuentaTxt(F)), va = JSON.parse(cuentaTxt(Object.assign({}, F, { areas: F.areas.map(function (q) { var i = H.indexOf(q); return q === e ? yoN : i >= 0 ? elN[i] : q; }) })));
+    if (era[0].join() !== va[0].join()) {
+      var no = numsMal(e) ? ['Primero escríbele su número de circuito', 'sin número, cada corrida pide su propio breaker, y separarla sumaría uno'] : ['No se separó', 'aquí cambiaría el total'];
+      setHint('⚠ ' + no.join(': ')); if (!drawing) ponAviso({ cls: 'ojo', largo: 1, pedazos: 1, t: no[0], s: no[1].charAt(0).toUpperCase() + no[1].slice(1), dura: 9000 }); return;
+    }
+    pushUndo(); ponTirada([e], ''); e[k] = yoN[k]; H.forEach(function (q, i) { q[k] = elN[i][k]; });
+    refresh(); refreshCounts(); showProps();
+    var otro = H.length > 1 ? 'los otros' : 'el otro', d = hayD ? 'el drop de ' + +c.drop + "'" : '', w = nW ? nW > 1 ? 'los whips' : 'el whip' : '', A = [D && d, W && w].filter(Boolean).join(' y '), B = [!D && d, !W && w].filter(Boolean).join(' y '), S = [];
+    if (A) S.push('Lleva ' + A + (D && d ? ', porque toca ' + (yo.panel ? 'el panel' : 'el equipo') : ''));
+    if (B) S.push(B.charAt(0).toUpperCase() + B.slice(1) + ((hayD && !D ? 1 : 0) + (W ? 0 : nW) > 1 ? ' se quedan' : ' se queda') + ' en ' + otro);
+    if (hayD) S.push(D ? (H.length > 1 ? 'Los otros van' : 'El otro va') + ' con el drop en 0: si también baja' + (H.length > 1 ? 'n' : '') + ', ponle el suyo' : 'Este va con el drop en 0: si también baja, ponle el suyo');
+    if (muda.length) S.push('En las zonas, ' + muda.map(function (q) { return q[2]; }).join(' y ') + (muda.length > 1 || nW > 1 && !hayD ? ' pasan' : ' pasa') + ' de «' + enZ(pri) + '» a «' + aZ + '»');
+    var nCorr = function (q) { var n = 0; Object.keys(q[1] || {}).forEach(function (t) { Object.keys(q[1][t]).forEach(function (k) { n += q[1][t][k].length; }); }); return n; }, mas = nCorr(va) - nCorr(era);
+    S.push('El total no cambia' + (mas > 0 ? '; en el estimador suma los conectores de ' + (mas === 1 ? 'una corrida' : mas + ' corridas') + ' más' : ''));
+    var t = k === 'circ' ? 'Ahora es otra corrida del mismo circuito (' + cktTxt(e) + '): se le puede cambiar el tubo o el cable' : 'Ahora es otra ruta: se le puede cambiar el tubo o los hilos';
+    setHint('✔ ' + t + '. ' + S.join('. ') + ' · Ctrl+Z lo deshace'); if (!drawing) ponAviso({ cls: 'bien', largo: 1, pedazos: 1, t: t, s: S.join('. '), dura: 14000 });
+  }
+  /* ¿Alguna punta de esos pedazos llega a un panel, o a un equipo? { panel, equipo }. Los símbolos del plano y las marcas del Count: la punta dentro, o a 1 ft.
+     Una toma, una luz o una caja no cuentan: ahí el drop se pone a mano */
+  var RE_SIM_PANEL = /^(sub)?panel$|^riser_(sub)?panel|^riser_meter|^ol_(panelboard|loadcenter|brk)|^lut_panel$/;
+  var RE_SIM_EQUIPO = /^(disconnect|motor|ac_unit|fan_exhaust|water_heater|range|fridge|dishwasher|washer|dryer|washer_dryer_torre|site_ac|site_evped|site_gate)$|^riser_(disc|ats|gen|bat|pv|ev|xfmr)|^ol_(disc|motor|xfmr|vfd|starter|contactor|cpt)/;
+  var RE_CAT_PANEL = /\bPANEL(BOARD)?S?\b|LOAD\s*CENTER|SWITCHBOARD|TABLERO/i;
+  var RE_CAT_EQUIPO = /DISCONNECT|DESCONECT|\bMOTORS?\b|\bA\/?C\b|CONDENS|\bRTU|\bAHU|\bFCU|CHILLER|\bPUMP|BOMBA|HEATER|CALENTADOR|TRANSFORM|XFMR|GENERA[DT]OR|\bATS\b|\bVFD\b|STARTER|CHARGER|EQUIP/i;
+  function loQueTocan(L) {
+    var R = { panel: false, equipo: false }, Q = []; L.forEach(function (e) { Q.push(e.pts[0], e.pts[e.pts.length - 1]); });
+    var mira = function (k, x0, y0, x1, y1) { if (k && Q.some(function (p) { return p[0] >= x0 - 12 && p[0] <= x1 + 12 && p[1] >= y0 - 12 && p[1] <= y1 + 12; })) R[k] = true; };
+    state.symbols.forEach(function (s) {
+      var k = RE_SIM_PANEL.test(s.key) ? 'panel' : RE_SIM_EQUIPO.test(s.key) ? 'equipo' : '', C = k && symCorners(s); if (!C) return;
+      var X = C.map(function (q) { return q[0]; }), Y = C.map(function (q) { return q[1]; }); mira(k, Math.min.apply(null, X), Math.min.apply(null, Y), Math.max.apply(null, X), Math.max.apply(null, Y));
+    });
+    state.counts.forEach(function (q) {
+      var c = q && catCount(q.cat), r = countR(), t = c ? [c.nom, c.alias, c.item].join(' ') : ''; if (!c || esCatLuz(c) || esCatDemo(c)) return;
+      mira(esTablero(c) ? c.tipo === 'transformador' ? 'equipo' : 'panel' : RE_CAT_EQUIPO.test(t) ? 'equipo' : RE_CAT_PANEL.test(t) ? 'panel' : '', q.x - r, q.y - r, q.x + r, q.y + r);
+    });
+    return R;
+  }
+  // «el drop de 10' y el whip se cobran una vez», o ''
+  function unaVezTxt(e, corto) {
+    var c = e.open && (e.circ || e.ruta) || {}, D = [+c.drop > 0 ? 'el drop' + (corto ? '' : ' de ' + +c.drop + "'") : '', e.circ && esTuboCirc(c) && parseInt(c.lt, 10) > 0 ? parseInt(c.lt, 10) > 1 ? 'los whips' : 'el whip' : ''].filter(Boolean);      // (whip: el liquidtight de los desconectivos)
+    return D.length ? D.join(' y ') + (D.length > 1 || /^los/.test(D[0]) ? ' se cobran una vez' : ' se cobra una vez') : '';
+  }
+  function pedazosHtml(e) {
+    var n = otrosPedazos(e).length + 1; if (n < 2) return '';
+    return '<div class="muted small pedazos"><b>Partida en ' + n + ': ' + (unaVezTxt(e, true) || 'es una sola corrida') + '</b>. Lo que cambies aquí cambia en ' + (n > 2 ? 'todos' : 'los dos') + (e.circ ? '. Con otro panel o número, este pedazo pasa a ser otra corrida' + (unaVezTxt(e) ? ', con lo suyo' : '') : '') + '.' +
+      '<button type="button" id="prSeparar" title="Para ponerle otro tubo u otro cable solo a este pedazo. Pasa a ser otra ' + (e.circ ? 'corrida del mismo circuito' : 'ruta') + '; el total no cambia. Ctrl+Z lo deshace">' + ICO.svg('tijera') + ' Separar este pedazo</button></div>';
+  }
   /* El resumen NEC de un circuito en tubo, para el rótulo, el menú y Propiedades. */
   function resumenNEC(c) {
     if (!esTuboCirc(c) || !hayNEC()) return null;
+    if (obraVieja && !c.ckts) return null;      // (F67) una de antes del 15/09, todavía sin tocar: se cuenta por lo que dice su cable, y eso dice su rótulo
     var h = hilosTubo(c), tam = tamTubo(c); if (!h || !tam) return null;
     var gr = gruposCirc(c, h), g = tierraCirc(c);
     var ll = window.NEC.llenadoMixto(c.tubo || 'EMT', tam, gr);
@@ -3793,8 +3927,8 @@
      de inventar un 5. Edgar (16/09): «me sale 6 porque he corrido dos
      tuberías, la negra y la roja» — eran números inventados por el relleno. */
   function parejaDe(pan, num, k, excluirId, todas, escritos) {
-    var P = clavePanelDe({ panel: pan }), A = (state && state.areas || []).filter(function (a) { return a && a.id !== excluirId; });
-    if (todas) A = corridasDeOtrasHojas().concat(A);      // la de esta hoja va primero: se mira de atrás para adelante
+    var P = clavePanelDe({ panel: pan }), A = todas && todas.corridas ? todas.corridas(pan) : (state && state.areas || []).filter(function (a) { return a && a.id !== excluirId; });
+    if (todas === true) A = corridasDeOtrasHojas().concat(A);      // la de esta hoja va primero: se mira de atrás para adelante
     for (var i = A.length - 1; i >= 0; i--) {
       var a = A[i];
       if (!a.open || !a.circ || clavePanelDe(a.circ) !== P) continue;
@@ -3807,7 +3941,8 @@
     return null;
   }
   /* (24/12/2026, quinta ronda) `todas`: los pone alguien ahora mismo (Propiedades o Corrida ▾), y se miran todas las hojas: la pareja puede estar
-     en otra, y un número que ya está en otra no se propone. Al abrir un plano guardado no va: sus números no cambian.
+     en otra, y un número que ya está en otra no se propone. Al abrir un plano guardado no va: sus números no cambian. (F67, V3) O una libreta con las de
+     toda la obra (libretaDeCkts), para poner muchos números sin leer las hojas en cada uno.
      (Sexta ronda, solo con `todas`) la pareja vale si es de TODOS los números ya escritos: al pasar de dos a tres circuitos (2, 4 y ?), un tubo
      2-6-8 daba el 6, que ya tiene su breaker en ese otro tubo. Y el siguiente libre pide libres todos los espacios de su breaker. */
   function sincronizaNums(c, excluirId, todas) {
@@ -3828,7 +3963,7 @@
     for (var i = 0; i < out.length; i++) {
       var n = out[i];
       if (n > 0 && !vistos[n]) { vistos[n] = 1; continue; }
-      if (usados === null) usados = numsUsados(excluirId, todas ? c.panel || '' : undefined);
+      if (usados === null) usados = todas && todas.usados ? todas.usados(c.panel) : numsUsados(excluirId, todas ? c.panel || '' : undefined);
       var m = Math.max(+c.num || 0, 0) + 1;
       if (todas) { Object.keys(vistos).forEach(function (q) { numsDeBreaker(c, +q).forEach(function (w) { usados[w] = 1; }); }); m = breakerLibre(c, m - 1, usados); }
       else while (usados[m] || vistos[m]) m++;
@@ -3837,6 +3972,197 @@
     c.nums = out;
     if (out[0]) c.num = out[0];
     return c;
+  }
+  /* ---------- (F67 y F56, 24/12/2026) OBRAS VIEJAS: TODA AL DÍA, O NADA ----------
+     Las corridas en tubo de antes del 15/09 no traen los datos que hoy deciden su tubo y su hilo (circuitos en el tubo, neutro, calibre), y hay obras con
+     números de circuito vacíos o repetidos. Cada hoja las arreglaba al abrirse (normalizaCirc y sincronizaNums, en saneaState), y el takeoff del set
+     cambiaba según por qué hojas se pasó. Ahora lo decide la obra entera, al abrirla (restoreProject):
+       · ninguna corrida cambia: todo como siempre. Es lo normal, y no se lee ni una hoja de más;
+       · alguna cambia, pero el takeoff del set sale igual: se ponen al día todas las hojas, y no se dice nada;
+       · el takeoff cambia: no se arregla ninguna, tampoco al pasar por las hojas. Lo dicen el cartel, Materiales y el cuadro de antes de mandar, con «Ver
+         qué cambia» y «Ponerla al día» (todas las hojas, un solo Ctrl+Z). Editar una la pone al día solo a ella; lo nuevo y lo pegado, siempre al día.
+     El archivo no lleva ninguna marca: se mira otra vez cada vez que se abre, y una obra al día es una obra normal, también en la v36.O.
+     docs/F67-OBRAS-VIEJAS.md · tools/prueba-obras-viejas.js. Lo que se ve en pantalla: viejasHtml y los de al lado. */
+  var OBRAS_VIEJAS_SOLAS = false;      // la pregunta 12.10. true: se ponen al día al abrirlas, sin preguntar (y se dice qué cambió)
+  var obraVieja = null;                // la obra abierta traía de esas: { n: cuántas quedan, dif: difAlDia() }. null: no traía, y todo va como siempre
+  /* ¿Ponerla al día le cambia lo que se compra? Solo entonces es vieja. A la que solo le falta un dato que no cuenta (el tipo, el sistema de un romex)
+     la completa su hoja al abrirse, como siempre. Un tubo que lo trae todo no se calcula dos veces: tamTubo dice lo mismo antes y después */
+  function corridaVieja(a) {
+    if (!esCorrida(a)) return false; var c = a.circ;
+    if (numsMal(a)) return true;
+    if (!esTuboCirc(c) || c.tubo && c.calibre && c.ckts && c.neutro && tamTubo(c)) return false;
+    try { return partidasTxt(c) !== partidasTxt(normalizaCirc(Object.assign({}, c))); } catch (e) { return false; }      // (un archivo dañado)
+  }
+  // lo que se compra de un circuito, en una corrida de 100 ft: para comparar
+  function partidasTxt(c) { return partidasHomerun({ pts: [[0, 0], [1200, 0]], open: true, circ: c }).map(function (q) { return q.item + ' ' + (q.ft || 0) + ' ' + (q.n || 0); }).join('|'); }
+  function esCorrida(o) { return !!o && !!o.open && !!o.circ && typeof o.circ === 'object'; }
+  // lo que siempre ha hecho cada hoja al abrirse, con sus corridas (`A`): completar lo que no mueve ningún número
+  function ponAlDiaHoja(A) {
+    var antes = state.areas; state.areas = A;
+    try { A.forEach(function (o) { if (esCorrida(o)) { try { apuntaFaltan(o, function () { normalizaCirc(o.circ); sincronizaNums(o.circ, o.id); }); } catch (e) {} } }); }
+    finally { state.areas = antes; }
+  }
+  /* (V3, 24/12/2026) LOS NÚMEROS QUE FALTAN SE BUSCAN EN TODAS LAS HOJAS DE SU PANEL. La v36.O miraba solo la hoja: a un tubo de 2 con el 1 y otro sin decir le
+     ponía el 2, que ya era de otro circuito en la E-2, y quedaba un breaker de menos sin decirlo. La libreta: las corridas de la obra y los números que
+     ocupan, por panel; los que se van poniendo quedan apuntados ahí mismo. `H`: las áreas de cada hoja */
+  function libretaDeCkts(H) {
+    var P = {}, Q = { hoja: 0 }, de = function (pan) { var k = clavePanelDe({ panel: pan }); return P[k] || (P[k] = { L: [], u: {} }); };
+    H.forEach(function (A, i) { A.forEach(function (a) { if (!a || !a.circ || typeof a.circ !== 'object') return; var q = de(a.circ.panel); q.L.push([i, a]); numsOcupados(a.circ).forEach(function (n) { q.u[n] = 1; }); }); });
+    Q.usados = function (pan) { return de(pan).u; };
+    Q.corridas = function (pan) { var L = de(pan).L, va = function (si) { return L.filter(function (q) { return (q[0] === Q.hoja) === si; }).map(function (q) { return q[1]; }); }; return va(false).concat(va(true)); };      // (parejaDe mira de atrás para adelante: primero las de su hoja)
+    return Q;
+  }
+  /* Al día, de una vez, las hojas que digan que sí en `toca`; las demás, solo para mirar sus números. En el orden del set, esté abierta la que esté. Los
+     pedazos de una corrida partida (F82) quedan con los mismos */
+  function ponAlDiaObra(H, toca) {
+    var Q = libretaDeCkts(H);
+    H.forEach(function (A, i) {
+      var T = {}; Q.hoja = i;
+      if (toca[i]) A.forEach(function (o) {
+        if (!esCorrida(o)) return;
+        try {
+          var c = o.circ, k = o.tirada ? claveDePedazo(o) : '';
+          if (numsMal(o)) {
+            apuntaFaltan(o, function () { if (k && T[k]) { c.nums = T[k].slice(); c.num = c.nums[0]; } else sincronizaNums(c, o.id, Q); });
+            if (k) T[k] = numsCirc(c);
+          }
+          normalizaCirc(c);
+        } catch (e) {}
+      });
+    });
+  }
+  // las de la hoja `i` (también las propuestas, que no se cobran). De las cerradas se guarda con lo ya leído: esto corre en cada refresh de una obra vieja
+  function viejasDeHoja(i) {
+    if (i === state.curSheet) return (state.areas || []).filter(corridaVieja);
+    var d = lineasPorPie(i); return d.viejas || (d.viejas = d.corridas.filter(corridaVieja));
+  }
+  // [{ hoja, L }…], solo las que se cobran. `soloHoja` y `z`, como en el takeoff
+  function viejasDeObra(soloHoja, z) {
+    return (state.sheets || []).map(function (sh, i) {
+      if (soloHoja && i !== state.curSheet) return { L: [] };
+      var cz = z ? zonasDeFuente(i === state.curSheet ? state : lineasPorPie(i), sh && sh.zona) : null;
+      return { hoja: i, L: viejasDeHoja(i).filter(function (a) { return !a.propuesta && !(cz && zonaDeLineaVista(cz, a) !== z); }) };
+    }).filter(function (q) { return q.L.length; });
+  }
+  /* Al abrir, ANTES de que saneaState toque nada: ¿trae alguna? (Las hojas cerradas quedan leídas para el primer refresh, que las leía igual) */
+  function miraObraVieja() {
+    obraVieja = null; alDias = []; faltaban = {};
+    var cuenta = function (a) { return !!a && !a.propuesta && corridaVieja(a); };
+    if ((state.areas || []).some(cuenta) || (state.sheets || []).some(function (sh, i) { return i !== state.curSheet && lineasPorPie(i).corridas.some(cuenta); })) obraVieja = { n: 0, dif: null };
+  }
+  /* Qué cambia en el takeoff del set al ponerla al día, sin tocar nada: { R: los renglones que cambian (difRenglones), nums: las que no decían todos sus
+     números, a mano: las que llevaban los hilos escritos }
+     (V7, 24/12/2026) P: si el total queda igual, lo que cambia en una hoja sola o en una zona sola, que también se mandan así. Un breaker que se iba de una
+     hoja y aparecía en otra no movía el total, y se ponía al día callada */
+  function difAlDia() {
+    var F = (state.sheets || []).map(function (sh, i) { if (i === state.curSheet) return fuentesTakeoff(true)[0]; try { return JSON.parse(sh.data || '{}') || {}; } catch (e) { return {}; } });
+    var V = F.map(function (d) { return Array.isArray(d.areas) && d.areas.some(corridaVieja); }), D = { R: [], P: [], nums: [], mano: 0 };
+    var G = F.map(function (d, i) { return V[i] ? Object.assign({}, d, { areas: d.areas.map(function (a) { return a && a.circ && typeof a.circ === 'object' ? Object.assign({}, a, { circ: Object.assign({}, a.circ) }) : a; }) }) : d; });
+    ponAlDiaObra(G.map(function (d) { return Array.isArray(d.areas) ? d.areas : []; }), V);
+    F.forEach(function (d, i) {
+      if (V[i]) d.areas.forEach(function (a, k) {
+        if (!corridaVieja(a) || a.propuesta) return;
+        var b = G[i].areas[k].circ, na = numsCirc(a.circ), nb = numsCirc(b);
+        if (na.join() !== nb.join()) D.nums.push(notasHojaNom(i) + ': ' + (b.panel ? b.panel + '-' : '') + (na.filter(function (n) { return n > 0; }).join(', ') || 'sin número') + ' → ' + nb.join(', '));
+        if (+a.circ.hilos > 0 && !a.circ.ckts && hilosDe(a.circ) !== hilosDe(b)) D.mano++;
+      });
+    });
+    var dif = function (A, B, z, de) { return difRenglones(buildTakeoffEntries(false, { fuentes: A, zona: z }), buildTakeoffEntries(false, { fuentes: B, zona: z })).map(function (q) { if (de) q.de = de; return q; }); };
+    D.R = dif(F, G);
+    if (!D.R.length) {
+      if (F.length > 1) F.forEach(function (d, i) { if (V[i]) D.P = D.P.concat(dif([d], [G[i]], null, notasHojaNom(i))); });
+      if (zonasProy().length) zonasOrden().concat([{ id: ZONA_SIN, nom: 'Sin zona' }]).forEach(function (z) { D.P = D.P.concat(dif(F, G, z.id, '«' + z.nom + '»')); });
+    }
+    return D;
+  }
+  function difHay(D) { return D.R.length > 0 || D.P.length > 0; }
+  // las hojas y las zonas que cambian con el total igual: «E-1, E-3 y «Unidad A»»
+  function difDonde(D) { return cortaLista(sinRepetir(D.P.map(function (q) { return q.de; }))); }
+  // el hilo de antes salía con otro nombre («#12 THHN CU»): es el mismo renglón. { nom, era: el de antes, si es otro }
+  function nomAlDia(t) { var m = /^(#\d+) THHN CU$/.exec(t), n = m && hayNEC() ? window.NEC.itemHilo(m[1]) : t; return { nom: n, era: n !== t ? t : '' }; }
+  // los renglones que no salen iguales en los dos takeoffs: [{ nom, u: su unidad, a: antes, b: después, era: el nombre que tenía }…], primero lo que más cambia
+  function difRenglones(A, B) {
+    var M = {}, mete = function (L, k) {
+      L.forEach(function (e) {
+        var n = nomAlDia(String(e.name).replace(/\s+/g, ' ').trim()), c = e.unit + '\u0001' + n.nom, q = M[c] || (M[c] = { nom: n.nom, u: e.unit, a: 0, b: 0 });
+        q[k] += e.qty; if (n.era) q['era' + k] = n.era; else if (k === 'a') q.parte = true;
+      });
+    };
+    mete(A, 'a'); mete(B, 'b');
+    return Object.keys(M).map(function (c) { return M[c]; }).filter(function (q) { q.era = q.eraa !== q.erab ? q.eraa || '' : ''; return Math.abs(q.a - q.b) > 1e-6 || q.era; })
+      .sort(function (x, y) { return Math.abs(y.b - y.a) - Math.abs(x.b - x.a); });
+  }
+  function difEraTxt(q) { return q.era ? (q.parte ? 'una parte salía como ' : 'salía como ') + q.era : ''; }
+  function difTxt(q) { var u = /^E/.test(q.u) ? '' : ' ' + q.u; return q.nom + (q.de ? ' en ' + q.de : '') + ': ' + q.a.toLocaleString() + ' → ' + q.b.toLocaleString() + u + (q.era ? ' (' + difEraTxt(q) + ')' : ''); }
+  function difResumen(D) { var L = D.R.length ? D.R : D.P; return L.slice(0, 3).map(difTxt).join(' · ') + (L.length > 3 ? ' · y ' + (L.length - 3) + ' más' : ''); }
+  /* Pone al día todas las hojas que traen alguna, la abierta en `state`, y devuelve lo que hace falta para deshacer las cerradas: [{ sh, A: [[el id de la
+     corrida, qué lugar tiene en la lista, su circuito antes, el de después]…] }…] */
+  function ponAlDiaTodas() {
+    var H = [], D = [], toca = [], de = function (a) { return a && a.circ ? JSON.stringify(a.circ) : ''; };
+    var A = (state.sheets || []).map(function (sh, i) {
+      toca[i] = i === state.curSheet; if (toca[i]) return state.areas || [];
+      if (viejasDeHoja(i).length) try { D[i] = JSON.parse(sh.data); D[i].de = D[i].areas.map(de); toca[i] = true; return D[i].areas; } catch (e) { delete D[i]; }
+      return lineasPorPie(i).corridas;      // (al día: solo para mirar sus números)
+    });
+    ponAlDiaObra(A, toca);
+    D.forEach(function (d, i) {
+      var L = [], era = d.de; delete d.de;
+      d.areas.forEach(function (a, k) { var t = era[k] && de(a); if (t !== era[k]) L.push([a.id, k, era[k], t]); });
+      state.sheets[i].data = JSON.stringify(d); H.push({ sh: state.sheets[i], A: L });
+    });
+    return H;
+  }
+  /* (V4, 24/12/2026) la que se cambió, en la lista de ahora: por su id. Iba por su lugar, y si en medio se había quitado algo de esa hoja (los resaltes de
+     Buscar) el Ctrl+Z le ponía a una el circuito de otra. null: ya no está */
+  function areaDeAntes(L, id, k) { return L[k] && L[k].id === id ? L[k] : id == null ? null : L.filter(function (a) { return !!a && a.id === id; })[0] || null; }
+  var viejaDicha = '';  // de qué obra ya salió el cartel en esta sesión
+  var alDias = [];      // lo de ponAlDiaTodas en cada «Ponerla al día» de esta sesión: el paso de Ctrl+Z lleva su número (como soloCorridas)
+  function alDiaDeSnap(s) { var m = /"alDia":(\d+)[,}]/.exec(s); return m ? +m[1] : 0; }
+  function alDiaPon(n, deshace) {
+    (alDias[n - 1] || []).forEach(function (q) {
+      try { var d = JSON.parse(q.sh.data); q.A.forEach(function (x) { var a = areaDeAntes(d.areas, x[0], x[1]); if (a) a.circ = JSON.parse(x[deshace ? 2 : 3]); }); q.sh.data = JSON.stringify(d); } catch (e) {}
+    });
+  }
+  /* Al abrir, con todo ya en su sitio y antes de pintar: si el takeoff sale igual (o se decidió que lo haga sola), al día y se acabó. En memoria, como
+     siempre: se guarda y sube con el próximo cambio. Devuelve { n, dif } si lo hizo sola y cambió el total: hay que decirlo */
+  function resuelveObraVieja() {
+    if (!obraVieja) return null;
+    var n, dif;
+    try { n = viejasDeObra().reduce(function (s, q) { return s + q.L.length; }, 0); dif = difAlDia(); } catch (e) { }
+    if (!dif) { obraVieja = null; ponAlDiaHoja(state.areas || []); return null; }      // un archivo dañado, del que no sale ni el takeoff: como siempre, hoja por hoja
+    obraVieja.n = n; obraVieja.dif = dif;
+    if (difHay(dif) && !OBRAS_VIEJAS_SOLAS) return null;
+    ponAlDiaTodas(); obraVieja = null;
+    return difHay(dif) ? { n: n, dif: dif } : null;
+  }
+  // ¿le faltan números de circuito, o los repite?
+  function numsMal(a) { return esCorrida(a) && numsCirc(a.circ).some(function (n, i, N) { return !(n > 0) || N.indexOf(n) !== i; }); }
+  /* (F82) los números que no estaban y puso la app: { id de la corrida: { qué lugar: cuál puso } }. Al escribir ahí el suyo, no está cambiando de circuito: si
+     la corrida está partida, es para todos sus pedazos. Solo mientras la obra está abierta. Se guarda CUÁL puso, y no se borra nada al escribir: mientras el
+     número sea ese, sigue siendo el de la app. Así, con Ctrl+Z vuelve a faltar, y el que se escriba otra vez también pasa a todos */
+  var faltaban = {};
+  // `pon`: lo que le pone los que faltan
+  function apuntaFaltan(a, pon) {
+    var F = numsCirc(a.circ).map(function (n, i, N) { return !(n > 0) || N.indexOf(n) !== i; }); pon();
+    numsCirc(a.circ).forEach(function (n, i) { if (F[i]) (faltaban[a.id] = faltaban[a.id] || {})[i] = n; });
+  }
+  // ¿el número `i` de esa corrida (`L`: sus pedazos) lo puso la app?
+  function faltabaNum(L, i) { return L.some(function (a) { return !!faltaban[a.id] && faltaban[a.id][i] > 0 && faltaban[a.id][i] === numsCirc(a.circ)[i]; }); }
+  /* editar una la pone al día solo a ella (si está partida, con sus otros pedazos). Los números que faltan se buscan en todas las hojas. Después de
+     pushUndo. Devuelve lo que le cambió, o '' */
+  function ponAlDiaSola(a) {
+    if (!obraVieja || !corridaVieja(a)) return '';
+    var de = Object.assign({}, a, { circ: Object.assign({}, a.circ) }), na = rotuloNums(a.circ), H = otrosPedazos(a), R, L;
+    apuntaFaltan(a, function () { if (numsMal(a)) sincronizaNums(a.circ, a.id, true); });
+    normalizaCirc(a.circ); aSusPedazos(a, H);
+    R = function (q) { return partidasHomerun(q).map(function (p) { return { name: p.item, unit: p.n ? 'EA' : 'FT', qty: p.n || pieEntero(p.ft) }; }); };
+    L = difRenglones(R(de), R(a)).map(difTxt); if (rotuloNums(a.circ) !== na) L.push('ckt ' + na + ' → ' + rotuloNums(a.circ));
+    return L.join(' · ');
+  }
+  function diceSola(t) {
+    if (!t) return;
+    setHint('⚠ Esta corrida quedó al día, solo ella: ' + t);
+    if (!drawing) ponAviso({ cls: 'ojo', largo: 1, t: 'Esta corrida quedó al día, solo ella', s: t, dura: 9000 });
   }
   /* (22/09) El rótulo de un 3P dice los TRES números del schedule: «3-5-7».
      Con un solo polo no cambia nada. */
@@ -5433,7 +5759,7 @@
   }
   function renderAreas() {
     var out = '';
-    state.areas.forEach(function (a) {
+    comoSeCobra(state.areas).forEach(function (a) {      // (F82) el rótulo de una ruta partida dice los pies que se cobran de cada pedazo
       var pdef = AREA_PATTERNS[a.pattern];
       var fill;
       if (a.open || a.pattern === 'none' || !pdef) fill = 'none';
@@ -6299,7 +6625,7 @@
     if (!d.moved || d.pts.length < 2) return;
     var pts = simplificaTrazo(d.pts, 0.6 / view.z);
     if (pts.length < 2) return;
-    pushUndo(d.snap);
+    pushUndo(d.otros ? null : d.snap);      // (F69) el trazo todavía no está puesto: como está todo ahora
     var e = { id: uid(), pts: pts, modo: d.modo, color: lastInk[d.modo].color, lw: lastInk[d.modo].lw };
     // presión media del Pencil: el trazo sale más gordo si se apretó (0.5 = normal)
     if (d.pres.length) { var pm = d.pres.reduce(function (a, b) { return a + b; }, 0) / d.pres.length; if (pm > 0.05 && Math.abs(pm - 0.5) > 0.08) e.k = +(0.6 + pm * 0.8).toFixed(2); }
@@ -7638,8 +7964,25 @@
      se levantó y iOS se tragó el final (si no, después no se podría ni acercar el plano). */
   var palmas = new Set();
   function lapizAbajo() { var si = false, t = Date.now(); ptrs.forEach(function (q) { if (q.pen && t - q.t < 1500) si = true; }); return si; }
+  /* (F79, 24/12/2026) LA PALMA EN LAS PESTAÑAS DE LAS HOJAS. Escribiendo con el Pencil cerca del borde, la mano se apoya en ellas: cambiaba de
+     hoja, o preguntaba si se elimina una. Un toque ahí no cuenta si el Pencil está abajo, o lo estuvo mientras duró ese toque o menos de medio
+     segundo antes. El del propio Pencil, el del ratón y el teclado, siempre. lapizT: la última vez que el Pencil tocó algo */
+  var lapizT = 0, enPestana = null;
+  ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].forEach(function (k) {
+    window.addEventListener(k, function (ev) {
+      if (ev.pointerType === 'pen' && (k !== 'pointermove' || ev.buttons)) lapizT = Date.now();
+      if (k === 'pointerdown' && ev.target.closest && ev.target.closest('#sheetTabs')) enPestana = { dedo: ev.pointerType === 'touch', t: Date.now() };
+    }, true);
+  });
+  ['click', 'dblclick'].forEach(function (k) {
+    window.addEventListener(k, function (ev) {
+      if (!ev.detail || !enPestana || !enPestana.dedo || !(ev.target.closest && ev.target.closest('#sheetTabs')) || !(lapizAbajo() || lapizT > enPestana.t - 500)) return;
+      ev.stopPropagation(); ev.preventDefault();
+    }, true);
+  });
   function apartaPalma(sigue) {      // sigue: la mano está en la pantalla, y lo que puso se quita
     if (tapPendiente) { clearTimeout(tapPendiente.timer); tapPendiente = null; }
+    olvidaEspera();
     sueltaDedo(sigue, ERA_LA_MANO);
     pinch = null; alSoltar = null; finDedo = null;
     ptrs.forEach(function (k, id) { palmas.add(id); }); ptrs.clear();
@@ -7697,7 +8040,7 @@
     if (d.mode === 'erase' && d.borrados) {
       var tinta = JSON.parse(d.snap).inks || []; state.inks = tinta; renderAnnot(); hizo = true;
       for (var i = Math.max(0, undoStack.length - (otros || 0)); i < undoStack.length; i++) { var o = JSON.parse(undoStack[i]); o.inks = tinta; undoStack[i] = JSON.stringify(o); }
-    } else if (d.moved && d.antes) { devuelveArrastre(d); refresh(); renderSel(); hizo = true; }
+    } else if (d.moved && d.antes) { limpiaPasosDe(d); devuelveArrastre(d); refresh(); renderSel(); hizo = true; }
     return hizo;
   }
   /* (24/12/2026, quinta ronda) LA MANO QUE SE APOYA EN DOS SITIOS. El segundo contacto es un pellizco, y ahí se cierra lo que arrastraba el
@@ -7708,7 +8051,7 @@
     var A = { pid: ptrs.keys().next().value, n: pasosHechos, pasos: undoStack.slice(), redo: redoStack.slice(), pushT: ultimoPushT, hoja: (state.sheets || [])[state.curSheet], gen: genProyecto, antes: drag.snap };
     onDragEnd();
     A.hechos = pasosHechos - A.n; if (!A.hechos || !A.antes) return;
-    A.arriba = undoStack[undoStack.length - 1]; A.tras = snapshot(); arrastrePinza = A;
+    A.arriba = undoStack[undoStack.length - 1]; A.antes = A.arriba || A.antes; A.tras = snapshot(); arrastrePinza = A;      // (F69: su paso, que no se lleva lo que entró mientras tanto)
   }
   function tiraPinza(porque) {
     var A = arrastrePinza; arrastrePinza = null;
@@ -7745,15 +8088,16 @@
     // (un dedo quieto sosteniendo un arrastre NO es fantasma: solo se purga
     // sin arrastre y tras 6 s — auditoría iPad 31/08)
     if (!drag) ptrs.forEach(function (v, k) { if (nowT - (v.t || 0) > 6000) ptrs.delete(k); });
-    ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, t: nowT, pen: ev.pointerType === 'pen' });
+    ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, t: nowT, pen: ev.pointerType === 'pen', x0: ev.clientX, y0: ev.clientY, lejos: false });      // (F81) lejos: ya se apartó 12 px de donde tocó (x0, y0): no es un toque
     if (ptrs.size === 2) {
       // el primer dedo del pellizco todavía no hizo nada (estaba en espera)
-      if (tapPendiente) { clearTimeout(tapPendiente.timer); tapPendiente = null; }
+      var aLaVez = !!tapPendiente; if (tapPendiente) { clearTimeout(tapPendiente.timer); tapPendiente = null; }
+      if (ajenoEspera && ajenoEspera.punta) { olvidaEspera(); lastTap = null; }      // (F81) escribió con el Pencil y enseguida acerca con dos dedos
       var a = Array.from(ptrs.values());
       pinch = { d: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y), mx: (a[0].x + a[1].x) / 2, my: (a[0].y + a[1].y) / 2, view: { tx: view.tx, ty: view.ty, z: view.z } };
       // (F62) lo que el primer dedo ya había puesto era de este pellizco. (Uno que baja solo siempre es el primero, isPrimary: si iOS se
       // tragó el final del toque de antes, ese sí contaba, y este no es un segundo dedo)
-      pinch.quien = ev.pointerId; pinch.x = ev.clientX; pinch.y = ev.clientY; pinch.t = nowT;      // el que bajó segundo, dónde y cuándo (endPointer)
+      pinch.quien = ev.pointerId; pinch.x = ev.clientX; pinch.y = ev.clientY; pinch.t = nowT; pinch.dos = aLaVez;      // el que bajó segundo, dónde y cuándo, y si el primero todavía no había puesto nada (endPointer)
       sueltaDedo(!ev.isPrimary);
       return;
     }
@@ -7769,6 +8113,7 @@
     if (ev.pointerType === 'mouse' && ev.cancelable) ev.preventDefault();
     // con una gaveta (símbolos/propiedades) abierta el toque solo la cierra
     if (gavetaAbierta && gavetaAbierta()) return;
+    if (dedoAjeno(ev)) return;      // (F79) hay otro dedo fuera del plano, o (F81) el Pencil se acaba de levantar
     var p = screenToWorld(ev.clientX, ev.clientY);
     clicAntes = clicUlt; clicUlt = { x: ev.clientX, y: ev.clientY, px: p[0], py: p[1], z: view.z, fin: false, t: nowT, tipo: ev.pointerType };
     finDedo = null; alSoltar = null;
@@ -7847,7 +8192,7 @@
   function tocaHerramienta(p, ev) {
     var d0 = drawing, n0 = d0 && d0.pts ? d0.pts.length : 0, nM = cotasNuevas.length, T = toqueDedo = ev.pointerType === 'touch' ? fotoToque(ev) : null;
     var queda = !!cartelAviso && !!cartelAviso.recien; if (queda) cartelAviso.recien = false; else if (cartelAviso) quitaAviso();
-    cartelFijo = null; primerPaso = null;
+    cartelFijo = null; primerPaso = null; trazoOjo = null;
     escogidoAntes = ev.pointerType === 'touch' ? { pid: ev.pointerId, sel: sel, grupo: selGroup, tocada: cotaTocada, hoja: (state.sheets || [])[state.curSheet], gen: genProyecto } : null;
     onToolDown(p, ev);
     if (queda && drawing && cartelAviso) quitaAviso();      // (empezó un trazo: el cartel es el de sus botones)
@@ -7923,7 +8268,7 @@
     refreshCounts(); scheduleAutosave(); setHint((borro ? 'Lo que borró ese toque volvió a la hoja ' : 'Ese toque no contó en la hoja ') + (T.hoja.no || '') + (porque || OTRO_DEDO));
   }
   // por qué no cuenta un toque: un pellizco (no se sabe si el otro es un dedo o la mano), el Pencil bajó después de la mano, o pointercancel
-  var OTRO_DEDO = ' · había otro dedo, o la mano, en la pantalla', ERA_LA_MANO = ' · era la mano apoyada', ANULADO = ' · la pantalla lo anuló: suele ser la mano';
+  var OTRO_DEDO = ' · había otro dedo, o la mano, en la pantalla', ERA_LA_MANO = ' · era la mano apoyada', ANULADO = ' · la pantalla lo anuló: suele ser la mano', TRAS_LAPIZ = ' · el Pencil se acababa de levantar: si era tu dedo, toca otra vez';
   function quitaToque(porque) {
     var T = toqueDedo, d = drag, q = ptrs.get(T.pid), z = view.z || 1, tiro = false, pide = !!alSoltar, suya = catActiva === T.cat2;
     toqueDedo = null; alSoltar = null; lastTap = null;
@@ -7966,12 +8311,82 @@
   /* Contando, un toque que no cuenta se dice también en el cartel: la mano que lo causó suele tapar la barra de abajo, y el total sin ese toque
      es el que se cobra. No se sabe si el otro era un dedo o la palma: Safari dice el tamaño del toque, pero un pulgar acostado mide como una
      palma chica, y equivocarse ahí dejaría el pellizco sin acercar. */
-  function avisaNoConto(por) {
+  function avisaNoConto(por, dos) {
     var n = tool === 'count' && !panelPorPoner && catCount(catActiva) ? 'siguen ' + (conteoDeHoja()[catActiva] || 0) + ' en esta hoja' : '';
     if (pinch) pinch.dicho = true;
-    setHint('⚠ Ese toque no contó' + (n ? ': ' + n : '') + por);
-    ponAviso({ cls: 'ojo', t: 'Ese toque no contó' + (n ? ': ' + n : ''), s: por.slice(3) });
+    var t = (dos ? 'Esos dos toques no contaron' : 'Ese toque no contó') + (n ? ': ' + n : '');
+    setHint('⚠ ' + t + por); ponAviso({ cls: 'ojo', t: t, s: por.slice(3) });
   }
+  /* (F79, 24/12/2026) LOS DEDOS SE CUENTAN EN TODA LA PANTALLA. Acercando con un dedo en una pestaña de hoja, en un cartel o en un panel y el
+     otro en el plano, el del plano contaba solo y dejaba una marca o una medida de más: F62 mira nada más los que caen en el plano. dedosFuera =
+     los que están abajo fuera de él. Es la misma regla de F62, y con su mismo aviso:
+       · si ya hay uno abajo, el del plano no pone nada (dedoAjeno) y se dice;
+       · si el del plano bajó primero y sigue abajo, lo que había puesto se quita y se dice (bajaFuera). Así contar rápido con las dos manos
+         puede no contar un toque, pero nunca se calla;
+       · el pulgar que se queda quieto en el borde deja de contar como dedo a los 6 segundos, igual que en el plano. Y un dedo que baja solo
+         siempre es el primero (isPrimary): uno de fuera que iOS no avisó que se levantó no deja el plano muerto.
+     Con la manita y con Seleccionar no cambia nada: un toque ahí no pone nada en el plano. El Pencil tampoco: lo de fuera es la mano.
+     (F81, 24/12/2026) Y lo que faltaba:
+       · un trazo o un arrastre que ya pasó los 12 px no es un toque: sigue hasta el final, toque lo que toque la otra mano. Se cortaba ahí, callado.
+         Antes de los 12 px no se sabe si es un pellizco: no cuenta, y si el dedo sigue de largo se dice (`callado`);
+       · la lista de dedos del navegador (touchstart, touchend) manda. Si el sistema anula un dedo puesto en un botón y ese botón se repinta, el final
+         de ese toque no llega a la ventana, y el plano rechazaba 6 segundos de toques. El del plano espera esa lista un instante (ajenoEspera);
+       · la palma que cae en el plano menos de medio segundo después de levantar el Pencil ponía una marca de más. No pone nada, y se dice: puede
+         ser el dedo de la otra mano, a propósito. Sigue siendo un dedo: si baja otro, se acerca el plano, y entonces no se dice nada. */
+  var dedosFuera = new Map(), ajenos = new Set();      // ajenos: los del plano que no ponen nada (sus movimientos tampoco)
+  var ajenoEspera = null, callado = null;              // ajenoEspera = { ev, punta: fue por el Pencil, timer } · callado = { id, por }: cuál, y por qué no cuenta
+  function pondriaAlgo() { return !(tool === 'pan' || tool === 'select' && !(drawing && drawing.mode === 'mover')); }
+  function hayDedoFuera() { var t = Date.now(); dedosFuera.forEach(function (q, id) { if (t - q.t > 6000) dedosFuera.delete(id); }); return dedosFuera.size > 0; }
+  // (al correr un panel con el dedo, el navegador anula ese puntero, pero el dedo sigue ahí: `corre`. Lo quita listaDeDedos, cuando ya no queda ninguno fuera)
+  function soloEste() { dedosFuera.forEach(function (q, id) { if (!q.corre) dedosFuera.delete(id); }); }
+  function dedoAjeno(ev) {
+    if (ev.pointerType !== 'touch') return false;
+    if (ev.isPrimary) soloEste();
+    var punta = Date.now() - lapizT < 500;
+    if (!pondriaAlgo() || !punta && !hayDedoFuera()) return false;
+    diceAjeno(); ajenos.add(ev.pointerId);
+    // (a mano alzada un toque no pone nada nunca, y la mano cae entre letra y letra: se dice solo si va trazando)
+    if (punta && (tool === 'pen' || tool === 'hi')) { lastTap = null; callado = { id: ev.pointerId, por: TRAS_LAPIZ }; return true; }
+    ajenoEspera = { ev: ev, punta: punta, timer: setTimeout(diceAjeno, punta ? 90 : 40) };
+    return true;
+  }
+  function diceAjeno() { var E = ajenoEspera; if (!E) return; olvidaEspera(); lastTap = null; avisaAjeno(false, E.punta ? TRAS_LAPIZ : ''); }
+  function olvidaEspera() { if (ajenoEspera) clearTimeout(ajenoEspera.timer); ajenoEspera = null; }
+  function listaDeDedos(ev) {
+    var hay = Array.from(ev.touches || []).some(function (q) { return !svg.contains(q.target); }), E = ajenoEspera;
+    if (!hay) dedosFuera.clear();
+    if (ev.type !== 'touchstart' || !E || E.punta) return;
+    if (hay || !ptrs.has(E.ev.pointerId)) { diceAjeno(); return; }
+    olvidaEspera(); ajenos.delete(E.ev.pointerId); bajaPuntero(E.ev);      // no había ninguno fuera: ese toque sí cuenta
+  }
+  function bajaFuera(ev) {
+    if (ev.pointerType !== 'touch') return;
+    if (ev.isPrimary) soloEste();
+    dedosFuera.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, t: Date.now() });
+    ['touchend', 'touchcancel'].forEach(function (k) { ev.target.addEventListener(k, listaDeDedos, { passive: true }); });      // (también en el botón: si se repinta, el final solo le llega a él)
+    var id = ptrs.size === 1 ? ptrs.keys().next().value : null, q = id != null ? ptrs.get(id) : null, marco = !!drawing && !!drawing.abajo;
+    if (ev.isPrimary || !q || q.pen || Date.now() - q.t > 6000 || ajenos.has(id) || !pondriaAlgo()) return;
+    if (q.lejos && (drag || marco)) return;
+    ajenos.add(id);
+    if (tapPendiente) { clearTimeout(tapPendiente.timer); tapPendiente = null; toqueDedo = null; lastTap = null; avisaAjeno(false); return; }
+    var borro = !!drag && drag.borrados > 0; if (drag || marco) callado = { id: id, por: '' };
+    if (toqueDedo || finDedo || drag || marco) sueltaDedo(true);
+    if (borro) { callado = null; avisaAjeno(false); }      // (lo que borró ese toque volvió)
+  }
+  // lo mismo que dice F62 (quitaToque) cuando un toque no pone nada
+  function avisaAjeno(puso, por) {
+    por = por || OTRO_DEDO;
+    if (tool === 'count' || tool === 'place') { avisaNoConto(por); return; }
+    setHint((puso ? 'Ese toque no puso nada' : 'Ese toque no cuenta') + (drawing ? ': lo que llevabas sigue puesto' : '') + por);
+    // con un trazo de varios puntos el cartel es el de sus botones: ahí lo dice su renglón chico (cartelDice), hasta el próximo toque
+    if (drawing && drawing.mode === 'areachain') { trazoOjo = drawing; cartelLuego(); }
+    else ponAviso({ cls: 'ojo', t: 'Ese toque no cuenta', s: por.slice(3) });
+  }
+  var trazoOjo = null;
+  window.addEventListener('pointermove', function (ev) { var q = dedosFuera.get(ev.pointerId); if (q && Math.hypot(ev.clientX - q.x, ev.clientY - q.y) > 4) { q.x = ev.clientX; q.y = ev.clientY; q.t = Date.now(); } }, true);
+  window.addEventListener('pointerup', function (ev) { dedosFuera.delete(ev.pointerId); }, true);
+  window.addEventListener('pointercancel', function (ev) { var q = dedosFuera.get(ev.pointerId); if (q) q.corre = true; }, true);
+  ['touchstart', 'touchend', 'touchcancel'].forEach(function (k) { window.addEventListener(k, listaDeDedos, { capture: true, passive: true }); });
   // un cuadro que sale al tocar el plano espera a que se levante el dedo: si baja otro, era un pellizco y no se pregunta nada
   function alLevantar(f) { if (punteroDedo && ptrs.size === 1) alSoltar = f; else f(); }
   /* (D10, revisión del 23/12) EL SEGUNDO DEDO DEL PELLIZCO LLEGÓ TARDE. Entre el punto 1 y el 2 se acerca el plano con dos dedos; si
@@ -8001,7 +8416,7 @@
   svg.addEventListener('pointermove', function (ev) {
     if (lapizEspera) miraMano(ptrs.has(ev.pointerId) || undefined);      // (si se movió la mano, ahí está)
     if (palmas.has(ev.pointerId)) return;      // la palma, con el Pencil abajo
-    if (ptrs.has(ev.pointerId)) ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, t: Date.now(), pen: ev.pointerType === 'pen' });
+    var pA = ptrs.get(ev.pointerId); if (pA) ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, t: Date.now(), pen: ev.pointerType === 'pen', x0: pA.x0, y0: pA.y0, lejos: pA.lejos || Math.hypot(ev.clientX - pA.x0, ev.clientY - pA.y0) >= DEDO_QUIETO });
     // el dedo en espera se movió de verdad: era un toque/arrastre, se ejecuta ya
     if (tapPendiente && !pinch && Math.hypot(ev.clientX - tapPendiente.x, ev.clientY - tapPendiente.y) > 6) flushTap();
     if (pinch && ptrs.size === 2) {
@@ -8017,6 +8432,10 @@
       view.tx = mx - r.left - wx * z;
       view.ty = my - r.top - wy * z;
       applyView();
+      return;
+    }
+    if (ajenos.has(ev.pointerId)) {      // (F79) ese dedo no pone nada: su movimiento tampoco. (F81) Si va trazando, que se sepa
+      if (callado && callado.id === ev.pointerId && ptrs.has(callado.id) && ptrs.get(callado.id).lejos) { var porC = callado.por; callado = null; avisaAjeno(false, porC); }
       return;
     }
     var p = screenToWorld(ev.clientX, ev.clientY);
@@ -8035,17 +8454,21 @@
   var dragPend = null, dragRaf = 0;
   function endPointer(ev) {
     if (lapizEspera) miraMano(ptrs.has(ev.pointerId) || undefined);
+    if (ajenoEspera && ajenoEspera.ev.pointerId === ev.pointerId) diceAjeno();
+    ajenos.delete(ev.pointerId); if (callado && callado.id === ev.pointerId) callado = null;
     if (palmas.delete(ev.pointerId)) return;
-    flushTap();   // toque rápido (<90 ms): se ejecuta al levantar el dedo
+    flushTap();  // toque rápido (<90 ms): se ejecuta al levantar el dedo
     // el último movimiento pendiente se aplica antes de soltar
     if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; }
     if (drag && dragPend) { var qP = dragPend; dragPend = null; onDragMove(qP.p, qP.ev); }
     dragPend = null;
     ptrs.delete(ev.pointerId);
     /* (24/12/2026) contando, con la palma apoyada, cada toque del dedo es el segundo de un pellizco y no cuenta: no se decía nada, y el total se
-       quedaba corto. Si el segundo subió enseguida, sin moverse ni acercar, y el primero sigue abajo, era un toque: se dice que no contó. */
-    if (pinch && pinch.quien === ev.pointerId && !pinch.dicho && ptrs.size === 1 && (tool === 'count' || tool === 'place') && Date.now() - pinch.t < 400 && Math.hypot(ev.clientX - pinch.x, ev.clientY - pinch.y) < 10 && Math.abs(view.z / pinch.view.z - 1) < 0.03)
-      avisaNoConto(' · hay otro dedo, o la mano, en la pantalla');
+       quedaba corto. Si uno de los dos subió enseguida, sin que el segundo se moviera ni se acercara nada, era un toque: se dice que no contó. Y contando
+       con los dos pulgares, si se montan, sube antes el primero: se perdían los dos, callados (`dos`: ninguno había puesto nada). */
+    var qS = pinch && (pinch.quien === ev.pointerId ? { x: ev.clientX, y: ev.clientY } : ptrs.get(pinch.quien));
+    if (qS && !pinch.dicho && ptrs.size === 1 && (tool === 'count' || tool === 'place') && Date.now() - pinch.t < 400 && Math.hypot(qS.x - pinch.x, qS.y - pinch.y) < 10 && Math.abs(view.z / pinch.view.z - 1) < 0.03)
+      avisaNoConto(pinch.dos ? ' · cayeron a la vez: toca uno después del otro' : ' · hay otro dedo, o la mano, en la pantalla', pinch.dos);
     if (ptrs.size < 2) pinch = null;
     if (drawing && drawing.mode === 'parte' && drawing.abajo) parteUp(ev);
     if (drawing && drawing.mode === 'zona' && drawing.abajo) zonaUp(ev);
@@ -8067,7 +8490,7 @@
   // gesto, igual se limpia — y al volver a la app no quedan dedos fantasma
   window.addEventListener('pointerup', function (ev) { ptrs.delete(ev.pointerId); if (ptrs.size < 2) pinch = null; });
   window.addEventListener('pointercancel', function (ev) { ptrs.delete(ev.pointerId); if (ptrs.size < 2) pinch = null; });
-  document.addEventListener('visibilitychange', function () { ptrs.clear(); palmas.clear(); pinch = null; drag = null; if (lapizEspera) { clearTimeout(lapizEspera.timer); lapizEspera = null; } if (tapPendiente) { clearTimeout(tapPendiente.timer); tapPendiente = null; } });
+  document.addEventListener('visibilitychange', function () { ptrs.clear(); palmas.clear(); dedosFuera.clear(); ajenos.clear(); olvidaEspera(); callado = null; pinch = null; drag = null; if (lapizEspera) { clearTimeout(lapizEspera.timer); lapizEspera = null; } if (tapPendiente) { clearTimeout(tapPendiente.timer); tapPendiente = null; } });
   svg.addEventListener('contextmenu', function (ev) {
     ev.preventDefault();
     if (drawing && drawing.mode === 'wallchain') finishWallChain();
@@ -8159,7 +8582,7 @@
        Medir, Cota y Calibrar, tocar ENCIMA de la marca verde (la punta de una medida, una esquina, un centro)
        arranca o termina la medida EXACTA en ese punto. Antes el imán solo se pegaba a 4 px y, en Medir, tocar
        la punta de una medida vieja la seleccionaba. Con los imanes apagados todo sigue como antes. */
-    var pVerde = midiendo() ? puntoVerdeTocado(rawP, ev) || !drawing && finalReciente(rawP, ev) || null : null;      // (D10) también con Recorrido y Área
+    var pVerde = midiendo() ? puntoVerdeTocado(rawP, ev) || !drawing && (finalReciente(rawP, ev) || puntaConLapiz(rawP, ev)) || null : null;      // (D10) también con Recorrido y Área
     if (pVerde) p = pVerde;
     if (drawing && drawing.mode === 'mover') return moverDown(rawP);
     if (buscaCogiendo) return buscaCogeDelPlano(rawP);   // «Coger del plano»: el toque es para la búsqueda
@@ -8272,6 +8695,22 @@
     var P = e.pts || [[e.x1, e.y1], [e.x2, e.y2]], f = P[P.length - 1], o = P[P.length - 2], z = view.z || 1;
     var lim = Math.max(12, Math.min(24, Math.hypot(f[0] - o[0], f[1] - o[1]) * z / 2));
     return Math.hypot(p[0] - f[0], p[1] - f[1]) * z <= lim || clicAntes && clicAntes.fin && clicAntes.z === clicUlt.z && Math.hypot(clicUlt.px - clicAntes.px, clicUlt.py - clicAntes.py) * z <= lim ? [f[0], f[1]] : null;
+  }
+  /* (F79, 24/12/2026) EMPEZAR A MEDIR PEGADO A LA PUNTA DE OTRA, CON EL PENCIL. El punto verde lo coge a 7 px y el dedo a 12; entre los dos, el
+     Pencil caía en la raya de la medida vieja y la escogía en vez de poner el punto. Ahí hace como el dedo: mide desde esa punta, exacta. Si
+     tocó su número, la escoge. Es solo para el primer punto y sobre una medida: en lo demás el Pencil sigue siendo así de fino. */
+  function puntaConLapiz(p, ev) {
+    var h = imanesOn && ev && ev.pointerType === 'pen' ? hitTest(p) : null, e = h && esMedida(h) && entityOf(h), z = view.z || 1, mejor = null, d0 = 14; if (!e || enSuNumero(h.kind, e, p)) return null;
+    (e.pts || [[e.x1, e.y1], [e.x2, e.y2]]).forEach(function (q) { var d = Math.hypot(p[0] - q[0], p[1] - q[1]) * z; if (d < d0) { d0 = d; mejor = [q[0], q[1]]; } });
+    return mejor;
+  }
+  // ¿cae en el número de esa medida? (su cajita, tal como se pinta)
+  function enSuNumero(kind, e, p) {
+    if (kind === 'area') { var a = e.showLabel && e.numCaja ? cajaNumArea(e) : null; return !!a && Math.abs(p[0] - a.x) <= a.hw && Math.abs(p[1] - a.y) <= a.hh; }
+    var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1) || 1e-6, n = String(fmtFtIn(L)).length, f = fmtCota(e) || {}, s = f.size || (e.meas ? tamMedida(L, n) : 7), o = e.off == null ? 14 : e.off;
+    var c = e.meas && !f.size ? { x: (e.x1 + e.x2) / 2 - (e.y2 - e.y1) / L * o, y: (e.y1 + e.y2) / 2 + (e.x2 - e.x1) / L * o, hw: (n * 0.62 + 0.7) * s / 2, hh: s * 0.775, ang: 0 } : cajaNumCota(Object.assign({}, e, { size: s }));
+    if (!c) return false;
+    var g = c.ang * Math.PI / 180, x = p[0] - c.x, y = p[1] - c.y; return Math.abs(x * Math.cos(g) + y * Math.sin(g)) <= c.hw && Math.abs(y * Math.cos(g) - x * Math.sin(g)) <= c.hh;
   }
   function onToolMove(p, ev) {
     if (drawing && drawing.mode === 'mover') { moverPreview(p); return; }
@@ -9186,13 +9625,29 @@
   /* (24/12/2026, tercera ronda) la hoja o la obra cambió a medio arrastre: lo que se llevaba no es de esta. Al soltar metía en su Ctrl+Z la foto de
      la otra, y deshacer cambiaba el dibujo de una por el de la otra. Lo hecho hasta ahí ya va guardado en su hoja. */
   function arrastreAjeno() { if (drag && drag.mode !== 'pan') drag.ajeno = true; }
+  /* (F69, 24/12/2026) LAS MARCAS DEL CEREBRO QUE ENTRAN A MEDIO ARRASTRE. El paso de un arrastre es la foto de cuando empezó: si entre tanto entró
+     otra cosa (terminó una pasada del cerebro), Ctrl+Z volvía a esa foto y se la llevaba también. Ahora el paso es como está todo ahora, con
+     las piezas que ya había como estaban al empezar: se va solo el arrastre. Y el paso de lo que entró, que tiene la pieza a medio camino, se
+     queda con ella en su sitio, para que el segundo Ctrl+Z quite las marcas y nada más. drag.otros = los pasos que entraron (pushUndo). */
+  function sinElArrastre(d, s) {
+    var a = JSON.parse(d.snap), o = JSON.parse(s);
+    DIBUJADO.concat('openings').forEach(function (k) {
+      var A = {}, ya = {}, L = a[k] || []; if (!L.length) return; L.forEach(function (e) { A[e.id] = e; });
+      o[k] = (o[k] || []).map(function (e) { ya[e.id] = 1; return A[e.id] || e; });
+      L.forEach(function (e, i) { if (!ya[e.id]) o[k].splice(Math.min(i, o[k].length), 0, e); });
+    });
+    return JSON.stringify(o);
+  }
+  function limpiaPasosDe(d) { if (d.otros && d.snap) undoStack.forEach(function (s, i) { if (d.otros.indexOf(s) >= 0) undoStack[i] = sinElArrastre(d, s); }); }
+  function pasoDeArrastre() { pushUndo(drag.otros ? sinElArrastre(drag, snapshot()) : drag.snap); }
   function onDragEnd() {
     setTimeout(pintaFlot, 0);   // el arrastre la escondía: vuelve donde quedó la pieza
     if (drag.ajeno) { drag = null; G.prev.innerHTML = ''; return; }
-    if (drag.dedo && drag.moved && !drag.calce && snapshot() === drag.snap) drag.moved = false;      // (F59) fue y volvió: no hay nada que deshacer
+    limpiaPasosDe(drag);
+    if (drag.dedo && drag.moved && !drag.calce && snapshot() === (drag.otros ? sinElArrastre(drag, snapshot()) : drag.snap)) drag.moved = false;      // (F59) fue y volvió: no hay nada que deshacer
     if (drag.mode === 'ink') { inkEnd(); drag = null; return; }
     if (drag.mode === 'parte') { drag = null; pintaParte(); return; }
-    if (drag.mode === 'erase') { if (drag.borrados) { pushUndo(drag.snap); refresh(); setHint('🧽 ' + drag.borrados + ' trazo(s) borrados · Ctrl+Z los devuelve'); } drag = null; return; }
+    if (drag.mode === 'erase') { if (drag.borrados) { pasoDeArrastre(); refresh(); setHint('🧽 ' + drag.borrados + ' trazo(s) borrados · Ctrl+Z los devuelve'); } drag = null; return; }
     if (drag.mode === 'marquee') {
       G.prev.innerHTML = '';
       if (drag.cur && Math.hypot(drag.cur[0] - drag.start[0], drag.cur[1] - drag.start[1]) > marcoMin()) {
@@ -9209,7 +9664,7 @@
       return;
     }
     if (drag.mode === 'rotate' && drag.moved) {
-      pushUndo(drag.snap);
+      pasoDeArrastre();
       // el circulito vuelve a su sitio sobre la caja ya girada
       drag.hx = null; renderSel();
       refreshCounts(); showProps();
@@ -9221,7 +9676,7 @@
         setHint('🧲 Calzada — ' + fmtFtIn(drag.calce.solape) + ' de pared en común. Ahora 🧲 Soldar une las dos en una sola.');
         refresh();
       }
-      pushUndo(drag.snap);
+      pasoDeArrastre();
       acomoda(drag.refs, corridaDe(drag.items[0].orig, drag.items[0].e));
       refreshCounts();
     }
@@ -9246,11 +9701,11 @@
         });
         if (fueraE) { cambioE = true; setHint(fueraE + ' abertura(s) ya no cabían en la pared acortada: se quitaron'); }
       }
-      if (cambioE) { pushUndo(drag.snap); drag = null; refresh(); if (gE.len >= 2) preguntaEstirada(wE); return; }
+      if (cambioE) { pasoDeArrastre(); drag = null; refresh(); if (gE.len >= 2) preguntaEstirada(wE); return; }
     }
     if (drag.mode === 'move' && drag.kind === 'symbol' && drag.moved) renderSymbols();   // la capa completa, una vez, al soltar
     if ((drag.mode === 'move' || drag.mode === 'endpoint' || drag.mode === 'openJamb' || drag.mode === 'dimEnd' || drag.mode === 'wireEnd' || drag.mode === 'wireBul' || drag.mode === 'symResize' || drag.mode === 'areaVtx' || drag.mode === 'areaBul') && drag.moved) {
-      pushUndo(drag.snap);
+      pasoDeArrastre();
       if (drag.mode === 'move') { if (drag.kind !== 'leader') acomoda([{ kind: drag.kind, id: drag.e.id }], corridaDe(drag.orig, drag.e)); }      // (de una nota solo se corre el texto: la punta sigue en lo que señala)
       else if (/^(endpoint|dimEnd|wireEnd|areaVtx)$/.test(drag.mode)) preguntaEstirada(drag.wall || drag.dim || drag.wire || drag.e);
       refreshCounts(); showProps();
@@ -9768,10 +10223,19 @@
 
   /* ---------------- propiedades ---------------- */
   /* --- portapapeles interno: Ctrl+C copia, Ctrl+V pega en el cursor, Ctrl+D duplica --- */
-  function copySel() {
+  /* (V1, 24/12/2026) UNA VIEJA A LA QUE LE FALTA EL NÚMERO, O LO REPITE, SE PONE AL DÍA AL COPIARLA, ella también: la copia iba con un número puesto por la
+     app, la original se quedaba sin él, y al ponerla al día se le daba otro: un breaker de más. Así las dos llevan el mismo.
+     `luego`: '' = Ctrl+C, y se dice aquí · 'pega' = se pega en el acto, en el mismo Ctrl+Z (duplicar, «Copiar desde») · 'serie' = el paso ya está
+     (repetir). Devuelve si metió el paso de Ctrl+Z */
+  function copySel(luego) {
     var refs = selGroup ? selGroup : (sel ? [sel] : null);
-    if (!refs) return;
-    var items = [], xs = [], ys = [];
+    if (!refs) return false;
+    var items = [], xs = [], ys = [], viejas = 0, paso = false, alDia = [];
+    if (obraVieja) refs.forEach(function (r) {
+      var o = r.kind === 'area' && entityOf(r); if (!o || !numsMal(o)) return;
+      if (!paso && luego !== 'serie') { pushUndo(); paso = true; }
+      alDia.push(ponAlDiaSola(o));
+    });
     var wallIds = {};
     refs.forEach(function (r) {
       var e = entityOf(r);
@@ -9780,6 +10244,7 @@
       // se pegarían DOS puertas en el mismo hueco
       if (r.kind === 'opening') return;
       items.push({ kind: r.kind, data: JSON.parse(JSON.stringify(e)) });
+      if (r.kind === 'area' && ponAlDiaSola(items[items.length - 1].data)) viejas++;      // (F67) la copia de una corrida vieja va al día, como lo nuevo; la original no se toca
       if (r.kind === 'wall') {
         /* (S10, 22/12/2026) el dato del grueso va por el id de la pared (e.f38 de su capa), y la copia lleva otro id:
            se le pone a la copia en la pared misma, para que la IA mida su cuarto como el original, también en otra hoja */
@@ -9796,16 +10261,23 @@
     state.openings.forEach(function (o) {
       if (wallIds[o.wallId]) items.push({ kind: 'opening', data: JSON.parse(JSON.stringify(o)) });
     });
-    if (!items.length) return;
+    if (!items.length) return paso;
     clipboard = {
       items: items,
       ref: [Math.min.apply(null, xs), Math.min.apply(null, ys)],
       hoja: state.sheets && state.sheets[state.curSheet], fondo: fondoDePaso(state.bg, senaDeFondo(state.bg)),      // (F52) sobre qué se copió: piesDePegado
       obra: state.project && state.project.id, ult: marcaMasNueva(state),      // (F60) para encontrar la original al pegar, y saber si se corrigió después: originalesDeCopia
+      viejas: viejas,      // (F67) cuántas no son iguales a su original: se dice al pegar
       gen: genProyecto, cats: catsAlCopiar(items)      // (F71) de qué obra es, y la categoría entera de cada marca: catsAlPegar
     };
     if (zonasProy().length) zonasAlCopiar(clipboard);      // (N5) el recuadro que va entero, y de qué zona era cada línea
     setHint('✔ ' + items.length + ' elemento(s) copiados — Ctrl+V pega donde esté el cursor');
+    if (alDia.length) {
+      alDia = { t: alDia.length === 1 ? 'La original quedó al día, para que la copia lleve su mismo número' : 'Las ' + alDia.length + ' originales quedaron al día, para que las copias lleven sus mismos números', s: cortaLista(alDia) };
+      if (luego) clipboard.alDia = alDia;      // (lo dice pasteClip, con lo demás)
+      else { ultimoPushT = 0; refresh(); setHint('⚠ ' + alDia.t + ': ' + alDia.s + ' · Ctrl+Z lo deshace'); if (!drawing) ponAviso({ cls: 'ojo', largo: 1, t: alDia.t, s: alDia.s + ' · Ctrl+Z lo deshace', dura: 9000 }); }
+    }
+    return paso;
   }
   /* (cierre de F52) LO PEGADO Y SUS PIES. d = la copia; `mismo` = se pega en la misma hoja, con el mismo plano que había al copiar.
      · Si al copiarlo todavía no tenía pies (estaba en un plano sin escala), toma los que le tocan en el plano de esta hoja.
@@ -9926,6 +10398,29 @@
     if (si) return { cls: 'bien', t: 'Pegado ya corregido: ' + si.d, s: 'cuando la copiaste medía ' + si.q };
     if (sueltas.length > 1 || sueltas.some(function (q) { return q.kind === 'leader' || q.kind === 'ink'; })) return { cls: 'bien', t: 'Pegado ya corregido: ' + diceSueltas(sueltas), s: '' };
     return ida ? { cls: 'ojo', t: 'Ojo: la copia lleva ' + ida.d, s: 'así medía al copiarla, y después cambió la escala de ' + O.nom + '. Mídela' } : null;
+  }
+  /* (F80, 24/12/2026) COPIADA SIN ESCALA Y PEGADA DONDE NO HAY PLANO. Se copia en una hoja sin escala, se le pone la escala a la original y se pega en
+     una hoja en blanco, en otra obra en blanco o después de quitar el plano: ahí no hay de qué tomar los pies, y sale con los de antes. No
+     decía nada. Ahora dice los dos números, como cuando la otra hoja tiene escala. Solo habla si la original ya tiene pies y no mide lo mismo.
+     En otra obra la original ya no está: se mira lo que medía al salir de la suya (mideAlSalir). */
+  function avisoSinEscala(O, refs) {
+    if (state.bg) return null;
+    var its = clipboard.items.filter(function (it) { return it.kind !== 'opening'; }), S = clipboard.salio, no = null;
+    refs.forEach(function (r, i) {
+      var it = its[i], d = entityOf(r), L = largoDeCopia(it.kind, d), q = O ? mideOriginal(O, it) : S && S[it.kind + it.data.id], dif;
+      if (!(L > 0) || !q || !sinPies(d) || conPiesAlCopiar(it.data.plano)) return;
+      dif = Math.abs(L - q.L); if (dif < 0.15 || dif < 0.005 * L) return;
+      if (!no || dif > no.dif) no = { dif: dif, d: mideDeCopia(it.kind, d), q: q.t };
+    });
+    return no && { cls: 'ojo', t: 'Ojo: la copia mide ' + no.d, s: 'la original mide ahora ' + no.q + ': se le puso la escala después de copiarla, y aquí no hay ninguna. Para que salga como está ahora, cópiala otra vez' };
+  }
+  // lo que mide hoy la original de `it`, si ya tiene pies: { L, t }
+  function mideOriginal(O, it) { var q = O.de(it), L = q && !sinPiesAlla(q, O) ? largoDeCopia(it.kind, q) : 0; return L > 0 ? { L: L, t: mideDeCopia(it.kind, q) } : null; }
+  // va a entrar otra obra: lo que miden ahora las originales de lo copiado sin escala (restoreProject)
+  function mideAlSalir() {
+    if (!clipboard || !clipboard.items.some(function (it) { return it.kind !== 'opening' && !conPiesAlCopiar(it.data.plano); })) return;
+    var O = originalesDeCopia(), S = {}; if (!O) return;
+    clipboard.items.forEach(function (it) { var q = it.kind !== 'opening' && mideOriginal(O, it); if (q) S[it.kind + it.data.id] = q; }); clipboard.salio = S;
   }
   // «las 4 marcas van ×2 de separadas, como están ahora las originales» (una nota o un trazo solos cambian de tamaño). L: [{ kind, k: por cuánto }…]
   function diceSueltas(L) {
@@ -10133,6 +10628,7 @@
         state.areas.push(d); newRefs.push({ kind: 'area', id: d.id });
       }
     });
+    tiradasDeCopia(newRefs);      // (F82)
     // (repaso de F52) con Ctrl+V se pone donde se señala; duplicar, repetir y «Copiar desde» cuentan desde el original, y se quedan con él
     if (forceOffset == null) acomoda(newRefs, mismo ? Math.hypot(dx, dy) : Infinity, true);
     var nZ = zonasAlPegar(clipboard, dx, dy, newRefs, K);     // (N5)
@@ -10140,8 +10636,11 @@
     selGroup = newRefs.length > 1 ? newRefs : null;
     if (newRefs.length === 1) sel = newRefs[0];
     refresh();
-    try { av = O && avisoDePegado(O, K, newRefs); } catch (eA) { }
-    var conZ = nZ + (nZ === 1 ? ' recuadro de zona' : ' recuadros de zona') + ' · Ctrl+Z lo quita todo', deC = avisoDeOtraObra(CT, cktAntes), frases = deC ? deC.D : [];
+    try { av = O && avisoDePegado(O, K, newRefs); if (forceOffset == null && !(av && av.cls === 'ojo')) av = avisoSinEscala(O, newRefs) || av; } catch (eA) { }
+    var conZ = nZ + (nZ === 1 ? ' recuadro de zona' : ' recuadros de zona') + ' · Ctrl+Z lo quita todo', deC = avisoDeOtraObra(CT, cktAntes), frases;
+    if (clipboard.viejas) { deC = deC || { cls: 'bien', D: [] }; deC.D.push({ p: 3, t: clipboard.viejas === 1 ? 'la corrida pegada va al día; la original, de antes del 15/09, sigue como estaba' : 'las ' + clipboard.viejas + ' corridas pegadas van al día; las originales, de antes del 15/09, siguen como estaban' }); }      // (F67)
+    if (clipboard.alDia) { deC = deC || { cls: 'ojo', D: [] }; deC.cls = 'ojo'; deC.D.unshift({ p: 1, t: clipboard.alDia.t + ': ' + clipboard.alDia.s }); delete clipboard.alDia; }      // (V1) una vez
+    frases = deC ? deC.D : [];
     if (av) av = avisoQueCabe(av.cls === 'ojo' || !deC ? av.cls : deC.cls, av.t, (av.s ? [{ p: 1, t: av.s }] : []).concat(frases));
     else if (deC) av = avisoQueCabe(deC.cls, frases[0].t.charAt(0).toUpperCase() + frases[0].t.slice(1), frases.slice(1));
     /* (F60) en el cartel y en la barra. Con un trazo a medias, solo en la barra: el aviso ocupaba el cartel seis segundos, y ahí están «Terminar» y
@@ -10427,7 +10926,7 @@
     var selAntes = { sel: sel, grupo: selGroup };
     // copySel usa la seleccion actual: se fija a los refs pedidos
     selGroup = refs.length > 1 ? refs.slice() : null; sel = refs.length === 1 ? refs[0] : null;
-    copySel();
+    copySel('serie');
     var todos = refs.slice();
     for (var i = 1; i <= n; i++) {
       pasteClip(null, [+(dx * i).toFixed(2), +(dy * i).toFixed(2)], true);
@@ -10498,10 +10997,11 @@
       var nuevo = offsetArea(e, neg ? -d : d);
       if (!nuevo) { uiAlert('No se puede hacer ese offset: la figura se daría la vuelta a esa distancia.'); return; }
       pushUndo();
-      state.areas.push(nuevo);
+      var vj = numsMal(e) ? ponAlDiaSola(e) : ''; if (vj) nuevo.circ = JSON.parse(JSON.stringify(e.circ));      // (V1) la original primero: las dos llevan el mismo número
+      state.areas.push(nuevo); tiradasDeCopia([{ kind: 'area', id: nuevo.id }]); ponAlDiaSola(nuevo);      // (F82)
       sel = { kind: 'area', id: nuevo.id }; selGroup = null;
       refresh();
-      setHint('↔ Offset de ' + fmtFtIn(d) + ' creado — queda seleccionado (cámbiale el tipo de línea si es un setback)');
+      setHint('↔ Offset de ' + fmtFtIn(d) + ' creado — queda seleccionado (cámbiale el tipo de línea si es un setback)'); diceSola(vj);
     });
   }
   function botonesCad(esArea) {
@@ -10561,13 +11061,13 @@
     // COPIA: se pega con el desplazamiento exacto y se queda esperando otro destino
     var selAntes = { sel: sel, grupo: selGroup };
     selGroup = d.refs.length > 1 ? d.refs.slice() : null; sel = d.refs.length === 1 ? d.refs[0] : null;
-    copySel();
-    pasteClip(null, [dx, dy]);
+    var paso = copySel('pega'), aD = clipboard && clipboard.alDia;
+    pasteClip(null, [dx, dy], paso);
     if (!tecleado) acomoda(selRefs(), Math.hypot(dx, dy), true);
     d.copias++;
     // la selección vuelve al ORIGINAL para que la próxima copia salga de ahí
     sel = selAntes.sel; selGroup = selAntes.grupo; renderSel(); showProps();
-    setHint('⧉ Copia ' + d.copias + ' a ' + fmtFtIn(Math.hypot(dx, dy)) + ' · clic para otra copia desde la misma base · Esc termina');
+    setHint((aD ? '⚠ ' + aD.t + ': ' + aD.s + ' · ' : '') + '⧉ Copia ' + d.copias + ' a ' + fmtFtIn(Math.hypot(dx, dy)) + ' · clic para otra copia desde la misma base · Esc termina');
   }
   function moverPreview(p) {
     var d = drawing; if (!d || !d.base) return;
@@ -11478,10 +11978,18 @@
       html += '<div class="muted small">Doble clic sobre la nota también la edita. Arrastra la nota para moverla; la flecha se queda en su punto.</div>';
       html += '<button class="danger" id="prDelete">' + ICO.svg('papelera') + ' Borrar</button>';
     } else if (sel.kind === 'area') {
+      var vE = e.tirada ? comoSeCobra(state.areas)[state.areas.indexOf(e)] : e;      // (F82) lo que se cobra de este pedazo
       if (e.open && e.circ) {
         var c = e.circ;
-        var tpP = tipoCorrida(c), nCk = Math.max(1, +c.ckts || 1);
-        html += '<div><b>⚡ ' + esc(TIPO_CORRIDA_NOM[tpP]) + ' · ckt ' + esc(rotuloNums(c)) + '</b> · trazo ' + fmtFtIn(perimDe(e)) + ' + drop ' + (c.drop || 0) + '\' = <b>' + fmtFtIn(largoHomerun(e)) + '</b> de ' + esc(c.cable || '') + '</div>';
+        var tpP = tipoCorrida(c), nCk = Math.max(1, +c.ckts || 1), nBrk = nCk;
+        // (F67) una corrida vieja, en una obra que todavía no se puso al día: se enseña lo que se cuenta hoy
+        var vieC = !!obraVieja && corridaVieja(e), sinMod = vieC && esTuboCirc(c) && !c.ckts;
+        if (vieC) {
+          nBrk = Math.max(1, numsCirc(c).filter(function (n, i, L) { return n > 0 && L.indexOf(n) === i; }).length);
+          html += '<div class="viejaProp"><b>⚠ ' + (sinMod ? 'Es de antes del 15/09 y no trae todos sus datos' : 'Le falta un número de circuito, o lo repite') + '.</b> Se cuenta como estaba guardada. Si le cambias algo aquí, se pone al día ella sola.' +
+            '<button type="button" id="prCircAlDia" title="Solo esta corrida. Ctrl+Z lo deshace">Poner al día solo esta</button></div>';
+        }
+        html += '<div><b>⚡ ' + esc(TIPO_CORRIDA_NOM[tpP]) + ' · ckt ' + esc(rotuloNums(c)) + '</b> · trazo ' + fmtFtIn(perimDe(e)) + (vE.primero ? '' : ' + drop ' + (c.drop || 0) + '\'') + ' = <b>' + fmtFtIn(largoHomerun(vE)) + '</b> de ' + esc(c.cable || '') + '</div>' + pedazosHtml(e);
         html += '<div class="row"><label>Tipo</label><select id="prCircTipo" title="Homerun y feeder abren circuito nuevo; el ckt derivado es OTRO TRAMO del mismo circuito — no pide otro breaker">' +
           TIPO_CORRIDA.map(function (o) { return '<option value="' + o[0] + '"' + (tpP === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>';
         html += '<div class="row"><label>Panel</label><input id="prCircPanel" value="' + esc(c.panel || '') + '" placeholder="MSP, A, B…"></div>';
@@ -11501,7 +12009,8 @@
           }).join('') +
           '<button id="prCircSig" class="small" title="Pasar al siguiente circuito libre de ese panel, mirando todas las hojas">› sig.</button></span></div>';
         html += '<div class="row"><label>Cuarto / carga</label><input id="prCircDesc" value="' + esc(c.desc || '') + '" placeholder="Master bedroom, Range, A/C…"></div>';
-        html += filasCircuitoNEC(c);
+        // (F67) sin sus datos no hay tubo que calcular: solo lo que dice su cable
+        html += sinMod ? '<div class="row"><label>Cable</label><span>' + esc(c.cable || '') + '</span></div>' : filasCircuitoNEC(c);
         html += '<div class="row"><label>Breaker</label><select id="prCircAmps">' + BREAKERS.map(function (am) {
           return '<option value="' + am + '"' + (+c.amps === am ? ' selected' : '') + '>' + am + ' A</option>';
         }).join('') + '</select></div>';
@@ -11521,18 +12030,18 @@
         if (esTubo(c.cable) && !esTuboCirc(c)) {
           html += '<div class="row"><label>Hilos (sin tierra)</label><input id="prCircHilos" type="number" min="1" max="6" step="1" value="' + hilosDe(c) + '" title="Conductores de fase/neutro dentro del tubo; la tierra se suma sola"></div>';
         }
-        html += '<div class="muted small">Material: ' + partidasHomerun(e).map(function (q) { return esc(q.item) + ' ' + (q.n ? q.n + ' pz' : Math.ceil(q.ft / 12) + ' ft'); }).join(' · ') + '. El drop se suma al trazo.' +
-          (whipsLT(c) ? ' El liquidtight es el whip de ' + whipsLT(c) + ' desconectivo(s): 6 ft cada uno, con sus conductores y conectores.' : '') +
+        html += '<div class="muted small">Material: ' + partidasHomerun(vE).map(function (q) { return esc(q.item) + ' ' + (q.n ? q.n + ' pz' : pieEntero(q.ft) + ' ft'); }).join(' · ') + '.' + (vE.primero ? '' : ' El drop se suma al trazo.') +
+          (whipsLT(vE.circ) ? ' El liquidtight es el whip de ' + whipsLT(c) + ' desconectivo(s): 6 ft cada uno, con sus conductores y conectores.' : '') +
           (c.spare
             ? ' Los ckt <b>' + esc(rotuloNums(c)) + '</b> van en <b>spares que ya están en el panel</b>: se cuentan como circuitos pero NO se compra breaker.'
-            : ' Los ckt <b>' + esc(rotuloNums(c)) + '</b> piden <b>' + nCk + ' breaker' + (nCk === 1 ? '' : 's') + '</b> de ' + (c.amps || '?') + ' A. ') +
+            : ' Los ckt <b>' + esc(rotuloNums(c)) + '</b> piden <b>' + nBrk + ' breaker' + (nBrk === 1 ? '' : 's') + '</b> de ' + (c.amps || '?') + ' A. ') +
           'Otro tramo con estos mismos números NO suma más breakers: es el mismo circuito.</div>';
       } else if (esRuta(e) || (e.open && e.ruta)) {
         var r = e.ruta, tR = rutaTipo(r.tipo);
         html += '<div><b>Ruta' + (tR ? ' · ' + esc(tR.nom) : ' sin tipo') + '</b> · trazo ' + fmtFtIn(perimDe(e)) +
-          ((+r.drop) > 0 ? ' + drop ' + (+r.drop) + '\'' : '') +
+          ((+vE.ruta.drop) > 0 ? ' + drop ' + (+r.drop) + '\'' : '') +
           ((+r.mult) > 1 ? ' × ' + (+r.mult) : '') +
-          ' = <b>' + Math.ceil(largoRuta(e) / 12) + ' ft</b>' + (tR ? ' <span class="muted small">' + esc(tR.codigo) + '</span>' : '') + '</div>';
+          ' = <b>' + pieEntero(largoRuta(vE)) + ' ft</b>' + (tR ? ' <span class="muted small">' + esc(tR.codigo) + '</span>' : '') + '</div>' + pedazosHtml(e);
         html += '<div class="row"><label>Tipo</label><select id="prRutaTipo" style="flex:1">' +
           '<option value=""' + (r.tipo ? '' : ' selected') + '>— sin tipo (no entra al total) —</option>' +
           ['feeder', 'branch', 'otro'].map(function (g) {
@@ -11546,7 +12055,7 @@
         html += '<div class="row"><label>Drop (ft)</label><input id="prRutaDrop" type="number" min="0" step="1" value="' + (+r.drop || 0) + '" title="Lo que baja del techo o sube a la caja, en pies. Se suma al trazo: (largo + drop) × unidades, igual que tu Excel"></div>';
         html += '<div class="row"><label>× Unidades</label><input id="prRutaMult" type="number" min="1" step="1" value="' + Math.max(1, (+r.mult) || 1) + '" title="El mismo recorrido repetido: 3 pisos iguales = 3. Como el # of Units del Excel"></div>';
         html += filasRutaNEC(e);
-        html += '<div class="muted small">' + (tR ? 'Va al takeoff como <b>' + esc(tR.nom) + '</b>, ' + Math.ceil(largoRuta(e) / 12) + ' ft, partida ' + esc(tR.codigo) + '.' : 'Sin tipo no entra al takeoff: elígelo arriba.') +
+        html += '<div class="muted small">' + (tR ? 'Va al takeoff como <b>' + esc(tR.nom) + '</b>, ' + pieEntero(largoRuta(vE)) + ' ft, partida ' + esc(tR.codigo) + '.' : 'Sin tipo no entra al takeoff: elígelo arriba.') +
           (sinPies(e) ? ' <b>' + (state.bg ? 'Este plano no está calibrado' : 'Se dibujó sobre un plano sin escala') + '</b>: los pies son los del dibujo, no los de la obra.' : '') + '</div>';
       } else if (esAreaMedida(e)) {
         // (D10) hecho con Medir: lo que mide, y su número. Lo demás es lo de cualquier línea o superficie
@@ -11626,7 +12135,8 @@
         var trm = +e.tramo || LINE_STYLES[e.lineStyle].pieza;
         html += '<div class="row" title="Largo de cada luminaria: lo medido se pasa a tramos enteros de este largo"><label>Tramo</label><select id="prTramo">' +
           [2, 4, 8].map(function (t) { return '<option value="' + t + '"' + (trm === t ? ' selected' : '') + '>' + t + ' ft por luminaria</option>'; }).join('') + '</select></div>';
-        html += '<div class="muted small">' + fmtFtIn(perimDe(e)) + ' medidos → ' + Math.ceil(perimDe(e) / 12 / trm) + ' luminaria(s) de ' + trm + ' ft al takeoff</div>';
+        var jE = e.tirada ? comoSeCobra(state.areas).filter(function (q) { return q.junta === vE.junta; }) : [e], LE = jE.reduce(function (s, q) { return s + perimDe(q); }, 0);
+        html += '<div class="muted small">' + fmtFtIn(LE) + ' medidos' + (jE.length > 1 ? ' en ' + jE.length + ' pedazos que se tocan' : '') + ' → ' + luminariasDe(LE, trm) + ' luminaria(s) de ' + trm + ' ft al takeoff</div>';
       }
       if (e.lineStyle === 'ledstrip' || e.lineStyle === 'ledlinear') {
         html += '<div class="row"><label>Rótulo LED</label><select id="prLedRot">' +
@@ -12013,13 +12523,23 @@
     // circuito / homerun
     function circSet(campo, v, num) {
       var et = findSel(); if (!et || !et.circ) return;
-      pushUndo(); et.circ[campo] = num ? (parseFloat(v) || 0) : v; recuerdaCirc(et.circ); refresh();
+      pushUndo(); var vj = ponAlDiaSola(et), H = otrosPedazos(et), era = clavePanelDe(et.circ);
+      et.circ[campo] = num ? (parseFloat(v) || 0) : v; if (campo === 'drop') delete et.circ.sinDrop; recuerdaCirc(et.circ);
+      var dice = campo === 'desc' ? '' : aSusPedazos(et, H, campo === 'panel' && era && era !== clavePanelDe(et.circ)); refresh(); dicePedazos(dice); diceSola(vj);
     }
     // los campos del sistema/tubo pasan por el NEC y repintan Propiedades (cambian las opciones)
     function circNEC(campo, v) {
       var et = findSel(); if (!et || !et.circ) return;
-      pushUndo(); aplicaCambioNEC(et.circ, campo, v); recuerdaCirc(et.circ); refresh(); showProps();
+      var hint = function () { return $('#hint').textContent; }, h0 = hint(), h1;
+      pushUndo(); var vj = ponAlDiaSola(et), H = otrosPedazos(et); aplicaCambioNEC(et.circ, campo, v); h1 = hint(); recuerdaCirc(et.circ);
+      var dice = aSusPedazos(et, H); refresh(); showProps(); dicePedazos(dice, h1 !== h0 ? ' · ' + h1 : ''); diceSola(vj);      // (h1: el tope de circuitos del NEC)
     }
+    on('prSeparar', 'click', separaPedazo);      // (F82)
+    // (F67) solo esta, sin cambiarle nada más
+    on('prCircAlDia', 'click', function () {
+      var et = findSel(); if (!et || !et.circ) return;
+      pushUndo(); var vj = ponAlDiaSola(et); refresh(); showProps(); diceSola(vj);
+    });
     on('prCircTipo', 'change', function (n) { circNEC('tipo', n.value); });
     on('prCircPanel', 'change', function (n) {
       circSet('panel', n.value.trim());
@@ -12034,23 +12554,24 @@
         var et = findSel(); if (!et || !et.circ) return;
         var i = parseInt(inp.dataset.i, 10) || 0, v = parseInt(inp.value, 10);
         pushUndo();
-        var lista = numsCirc(et.circ);
+        // (F82) escribir el número que faltaba es de toda la corrida, también de sus otros pedazos; cambiar el que ya tenía, solo de este
+        var vj = ponAlDiaSola(et), H = otrosPedazos(et), otro = !faltabaNum([et].concat(H), i), lista = numsCirc(et.circ);
         lista[i] = (v > 0 && v <= 84) ? v : 0;
         // al cambiar el PRIMER número, los demás se vuelven a sacar de la pareja
         // que ese circuito ya tiene en el plano (el 2 trae al 4), no del anterior
         if (i === 0) for (var j = 1; j < lista.length; j++) lista[j] = 0;
         et.circ.nums = lista;
         if (lista[0]) et.circ.num = lista[0];
-        sincronizaNums(et.circ, et.id, true); recuerdaCirc(et.circ); refresh(); showProps();
+        sincronizaNums(et.circ, et.id, true); recuerdaCirc(et.circ); var dice = aSusPedazos(et, H, otro); refresh(); showProps(); dicePedazos(dice); diceSola(vj);
       });
     });
     on('prCircSig', 'click', function () {
       var et = findSel(); if (!et || !et.circ) return;
       pushUndo();
-      var lista = siguientesCkts(et.circ, et.id);
+      var vj = ponAlDiaSola(et), H = otrosPedazos(et), otro = !faltabaNum([et].concat(H), 0), lista = siguientesCkts(et.circ, et.id);
       et.circ.nums = lista; et.circ.num = lista[0];
-      sincronizaNums(et.circ, et.id); recuerdaCirc(et.circ); refresh(); showProps();
-      setHint('Este tramo pasa al ckt ' + lista.join(', ') + ' — las próximas corridas salen con ese');
+      sincronizaNums(et.circ, et.id); recuerdaCirc(et.circ); var dice = aSusPedazos(et, H, otro); refresh(); showProps(); dicePedazos(dice);
+      setHint((dice ? dice + ' · ' : '') + 'Este tramo pasa al ckt ' + lista.join(', ') + ' — las próximas corridas salen con ese'); diceSola(vj);
     });
     on('prCircDesc', 'change', function (n) { circSet('desc', n.value.trim()); });
     on('prCircCable', 'change', function (n) { circNEC('cable', n.value); });
@@ -12069,13 +12590,18 @@
     on('prCircMult', 'change', function (n) { circSet('mult', Math.max(1, parseInt(n.value, 10) || 1), true); });
     on('prCircLt', 'change', function (n) { circSet('lt', Math.max(0, Math.min(20, parseInt(n.value, 10) || 0)), true); showProps(); });
     on('prCircHilos', 'change', function (n) { circSet('hilos', Math.max(1, parseInt(n.value, 10) || 2), true); });
-    on('prRutaTipo', 'change', function (n) {
+    // cambia la ruta escogida, y si está partida, todos sus pedazos (F82)
+    function rutaCambia(fn) {
       var et = findSel(); if (!et || !et.ruta) return;
-      pushUndo();
-      et.ruta.tipo = n.value || '';
-      var t2 = rutaTipo(et.ruta.tipo);
-      if (t2) { et.lineStyle = t2.estilo; et.color = t2.color; rutaActiva = t2.k; }
-      refresh(); refreshCounts(); showProps();
+      pushUndo(); var H = otrosPedazos(et), dice; fn(et, [et].concat(H)); dice = aSusPedazos(et, H);
+      refresh(); refreshCounts(); showProps(); dicePedazos(dice);
+    }
+    on('prRutaTipo', 'change', function (n) {
+      rutaCambia(function (et, L) {
+        et.ruta.tipo = n.value || '';
+        var t2 = rutaTipo(et.ruta.tipo);
+        if (t2) { L.forEach(function (q) { q.lineStyle = t2.estilo; q.color = t2.color; }); rutaActiva = t2.k; }
+      });
     });
     on('prRutaZona', 'change', function (n) {
       var et = findSel(); if (!et || !et.ruta) return;
@@ -12088,16 +12614,10 @@
       if (np) setHint('⚠ Solo en esta ruta: ' + (np === 'viva' ? '«' + zonaConNombre(rutaZonaUlt).nom + '» es una zona de la obra, y las próximas van a la zona donde las traces' : '«' + rutaZonaUlt + '» es una zona que borraste, y las próximas no la llevan escrita'));
     });
     on('prRutaDrop', 'change', function (n) {
-      var et = findSel(); if (!et || !et.ruta) return;
       var d = parseFloat(String(n.value).replace(',', '.'));
-      pushUndo();
-      et.ruta.drop = (isFinite(d) && d >= 0) ? Math.min(200, d) : 0;
-      rutaDropUlt = et.ruta.drop;
-      refresh(); refreshCounts(); showProps();
+      rutaCambia(function (et) { rutaDropUlt = et.ruta.drop = (isFinite(d) && d >= 0) ? Math.min(200, d) : 0; });
     });
-    function rutaNEC(campo, v) {
-      var et = findSel(); if (!et || !et.ruta) return;
-      pushUndo();
+    function rutaNEC(campo, v) { rutaCambia(function (et) {
       if (campo === 'fases') { et.ruta.fases = Math.max(0, parseInt(v, 10) || 0); if (et.ruta.fases && !et.ruta.calibre) et.ruta.calibre = et.ruta.mat === 'AL' ? '1/0' : '#8'; et.ruta.tam = null; }
       else if (campo === 'calibre') { et.ruta.calibre = v; et.ruta.tam = null; }
       else if (campo === 'mat') {
@@ -12113,8 +12633,7 @@
       }
       else if (campo === 'sets') et.ruta.sets = Math.max(1, Math.min(8, parseInt(v, 10) || 1));
       else if (campo === 'tam') et.ruta.tam = v;
-      refresh(); refreshCounts(); showProps();
-    }
+    }); }
     on('prRutaFases', 'change', function (n) { rutaNEC('fases', n.value); });
     on('prRutaCal', 'change', function (n) { rutaNEC('calibre', n.value); });
     on('prRutaMat', 'change', function (n) { rutaNEC('mat', n.value); });
@@ -12123,11 +12642,8 @@
     on('prRutaSets', 'change', function (n) { rutaNEC('sets', n.value); });
     on('prRutaTam', 'change', function (n) { rutaNEC('tam', n.value); });
     on('prRutaMult', 'change', function (n) {
-      var et = findSel(); if (!et || !et.ruta) return;
       var m = parseInt(n.value, 10);
-      pushUndo();
-      et.ruta.mult = (isFinite(m) && m > 0) ? Math.min(999, m) : 1;
-      refresh(); refreshCounts(); showProps();
+      rutaCambia(function (et) { et.ruta.mult = (isFinite(m) && m > 0) ? Math.min(999, m) : 1; });
     });
     on('prToRuta', 'click', function () {
       var et = findSel(); if (!et || !et.open) return;
@@ -12139,16 +12655,16 @@
       et.ruta = { tipo: t3 ? t3.k : '', zona: rutaZonaPegada(), drop: rutaDropUlt, mult: 1 };
       if (t3) { et.lineStyle = t3.estilo; et.color = t3.color; et.lw = et.lw || 1.3; }
       refresh(); refreshCounts(); showProps();
-      setHint('Convertida en ruta de ' + (t3 ? t3.nom : 'tipo sin elegir') + lineaDondeCayo('area', et) + ' — ' + Math.ceil(largoRuta(et) / 12) + ' ft al takeoff');
+      setHint('Convertida en ruta de ' + (t3 ? t3.nom : 'tipo sin elegir') + lineaDondeCayo('area', et) + ' — ' + pieEntero(largoRuta(et)) + ' ft al takeoff');
     });
     on('prToCirc', 'click', function () {
       var et = findSel(); if (!et || !et.open) return;
       // en una línea que no se midió, «Mostrar medida» lo puso él: se queda
-      pushUndo(); if (et.med) delete et.showLabel; yaNoMide(et); et.circ = nuevoCirc();
-      // ya no se cobra por pie (cable de alarma, LED…): va como corrida, con su flecha
-      et.lineStyle = 'homerun'; et.lw = et.lw || 1.1; if (!et.capS || et.capS === 'none') et.capS = 'arrow';
-      recuerdaCirc(et.circ); refresh();
-      var fd = $('#prCircDesc'); if (fd) fd.focus();
+      // (F82) un pedazo que se quedó sin cable al partir: vuelve a su corrida, la de al lado
+      var L = corridasDeAlLado(et); if (L.length < 2) { aCorrida(et, L[0]); return; }
+      uiDialog('¿De qué corrida es este pedazo?\n\nPuede ser de ' + L.length + ', cada una con su circuito.', { lineas: L.map(function (c) { return { t: cktTxt(c) + ' · ' + rotuloCirc(c.circ).replace(/^[^·]*· /, ''), b: 'De esta' }; }), sinOk: true, tercero: 'De ninguna: una nueva', cancelTxt: 'Cancelar' }, function (r) {
+        var q = /^linea\d+$/.test(r) && L[+r.slice(5)]; if ((q || r === 'tercero') && state.areas.indexOf(et) >= 0) aCorrida(et, q);
+      });
     });
     on('prAreaCapS', 'change', function (n) { pushUndo(); e.capS = n.value; refresh(); });
     on('prAreaCapE', 'change', function (n) { pushUndo(); e.capE = n.value; refresh(); });
@@ -12558,6 +13074,31 @@
       if (n) out.push({ id: o.id, nom: o.nom, n: n });
     });
     return out;
+  }
+  /* (F82) lo mismo con el drop y el whip de una corrida partida entre dos zonas: van con su primer pedazo. Lo que a `z` le falta de las suyas, en palabras.
+     Y con las luminarias de un LED lineal partido: 5 ft en la «A» y 3 en la «B» son 2 luminarias, y las dos se cuentan en la «A» (piezasDeTramo). Mandando
+     sola la «B», sus 3 ft no salían y nadie lo decía */
+  function dropsFueraTxt(T, z) {
+    var M = {}, Z = {};
+    T.fuentes.forEach(function (d, i) {
+      var P = {}, J = {};      // J: lo de `z` en cada LED lineal partido: { ft: sus pulgadas, n: las luminarias que se le cuentan, t: su tramo, ult: la zona donde se contó la última, en: dónde va la que le falta }
+      comoSeCobra(d.areas).forEach(function (v) {
+        var p = v && v.primero, en = p && !p.propuesta && unaVezTxt(p) && zonaDeLineaVista(T.czs[i], v) === z ? zonaDeLineaVista(T.czs[i], p) : z;
+        if (en !== z) (M[en] = M[en] || {})[p.id] = p;
+        var est = v && v.junta && LINE_STYLES[v.lineStyle], L = est && est.pieza && Array.isArray(v.pts) && v.pts.length > 1 ? polyPerim(v.pts, v.open) : 0; if (!(L >= 1)) return;
+        var n = piezasDeTramo(v, L, est.pieza, P), g = J[v.junta] || (J[v.junta] = { ft: 0, n: 0, t: +v.tramo || est.pieza }), zv = zonaDeLineaVista(T.czs[i], v);
+        if (zv === z) { g.ft += L; g.n += n; if (!g.en && g.ult && g.ult !== z) g.en = g.ult; }
+        if (n) g.ult = zv;
+      });
+      Object.keys(J).forEach(function (k) { var g = J[k], son = luminariasDe(g.ft, g.t); if (g.en && son > g.n) (Z[g.en] = Z[g.en] || []).push({ n: son - g.n, son: son, ft: Math.round(g.ft / 1.2) / 10 }); });
+    });
+    return Object.keys(M).map(function (en) {
+      var L = Object.keys(M[en]).map(function (k) { return M[en][k]; }), p = L[0];
+      return (L.length > 1 ? 'el drop o el whip de ' + L.length + ' corridas partidas va' : unaVezTxt(p).replace(/ se cobra.*$/, '') + (p.circ ? ' del ckt ' + rotuloNums(p.circ) : ' de una ruta partida') + (/ se cobran /.test(unaVezTxt(p)) ? ' van' : ' va')) + ' en «' + nomDeZona(en) + '», con el primer pedazo';
+    }).concat(Object.keys(Z).map(function (en) {
+      var L = Z[en], g = L[0], n = L.reduce(function (s, q) { return s + q.n; }, 0);
+      return (L.length > 1 ? n + ' luminarias de ' + L.length + ' líneas de LED partidas' : g.n < g.son ? g.n + ' de las ' + g.son + ' luminarias de los ' + g.ft + ' ft de LED' : (n > 1 ? 'las ' + n + ' luminarias de los ' : 'la luminaria de ') + g.ft + ' ft de LED') + (n > 1 ? ' van' : ' va') + ' en «' + nomDeZona(en) + '»';
+    }));
   }
   /* Las líneas con una punta dentro de una zona que van a «Sin zona» porque tienen más pies fuera: en unos apartamentos, casi
      todas las corridas al cuarto eléctrico. Por hoja: { zona: [refs] }. Las que tienen la zona puesta a mano, no. */
@@ -13231,7 +13772,7 @@
     return {
       symbols: state.symbols.filter(function (s) { return en(s.x, s.y); }),
       openings: aberturasVivas().filter(function (o) { var w = W[o.wallId], p = ptAlong(w, wallGeom(w), o.pos); return en(p[0], p[1]); }),
-      areas: state.areas.filter(function (a) { return a.open ? ln(a) : zonaDeSuperficie(cz, a) === z; }),
+      areas: comoSeCobra(state.areas).filter(function (a) { return a.open ? ln(a) : zonaDeSuperficie(cz, a) === z; }),
       wires: state.wires.filter(ln),
       walls: state.walls.filter(function (w) { return en((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2); }),
       counts: state.counts.filter(function (q) { return en(q.x, q.y); }),
@@ -13357,6 +13898,21 @@
     if (forma === 'equis' || forma === 'cruz') return '<circle cx="' + x + '" cy="' + y + '" r="' + r + '"/>';
     return '<circle cx="' + x + '" cy="' + y + '" r="' + r + '"/>';
   }
+  // la equis o la cruz blanca que llevan por dentro esas dos formas ('' en las demás)
+  function countAspa(forma, x, y, r) {
+    var q = r * (forma === 'equis' ? 0.5 : 0.55), d;
+    if (forma === 'equis') d = 'M' + (x - q) + ',' + (y - q) + ' L' + (x + q) + ',' + (y + q) + ' M' + (x + q) + ',' + (y - q) + ' L' + (x - q) + ',' + (y + q);
+    else if (forma === 'cruz') d = 'M' + (x - q) + ',' + y + ' L' + (x + q) + ',' + y + ' M' + x + ',' + (y - q) + ' L' + x + ',' + (y + q);
+    else return '';
+    return '<path d="' + d + '" stroke="#ffffff" stroke-width="' + (r * 0.24).toFixed(2) + '" fill="none" stroke-linecap="round"/>';
+  }
+  /* (F78, 24/12/2026) la muestra de una categoría en la leyenda de la hoja, con la forma que tiene en el plano: una cuadrada salía
+     como un círculo. La del círculo se queda letra por letra como estaba. */
+  function countMuestraLey(c) {
+    var f = c.forma;
+    return '<svg width="16" height="14">' + (!COUNT_FORMAS[f] || f === 'circ' ? '<circle cx="8" cy="7" r="5.4" fill="' + esc(c.color) + '" fill-opacity="0.9" stroke="#fff" stroke-width="1"/>'
+      : '<g fill="' + esc(c.color) + '" fill-opacity="0.9" stroke="#fff" stroke-width="1">' + countFormaPath(f, 8, f === 'tri' ? 8 : 7, 5.4) + '</g>' + countAspa(f, 8, 7, 5.4)) + '</svg>';
+  }
   function countMarkup(c, n) {
     var ct = catCount(c.cat);
     var col = ct ? ct.color : '#8a8578';
@@ -13364,17 +13920,9 @@
     var g = '<g class="cnt" data-id="' + c.id + '"' + opAttr(c) + '>';
     g += '<g fill="' + col + '" fill-opacity="0.9" stroke="#ffffff" stroke-width="' + (r * 0.16).toFixed(2) + '">' +
       countFormaPath(ct ? ct.forma : 'circ', c.x, c.y, r) + '</g>';
-    if (ct && ct.forma === 'equis') {
-      var q = r * 0.5;
-      g += '<path d="M' + (c.x - q) + ',' + (c.y - q) + ' L' + (c.x + q) + ',' + (c.y + q) +
-        ' M' + (c.x + q) + ',' + (c.y - q) + ' L' + (c.x - q) + ',' + (c.y + q) +
-        '" stroke="#ffffff" stroke-width="' + (r * 0.24).toFixed(2) + '" fill="none" stroke-linecap="round"/>';
-    } else if (ct && ct.forma === 'cruz') {
-      var q2 = r * 0.55;
-      g += '<path d="M' + (c.x - q2) + ',' + c.y + ' L' + (c.x + q2) + ',' + c.y +
-        ' M' + c.x + ',' + (c.y - q2) + ' L' + c.x + ',' + (c.y + q2) +
-        '" stroke="#ffffff" stroke-width="' + (r * 0.24).toFixed(2) + '" fill="none" stroke-linecap="round"/>';
-    } else if (!ct || ct.num !== false) {
+    var aspa = ct ? countAspa(ct.forma, c.x, c.y, r) : '';
+    if (aspa) g += aspa;
+    else if (!ct || ct.num !== false) {
       // el número que lleva: es lo que deja VERIFICAR que no se saltó ninguno
       g += '<text x="' + c.x + '" y="' + (c.y + r * 0.38) + '" text-anchor="middle" font-size="' + (r * 1.15).toFixed(2) +
         '" font-weight="700" fill="#ffffff" style="paint-order:stroke" stroke="none">' + n + '</text>';
@@ -13945,12 +14493,12 @@
   function medidoEnPies(z) {
     var m = {};
     var suma = function (areas, aHoja, cz) {
-      (areas || []).forEach(function (a) {
+      var T = {};
+      comoSeCobra(areas).forEach(function (a) {
         var est = a && LINE_STYLES[a.lineStyle]; if (!est || !est.ft || !Array.isArray(a.pts) || a.pts.length < 2) return;
-        var L = polyPerim(a.pts, a.open); if (L < 1) return;
+        var L = polyPerim(a.pts, a.open), pz = est.pieza && L >= 1 ? piezasDeTramo(a, L, est.pieza, T) : 0; if (L < 1) return;
         if (cz && zonaDeLineaVista(cz, a) !== z) return;      // (N5) es de otra zona
         var r = m[a.lineStyle] || (m[a.lineStyle] = { k: a.lineStyle, nom: est.name.replace(/^[^A-Za-zÁ-ú0-9]+/, '').split(' — ')[0], item: est.ft, pieza: est.pieza || 0, codigo: est.codigo || '11-LIGHT', hojaFt: 0, setFt: 0, hojaPz: 0, setPz: 0, n: 0 });
-        var pz = est.pieza ? Math.ceil(L / 12 / (+a.tramo || est.pieza)) : 0;
         r.setFt += L; r.setPz += pz; r.n++;
         if (aHoja) { r.hojaFt += L; r.hojaPz += pz; }
       });
@@ -13961,8 +14509,16 @@
       try { var o = JSON.parse(sh.data); if (o && Array.isArray(o.areas)) suma(o.areas, false, z ? zonasDeFuente(o, sh.zona) : null); } catch (e) {}
     });
     suma(state.areas, true, z ? zonasDeFuente(state, zonaDeHojaAbierta()) : null);
-    return Object.keys(m).map(function (k) { var r = m[k]; r.hojaFt = Math.ceil(r.hojaFt / 12); r.setFt = Math.ceil(r.setFt / 12); return r; });
+    return Object.keys(m).map(function (k) { var r = m[k]; r.hojaFt = pieEntero(r.hojaFt); r.setFt = pieEntero(r.setFt); return r; });
   }
+  /* (F82) cuántas luminarias pone una línea que va por piezas enteras. La que se partió en dos sigue siendo una: 10 ft de 4 en 4 son 3, no 2 y 2. Van las de
+     todos los pedazos que se tocan (`junta`: comoSeCobra), y cada uno pone las que añade. `T`: lo que va de cada grupo en esa hoja ({} al empezarla) */
+  function piezasDeTramo(a, L, pieza, T) {
+    var t = +a.tramo || pieza, de = T[a.junta] || 0; if (!a.junta) return luminariasDe(L, t);
+    T[a.junta] = de + L; return luminariasDe(T[a.junta], t) - luminariasDe(de, t);
+  }
+  // las luminarias enteras, de `t` pies, que hacen falta para esas pulgadas
+  function luminariasDe(pulg, t) { return Math.ceil(aMillonesima(pulg) / 12 / t); }
   /* (F61, 23/12/2026) LAS OBRAS QUE YA TRAEN UNA CORRIDA ASÍ (cobraDoble). El total NO cambia solo: ese número ya se pudo mandar. Lo
      dicen Materiales, arriba de todo, y el aviso de antes de mandar al estimador; y él decide.
      Las líneas que se cobran por pie de cada hoja, con sus marcas y sus corridas: de las cerradas se guardan mientras no cambien, que esto corre en
@@ -13975,7 +14531,7 @@
     g = porPieDeHoja && porPieDeHoja.get(sh);
     if (!g || g.txt !== sh.data) {
       g = { txt: sh.data, d: { areas: [], counts: [], corridas: [] } };
-      try { var o = JSON.parse(sh.data), aO = o && Array.isArray(o.areas) ? o.areas : []; if (o) g.d = { areas: aO.filter(es), zonaRects: o.zonaRects, counts: Array.isArray(o.counts) ? o.counts : [], corridas: aO.filter(function (a) { return !!a && !!a.open && !!a.circ; }) }; } catch (e) {}      // una hoja dañada no entra en el total
+      try { var o = JSON.parse(sh.data), aO = o && Array.isArray(o.areas) ? o.areas : []; if (o) g.d = { areas: aO.filter(es), zonaRects: o.zonaRects, counts: Array.isArray(o.counts) ? o.counts : [], corridas: aO.filter(function (a) { return !!a && !!a.open && !!a.circ; }), sueltas: aO.filter(esSinCable) }; } catch (e) {}      // una hoja dañada no entra en el total
       if (porPieDeHoja) porPieDeHoja.set(sh, g);
     }
     return g.d;
@@ -13986,26 +14542,116 @@
     var r = { L: [], hojas: [], txt: '' }, m = {};
     (state.sheets || []).forEach(function (sh, i) {
       if (soloHoja && i !== state.curSheet) return;
-      var d = lineasPorPie(i), cz = z ? zonasDeFuente(d, sh && sh.zona) : null;
-      d.areas.forEach(function (a) {
-        var est = LINE_STYLES[a.lineStyle], L = polyPerim(a.pts, a.open), doble = cobraDoble(a);
+      var d = lineasPorPie(i), cz = z ? zonasDeFuente(d, sh && sh.zona) : null, T = {};
+      comoSeCobra(d.areas).forEach(function (a) {
+        var est = LINE_STYLES[a.lineStyle], L = polyPerim(a.pts, a.open), doble = cobraDoble(a), n = est.pieza && L >= 1 ? piezasDeTramo(a, L, est.pieza, T) : L;
         if (L < 1 || cz && zonaDeLineaVista(cz, a) !== z) return;
-        var q = m[a.lineStyle] || (m[a.lineStyle] = { nom: est.ft.replace(/ Light$/, ''), pieza: est.pieza, todo: 0, va: 0, dobles: 0 }), n = est.pieza ? Math.ceil(L / 12 / (+a.tramo || est.pieza)) : L;
+        var q = m[a.lineStyle] || (m[a.lineStyle] = { nom: est.ft.replace(/ Light$/, ''), pieza: est.pieza, todo: 0, va: 0, dobles: 0 });
         q.todo += n; if (!doble) { q.va += n; return; }
-        q.dobles++; r.L.push({ hoja: i, id: a.id }); if (r.hojas.indexOf(i) < 0) r.hojas.push(i);
+        q.dobles++; r.L.push({ hoja: i, id: a.id, clave: i + '\u0001' + (a.clave || a.id) }); if (r.hojas.indexOf(i) < 0) r.hojas.push(i);
       });
     });
     r.txt = Object.keys(m).filter(function (k) { return m[k].dobles; }).map(function (k) {
-      var q = m[k]; return q.nom + ' ' + (q.pieza ? q.todo - q.va + (q.todo - q.va === 1 ? ' luminaria' : ' luminarias') : Math.ceil(q.todo / 12) - Math.ceil(q.va / 12) + ' FT');
+      var q = m[k]; return q.nom + ' ' + (q.pieza ? q.todo - q.va + (q.todo - q.va === 1 ? ' luminaria' : ' luminarias') : pieEntero(q.todo) - pieEntero(q.va) + ' FT');
     }).join(', ');
     return r;
   }
-  function doblesTxt(D) { var n = D.L.length; return n + (n === 1 ? ' corrida se cobra' : ' corridas se cobran') + ' también por pie (' + D.txt + ')'; }
+  function doblesTxt(D) { var n = cuentaCorridas(D.L); return n + (n === 1 ? ' corrida se cobra' : ' corridas se cobran') + ' también por pie (' + D.txt + ')'; }
   function doblesHtml() {
-    var D = corridasDobles(), n = D.L.length; if (!n) return '';
+    var D = corridasDobles(), n = cuentaCorridas(D.L); if (!n) return '';
     return '<tr class="dobleAviso"><td colspan="2"><b>⚠ ' + esc(doblesTxt(D)) + '</b>' + ((state.sheets || []).length > 1 ? ' <span class="muted small">en ' + esc(listaY(D.hojas.map(notasHojaNom))) + '</span>' : '') +
       '<div><button type="button" id="dobleVer" title="Te lleva a la primera; tócalo otra vez para la siguiente">' + (n === 1 ? 'Verla' : 'Verlas') + '</button>' +
       '<button type="button" id="dobleSolo" title="Vuelven a su raya de corrida o de ruta, en todas las hojas: el tubo y el cable siguen, y dejan de cobrarse además por pie. Ctrl+Z lo deshace">Cobrar solo la corrida</button></div></td></tr>';
+  }
+  /* (F82, 24/12/2026) LOS PEDAZOS QUE SE QUEDARON SIN CABLE. Hasta la v36.O, «Partir», y «Recortar» por el medio, le quitaban el circuito al segundo pedazo:
+     se ve igual que una corrida y no se cobra. No se sabe seguro qué llevaba (pudo quitarse a propósito): no se toca, y el total no cambia. Lo dicen
+     Materiales, arriba, y el cuadro de antes de mandar, solo con una señal clara: la raya de corrida sin circuito (de otra manera no sale así) que toca la
+     punta de una corrida, o que sigue en su misma raya después del hueco que se recortó (de HUECO_SIN_CABLE como mucho). Y la que toca a esa, si se partió
+     dos veces. «Así está bien» las calla: quedan apuntadas en la obra (project.sinCableBien). */
+  var HUECO_SIN_CABLE = 360;      // 30 ft
+  function esSinCable(a) { return !!a && !!a.open && a.lineStyle === 'homerun' && !a.circ && !a.ruta && Array.isArray(a.pts) && a.pts.length > 1 && polyPerim(a.pts, true) >= 1; }
+  /* cómo sigue la corrida `b` al pedazo `a`: 0 = acaba donde él empieza · 1 = se tocan por otra punta · más de 2 = van en la misma raya, y es 2 + lo que mide el
+     hueco · Infinity = no se siguen */
+  function comoSigue(a, b) {
+    var de = function (e) { var P = e.pts, n = P.length; return [[P[0], P[1]], [P[n - 1], P[n - 2]]]; }, m = Infinity;      // [la punta, el punto de al lado]
+    var sigue = function (x, y) { var L = Math.hypot(x[0][0] - x[1][0], x[0][1] - x[1][1]) || 1, ux = (x[0][0] - x[1][0]) / L, uy = (x[0][1] - x[1][1]) / L, gx = y[0][0] - x[0][0], gy = y[0][1] - x[0][1]; return ux * gx + uy * gy > 0 && Math.abs(ux * gy - uy * gx) <= 1.5; };
+    de(a).forEach(function (p, i) { de(b).forEach(function (q, j) {
+      var g = Math.hypot(p[0][0] - q[0][0], p[0][1] - q[0][1]);
+      m = Math.min(m, g <= SE_TOCAN ? (!i && j ? 0 : 1) : g <= HUECO_SIN_CABLE && (sigue(p, q) || sigue(q, p)) ? 2 + g : Infinity);
+    }); });
+    return m;
+  }
+  function sinCableDeHoja(i) {
+    var d = i === state.curSheet ? { sueltas: state.areas.filter(esSinCable), corridas: state.areas } : lineasPorPie(i), S = d.sueltas || [], C, hay = true; if (!S.length || d.sinCable) return d.sinCable || [];
+    C = d.corridas.filter(function (a) { return a && a.open && a.circ && Array.isArray(a.pts) && a.pts.length > 1; });
+    for (var L = []; hay;) { hay = false; S = S.filter(function (a) { if (!C.some(function (c) { return comoSigue(a, c) < Infinity; })) return true; L.push(a); C.push(a); hay = true; return false; }); }
+    return d.sinCable = L;
+  }
+  // [{ hoja, id }…] en el orden del set. `z` y `soloHoja`, como en el takeoff
+  function sinCableDeObra(soloHoja, z) {
+    var R = [], bien = (state.project && state.project.sinCableBien) || [];
+    (state.sheets || []).forEach(function (sh, i) {
+      if (soloHoja && i !== state.curSheet) return;
+      var L = sinCableDeHoja(i).filter(function (a) { return bien.indexOf(String(a.id)) < 0; }), cz = z && L.length ? zonasDeFuente(lineasPorPie(i), sh && sh.zona) : null;
+      L.forEach(function (a) { if (!cz || zonaDeLineaVista(cz, a) === z) R.push({ hoja: i, id: a.id }); });
+    });
+    return R;
+  }
+  function sinCableTxt(n) { return n === 1 ? '1 pedazo dibujado como corrida no tiene cable: no se cobra' : n + ' pedazos dibujados como corrida no tienen cable: no se cobran'; }
+  function sinCableDonde(L) { return state.sheets.length > 1 ? ' en ' + cortaLista(sinRepetir(L.map(function (q) { return notasHojaNom(q.hoja); }))) : ''; }
+  function sinCableHtml() {
+    var L = sinCableDeObra(), n = L.length; if (!n) return '';
+    return '<tr class="dobleAviso sinCable"><td colspan="2"><b>⚠ ' + sinCableTxt(n) + '</b>' + (state.sheets.length > 1 ? ' <span class="muted small">' + esc(sinCableDonde(L).trim()) + '</span>' : '') +
+      '<div><button type="button" id="sinCableVer" title="Te lleva al primero; tócalo otra vez para el siguiente. Si es parte de la corrida, en Propiedades: «Convertir en corrida de conduit». Si no, ' + (isTouch ? 'la papelera' : 'Supr') + ' lo borra">' + (n === 1 ? 'Verlo' : 'Verlos') + '</button>' +
+      '<button type="button" id="sinCableBien" title="' + (n === 1 ? 'No es de ninguna corrida: se queda sin cable, no se cobra y este aviso se calla para él' : 'No son de ninguna corrida: se quedan sin cable, no se cobran y este aviso se calla para ellos') + '. Ctrl+Z lo deshace">Así está bien</button></div></td></tr>';
+  }
+  function sinCableBien() {
+    var L = sinCableDeObra(), n = L.length; if (!n) return;
+    pushUndo(); state.project.sinCableBien = (state.project.sinCableBien || []).concat(L.map(function (q) { return String(q.id); }));
+    refreshCounts(); scheduleAutosave();
+    setHint('✔ ' + (n === 1 ? 'Ese pedazo se queda' : 'Esos ' + n + ' pedazos se quedan') + ' sin cable: no se cobra' + (n === 1 ? '' : 'n') + ', y no se avisa más de ' + (n === 1 ? 'él' : 'ellos') + ' · Ctrl+Z lo deshace');
+  }
+  // el primero (de esta hoja, si aquí hay); si ya está escogido uno, el siguiente
+  function sinCableVer(soloHoja, z) {
+    var L = sinCableDeObra(soloHoja, z), i = -1, q, bb, c, t; if (!L.length) return;
+    L.forEach(function (x, k) { if (sel && sel.kind === 'area' && x.hoja === state.curSheet && x.id === sel.id) i = k; });
+    q = i >= 0 ? L[(i + 1) % L.length] : L.filter(function (x) { return x.hoja === state.curSheet; })[0] || L[0];
+    if (!vaAVer(q.hoja)) return;
+    bb = refsBBox([{ kind: 'area', id: q.id }]); if (!bb) return;
+    enciendeCapa('areas', 'Áreas'); escogeDesdePanel(); apartaGaveta(); centraEn(bb.cx, bb.cy); ponSel([{ kind: 'area', id: q.id }]);
+    c = corridasDeAlLado(entityOf({ kind: 'area', id: q.id })); t = (L.length > 1 ? L.indexOf(q) + 1 + ' de ' + L.length + ' · ' : '') + 'Este pedazo no tiene cable';
+    q = (isTouch ? '⚙' : 'Propiedades') + ' → «Convertir en corrida»' + (c.length === 1 ? ': sale con el circuito de la de al lado (' + cktTxt(c[0]) + '), sin otro drop' : c.length ? ': pregunta de cuál es, porque le siguen ' + listaY(c.map(cktTxt)) : '') + '. Si no va, ' + (isTouch ? 'la papelera' : 'Supr') + ' lo borra';
+    setHint('⚠ ' + t + '. ' + q); if (!drawing) ponAviso({ cls: 'ojo', largo: 1, t: t, s: q, dura: 9000 });
+  }
+  function cktTxt(a) { return (a.circ.panel ? a.circ.panel + '-' : '') + rotuloNums(a.circ); }
+  /* De qué corrida era un pedazo sin cable: la que mejor le sigue (comoSigue). Primero la que lo toca, y entre esas la que acaba donde él empieza; si ninguna,
+     la más cercana de su raya. Con dos igual de buenas y otro circuito, van las dos: no se adivina. Si solo toca a otro pedazo sin cable, las de ese.
+     (24/12/2026) Partida dos veces en la v36.O quedan seguidos dos pedazos sin cable, y el último, si en su otra punta empezaba la de otro circuito, salía callado
+     con ese. Lo que corta la v36.O va detrás de lo suyo: si donde él empieza acaba otro pedazo sin cable, cuenta lo que diga ese, y va primero. Y si no dicen
+     lo mismo, van las dos. `ya`: los pedazos por los que ya se pasó */
+  function corridasDeAlLado(a, ya) {
+    if (!a || !esSinCable(a)) return [];
+    var L = [], S = [], m = Infinity, V = {}; ya = ya || []; ya.push(a);
+    var sigueA = function (b) { return ya.indexOf(b) < 0 && esSinCable(b) ? comoSigue(a, b) : Infinity; };
+    state.areas.forEach(function (c) { var k = esCorrida(c) && c.pts.length > 1 ? comoSigue(a, c) : Infinity; if (k < Infinity) { L.push([k, c]); m = Math.min(m, k); } });
+    L = L.filter(function (q) { return m < 2 ? q[0] === m : q[0] - m <= SE_TOCAN; }).map(function (q) { return q[1]; });
+    state.areas.forEach(function (b) { if (sigueA(b) === 0) S = S.concat(corridasDeAlLado(b, ya)); });
+    L = m === 0 ? L.concat(S) : S.concat(L);
+    if (!L.length) state.areas.some(function (b) { return sigueA(b) < 2 && (L = corridasDeAlLado(b, ya)).length; });
+    return L.filter(function (q) { var c = q.circ, k = [clavePanelDe(c), numsCirc(c), partidasTxt(c)].join('\u0001'), va = !V[k]; V[k] = 1; return va; });
+  }
+  // lo vuelve corrida: un pedazo más de `de`, con todo lo suyo y sin otro drop; sin `de`, una nueva con lo que haya en Corrida ▾
+  function aCorrida(et, de) {
+    pushUndo(); if (et.med) delete et.showLabel; yaNoMide(et); et.circ = de ? JSON.parse(JSON.stringify(de.circ)) : nuevoCirc();
+    if (de) { if (!de.tirada) ponTirada([de], uid()); ponTirada([et], de.tirada); if (de.propuesta) et.propuesta = true; else if (et.propuesta) { delete et.propuesta; delete et.color; } }
+    // ya no se cobra por pie (cable de alarma, LED…): va como corrida, con su flecha
+    et.lineStyle = 'homerun'; et.lw = et.lw || 1.1; if (!de && (!et.capS || et.capS === 'none')) et.capS = 'arrow';
+    recuerdaCirc(et.circ); refresh();
+    var fd = $('#prCircDesc'); if (fd) fd.focus();
+    // de qué circuito quedó, siempre: antes no lo decía, y si no era el suyo no se notaba. (El cartel, si todavía dice que no tiene cable, cambia a esto)
+    var c = et.circ, O = [+c.drop > 0 ? ' otro drop' : '', esTuboCirc(c) && parseInt(c.lt, 10) > 0 ? ' otro whip' : ''].filter(Boolean);
+    var t = de ? 'Es del ckt ' + cktTxt(et) : 'Corrida nueva, la del ckt ' + cktTxt(et), s = (de ? O.length ? 'sin' + O.join(' ni') : 'un pedazo más de su corrida' : +c.drop > 0 ? 'con su drop de ' + +c.drop + "'" : '') + (et.propuesta ? ' · está propuesta: no se cotiza hasta aceptarla' : '');
+    setHint('✔ ' + t + (s ? ', ' + s : '')); if (cartelAviso) ponAviso({ cls: 'bien', t: t, s: s });
   }
   /* (F71, 24/12/2026) LAS MARCAS SIN CATEGORÍA: las que se pegaron de otra obra antes de este arreglo, y las que quedaron en otra hoja al borrar la
      suya. Se ven en gris y el takeoff no las suma. Materiales lo dice arriba de todo, y «Verlas» las escoge juntas, hoja por hoja: con «Cuenta
@@ -14118,8 +14764,8 @@
   }
   // «Verlas»: la primera (de esta hoja, si aquí hay); si ya está escogida una, la siguiente
   function dobleVer(D) {      // D: las de lo que se iba a mandar (corridasDobles); sin él, las de todo el set
-    var L = (D || corridasDobles()).L, i = -1, q, a; if (!L.length) return;
-    L.forEach(function (x, k) { if (sel && sel.kind === 'area' && x.hoja === state.curSheet && x.id === sel.id) i = k; });
+    var T = (D || corridasDobles()).L, V = T.map(function (x) { return x.clave; }), L = T.filter(function (x, k) { return V.indexOf(x.clave) === k; }), i = -1, q, a; if (!L.length) return;      // (F82) la que se partió, una vez
+    T.forEach(function (x) { if (sel && sel.kind === 'area' && x.hoja === state.curSheet && x.id === sel.id) i = L.map(function (y) { return y.clave; }).indexOf(x.clave); });
     q = i >= 0 ? L[(i + 1) % L.length] : L.filter(function (x) { return x.hoja === state.curSheet; })[0] || L[0];
     if (!vaAVer(q.hoja)) return;
     a = state.areas.filter(function (x) { return x.id === q.id; })[0]; if (!a) return;
@@ -14131,12 +14777,12 @@
   }
   /* «Cobrar solo la corrida»: en todas las hojas, y UN paso de Ctrl+Z. Las que no están abiertas no van en el paso: lleva el número de
      soloCorridas donde se apuntó qué raya tenía cada una (como zonaYas). */
-  var soloCorridas = [];      // [[{ sh: la hoja, A: [[cuál de sus áreas, su raya, la que le toca]…] }…]…]
+  var soloCorridas = [];      // [[{ sh: la hoja, A: [[el id de la línea, qué lugar tiene, su raya, la que le toca]…] }…]…]
   function cobraSoloCorrida() {
-    var D = corridasDobles(), otras = [], n = D.L.length; if (!n) return;
+    var D = corridasDobles(), otras = [], n = cuentaCorridas(D.L); if (!n) return;
     D.hojas.forEach(function (i) {
       if (i === state.curSheet) return;
-      var A = []; JSON.parse(state.sheets[i].data).areas.forEach(function (a, k) { if (cobraDoble(a)) A.push([k, a.lineStyle, rayaDeCorrida(a)]); });
+      var A = []; JSON.parse(state.sheets[i].data).areas.forEach(function (a, k) { if (cobraDoble(a)) A.push([a.id, k, a.lineStyle, rayaDeCorrida(a)]); });
       otras.push({ sh: state.sheets[i], A: A });
     });
     if (otras.length) soloCorridas.push(otras);
@@ -14149,8 +14795,68 @@
   function soloCorridaDeSnap(s) { var m = /"soloCorr":(\d+)[,}]/.exec(s); return m ? +m[1] : 0; }
   function soloCorridaPon(n, deshace) {
     (soloCorridas[n - 1] || []).forEach(function (q) {
-      try { var d = JSON.parse(q.sh.data); q.A.forEach(function (x) { d.areas[x[0]].lineStyle = x[deshace ? 1 : 2]; }); q.sh.data = JSON.stringify(d); } catch (e) {}
+      try { var d = JSON.parse(q.sh.data); q.A.forEach(function (x) { var a = areaDeAntes(d.areas, x[0], x[1]); if (a) a.lineStyle = x[deshace ? 2 : 3]; }); q.sh.data = JSON.stringify(d); } catch (e) {}
     });
+  }
+  /* (F67) LA OBRA VIEJA, EN PANTALLA: el renglón de arriba en Materiales, el cartel al abrirla, «Ver qué cambia» y «Ponerla al día». La cuenta está con
+     los circuitos (OBRAS_VIEJAS_SOLAS). `H` = viejasDeObra */
+  function viejasTxt(H) {
+    var n = H.reduce(function (s, q) { return s + q.L.length; }, 0), una = n === 1;
+    // las de después del 15/09 que tienen los números mal: no son «de antes», les falta otra cosa
+    var deAntes = H.some(function (q) { return q.L.some(function (a) { return !a.circ.tipo || esTuboCirc(a.circ) && !a.circ.ckts; }); });
+    return deAntes ? 'Esta obra es de antes del 15/09: ' + (una ? '1 corrida no trae todos sus datos' : n + ' corridas no traen todos sus datos')
+      : una ? '1 corrida tiene números de circuito vacíos o repetidos' : n + ' corridas tienen números de circuito vacíos o repetidos';
+  }
+  /* { n, t: la frase, donde: ' en E-1 y E-3', s: lo demás }, o null si no hay nada que decir: la obra está al día, o ponerla al día ya no cambia el total.
+     Si queda otra cantidad de viejas que la última vez, se vuelve a mirar qué cambia */
+  function viejasAviso(soloHoja, z) {
+    if (!obraVieja) return null;
+    var T = viejasDeObra(), n = T.reduce(function (s, q) { return s + q.L.length; }, 0), H = soloHoja || z ? viejasDeObra(soloHoja, z) : T;
+    if (n !== obraVieja.n) { obraVieja.n = n; obraVieja.dif = n ? difAlDia() : { R: [], P: [], nums: [], mano: 0 }; }
+    if (!H.length || !difHay(obraVieja.dif)) return null;
+    return { n: n, t: viejasTxt(H), donde: (state.sheets || []).length > 1 ? ' en ' + cortaLista(H.map(function (q) { return notasHojaNom(q.hoja); })) : '',
+      s: obraVieja.dif.R.length ? 'Al ponerla al día cambia el total' : 'Al ponerla al día el total queda igual, pero cambia lo que va en ' + difDonde(obraVieja.dif) };
+  }
+  function viejasHtml() {
+    var V = viejasAviso(); if (!V) return '';
+    return '<tr class="dobleAviso obraVieja"><td colspan="2"><b>⚠ ' + esc(V.t) + '.</b> ' + esc(V.s) + '. Mientras tanto se cuenta como estaba guardada.' + (V.donde ? ' <span class="muted small">' + esc(V.donde.trim()) + '</span>' : '') +
+      '<div><button type="button" id="viejaVer" title="Los renglones del takeoff que cambian, antes y después. No toca nada">Ver qué cambia</button>' +
+      '<button type="button" id="viejaPon" title="Todas las hojas de una vez. Un solo Ctrl+Z la devuelve, mientras no cambies de hoja">Ponerla al día</button></div></td></tr>';
+  }
+  // al abrir la obra. `sola`: se puso al día sin preguntar (OBRAS_VIEJAS_SOLAS) y cambió el total
+  function cartelObraVieja(sola) {
+    if (sola) { ponAviso({ cls: 'ojo', largo: 1, t: 'Obra puesta al día: ' + (sola.n === 1 ? '1 corrida' : sola.n + ' corridas') + ' que no traían todos sus datos', s: (sola.dif.R.length ? 'cambió el total: ' : 'el total quedó igual; cambió ') + difResumen(sola.dif), dura: 20000 }); return; }
+    var V = viejasAviso(); if (!V) return;
+    ponAviso({ vieja: 1, cls: 'ojo', largo: 1, t: V.t, s: V.s + '. Mientras tanto se cuenta como estaba guardada', b: [['viejaVer', 'Ver qué cambia'], ['viejaPon', 'Ponerla al día']], dura: 20000 });
+  }
+  // `antes`: viene del cuadro de antes de mandar
+  function viejaVer(antes) {
+    var V = viejasAviso(), D, n, notas = []; if (!V) return;
+    D = obraVieja.dif = difAlDia(); n = D.nums.length;
+    if (!difHay(D)) { refreshCounts(); setHint('Ponerla al día ya no cambia el total' + (antes ? ': vuelve a tocar «Al estimador»' : '')); return; }      // (cambió otra cosa mientras tanto)
+    if (D.mano) notas.push((D.mano === 1 ? '1 corrida lleva sus hilos puestos a mano: pasa' : D.mano + ' corridas llevan sus hilos puestos a mano: pasan') + ' a los que pide el NEC para sus polos y su neutro. Si llevaba más, cámbiale en Propiedades los circuitos del tubo o el neutro.');
+    // (V5) los números, todos y uno por renglón: van en la lista, que es la que corre
+    if (n) notas.push((n === 1 ? 'A 1 corrida le faltaba un número de circuito, o lo repetía: la app le pone el que sigue libre en ese panel' : 'A ' + n + ' corridas les faltaban números de circuito, o los repetían: la app les pone los que siguen libres en ese panel') + ', mirando todas las hojas. ' + (n === 1 ? 'Está' : 'Están') + ' al final de la lista. De ahí salen los breakers: ' + (n === 1 ? 'míralo.' : 'míralos.'));
+    uiDialog('Qué cambia al ponerla al día\n' + V.t + '.' + (V.donde ? (V.n === 1 ? ' Está' : ' Están') + V.donde + '.' : '') + (!D.R.length ? ' El total de la obra queda igual. Esto cambia si se manda una hoja sola' + (zonasProy().length ? ' o una zona sola:' : ':') : V.donde ? ' En todo el set:' : ''), {
+      tabla: { cab: ['Renglón', 'Antes', 'Después'], filas: (D.R.length ? D.R : D.P).map(function (q) { var u = /^E/.test(q.u) ? '' : ' ' + q.u; return [q.nom, q.a.toLocaleString() + u, q.b.toLocaleString() + u, (q.de ? 'en ' + q.de + (q.era ? ', ' : '') : '') + difEraTxt(q)]; }),
+        mas: n ? { t: 'Números de circuito que pone la app', L: D.nums } : null },
+      pie: notas.concat('Lo demás queda igual, y Deshacer (Ctrl+Z) la devuelve mientras no cambies de hoja.').map(function (t) { return (notas.length ? '· ' : '') + t; }).join('\n'), okTxt: 'Ponerla al día', cancelTxt: 'Dejarla como está'
+    }, function (r) { if (r === true) viejaPon(antes); else if (antes) setHint('Takeoff NO enviado.'); });
+  }
+  // todas las hojas, y UN paso de Ctrl+Z (las que no están abiertas no van en el paso: lleva el número de alDias, como «Cobrar solo la corrida»)
+  function viejaPon(antes, sabe) {      // sabe: ya se le dijo que no se podrá deshacer
+    var V = viejasAviso(), D, t, s, paso; if (!V) return;
+    syncSheet(); paso = snapshot(null, null, null, 0, alDias.length + 1);
+    // el paso de una hoja que pesa demasiado no se guarda (recortaPasos), y se decía «Ctrl+Z la devuelve»: se dice antes, y él decide
+    if (paso.length > PASO_TOPE && !sabe) {
+      uiDialog('Esta hoja pesa demasiado para guardar el paso: ponerla al día NO se va a poder deshacer con Ctrl+Z.\n\nSi quieres poder volver atrás, guarda antes una copia de la obra' + (state.sheets.length > 1 ? ', o ponla al día desde otra hoja más ligera' : '') + '.', { okTxt: 'Ponerla al día igual', cancelTxt: 'Dejarla como está', cuidado: true }, function (r) { if (r === true) viejaPon(antes, true); else if (antes) setHint('Takeoff NO enviado.'); });
+      return;
+    }
+    D = difAlDia(); alDias.push(ponAlDiaTodas()); pushUndo(paso);
+    ultimoPushT = 0; refresh(); scheduleAutosave();      // (no es algo dibujado: el Supr de «quita lo último» no lo deshace)
+    t = 'Obra al día: ' + (V.n === 1 ? '1 corrida' : V.n + ' corridas'); s = antes ? 'el takeoff NO se envió: vuelve a tocar «Al estimador»' : difResumen(D);
+    setHint('✔ ' + t + ' · ' + s + (sabe ? '' : ' · Ctrl+Z la devuelve mientras no cambies de hoja'));
+    if (!drawing) ponAviso({ cls: antes ? 'ojo' : 'bien', largo: 1, t: t, s: s, b: antes || sabe ? null : ['deshaz', 'Deshacer'], dura: 9000 });
   }
   function linDemo() { return linMano().filter(esLinDemo); }
   function iaBloqueHtml() {
@@ -15041,7 +15747,7 @@
   function rutasTotales(soloHoja, z) {
     var res = { tipos: {}, sinTipo: 0, rotas: 0 };
     function mete(as, cz) {
-      (as || []).forEach(function (a) {
+      comoSeCobra(as).forEach(function (a) {
         if (!a || !a.open || !a.ruta) return;
         if (z && zonaDeLineaVista(cz, a) !== z) return;
         if (!a.ruta.tipo) { res.sinTipo++; return; }
@@ -15073,7 +15779,7 @@
     var o = null;
     try { o = JSON.parse(sh.data); } catch (e) { return {}; }
     var m = {}, cz = o ? czDeRutas(o, sh.zona) : null;
-    (o && o.areas || []).forEach(function (a) {
+    comoSeCobra(o && o.areas).forEach(function (a) {
       if (!a || !a.open || !a.ruta || !a.ruta.tipo) return;
       var L = largoRuta(a); if (!(L > 0)) return;
       var t = m[a.ruta.tipo] || (m[a.ruta.tipo] = { ft: 0, n: 0, zonas: {} });
@@ -15108,10 +15814,10 @@
             ' <span class="cntCod">' + esc(t.codigo) + '</span>' +
             (zs.length ? ' <span class="muted small">· ' + esc(zs.slice(0, 3).join(', ')) + (zs.length > 3 ? '…' : '') + '</span>' : '') +
             (rutaActiva === t.k ? ' <span class="muted small">· activo</span>' : '') + '</td>' +
-            '<td class="n">' + Math.ceil(fh / 12) + (varias ? ' <span class="muted">/ ' + Math.ceil(fs / 12) + '</span>' : '') + '</td></tr>';
+            '<td class="n">' + pieEntero(fh) + (varias ? ' <span class="muted">/ ' + pieEntero(fs) + '</span>' : '') + '</td></tr>';
         });
         h += '<tr><td><b>Total ' + (g === 'feeder' ? 'feeders' : g === 'branch' ? 'branch' : 'otras') + '</b></td><td class="n"><b>' +
-          Math.ceil(totH / 12) + (varias ? ' <span class="muted">/ ' + Math.ceil(totS / 12) + '</span>' : '') + ' ft</b></td></tr>';
+          pieEntero(totH) + (varias ? ' <span class="muted">/ ' + pieEntero(totS) + '</span>' : '') + ' ft</b></td></tr>';
       });
       if (set.sinTipo) h += '<tr><td colspan="2" style="color:#a33">' + set.sinTipo + ' ruta(s) sin tipo: no entran al total. Selecciónalas y elige el tipo en Propiedades.</td></tr>';
       if (set.rotas) h += '<tr><td colspan="2" style="color:#a33">' + set.rotas + ' hoja(s) con datos dañados no entran en el total del set</td></tr>';
@@ -15140,10 +15846,11 @@
   function rutasCorridasDe(k, zona) {
     var n = 0;
     function mete(as, cz) {
-      (as || []).forEach(function (a) {
+      var T = {};      // (F82) los pedazos que se tocan son una
+      comoSeCobra(as).forEach(function (a) {
         if (!a || !a.open || !a.ruta || a.ruta.tipo !== k) return;
-        if (rutaEnZona(a, cz) !== zona) return;
-        if (largoRuta(a) > 0) n += Math.max(1, (+a.ruta.mult) || 1);
+        if (rutaEnZona(a, cz) !== zona || T[a.junta]) return;
+        if (largoRuta(a) > 0) { n += Math.max(1, (+a.ruta.mult) || 1); if (a.junta) T[a.junta] = 1; }
       });
     }
     (state.sheets || []).forEach(function (sh, i) {
@@ -15171,12 +15878,12 @@
         porHoja.forEach(function (m) {
           var ft = ((m[t.k] || {}).zonas || {})[z] || 0;
           tot += ft;
-          fila.push(Math.ceil(ft / 12));
+          fila.push(pieEntero(ft));
         });
         // cuántas CORRIDAS son, no solo cuántos pies: tres tiradas de 20 ft
         // no se compran igual que una de 60 (cambian codos, coupling y cajas)
         fila[5] = rutasCorridasDe(t.k, z);
-        fila.push(Math.ceil(tot / 12));
+        fila.push(pieEntero(tot));
         rows.push(fila);
       });
     });
@@ -15218,6 +15925,8 @@
   /* el homerun en tubo, para probarlo sin clics: defaults, cambios con el NEC delante, partidas, rótulo */
   window.__panelSchDbg = function () { return circuitosAlPanel(); };   // gancho de pruebas
   window.__saneaDbg = function () { return saneaState(); };            // gancho de pruebas
+  // gancho de pruebas (F67). sola: cambiar OBRAS_VIEJAS_SOLAS sin tocar el código
+  window.__viejasDbg = { es: corridaVieja, aviso: function (soloHoja, z) { return viejasAviso(soloHoja, z); }, dif: function () { return difAlDia(); }, ver: function () { viejaVer(); }, pon: function () { viejaPon(); }, pendiente: function () { return !!obraVieja; }, sola: function (v) { if (v !== undefined) OBRAS_VIEJAS_SOLAS = !!v; return OBRAS_VIEJAS_SOLAS; } };
   window.__homerunDbg = {
     defaults: circDefaults, cambia: aplicaCambioNEC, nuevo: nuevoCirc, partidas: partidasHomerun,
     resumen: resumenNEC, filas: filasCircuitoNEC, rotulo: rotuloCirc, hilos: hilosDe, hayNEC: hayNEC, factorUnidad: factorUnidad, factorAlias: factorAlias,
@@ -17398,7 +18107,7 @@
     });
     return { porPanel: porPanel, sinCkt: sinCkt, conCkt: conCkt, ilegibles: ilegibles };
   }
-  function propuestasDeHoja() { return (state.areas || []).filter(function (a) { return a && a.propuesta && a.circ; }); }
+  function propuestasDeHoja(A) { return (A || state.areas || []).filter(function (a) { return a && a.propuesta && a.circ; }); }
   function abreRutas() { var b = $('#rutasBox'); if (b) b.classList.remove('oculto'); }
   function cierraRutas() {
     var R = rutasProp;
@@ -17567,7 +18276,7 @@
       pintaRutas(null, Object.keys(C.porPanel).length ? 'Ningún panel con circuitos pendientes está localizado en esta hoja (o ya tienen su ruta). Localiza los paneles primero, o colócalos tú.' : 'Ningún dispositivo de esta hoja lleva circuito. Cuenta con el cerebro (v34.P o más): el conteo lee el rótulo de circuito junto a cada pieza.');
       return;
     }
-    var R = rutasProp = { fase: 'rutas', hoja: state.curSheet, enVuelo: true, cancel: false, t0: Date.now(), uso: { in: 0, out: 0 }, modelo: '', fallos: [], tareas: tareas, hechas: 0, resultados: [], paneles: null, puestos: 0, undoHecho: false, ids: [], proj: idProyecto(), maxTubo: rutasMaxTubo() };
+    var R = rutasProp = { fase: 'rutas', hoja: state.curSheet, enVuelo: true, cancel: false, t0: Date.now(), uso: { in: 0, out: 0 }, modelo: '', fallos: [], tareas: tareas, hechas: 0, resultados: [], paneles: null, puestos: 0, paso: null, ids: [], proj: idProyecto(), maxTubo: rutasMaxTubo() };
     pintaRutas();
     var i = 0;
     function sig() {
@@ -17575,8 +18284,8 @@
       if (i >= tareas.length) {
         R.enVuelo = false;
         refresh(); pintaRutas();
-        var ft = propuestasDeHoja().reduce(function (a, q) { return a + largoHomerun(q) / 12; }, 0);
-        setHint('✔ Rutas propuestas: ' + propuestasDeHoja().length + ' tubo(s), ≈ ' + Math.round(ft).toLocaleString() + ' ft · acéptalas, arrástralas o quítalas' + (R.puestos ? ' · «↩ las de esta pasada» las quita de golpe' : ''));
+        var ps = propuestasDeHoja(comoSeCobra(state.areas)), ft = ps.reduce(function (a, q) { return a + largoHomerun(q) / 12; }, 0);
+        setHint('✔ Rutas propuestas: ' + cuentaCorridas(ps) + ' tubo(s), ≈ ' + Math.round(ft).toLocaleString() + ' ft · acéptalas, arrástralas o quítalas' + (R.puestos ? ' · «↩ las de esta pasada» las quita de golpe' : ''));
         return;
       }
       var t = tareas[i++];
@@ -17660,8 +18369,9 @@
          antepone para no perder el dispositivo (revisión 20/09). */
       if (dPanel(pts[pts.length - 1]) < dPanel(pts[0])) pts.reverse();
       if (dPanel(pts[0]) > lejos) pts.unshift([mx, my]); else pts[0] = [mx, my];
-      // la instantánea del undo, justo antes de la primera ruta de TODA la pasada (y solo si hay alguna)
-      if (R && !R.undoHecho) { pushUndo(); R.undoHecho = true; }
+      // la instantánea del undo, justo antes de la primera ruta de TODA la pasada (y solo si hay alguna). (F81, 24/12/2026) Y otra si entre
+      // panel y panel entró algo más, o se está arrastrando una pieza: el paso de eso no sabía de estas rutas, y Ctrl+Z se las llevaba con él
+      if (R && !puestos && (!R.paso || !!drag && !!drag.snap || undoStack[undoStack.length - 1] !== R.paso)) { pushUndo(); R.paso = undoStack[undoStack.length - 1]; }
       var e = { id: uid(), pts: pts, pattern: 'none', rot: 0, open: true, lineStyle: 'homerun', capS: 'arrow', lw: 1.1, color: '#c2255c', propuesta: true };
       e.circ = nuevoCirc();
       e.circ.panel = t.panel; e.circ.num = ckts[0].num; e.circ.nums = ckts.map(function (k) { return k.num; }); e.circ.ckts = ckts.length;
@@ -17684,8 +18394,8 @@
   }
   function rutaAcepta(id) {
     var a = (state.areas || []).filter(function (q) { return q.id === id; })[0]; if (!a || !a.propuesta) return;
-    pushUndo(); delete a.propuesta; delete a.color; a.aceptada = true;
-    refresh(); scheduleAutosave(); pintaRutas();
+    var L = [a].concat(otrosPedazos(a)); pushUndo(); L.forEach(function (q) { delete q.propuesta; delete q.color; q.aceptada = true; });      // (F82) partida, los demás pedazos también
+    refresh(); scheduleAutosave(); pintaRutas(); if (L.length > 1) setHint('✔ Aceptada entera, con sus ' + L.length + ' pedazos · Ctrl+Z lo deshace');
   }
   function rutaQuita(id) {
     var n = state.areas.length; pushUndo();
@@ -17694,11 +18404,11 @@
     refresh(); scheduleAutosave(); pintaRutas();
   }
   function rutasAceptaTodas() {
-    var ps = propuestasDeHoja(); if (!ps.length) return 0;
+    var ps = propuestasDeHoja(), n = cuentaCorridas(ps); if (!n) return 0;
     pushUndo(); ps.forEach(function (a) { delete a.propuesta; delete a.color; a.aceptada = true; });
     refresh(); scheduleAutosave(); pintaRutas();
-    setHint('✔ ' + ps.length + ' ruta(s) aceptadas: ya son corridas normales y van al takeoff · Ctrl+Z lo deshace');
-    return ps.length;
+    setHint('✔ ' + n + ' ruta(s) aceptadas: ya son corridas normales y van al takeoff · Ctrl+Z lo deshace');
+    return n;
   }
   /* (21/09, verificación) «Ctrl+Z quita las de esta pasada» era MENTIRA en
      cuanto Edgar tocaba algo entre panel y panel: el undo de la pasada es UNA
@@ -17710,16 +18420,14 @@
   function rutasPasadaCuenta() {
     var R = rutasProp; if (!R || !Array.isArray(R.ids) || !R.ids.length) return { quita: 0, ya: 0 };
     var en = {}; R.ids.forEach(function (i) { en[i] = 1; });
-    var q = 0, ya = 0;
-    (state.areas || []).forEach(function (a) { if (!a || !en[a.id]) return; if (a.propuesta) q++; else ya++; });
-    return { quita: q, ya: ya };
+    var L = (state.areas || []).filter(function (a) { return a && en[a.id]; }), de = function (si) { return cuentaCorridas(L.filter(function (a) { return !!a.propuesta === si; })); };
+    return { quita: de(true), ya: de(false) };
   }
   function rutasQuitaPasada() {
     var R = rutasProp; if (!R || !Array.isArray(R.ids)) return;
     var en = {}; R.ids.forEach(function (i) { en[i] = 1; });
-    var quitar = {}, ya = 0;
-    (state.areas || []).forEach(function (a) { if (!a || !en[a.id]) return; if (a.propuesta) quitar[a.id] = 1; else ya++; });
-    var n = Object.keys(quitar).length;
+    var quitar = {}, n = rutasPasadaCuenta().quita, ya = rutasPasadaCuenta().ya;
+    (state.areas || []).forEach(function (a) { if (a && en[a.id] && a.propuesta) quitar[a.id] = 1; });
     if (!n) { setHint(ya ? 'De esa pasada ya aceptaste las ' + ya + ': no queda propuesta que quitar' : 'De esa pasada ya no queda ninguna ruta'); return; }
     pushUndo();
     state.areas = (state.areas || []).filter(function (a) { return !(a && quitar[a.id]); });
@@ -17728,12 +18436,12 @@
     setHint('✗ ' + n + ' ruta(s) de esa pasada quitadas' + (ya ? ' · las ' + ya + ' que ya aceptaste se quedan' : '') + ' · Ctrl+Z las devuelve');
   }
   function rutasQuitaTodas() {
-    var ps = propuestasDeHoja(); if (!ps.length) return 0;
+    var ps = propuestasDeHoja(), n = cuentaCorridas(ps); if (!n) return 0;
     pushUndo(); var ids = {}; ps.forEach(function (a) { ids[a.id] = 1; });
     state.areas = state.areas.filter(function (a) { return !ids[a.id]; });
     refresh(); scheduleAutosave(); pintaRutas();
-    setHint('✔ ' + ps.length + ' propuesta(s) quitadas · Ctrl+Z las devuelve');
-    return ps.length;
+    setHint('✔ ' + n + ' propuesta(s) quitadas · Ctrl+Z las devuelve');
+    return n;
   }
 
   /* --- lo que se ve --- */
@@ -17749,7 +18457,7 @@
       h += '<button id="rtCancela" style="width:100%;margin-top:6px">Parar aquí</button>';
       c.innerHTML = h; enganchaRutasBotones(); return;
     }
-    var C = circuitosDeHoja(), T = tablerosDeHoja(), P = propuestasDeHoja(), aceptadas = (state.areas || []).filter(function (a) { return a && a.aceptada && a.circ; });
+    var C = circuitosDeHoja(), T = tablerosDeHoja(), V = comoSeCobra(state.areas), P = propuestasDeHoja(V), nP = cuentaCorridas(P), aceptadas = V.filter(function (a) { return a && a.aceptada && a.circ; });      // (F82) V: para los pies. La que se partió cuenta como una
     var paneles = {}, otros = [];
     T.forEach(function (t) { if (t.rutas) paneles[t.clave] = { panel: t.panel, clave: t.clave, marca: t.marca, ckts: 0, devs: 0 }; else otros.push(t.panel + ' (' + t.tipo.replace('_', ' ') + ')'); });
     Object.keys(C.porPanel).forEach(function (pn) { var p = paneles[pn] = paneles[pn] || { panel: C.porPanel[pn].panel, clave: pn, marca: null, ckts: 0, devs: 0 }; p.ckts = Object.keys(C.porPanel[pn].ckts).length; p.devs = C.porPanel[pn].n; });
@@ -17767,7 +18475,7 @@
       lista.forEach(function (p) {
         var props = P.filter(function (a) { return clavePanel(a.circ.panel) === p.clave; }), acc = aceptadas.filter(function (a) { return clavePanel(a.circ.panel) === p.clave; });
         h += '<tr><td>' + (p.marca ? '⚡ ' : '<span class="cdMal">?</span> ') + esc(p.panel) + '</td><td>' + (p.ckts || '') + '</td><td>' + (p.devs || '') + '</td>' +
-          '<td>' + (props.length ? '<span class="cdMal">' + props.length + '</span>' : '') + (acc.length ? (props.length ? ' + ' : '') + '<span class="cdOk">' + acc.length + ' ✓</span>' : '') + '</td>' +
+          '<td>' + (props.length ? '<span class="cdMal">' + cuentaCorridas(props) + '</span>' : '') + (acc.length ? (props.length ? ' + ' : '') + '<span class="cdOk">' + cuentaCorridas(acc) + ' ✓</span>' : '') + '</td>' +
           '<td>' + (props.length || acc.length ? ftDe(props.concat(acc)).toLocaleString() : '') + '</td>' +
           '<td style="text-align:right">' + (p.marca ? (p.ckts ? '<button class="small" data-propon="' + esc(p.panel) + '" title="Proponer solo las rutas de este panel">rutas</button>' : '') : '<button class="small" data-coloca="' + esc(p.panel) + '" title="El cerebro no lo encontró: tócalo tú en el plano">colocar</button>') + '</td></tr>';
       });
@@ -17793,12 +18501,12 @@
       });
     }
     if (P.length) {
-      h += '<div class="vN" style="margin-top:6px"><b>' + P.length + '</b> ruta(s) propuestas · ≈ <b>' + ftDe(P).toLocaleString() + ' ft</b> <span class="muted">· toca una y el plano va hasta ella · no se cotizan hasta aceptarlas' + (planoCalibrado() ? '' : ' · ⚠ el plano no está calibrado: los pies son orientativos') + '</span></div>';
+      h += '<div class="vN" style="margin-top:6px"><b>' + nP + '</b> ruta(s) propuestas · ≈ <b>' + ftDe(P).toLocaleString() + ' ft</b> <span class="muted">· toca una y el plano va hasta ella · no se cotizan hasta aceptarlas' + (planoCalibrado() ? '' : ' · ⚠ el plano no está calibrado: los pies son orientativos') + '</span></div>';
       h += '<div class="vLista" id="rtLista">';
       P.forEach(function (a) {
-        var rp = a.rutaProp || {}, ft = Math.round(largoHomerun(a) / 12);
+        var rp = a.rutaProp || {}, ft = Math.round(largoHomerun(a) / 12), quedan = !!a.clave && P.some(function (q) { return q !== a && q.clave === a.clave; });      // (F82) «un pedazo», si queda alguno más
         h += '<div class="vFila" data-id="' + esc(a.id) + '"><span class="vPc">' + (rp.conf != null ? rp.conf + '%' : '—') + '</span>' +
-          '<span class="vTxt"><b>' + esc((rp.ckts || numsCirc(a.circ).map(function (n) { return a.circ.panel + '-' + n; })).join(' + ')) + '</b> · ' + ft + ' ft' + (rp.devs ? ' · ' + rp.devs + ' disp.' : '') + (rp.nota ? ' <span class="muted">· ' + esc(rp.nota) + '</span>' : '') + '</span>' +
+          '<span class="vTxt"><b>' + esc((rp.ckts || numsCirc(a.circ).map(function (n) { return a.circ.panel + '-' + n; })).join(' + ')) + '</b> · ' + (quedan ? 'un pedazo · ' : '') + ft + ' ft' + (rp.devs ? ' · ' + rp.devs + ' disp.' : '') + (rp.nota ? ' <span class="muted">· ' + esc(rp.nota) + '</span>' : '') + '</span>' +
           '<button class="vX" data-ok="' + esc(a.id) + '" title="Aceptar: pasa a ser una corrida normal">✓</button><button class="vX" data-x="' + esc(a.id) + '" title="Quitar esta propuesta">✗</button></div>';
       });
       h += '</div>';
@@ -17806,9 +18514,9 @@
       /* (21/09) «las de esta pasada»: exactamente lo que acaba de poner el
          cerebro, sin arrastrar las que ya estaban ni lo que Edgar editó en medio. */
       var pc = rutasPasadaCuenta();
-      if (pc.quita && pc.quita < P.length) h += '<div class="row"><button id="rtQuitaPasada" style="flex:1">↩ Quitar las ' + pc.quita + ' de esta pasada</button></div>';
+      if (pc.quita && pc.quita < nP) h += '<div class="row"><button id="rtQuitaPasada" style="flex:1">↩ Quitar las ' + pc.quita + ' de esta pasada</button></div>';
     }
-    if (aceptadas.length) h += '<div class="muted small" style="margin-top:4px">' + aceptadas.length + ' ruta(s) aceptadas en esta hoja · ' + ftDe(aceptadas).toLocaleString() + ' ft — ya son corridas normales: se editan y cuentan como las demás.</div>';
+    if (aceptadas.length) h += '<div class="muted small" style="margin-top:4px">' + cuentaCorridas(aceptadas) + ' ruta(s) aceptadas en esta hoja · ' + ftDe(aceptadas).toLocaleString() + ' ft — ya son corridas normales: se editan y cuentan como las demás.</div>';
     if (workerAviso()) h += '<div class="muted small" style="color:#a33;margin-top:4px">' + esc(workerAviso()) + '</div>';
     if (R && R.fallos.length) h += '<div class="muted small" style="color:#a33;margin-top:4px">' + R.fallos.slice(0, 6).map(function (t) { return '⚠ ' + esc(t); }).join('<br>') + '</div>';
     if (R && (R.uso.in || R.uso.out)) h += '<div class="muted small" style="margin-top:4px">' + (modelosDe(R) ? esc(modelosDe(R)) + ' · ' : '') + Math.round((Date.now() - R.t0) / 1000) + ' s · ' + R.uso.in.toLocaleString() + ' / ' + R.uso.out.toLocaleString() + ' tokens ≈ $' + cuentaCosto(R.uso, R.modelo, R.porModelo).toFixed(2) + '</div>';
@@ -17822,7 +18530,7 @@
     if ((b = $('#rtCancela'))) b.addEventListener('click', function () { rutasPara(rutasProp); pintaRutas(); });
     if ((b = $('#rtVolver'))) b.addEventListener('click', function () { rutasProp = null; pintaRutas(); });
     if ((b = $('#rtAceptaTodas'))) b.addEventListener('click', rutasAceptaTodas);
-    if ((b = $('#rtQuitaTodas'))) b.addEventListener('click', function () { uiConfirm('¿Quitar las ' + propuestasDeHoja().length + ' rutas propuestas de esta hoja?', function (ok) { if (ok) rutasQuitaTodas(); }); });
+    if ((b = $('#rtQuitaTodas'))) b.addEventListener('click', function () { uiConfirm('¿Quitar las ' + cuentaCorridas(propuestasDeHoja()) + ' rutas propuestas de esta hoja?', function (ok) { if (ok) rutasQuitaTodas(); }); });
     if ((b = $('#rtQuitaPasada'))) b.addEventListener('click', function () { var q = rutasPasadaCuenta().quita; uiConfirm('¿Quitar las ' + q + ' ruta(s) que puso esta pasada? Las que ya aceptaste y las de antes se quedan.', function (ok) { if (ok) rutasQuitaPasada(); }); });
     var c = $('#rutasCuerpo');
     // el cuerpo es el mismo elemento en cada repintado: el listener se pone UNA vez (revisión 20/09: se apilaban)
@@ -17857,7 +18565,7 @@
     losas: panelesLosas, rectDe: function (t, hoja) { return rutasRectDe(t, hoja || cuentaRectHoja()); },
     circuitos: circuitosDeHoja, tableros: function () { return tablerosDeHoja().map(function (t) { return { panel: t.panel, clave: t.clave, tipo: t.tipo, rutas: t.rutas, marca: t.marca ? { x: t.marca.x, y: t.marca.y } : null }; }); },
     conocidos: panelesConocidos,
-    propuestas: function () { return propuestasDeHoja().map(function (a) { return { id: a.id, panel: a.circ.panel, nums: numsCirc(a.circ), ckts: a.circ.ckts, ckts2: a.circ.ckts2 || (a.rutaProp && a.rutaProp.ckts) || [], pts: a.pts, ft: Math.round(largoHomerun(a) / 12), conf: a.rutaProp && a.rutaProp.conf }; }); },
+    propuestas: function () { return propuestasDeHoja(comoSeCobra(state.areas)).map(function (a) { return { id: a.id, panel: a.circ.panel, nums: numsCirc(a.circ), ckts: a.circ.ckts, ckts2: a.circ.ckts2 || (a.rutaProp && a.rutaProp.ckts) || [], pts: a.pts, ft: Math.round(largoHomerun(a) / 12), conf: a.rutaProp && a.rutaProp.conf }; }); },
     coloca: rutasColocaPanel, calibrado: planoCalibrado,
     acepta: rutaAcepta, quita: rutaQuita, aceptaTodas: rutasAceptaTodas, quitaTodas: rutasQuitaTodas,
     quitaPasada: rutasQuitaPasada, pasadaCuenta: rutasPasadaCuenta,
@@ -17930,7 +18638,9 @@
      cable de alarma y el cable desaparecía del takeoff; el de una tira LED se la ponía a una corrida, y se cobraban las dos cosas. Pasan
      el color, el grosor, la opacidad y las puntas; el tipo de línea, solo si con él se cobra lo mismo (nada, o el mismo cable). Para
      cambiarlo a propósito está «Línea», en Propiedades. Y una línea no tiene relleno: no se lo quita a una superficie, ni lo recibe. */
-  var LINEA_NO = '⚠ El tipo de línea no: cambiaría lo que se cobra', lineaNoPaso = 0;      // cuántas, en la última pasada del pincel
+  var LINEA_NO = '⚠ El tipo de línea no: cambiaría lo que se cobra', lineaNoPaso = 0, lineaNoTxt = '';      // cuántas, en la última pasada del pincel, y por qué
+  // (F82) y la raya de corrida, a una línea sin circuito tampoco: parecía una corrida y no se cobraba
+  function corridaDeAdorno(k, e) { return !!(LINE_STYLES[k] || {}).homerun && e.lineStyle !== k && !(e.open && e.circ); }
   var FORMATO_FORMA = { pattern: 1, relleno: 1, rellenoOp: 1, capS: 1, capE: 1 };           // lo que no va entre una línea y un contorno cerrado
   /* Lo que hay que hacer DESPUÉS de escribir un campo (el grosor de la pared
      sale de su tipo, y tocarlo a mano la marca como manual para que Soldar no
@@ -17975,7 +18685,8 @@
     var mismo = (ref.kind === kindOrigen), n = 0, area = mismo && ref.kind === 'area', cruza = area && !!deMedida !== esAreaMedida(e), otraForma = area && !!deLinea !== !!e.open;
     campos.forEach(function (k) {
       if (!(k in fmt)) return;
-      if (area && k === 'lineStyle' && porPieDe(fmt[k]) !== porPieDe(e[k])) { lineaNoPaso++; return; }      // (F61)
+      if (area && k === 'lineStyle' && !e.ruta && corridaDeAdorno(fmt[k], e)) { lineaNoPaso++; lineaNoTxt = '⚠ La raya de corrida no: sin su circuito no se cobra'; return; }      // (F82)
+      if (area && k === 'lineStyle' && porPieDe(fmt[k]) !== porPieDe(e[k])) { lineaNoPaso++; lineaNoTxt = LINEA_NO; return; }      // (F61)
       if (k === 'cat' && !catCount(fmt[k])) return;      // (24/12/2026) su categoría ya no está (se deshizo, o es de otra obra): la marca se quedaba sin ninguna y salía del total
       if (!mismo && FORMATO_SOLO_IGUAL[k] || cruza && FORMATO_COBRA[k] || otraForma && FORMATO_FORMA[k]) return;
       var v = fmt[k];
@@ -18041,7 +18752,7 @@
       // (D10) entre dos medidas de 2 puntos el pincel no pasa el número chico o grande (N23): se dice, porque el cartel enseña los dos juntos
       var numeros = formatoClip.kind === 'dim' && refs.every(function (r) { return r.kind === 'dim'; }) && refs.some(function (r) { return numDe(r) !== formatoClip.medida; });
       var sinCat = formatoClip.kind === 'count' && !catCount(formatoClip.props.cat) && refs.some(function (r) { return r.kind === 'count'; });
-      setHint(sinCat ? '⚠ «' + formatoClip.nom + '» ya no está en esta obra: no se cambió nada' : lineaNoPaso ? LINEA_NO + '. Lo demás ya lo tenía igual' : numeros ? 'Ya tienen el mismo color y la misma letra. El pincel no cambia el número chico o grande: eso va con «Chico» y «Grande»' : vacio ? 'Nada que copiar: el formato en memoria (' + formatoClip.nom + ') es el de fábrica, sin color ni tamaño puestos' : tocadas === 1
+      setHint(sinCat ? '⚠ «' + formatoClip.nom + '» ya no está en esta obra: no se cambió nada' : lineaNoPaso ? lineaNoTxt + '. Lo demás ya lo tenía igual' : numeros ? 'Ya tienen el mismo color y la misma letra. El pincel no cambia el número chico o grande: eso va con «Chico» y «Grande»' : vacio ? 'Nada que copiar: el formato en memoria (' + formatoClip.nom + ') es el de fábrica, sin color ni tamaño puestos' : tocadas === 1
         ? 'Nada que pasarle: el formato de ' + formatoClip.nom + ' no le aplica a eso'
         : '⚠ De las ' + tocadas + ', ninguna comparte formato con ' + formatoClip.nom);
       return 0;
@@ -18097,7 +18808,7 @@
   }
   // (F61) lo que no pasó, y lo que cambió en el takeoff, van delante: en el iPad la barra de abajo corta los avisos largos
   function conLineaNo(s) {
-    var ojo = [pasoCobro, lineaNoPaso ? LINEA_NO.slice(2) + '. Lo demás sí' : ''].filter(Boolean).join('. ');
+    var ojo = [pasoCobro, lineaNoPaso ? lineaNoTxt.slice(2) + '. Lo demás sí' : ''].filter(Boolean).join('. ');
     return ojo ? '⚠ ' + ojo + ' · ' + s.replace(/^✔ /, '') : s;
   }
 
@@ -18123,7 +18834,7 @@
       // (F61) con una corrida o una ruta entre las escogidas, lo que se cobra por pie no se ofrece (si ya lo llevan todas, se ve, pero apagado)
       ops: function (refs) {
         var L = (refs || []).map(entityOf), corr = L.some(esCorridaORuta);
-        return Object.keys(LINE_STYLES).filter(function (k) { return !corr || !porPieDe(k) || L.every(function (e) { return e && e.lineStyle === k; }); }).map(function (k) { return [k, LINE_STYLES[k].name.replace(/^[^A-Za-zÁ-ú0-9]+/, ''), corr && !!porPieDe(k)]; });
+        return Object.keys(LINE_STYLES).filter(function (k) { return (!corr || !porPieDe(k) || L.every(function (e) { return e && e.lineStyle === k; })) && !L.some(function (e) { return e && corridaDeAdorno(k, e); }); }).map(function (k) { return [k, LINE_STYLES[k].name.replace(/^[^A-Za-zÁ-ú0-9]+/, ''), corr && !!porPieDe(k)]; });
       } },
     { k: 'size', nom: 'Tamaño', tipo: 'num', min: 3, step: 0.5, def: 9, kinds: ['text', 'leader', 'dim'] },
     { k: 'font', nom: 'Fuente', tipo: 'ops', def: 'arch', kinds: ['text', 'leader', 'dim'],
@@ -18651,7 +19362,7 @@
     var uno = refs.length === 1 ? refs[0] : null;
     if (id === 'props') { aPropiedades(); return; }
     if (id === 'del') { if (selGroup) deleteGroup(); else if (sel) deleteSelected(); return; }
-    if (id === 'dup') { copySel(); pasteClip(null, 24); return; }
+    if (id === 'dup') { pasteClip(null, 24, copySel('pega')); return; }
     if (id === 'parecidos') { seleccionaParecidos(); return; }
     if (id === 'fmt') {
       if (formatoClip) { var n = pegarFormatoEn(refs); if (n) setHint(conLineaNo('✔ ' + n + ' con el formato de ' + formatoClip.nom)); }
@@ -18742,6 +19453,21 @@
     }
     el.style.left = Math.round(x) + 'px';
     el.style.top = Math.round(y) + 'px';
+    flotTapa = function (x2, y2) { x = x2; y = y2; return tapa(); };
+    apartaFlot();
+  }
+  /* (F79, 24/12/2026) LA BARRITA SE APARTA DEL CARTEL. En el iPad de 1024, el cartel largo de pegar («…no estaban en esta obra…») y la barrita
+     de lo recién pegado caían uno encima del otro. Se corre lo menos que pueda: encima o debajo del cartel, o a un lado, sin tapar el asa de
+     girar si hay cómo. Lo mira también el cartel cuando cambia (pintaCartel); y al irse él, la barrita se queda donde está, que puede haber un
+     dedo camino de ella. */
+  var flotTapa = null;      // ¿ahí taparía el asa de girar?
+  function apartaFlot() {
+    var el = document.getElementById('propFlot'), c = $('#cartel'); if (!el || el.hidden || !c || c.hidden) return;
+    var Z = $('#canvasWrap').getBoundingClientRect(), r = c.getBoundingClientRect(), x = parseFloat(el.style.left) || 0, y = parseFloat(el.style.top) || 0, w = el.offsetWidth, h = el.offsetHeight;
+    var k = { x0: r.left - Z.left - 8, y0: r.top - Z.top - 8, x1: r.right - Z.left + 8, y1: r.bottom - Z.top + 8 }; if (x >= k.x1 || x + w <= k.x0 || y >= k.y1 || y + h <= k.y0) return;
+    var S = [[x, k.y0 - h], [x, k.y1], [k.x0 - w, y], [k.x1, y]].filter(function (q) { return q[0] >= 6 && q[1] >= 6 && q[0] + w <= Z.width - 6 && q[1] + h <= Z.height - 6; }).sort(function (a, b) { return Math.abs(a[0] - x) + Math.abs(a[1] - y) - Math.abs(b[0] - x) - Math.abs(b[1] - y); });
+    var s = S.filter(function (q) { return !flotTapa || !flotTapa(q[0], q[1]); })[0] || S[0]; if (!s) return;
+    el.style.left = Math.round(s[0]) + 'px'; el.style.top = Math.round(s[1]) + 'px';
   }
 
   /* ==================================================================
@@ -19146,8 +19872,8 @@
        plano no se acercaba y el primer dedo arrastraba la medida. No basta con que haya otro dedo apuntado (ptrs): uno fantasma, de los que iOS
        no avisa que se levantó, dejaría los botones muertos. El de verdad, solo, siempre es el primero (isPrimary). */
     pellizca = !!sale && sale.id !== 'askModal' && ev.pointerType === 'touch' && !ev.isPrimary && ptrs.size > 0;
-    if (!pellizca && (!sale || Date.now() - ultPlano.t > (raton && sale.id === 'cartel' ? 900 : 500))) return;      // (el doble clic de Windows puede ser así de lento)
-    if (!pellizca && Math.hypot(ev.clientX - ultPlano.x, ev.clientY - ultPlano.y) > (raton ? 6 : drawing ? 14 : sale.id === 'propFlot' ? 30 : 40)) return;
+    if (!pellizca && (!sale || Date.now() - ultPlano.t > (raton && sale.id === 'cartel' ? 900 : 500))) { bajaFuera(ev); return; }      // (el doble clic de Windows puede ser así de lento)
+    if (!pellizca && Math.hypot(ev.clientX - ultPlano.x, ev.clientY - ultPlano.y) > (raton ? 6 : drawing ? 14 : sale.id === 'propFlot' ? 30 : 40)) { bajaFuera(ev); return; }
     tocaEn = svg; ev.stopPropagation(); ev.preventDefault();
     if (sale.id !== 'askModal') svg.dispatchEvent(new PointerEvent('pointerdown', ev));
   }, true);
@@ -19254,7 +19980,7 @@
     function finales() { return bts(bt('fin', 'Terminar', 'pri', 'También con Enter, doble clic o doble toque', !puedeTerminar()) + bt('menos', 'Quitar último', '', '', d.pts.length < 2) + '<span class="cHueco"></span>' + bt('cancela', 'Cancelar', 'mal')); }
     var cancela = bts(bt('cancela', 'Cancelar', 'mal'));
     if (parteEd || !tm.hidden && (tm.dataset.kind === 'calibrate' || tm.dataset.kind === 'bgpaper')) return { s: '' };
-    if (A) return { cls: (A.cls || '') + (A.largo ? ' largo' : ''), s: punto + txt(A.t, A.s) + (A.b ? bts(bt(A.b[0], A.b[1])) : '') };
+    if (A) return { cls: (A.cls || '') + (A.largo ? ' largo' : ''), s: punto + txt(A.t, A.s) + (A.b ? bts((Array.isArray(A.b[0]) ? A.b : [A.b]).map(function (q) { return bt(q[0], q[1]); }).join('')) : '') };
     if (tool === 'calibrate') return { s: !state.bg ? punto + txt('Primero abre un plano', 'con el botón «Abrir»')
       : !d ? punto + txt('Toca dos puntos de algo que conozcas', 'una pared, una puerta, la raya de la escala') + bts(bt('escrita', 'Escala escrita ▾'))
       : punto + txt('Toca el otro punto', 'después escribes cuánto mide') + cancela };
@@ -19265,9 +19991,10 @@
       // con el ratón, el sitio del número no se vacía nunca: se ensanchaba al mover la mano, y «Cancelar» o «Terminar» se corrían
       var P = (d.pts || [d.a]).concat(va ? [va] : []), hueco = punteroDedo ? punto : num('—');
       if (d.mode === 'twopoint') return { cls: sin ? 'ojo' : '', s: (P.length > 1 ? num(fmtFtIn(polyPerim(P, true))) : hueco) + txt('Toca el segundo punto', sin ? 'la hoja no tiene escala: los pies no valen' : punteroDedo ? 'puedes acercar con dos dedos' : 'o escribe el largo') + cancela };
-      if (tool === 'area' && seCruza(P)) return { cls: 'ojo', s: hueco + txt('El contorno se cruza', 'así no da los pies cuadrados') + finales() };
-      if (tool === 'area') return { cls: q && sin ? 'ojo' : '', s: (P.length > 2 ? num((polyArea(P) / 144).toFixed(1) + ' sq ft') : hueco) + txt(n < 3 ? 'Toca la próxima esquina' : n + ' esquinas', P.length > 2 ? 'la vuelta: ' + fmtFtIn(polyPerim(P, false)) : 'hacen falta tres o más') + finales() };
-      return { cls: q && sin ? 'ojo' : '', s: (P.length > 1 ? num(fmtFtIn(polyPerim(P, true))) : hueco) + txt(n < 2 ? 'Toca el próximo punto' : q ? (n === 2 ? 'Va ' : 'Van ') + tramos : nomTool(defDe(tool)) + ' · ' + tramos, q && sin ? 'la hoja no tiene escala: los pies no valen' : 'toca cada quiebre') + finales() };
+      var noConto = trazoOjo === d ? 'ese toque no contó' : '';      // (F81)
+      if (tool === 'area' && seCruza(P)) return { cls: 'ojo', s: hueco + txt('El contorno se cruza', noConto || 'así no da los pies cuadrados') + finales() };
+      if (tool === 'area') return { cls: noConto || q && sin ? 'ojo' : '', s: (P.length > 2 ? num((polyArea(P) / 144).toFixed(1) + ' sq ft') : hueco) + txt(n < 3 ? 'Toca la próxima esquina' : n + ' esquinas', noConto || (P.length > 2 ? 'la vuelta: ' + fmtFtIn(polyPerim(P, false)) : 'hacen falta tres o más')) + finales() };
+      return { cls: noConto || q && sin ? 'ojo' : '', s: (P.length > 1 ? num(fmtFtIn(polyPerim(P, true))) : hueco) + txt(n < 2 ? 'Toca el próximo punto' : q ? (n === 2 ? 'Va ' : 'Van ') + tramos : nomTool(defDe(tool)) + ' · ' + tramos, noConto || (q && sin ? 'la hoja no tiene escala: los pies no valen' : 'toca cada quiebre')) + finales() };
     }
     if (d && d.mode === 'wallchain') return { s: (d.cursor && !punteroDedo && Math.hypot(d.cursor[0] - d.last[0], d.cursor[1] - d.last[1]) > 1 ? num(fmtFtIn(Math.hypot(d.cursor[0] - d.last[0], d.cursor[1] - d.last[1]))) : punto) + txt('Pared: toca la próxima esquina', 'las que ya pusiste se quedan') + bts(bt('fin', 'Terminar', 'pri')) };
     // las demás (cable, nota, línea, rectángulo, marcos): lo que hacía el botón rojo, y solo con el dedo, como él
@@ -19306,6 +20033,10 @@
       var i = Math.max(izq, X0 + 10), cabe = !filas && w <= Math.min(finB, X1 - 10) - i, medio = X0 + Math.max(6, (X1 - X0 - w) / 2), der = X0 + Math.max(6, X1 - X0 - w - 10), ab = techo - al - 8;
       SITIO = { abajo: cabe ? { x: i, y: H - 10 - al } : { x: medio, y: ab }, arriba: { x: medio, y: 10 }, derecha: { x: der, y: 10 }, izquierda: { x: X0 + 10, y: 10 }, abajoDer: { x: der, y: ab }, abajoIzq: { x: X0 + 10, y: ab } };
     }
+    // (F82) un aviso de lo que se cambió en Propiedades: en el iPad la gaveta sigue abierta y le tapaba la mitad. Va en lo que ella deja, y baja de renglón
+    var gav = $('#rightPanel'), deja = isTouch && !d && cartelAviso && gav && gav.classList.contains('open') ? W - gav.offsetWidth : 0;
+    if (deja > 240) { X1 = deja; c.style.maxWidth = X1 - 16 + 'px'; }
+    c.style.flexWrap = deja > 240 && !cartelAviso.b ? 'nowrap' : '';      // (sin botones, el punto se queda a la izquierda del texto)
     sitios();
     var orden = filas ? ['arriba', 'derecha', 'izquierda', 'abajo'] : ['abajo', 'arriba', 'derecha', 'izquierda'], mg = d || D.corto ? (isTouch ? 60 : 34) : 10, cerca = [];
     /* Con el dedo y un punto puesto, el próximo casi siempre va derecho: en su fila o en su columna (en un recorrido, solo se mira la
@@ -19379,6 +20110,7 @@
     c.style.left = Math.round(S.x) + 'px'; c.style.top = Math.round(S.y) + 'px';
     // «Al lado» se esconde solo si el cartel le cae encima
     if (vi) vi.style.visibility = al2 && S.x + w > al2.x0 - 4 && S.x < al2.x1 + 4 && S.y + al > al2.y0 && S.y < al2.y1 ? 'hidden' : '';
+    apartaFlot();      // (F79)
   }
 
   (function () {
@@ -19399,6 +20131,7 @@
         else if (k === 'cancela') cancelaTrazo();
         else if (k === 'revive') devuelveTrazo();
         else if (k === 'deshaz') { quitaAviso(); undo(); }
+        else if (k === 'viejaVer' || k === 'viejaPon') { quitaAviso(); if (k === 'viejaVer') viejaVer(); else viejaPon(); }      // (F67)
         if (raton) calmaEn(ev.clientX, ev.clientY);
       }
       cartelLuego();
@@ -19486,7 +20219,7 @@
     // ANTES que las pestañas y decía el nombre de la hoja de antes.
     var shAct = state.sheets && state.sheets[state.curSheet];
     var CC = cosasDeCats();
-    rows += doblesHtml() + sinCatHtml() + cosasDeCatsHtml(CC);      // lo primero: hay algo que se cobra dos veces (F61), que no se cuenta (F71) o que va con la partida o el precio de otra cosa, en cualquier hoja
+    rows += viejasHtml() + doblesHtml() + sinCableHtml() + sinCatHtml() + cosasDeCatsHtml(CC);      // lo primero: la obra que falta poner al día (F67), y si hay algo que se cobra dos veces (F61), que no se cobra (F82), que no se cuenta (F71) o que va con la partida o el precio de otra cosa, en cualquier hoja
     if (zV) rows += '<tr class="hojaAviso"><td colspan="2">Solo ' + (zV === ZONA_SIN ? 'lo que <b>no es de ninguna zona</b>' : '<b>' + esc(nomDeZona(zV)) + '</b>') + (state.sheets.length > 1 ? ' · hoja <b>' + esc((shAct && shAct.no) || ('H' + (state.curSheet + 1))) + '</b>' : '') + '</td></tr>';
     else if (shAct && state.sheets.length > 1) rows += '<tr class="hojaAviso"><td colspan="2">Conteo de la hoja <b>' + esc(shAct.no || ('H' + (state.curSheet + 1))) + '</b> · solo esta hoja</td></tr>';
     if (desconocidos) rows += '<tr><td colspan="2" style="color:#a33">⚠ ' + desconocidos + ' símbolo(s) de una versión anterior no reconocidos: no se dibujan ni se cuentan</td></tr>';
@@ -19525,10 +20258,9 @@
       });
     }
     // CIRCUITOS / HOMERUNS: cable por tipo (trazo + drop) y breakers
-    var cabPorTipo = {}, pzPorTipo = {}, nTramos = 0, nProp = 0;
-    V.areas.forEach(function (ar) {
-      if (!ar.open || !ar.circ) return;
-      if (ar.propuesta) { nProp++; return; }   // (E30) una ruta propuesta no se cotiza hasta aceptarla
+    var cabPorTipo = {}, pzPorTipo = {}, nTramos = 0, nProp = cuentaCorridas(V.areas.filter(function (a) { return a.open && a.circ && a.propuesta; }));
+    (zV ? V.areas : comoSeCobra(state.areas)).forEach(function (ar) {
+      if (!ar.open || !ar.circ || ar.propuesta) return;   // (E30) una ruta propuesta no se cotiza hasta aceptarla
       nTramos++;
       partidasHomerun(ar).forEach(function (q) {
         if (q.n) pzPorTipo[q.item] = (pzPorTipo[q.item] || 0) + q.n;
@@ -19549,12 +20281,12 @@
     var etqMano = function (k) { return manoLin[k] ? ' <span class="muted small">+ ' + manoLin[k] + ' ft a mano</span>' : ''; };
     if (!nTramos && Object.keys(manoLin).length) {
       rows += '<tr class="cat"><td colspan="2">⚡ Tubo y cable</td></tr>';
-      Object.keys(cabPorTipo).forEach(function (k) { rows += '<tr><td>' + esc(k) + etqMano(k) + '</td><td class="n">' + Math.ceil(cabPorTipo[k] / 12) + ' ft</td></tr>'; });
+      Object.keys(cabPorTipo).forEach(function (k) { rows += '<tr><td>' + esc(k) + etqMano(k) + '</td><td class="n">' + pieEntero(cabPorTipo[k]) + ' ft</td></tr>'; });
     }
     if (nTramos) {
       rows += '<tr class="cat"><td colspan="2">⚡ Circuits / Conduit runs (' + nCirc + ' ckt' + (nCirc === 1 ? '' : 's') + ' en ' + nTramos + ' tramo' + (nTramos === 1 ? '' : 's') + ') <button id="btnCircPanel" class="small" style="float:right" title="Lleva número, cuarto, breaker y polos de cada circuito trazado al Panel Schedule (E-2)">' + ICO.svg('panelsch') + ' → Panel Schedule</button></td></tr>';
       Object.keys(cabPorTipo).forEach(function (k) {
-        rows += '<tr><td>' + esc(k) + ' <span class="muted small">' + (/LIQUIDTIGHT/.test(k) ? '(whips de desconectivo, 6 ft c/u)' : manoLin[k] && cabPorTipo[k] === manoLin[k] * 12 ? '' : '(trazo + drop)') + '</span>' + etqMano(k) + '</td><td class="n">' + Math.ceil(cabPorTipo[k] / 12) + ' ft</td></tr>';
+        rows += '<tr><td>' + esc(k) + ' <span class="muted small">' + (/LIQUIDTIGHT/.test(k) ? '(whips de desconectivo, 6 ft c/u)' : manoLin[k] && cabPorTipo[k] === manoLin[k] * 12 ? '' : '(trazo + drop)') + '</span>' + etqMano(k) + '</td><td class="n">' + pieEntero(cabPorTipo[k]) + ' ft</td></tr>';
       });
       Object.keys(pzPorTipo).forEach(function (k) {
         rows += '<tr><td>' + esc(k) + ' <span class="muted small">(whips de desconectivo)</span></td><td class="n">' + pzPorTipo[k] + '</td></tr>';
@@ -19634,7 +20366,9 @@
     body.innerHTML = rows ? '<table>' + rows + '</table>' : '<span class="muted">Sin elementos aún</span>';
     enganchaConteoPanel();
     enganchaRutasPanel();
+    if ($('#viejaVer')) { $('#viejaVer').addEventListener('click', function () { viejaVer(); }); $('#viejaPon').addEventListener('click', function () { viejaPon(); }); }
     if ($('#dobleVer')) { $('#dobleVer').addEventListener('click', function () { dobleVer(); }); $('#dobleSolo').addEventListener('click', cobraSoloCorrida); }
+    if ($('#sinCableVer')) { $('#sinCableVer').addEventListener('click', function () { sinCableVer(); }); $('#sinCableBien').addEventListener('click', sinCableBien); }
     if ($('#sinCatVer')) $('#sinCatVer').addEventListener('click', function () { sinCatVer(); });
     $$('#countsBody .deCatVa').forEach(function (b) { b.addEventListener('click', function () { CC[+b.dataset.i].va(); }); });
     $$('#countsBody .btnCkt').forEach(function (bt) {
@@ -19735,7 +20469,7 @@
       var L = Math.hypot(d.x2 - d.x1, d.y2 - d.y1);
       out.push({ kind: 'dim', tipo: 'dim', id: d.id, nombre: d.meas ? 'Medición' : 'Cota', det: '', medida: fmtFtIn(L), num: L });
     });
-    state.areas.forEach(function (a) {
+    comoSeCobra(state.areas).forEach(function (a) {
       var est = LINE_STYLES[a.lineStyle] || LINE_STYLES.solid;
       if (a.open && a.circ) {
         var Lh = largoHomerun(a);
@@ -19953,7 +20687,7 @@
       rows.push(['Wiring', WIRE_STYLE_NAMES[w.style || 'dashed'] || 'Cableado', w.label || '', 1, (L / 12).toFixed(2), fmtFtIn(L), '']);
     });
     // circuitos: una fila por tramo (con su drop sumado) y los breakers por circuito
-    state.areas.forEach(function (ar) {
+    comoSeCobra(state.areas).forEach(function (ar) {
       if (!ar.open || !ar.circ || ar.propuesta) return;   // (E30) las propuestas no se cotizan
       var etq = (ar.circ.panel || '') + ' #' + rotuloNums(ar.circ) + ' ' + (TIPO_CORRIDA_NOM[tipoCorrida(ar.circ)] || '') + (ar.circ.desc ? ' ' + ar.circ.desc : '') + ' (' + (ar.circ.amps || '') + 'A/' + (ar.circ.poles || 1) + 'P, drop ' + (ar.circ.drop || 0) + ' ft' + ((ar.circ.mult || 1) > 1 ? ', ×' + ar.circ.mult : '') + ')';
       partidasHomerun(ar).forEach(function (q) {
@@ -20458,15 +21192,20 @@
        (van con su punto), ni la demolición (no se compra tubo). Lo puesto a mano
        en pies no tiene corridas. Con × Unidades, cada unidad es SU corrida: 3
        pisos de 40 ft son 3 corridas de 40, no una de 120. */
-    var corr = {};
+    var corr = {}, tiradas = {}, deHoja = 0;
     /* Cada corrida va pegada a SU renglón (tubo + partida), no solo a su tubo: en una
        propuesta Edgar puede dejar los homeruns (08-ROUGH) en A y el feeder del mismo tubo
-       (06-FEED) en B, y cada letra solo debe llevar sus corridas. corr = {tubo: {partida: [pies]}} */
-    function corrida(item, codigo, pulg, veces, esTubo) {
+       (06-FEED) en B, y cada letra solo debe llevar sus corridas. corr = {tubo: {partida: [pies]}}
+       (F82) `e`: la línea. Los pedazos de una tirada que se tocan (`junta`: comoSeCobra) son UNA, con los pies de todos: si cada uno fuera la suya,
+       partirla sumaba dos conectores y una grapa. `tiradas`: dónde está apuntada cada una */
+    function corrida(item, codigo, pulg, veces, esTubo, e) {
       if (!item || !(pulg > 0) || !(esTubo || ES_TUBO_TXT(item)) || /FLEX|LFMC|LIQUID|DEMO/i.test(String(item))) return;
       var porCod = corr[item] || (corr[item] = {}), cod = codigo || CODIGO_DEFECTO;   // la misma partida que pone add()
-      var a = porCod[cod] || (porCod[cod] = []), n = Math.max(1, Math.round(+veces || 1));
-      for (var v = 0; v < n; v++) a.push(Math.round(pulg / 12 * 100) / 100);
+      var a = porCod[cod] || (porCod[cod] = []), n = Math.max(1, Math.round(+veces || 1)), v;
+      var k = e && e.junta ? [item, cod, deHoja, e.junta].join('\u0001') : '', T = k && tiradas[k];
+      if (T) { T.pulg += pulg; for (v = 0; v < n; v++) a[T.i + v] = Math.round(T.pulg / 12 * 100) / 100; return; }
+      if (k) tiradas[k] = { i: a.length, pulg: pulg };
+      for (v = 0; v < n; v++) a.push(Math.round(pulg / 12 * 100) / 100);
     }
     var unidades = function (m) { return Math.max(1, Math.round(+m || 1)); };
     var fuentes = (opt && opt.fuentes) || fuentesTakeoff(soloHoja);
@@ -20474,7 +21213,8 @@
     fuentes.forEach(function (d, iF) {
       var ph = { i: soloHoja ? state.curSheet : iF, tubo: 0, cable: 0 };
       if (opt) ph.demo = 0;      // (N5) por zonas, la demolición va aparte y cada ruta con lo suyo (pieDe); el de siempre no se toca
-      porHoja.push(ph);
+      porHoja.push(ph); deHoja = iF;
+      var tramP = {}, lineas = comoSeCobra(d.areas);      // (F82) con lo de una vez, una vez. tramP: los LED lineales partidos de esta hoja (piezasDeTramo)
       // (N5) con filtro: ¿este punto, o esta línea, es de otra zona? Sin filtro, nunca
       var cz = czs && czs[iF];
       var ajeno = function (x, y) { return !!cz && zonaDePunto(cz.rects, cz.hoja, x, y) !== filtro; }, lineaAjena = function (o) { return !!cz && zonaDeLineaVista(cz, o) !== filtro; };
@@ -20487,20 +21227,20 @@
         if (cz) { var pO = ptAlong(wO, wallGeom(wO), o.pos); if (ajeno(pO[0], pO[1])) return; }
         oc[o.type] = (oc[o.type] || 0) + 1;
       });
-      (d.wires || []).forEach(function (w) {
+      comoSeCobra(d.wires).forEach(function (w) {
         if (lineaAjena(w)) return;
         var key = w.label || WIRE_STYLE_NAMES[w.style || 'dashed'] || 'Cableado';
         wg[key] = (wg[key] || 0) + wireLen(w);
         suma(key, wireLen(w));
         // (PL-F2) un cableado con estilo de tubo también es una corrida, diga lo que diga su etiqueta
-        corrida(key, '08-ROUGH', wireLen(w), 1, ES_TUBO[w.style || 'dashed'] != null);
+        corrida(key, '08-ROUGH', wireLen(w), 1, ES_TUBO[w.style || 'dashed'] != null, w);
       });
       // homeruns: el cable sale con el nombre que el estimador ya entiende
       // ('12/2' → '12/2   ROMEX' via alias_takeoff) y con el drop sumado
       // RUTAS DE CONDUIT (E5): el largo trazado sobre el plano calibrado, por
       // TIPO de tubo. Una ruta sin tipo no se cotiza (no se sabe de qué es);
       // sale avisado en el panel Materiales, no en silencio.
-      (d.areas || []).forEach(function (ar) {
+      lineas.forEach(function (ar) {
         if (!ar || !ar.open || !ar.ruta || !ar.ruta.tipo) return;
         if (lineaAjena(ar)) return;
         var Lr = largoRuta(ar); if (!(Lr > 0)) return;
@@ -20513,21 +21253,21 @@
           pr.forEach(function (q) {
             var kq = codR + '\u0001' + q.item; rp[kq] = (rp[kq] || 0) + q.ft; suma(q.item, q.ft);
             // el tubo de la ruta: una corrida por cada juego en paralelo (2 sets = 2 tubos) y por cada unidad
-            if (!q.lt && !q.n && q.ft > 0) corrida(q.item, codR, Lr / mR, mR * Math.round(q.ft / Lr));
+            if (!q.lt && !q.n && q.ft > 0) corrida(q.item, codR, Lr / mR, mR * Math.round(q.ft / Lr), false, ar);
           });
           return;
         }
         rt[ar.ruta.tipo] = (rt[ar.ruta.tipo] || 0) + Lr;
         var tR0 = rutaTipo(ar.ruta.tipo);
         if (!opt) ph.tubo += Lr; else if (tR0) suma(tR0.item || tR0.nom, Lr);
-        if (tR0) corrida(tR0.item || tR0.nom, tR0.codigo, Lr / mR, mR);
+        if (tR0) corrida(tR0.item || tR0.nom, tR0.codigo, Lr / mR, mR, false, ar);
       });
-      (d.areas || []).forEach(function (ar) {
+      lineas.forEach(function (ar) {
         if (!ar.open || !ar.circ || ar.propuesta) return;   // una ruta PROPUESTA no se cotiza hasta que se acepta
         if (!lineaAjena(ar)) partidasHomerun(ar).forEach(function (q) {
           if (q.n) { pz[q.item] = (pz[q.item] || 0) + q.n; return; }   // los conectores del whip: por pieza
           wg[q.item] = (wg[q.item] || 0) + q.ft; suma(q.item, q.ft);
-          if (!q.lt) { var mH = unidades(ar.circ.mult); corrida(q.item, '08-ROUGH', q.ft / mH, mH); }   // (PL-F2) el tubo del homerun: una corrida por unidad
+          if (!q.lt) { var mH = unidades(ar.circ.mult); corrida(q.item, '08-ROUGH', q.ft / mH, mH, false, ar); }   // (PL-F2) el tubo del homerun: una corrida por unidad
         });
         circAreas.push(ar);   // los breakers se cuentan al final, por circuito y no por tramo (N5: aquí entran los tramos de TODAS las zonas)
       });
@@ -20535,13 +21275,13 @@
       // el Count: cada marca suma 1 a su categoría; al estimador va con el
       // alias (el Subject de Bluebeam que ya entiende) o con el nombre
       (d.counts || []).forEach(function (q) { if (q && q.cat) { var cq = catCount(q.cat); if (cq && cq.tablero) return; hayCnt[q.cat] = 1; if (ajeno(q.x, q.y)) return; cnt[q.cat] = (cnt[q.cat] || 0) + 1; } });
-      (d.areas || []).forEach(function (a) {
+      lineas.forEach(function (a) {
         var estA = LINE_STYLES[a.lineStyle];
-        if (estA && estA.ft && Array.isArray(a.pts) && a.pts.length >= 2 && !lineaAjena(a)) {
-          var lfA = polyPerim(a.pts, a.open);
-          if (lfA >= 1) {
-            if (estA.pieza) { var trmA = +a.tramo || estA.pieza; pzLum[estA.ft] = (pzLum[estA.ft] || 0) + Math.ceil(lfA / 12 / trmA); pzFt[estA.ft] = (pzFt[estA.ft] || 0) + lfA; }
-            else { lf[estA.ft] = (lf[estA.ft] || 0) + lfA; lfCod[estA.ft] = estA.codigo || '11-LIGHT'; corrida(estA.ft, estA.codigo || '11-LIGHT', lfA, 1); }   // (v36.D) cada estilo con su partida · (PL-F2) si es tubo, una corrida
+        if (estA && estA.ft && Array.isArray(a.pts) && a.pts.length >= 2) {
+          var lfA = polyPerim(a.pts, a.open), pzA = lfA >= 1 && estA.pieza ? piezasDeTramo(a, lfA, estA.pieza, tramP) : 0;
+          if (lfA >= 1 && !lineaAjena(a)) {
+            if (estA.pieza) { pzLum[estA.ft] = (pzLum[estA.ft] || 0) + pzA; pzFt[estA.ft] = (pzFt[estA.ft] || 0) + lfA; }
+            else { lf[estA.ft] = (lf[estA.ft] || 0) + lfA; lfCod[estA.ft] = estA.codigo || '11-LIGHT'; corrida(estA.ft, estA.codigo || '11-LIGHT', lfA, 1, false, a); }   // (v36.D) cada estilo con su partida · (PL-F2) si es tubo, una corrida
           }
         }
         if (a.open || !AREA_PATTERNS[a.pattern] || a.pattern === 'none') return;
@@ -20566,21 +21306,21 @@
     // hereda del símbolo o de la categoría de conteo; paredes y superficies → 20-MISC
     Object.keys(byKey).forEach(function (k) { if (k.indexOf('__brk__') === 0) add(k.slice(7), byKey[k], 'EA', '05-PANEL'); else if (SYMBOLS[k]) add(nombreEst(k), byKey[k], 'EA', codigoDeSimbolo(k)); });
     Object.keys(oc).forEach(function (k) { add(OPEN_NAMES[k], oc[k], 'EA', CODIGO_DEFECTO); });
-    Object.keys(wg).forEach(function (k) { add(k, Math.ceil(wg[k] / 12), 'FT', '08-ROUGH'); });
+    Object.keys(wg).forEach(function (k) { add(k, pieEntero(wg[k]), 'FT', '08-ROUGH'); });
     Object.keys(pz).forEach(function (k) { add(k, pz[k], 'EA', '08-ROUGH'); });   // (23/09) conectores de liquidtight
-    Object.keys(wl).forEach(function (k) { add((WALL_TYPES[k] ? WALL_TYPES[k].name : k) + ' wall', Math.ceil(wl[k] / 12), 'FT', CODIGO_DEFECTO); });
+    Object.keys(wl).forEach(function (k) { add((WALL_TYPES[k] ? WALL_TYPES[k].name : k) + ' wall', pieEntero(wl[k]), 'FT', CODIGO_DEFECTO); });
     Object.keys(areaSumE).forEach(function (k) { add(k, Math.round(areaSumE[k] / 144), 'SF', CODIGO_DEFECTO); });
-    Object.keys(lf).forEach(function (k) { add(k, Math.ceil(lf[k] / 12), 'FT', lfCod[k] || '11-LIGHT'); });
+    Object.keys(lf).forEach(function (k) { add(k, pieEntero(lf[k]), 'FT', lfCod[k] || '11-LIGHT'); });
     // (v35.T) la luminaria lineal medida en pies sale en PIEZAS, con los pies medidos de nota
-    Object.keys(pzFt).forEach(function (k) { add(k, pzLum[k], 'E', '11-LIGHT'); if (out.length) out[out.length - 1].medido = Math.round(pzFt[k] / 12) + ' ft medidos'; });
+    Object.keys(pzFt).forEach(function (k) { if (!pzLum[k]) return; add(k, pzLum[k], 'E', '11-LIGHT'); out[out.length - 1].medido = Math.round(pzFt[k] / 12) + ' ft medidos'; });      // (F82) ninguna: en esta zona solo hay un pedazo, y sus luminarias ya van en la del otro
     // cada tipo de ruta con SU código: los feeders a 06-FEED, el branch a
     // 08-ROUGH, el low voltage a 13-LV — lo que dice la biblioteca
     Object.keys(rt).forEach(function (k) {
       var tR = rutaTipo(k); if (!tR) return;
-      add(tR.item || tR.nom, Math.ceil(rt[k] / 12), 'FT', tR.codigo);
+      add(tR.item || tR.nom, pieEntero(rt[k]), 'FT', tR.codigo);
     });
     // las rutas con hilos: el tubo exacto y el conductor, con el código de su grupo (feeder → 06-FEED)
-    Object.keys(rp).forEach(function (k) { var i = k.indexOf('\u0001'); add(k.slice(i + 1), Math.ceil(rp[k] / 12), 'FT', k.slice(0, i)); });
+    Object.keys(rp).forEach(function (k) { var i = k.indexOf('\u0001'); add(k.slice(i + 1), pieEntero(rp[k]), 'FT', k.slice(0, i)); });
     /* (v35.I) Lo puesto A MANO en pies (Edgar: «que se sumara a los cables y
        las tuberías que ya nos ha dado el conteo por medida, y que no se quede
        como conteo de pieza»): va al MISMO renglón del tubo o del cable medido
@@ -20603,7 +21343,9 @@
     var cntNom = {}, manda = {};
     Object.keys(cnt).forEach(function (id) { var kN = claveRenglon(catCount(id)); if (kN) cntNom[kN] = (cntNom[kN] || 0) + cnt[id]; });
     catsCount().forEach(function (c) { var kN = hayCnt[c.id] ? claveRenglon(c) : ''; if (kN) manda[kN] = c; });
-    Object.keys(cntNom).forEach(function (kN) { var pN = kN.split('\u0001'), c0 = manda[kN], n0 = out.length; add(pN[0], cntNom[kN], c0.unidad && c0.unidad !== 'E' ? c0.unidad : 'EA', codigoDeCat(c0)); if (out.length > n0 && esCatLuz(c0)) { out[out.length - 1].luz = true; if (pN[1]) out[out.length - 1].luzModo = pN[1]; } });
+    Object.keys(cntNom).forEach(function (kN) { var pN = kN.split('\u0001'), c0 = manda[kN], n0 = out.length; add(pN[0], cntNom[kN], c0.unidad && c0.unidad !== 'E' ? c0.unidad : 'EA', codigoDeCat(c0)); if (out.length > n0 && esCatLuz(c0)) { out[out.length - 1].luz = true; if (pN[1]) out[out.length - 1].luzModo = pN[1]; }
+      // (F80) la de demolición que no se nota ni en el nombre ni en la partida (la de la biblioteca con el nombre cambiado y sin partida) lo lleva apuntado. Las demás salen igual que siempre
+      if (out.length > n0 && esCatDemo(c0) && out[out.length - 1].codigo !== '01-DEMO' && !/^DEMO\b/i.test(out[out.length - 1].name)) out[out.length - 1].demo = true; });
     /* Las categorías que son un PUNTO COMPLETO salen aparte, como receta: no
        son un renglón de catálogo, son una receta × cantidad. */
     var recetas = {};
@@ -20803,7 +21545,7 @@
       if (i === state.curSheet) d = { counts: state.counts, areas: state.areas, zonaRects: state.zonaRects };
       else if (sh && typeof sh.data === 'string') { try { d = JSON.parse(sh.data); } catch (e) { d = null; } }
       if (!d || typeof d !== 'object') return;
-      var nom = (sh && sh.no) || ('H' + (i + 1)), nM = 0, nR = 0, peor = null, cz = z ? zonasDeFuente(d, sh && sh.zona) : null;
+      var nom = (sh && sh.no) || ('H' + (i + 1)), nM = 0, R = [], nR, peor = null, cz = z ? zonasDeFuente(d, sh && sh.zona) : null;
       (Array.isArray(d.counts) ? d.counts : []).forEach(function (q, k) {
         if (!q || q.ia == null || !(+q.ia < CUENTA_DUDA)) return;
         var c = catCount(q.cat); if (!c || c.tablero) return;
@@ -20813,9 +21555,10 @@
       });
       (Array.isArray(d.areas) ? d.areas : []).forEach(function (a) {
         if (!a || !a.propuesta || !a.circ || (cz && zonaDeLineaVista(cz, a) !== z)) return;
-        nR++;
+        R.push(a);
         if (!p.primeraR) p.primeraR = { tipo: 'ruta', hoja: i, id: a.id };
       });
+      nR = cuentaCorridas(R);      // (F82) la que se partió sigue siendo una
       if (nM) { p.marcas += nM; p.hojasM.push(nom); if (!p.primeraM) p.primeraM = peor; }
       if (nR) { p.rutas += nR; p.hojasR.push(nom); }
     });
@@ -20894,10 +21637,12 @@
      y lo del cerebro eran cinco preguntas seguidas, y a la tercera se contesta sin leer. Con más de una cosa, y alguna que no sea del cerebro, van juntas,
      una por renglón y cada una con su botón. Con una sola (o solo las del cerebro), su cuadro de siempre. Ninguna bloquea ni cambia lo que se manda */
   function avisaAntes(soloHoja, sigue, z) {
-    var D = corridasDobles(soloHoja, z), H = hojasSinCat(soloHoja, z), C = cosasDeCats(soloHoja, z), vuela = pasadasEnVuelo(soloHoja), P = pendientesCerebro(soloHoja, z), ia = vuela.length || P.marcas || P.rutas, L = [], n = D.L.length, m = H.reduce(function (a, q) { return a + q.n; }, 0);
-    if (!n && !m && !C.length) { avisaCerebroAntes(soloHoja, sigue, z); return; }
-    if (!C.length && !ia && !(n && m)) { if (n) avisaDoblesAntes(D, sigue, z); else avisaSinCatAntes(H, m, sigue, soloHoja, z); return; }
+    var D = corridasDobles(soloHoja, z), H = hojasSinCat(soloHoja, z), C = cosasDeCats(soloHoja, z), vuela = pasadasEnVuelo(soloHoja), P = pendientesCerebro(soloHoja, z), ia = vuela.length || P.marcas || P.rutas, L = [], n = cuentaCorridas(D.L), m = H.reduce(function (a, q) { return a + q.n; }, 0), V = viejasAviso(soloHoja, z), K = sinCableDeObra(soloHoja, z);
+    if (!n && !m && !C.length && !V && !K.length) { avisaCerebroAntes(soloHoja, sigue, z); return; }
+    if (V) L.push({ t: V.t + V.donde + '. ' + V.s + '; si la mandas así, va como estaba guardada.', b: 'Ver qué cambia', va: function () { viejaVer(true); } });      // (F67)
+    if (!C.length && !ia && !(n && m) && !V && !K.length) { if (n) avisaDoblesAntes(D, sigue, z); else avisaSinCatAntes(H, m, sigue, soloHoja, z); return; }
     if (n) L.push({ t: doblesTxt(D) + (state.sheets.length > 1 ? ' en ' + listaY(D.hojas.map(notasHojaNom)) : '') + '.', b: n === 1 ? 'Verla' : 'Verlas', va: function () { dobleVer(D); } });
+    if (K.length) L.push({ t: sinCableTxt(K.length) + sinCableDonde(K) + '.', b: K.length === 1 ? 'Verlo' : 'Verlos', va: function () { sinCableVer(soloHoja, z); } });      // (F82)
     if (m) L.push({ t: sinCatTxt(m) + sinCatDonde(H) + '.', b: m === 1 ? 'Verla' : 'Verlas', va: function () { sinCatVer(soloHoja, z); } });
     L = L.concat(cosasEnLineas(C));
     if (vuela.length) L.push({ t: 'El cerebro todavía está ' + vuela.join(' y ') + ': lo que encuentre no irá en este estimado.' });
@@ -20917,7 +21662,7 @@
   function avisaDoblesAntes(D, va, z) {
     uiDialog('⚠ ' + (z ? 'En «' + nomDeZona(z) + '»: ' : '') + doblesTxt(D) + '.\n\nVan dos veces en este estimado: como corrida, con su tubo y su cable, y además por lo que mide la línea.' +
       '\n\nPara quitarlo: «Cobrar solo la corrida», arriba en Materiales, y vuelve a tocar «Al estimador».',
-      { okTxt: D.L.length === 1 ? 'Verla' : 'Verlas', tercero: 'Mandar igual', cancelTxt: 'Cancelar' }, function (r) {
+      { okTxt: cuentaCorridas(D.L) === 1 ? 'Verla' : 'Verlas', tercero: 'Mandar igual', cancelTxt: 'Cancelar' }, function (r) {
         if (r === 'tercero') { va(); return; }
         if (r === true) { dobleVer(D); return; }
         setHint('Takeoff NO enviado.');
@@ -21000,7 +21745,7 @@
     var b = function (id, nom, col, nota, cuanto, vacia) { return '<button type="button" data-z="' + esc(id) + '"' + (vacia ? ' disabled' : '') + '><span class="cntChip" style="background:' + col + '"></span><span class="znNom"><b>' + esc(nom) + '</b>' + (nota ? '<small>' + esc(nota) + '</small>' : '') + '</span><span class="znCuanto">' + cuanto + '</span></button>'; };
     var man = T.zonas.map(function (z) { return z.entries.length ? zonaMandada(z) : null; }), hubo = man.some(Boolean), sueltas = T.zonas.filter(function (z, i) { return man[i]; }).map(function (z) { return z.nom; });
     var fila = function (z) {
-      var q = man[T.zonas.indexOf(z)], brk = z.entries.length ? breakersEnOtraZona(T, z.id).map(function (o) { return o.n + (o.n === 1 ? ' breaker va' : ' breakers van') + ' en «' + o.nom + '»'; }) : [];
+      var q = man[T.zonas.indexOf(z)], brk = (z.entries.length ? breakersEnOtraZona(T, z.id).map(function (o) { return o.n + (o.n === 1 ? ' breaker va' : ' breakers van') + ' en «' + o.nom + '»'; }) : []).concat(dropsFueraTxt(T, z.id));
       return b(z.id, z.nom, z.color || '#fff', [z.id === ZONA_SIN ? 'lo que quedó fuera y lo puesto a mano' : hubo ? '' : 'solo esta zona']
         .concat(q ? 'ya mandada: ' + q.est + (q.cuando ? ' (' + q.cuando + ')' : '') + (q.cambio ? ' · ⚠ cambió después' + (q.antes ? ': mandaste ' + q.antes : '') : '') : hubo && z.entries.length ? 'todavía sin mandar' : '', brk, z.entries.length ? '' : grisesDeZona(z.id)).filter(Boolean).join(' · '),
         zonaResumenHtml(zonaResumen(z.entries), z.id === ZONA_SIN ? zonasAMano() : 0), !z.entries.length);
@@ -21018,7 +21763,7 @@
       m.hidden = true;
       if (q.dataset.z === '__todo') { cb({ todo: true }); return; }
       if (q.dataset.z === '__hoja') { cb({ hoja: true }); return; }
-      var z = T.zonas.filter(function (x) { return x.id === q.dataset.z; })[0], va = { id: z.id, nom: z.nom, entries: z.entries, T: T, brk: breakersFueraTxt(breakersEnOtraZona(T, z.id)), faltan: faltan.length ? nomSinRecuadros(faltan) : '' };
+      var z = T.zonas.filter(function (x) { return x.id === q.dataset.z; })[0], va = { id: z.id, nom: z.nom, entries: z.entries, T: T, brk: breakersFueraTxt(breakersEnOtraZona(T, z.id)).concat(dropsFueraTxt(T, z.id)), faltan: faltan.length ? nomSinRecuadros(faltan) : '' };
       if (!faltan.length) { cb(va); return; }
       uiDialog('⚠ Faltan recuadros de zona en ' + va.faltan + '\n\n' + (z.id === ZONA_SIN ? '«Sin zona» puede llevar de más: lo que es de una zona y perdió su recuadro' : '«' + z.nom + '» puede ir con menos material del que es: lo de ' + (faltan.length === 1 ? 'esa hoja' : 'esas hojas') + ' que perdió su recuadro no va') +
         '.\n\nAbre la obra en el aparato que los tiene y cambia algo, o márcalos aquí. Si ya están todos, dilo en el panel Zonas.', { okTxt: 'No mandar', tercero: 'Mandar igual', alert: true }, function (r) { if (r === 'tercero') cb(va); else setHint('Takeoff NO enviado: faltan recuadros de zona en ' + va.faltan + '.'); });
@@ -21206,7 +21951,7 @@
           if (!target) {
             // una luminaria que no está en el catálogo: la mano por su forma, la luz aparte (v34.C)
             // (F77) una de demolición no se instala: queda sin mapear, a la vista, para ponerle su precio
-            var luz = e.codigo === '01-DEMO' || /^DEMO\b/i.test(e.name) ? '' : luzSoloInstalacion(e.name);
+            var luz = e.demo || e.codigo === '01-DEMO' || /^DEMO\b/i.test(e.name) ? '' : luzSoloInstalacion(e.name);
             if (luz) {
               var enLuz = ensByNorm2[normTxt2(luz)];
               if (!enLuz) { recSin.push(luz + ' (' + e.qty + ' — para ' + e.name + '; corre docs/sql/e24)'); return; }
@@ -25477,6 +26222,7 @@
     (state.wires || []).forEach(function (o) { nums(o, ['x1', 'y1', 'x2', 'y2', 'lw', 'bulge', 'side', 'op']); if (o.label != null) o.label = String(o.label); });
     (state.leaders || []).forEach(function (o) { nums(o, ['x', 'y', 'tx', 'ty', 'size', 'op', 'bold', 'italic']); col(o); if (o.text != null) o.text = String(o.text); if (o.font != null && !TEXT_FONTS[o.font]) delete o.font; if (o.align != null && !TEXT_ANCHOR[o.align]) delete o.align; });
     (state.inks || []).forEach(function (o) { if (o.pts) o.pts = pts(o.pts); nums(o, ['lw', 'op', 'k']); col(o); });
+    (state.areas || []).concat(state.wires || []).forEach(function (o) { ['tirada', 'pedazo'].forEach(function (k) { if (o[k] !== undefined && !(typeof o[k] === 'string' && o[k] && o[k].length <= 40)) delete o[k]; }); });      // (F82)
     state.escaneos = saneaEscaneos(state.escaneos);   // (F36) la capa 📷: lo que no se pueda dibujar, fuera
     state.counts = (state.counts || []).filter(function (o) { return o && typeof o === 'object'; });
     state.counts.forEach(function (o) { nums(o, ['x', 'y']); if (o.cat != null) o.cat = String(o.cat).slice(0, 40); if (o.ia != null) { o.ia = +o.ia; if (!(o.ia >= 0 && o.ia <= 100)) delete o.ia; } if (o.iaNota != null) { o.iaNota = String(o.iaNota).slice(0, 120); if (!o.iaNota) delete o.iaNota; } if (o.ckt != null) { o.ckt = String(o.ckt).toUpperCase().replace(/\s+/g, '').slice(0, 16); if (!o.ckt) delete o.ckt; } });
@@ -25505,6 +26251,7 @@
         return { id: String(o.id || uid()).slice(0, 40), item: String(o.item).replace(/\s+/g, ' ').trim().slice(0, 80), ft: Math.max(0, Math.round(+o.ft || 0)), codigo: esCodigo(o.codigo) ? o.codigo : '' };
       }).filter(function (o) { return o.ft > 0; });
       if (lmS.length) state.project.linMano = lmS; else delete state.project.linMano;
+      var scB = state.project.sinCableBien; if (scB !== undefined) { scB = Array.isArray(scB) ? sinRepetir(scB.map(function (x) { return String(x).slice(0, 40); })).slice(-2000) : []; if (scB.length) state.project.sinCableBien = scB; else delete state.project.sinCableBien; }      // (F82)
     }
     // (v35.L) IA contra real: las pasadas del cerebro (qué marcas puso y dónde) y la última lección guardada
     if (state.project) {
@@ -25542,10 +26289,9 @@
        (sin tipo = homerun, como siempre) y se les rellenan los números de
        los circuitos que van en el tubo. Sin esto, un tubo de 2 ckts
        guardado antes del cambio se quedaba con un solo número y volvía a
-       contar UN breaker en vez de dos. */
-    (state.areas || []).forEach(function (o) {
-      if (o && o.open && o.circ && typeof o.circ === 'object') { try { normalizaCirc(o.circ); sincronizaNums(o.circ, o.id); } catch (e) {} }
-    });
+       contar UN breaker en vez de dos.
+       (F67) En una obra vieja que todavía no se puso al día, las que cambiarían el total se quedan como están: lo decide la obra entera */
+    ponAlDiaHoja(obraVieja ? (state.areas || []).filter(function (o) { return !corridaVieja(o); }) : state.areas || []);
   }
   function sinProto(o) {
     if (o && typeof o === 'object') { ['__proto__', 'constructor', 'prototype'].forEach(function (k) { if (Object.prototype.hasOwnProperty.call(o, k)) delete o[k]; }); }
@@ -32105,6 +32851,7 @@
   function restoreProject(o) {
     var errV = validaProyecto(o);
     if (errV) throw new Error('Proyecto dañado: ' + errV);
+    try { mideAlSalir(); } catch (eM) { }      // (F80) antes de tocar nada: después, la original de lo copiado ya no está
     /* ABRIR ES UN DOCUMENTO NUEVO (auditoria 31/08, reproducido): Ctrl+Z
        despues de abrir metia las paredes del proyecto anterior dentro de las
        hojas del nuevo, y el autosave lo guardaba asi. Ademas Object.assign
@@ -32124,6 +32871,7 @@
     pdfLive = {};
     // (F23) el overlay traído de un archivo era de la obra de antes (si es la misma obra, traída de la nube, se queda)
     var mismaObra = !!(o.state.project && state.project && o.state.project.id && o.state.project.id === state.project.id);
+    var seLeia = mismaObra && !!cartelAviso && !!cartelAviso.vieja;      // (V2) el cartel de la obra vieja todavía estaba en pantalla
     // (F23, 17/12 · ronda 3, RP5) en qué hoja (posición) estaba, para engancharlo a la hoja nueva que le toca
     var ovPos = (mismaObra && ovPdf && state.sheets) ? state.sheets.indexOf(ovPdf.hojaObj) : -1;
     if (!mismaObra) ovPdf = null;
@@ -32179,6 +32927,8 @@
       if (typeof dP === 'string' && (/"(parte|marco)":\{/.test(dP) || dP.indexOf('"zonaRects":') >= 0)) { dV = JSON.parse(dP); state.parte = dV.parte || null; state.zonaRects = dV.zonaRects || []; marcoAntes = saneaMarco(dV.marco); }
     } catch (eP) { }
     zonaListaAlAbrir(dP, dV, (state.sheets || [])[state.curSheet]);
+    separaCopiasDeObra();     // (F82) y esto, antes de contar
+    miraObraVieja();          // (F67) antes de que se arregle nada
     saneaState();
     state.panels = o.state.panels || [];
     state.guia = o.state.guia || [];
@@ -32226,8 +32976,11 @@
     syncProjectInputs();
     try { migraLinMano(); } catch (e) {}
     try { migraDemoNombres(); } catch (e) {}
+    var viejaSola = resuelveObraVieja();      // (F67) toda al día, o nada; antes de pintar
     renderSheetTabs(); updateBgLinesBtn();
     applyView(); refresh();
+    // (la misma obra que vuelve de la nube no repite el cartel: Materiales lo sigue diciendo. (V2) Menos si llegó mientras se leía, que se iba en menos de un segundo)
+    if (viejaSola || obraVieja && (seLeia || !(mismaObra && viejaDicha === state.project.id))) { viejaDicha = state.project.id; cartelObraVieja(viejaSola); }
     try { limpiaBusca(); } catch (e) {}   // (4ª ronda) los resultados de Buscar eran del proyecto anterior
     try { purgaPdfBin(); } catch (e) {}   // lo que el proyecto nuevo no usa, fuera
     // (7.1) lo abierto queda registrado en la biblioteca, sin subir el rev
@@ -32589,8 +33342,10 @@
      exactamente a la misma escala que el dibujo y la regla sigue siendo
      verdad aunque la hoja se reduzca en la copiadora — que es justo para lo
      que existe una escala gráfica. La barra mide un número redondo de pies.
-     Devuelve el markup y cuánto alto hay que añadirle a la hoja. */
-  var ESC_GRAF_FT = [1, 2, 4, 5, 8, 10, 16, 20, 25, 40, 50, 80, 100, 200, 400];
+     Devuelve el markup y cuánto alto hay que añadirle a la hoja.
+     (F78, 24/12/2026) SIN BARRA en una hoja con plano de fondo y sin escala: sus pies no son de verdad («0 — 5 — 10 FT»). Queda solo
+     el letrero, «SCALE: N.T.S.», en el mismo sitio, así que nada de lo demás se mueve. */
+  var ESC_GRAF_FT =[1, 2, 4, 5, 8, 10, 16, 20, 25, 40, 50, 80, 100, 200, 400];
   function escalaGrafica(b, texto) {
     if (!b || !(b.w > 0)) return null;
     var objetivoFt = (b.w * 0.28) / 12;
@@ -32602,20 +33357,20 @@
     var pad = h * 2;
     var y = b.y + b.h + h * 3.2;
     var x = b.x + pad;
-    var seg = L / 4, sw = h * 0.16;
+    var seg = L / 4, sw = h * 0.16, nts = planoSinEscala();
     var g = '<g id="escalaGraf" font-family="Arial, Helvetica, sans-serif">';
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; !nts && i < 4; i++) {
       g += '<rect x="' + (x + seg * i).toFixed(2) + '" y="' + y.toFixed(2) + '" width="' + seg.toFixed(2) + '" height="' + h.toFixed(2) +
         '" fill="' + (i % 2 ? '#ffffff' : '#14161a') + '" stroke="#14161a" stroke-width="' + sw.toFixed(3) + '"/>';
     }
-    [0, 2, 4].forEach(function (i) {
+    if (!nts) [0, 2, 4].forEach(function (i) {
       var v = ft * i / 4;
-      var etq = (v === Math.round(v) ? String(Math.round(v)) : String(Math.round(v * 10) / 10)) + (i === 4 ? " FT" : '');
+      var etq =(v === Math.round(v) ? String(Math.round(v)) : String(Math.round(v * 10) / 10)) + (i === 4 ? " FT" : '');
       g += '<text x="' + (x + seg * i).toFixed(2) + '" y="' + (y + h + fs * 1.05).toFixed(2) +
         '" font-size="' + fs.toFixed(2) + '" fill="#14161a" text-anchor="middle">' + etq + '</text>';
     });
     if (texto) {
-      g += '<text x="' + (x + L + h * 2.4).toFixed(2) + '" y="' + (y + h * 0.85).toFixed(2) +
+      g += '<text x="' + (nts ? x : x + L + h * 2.4).toFixed(2) + '" y="' + (y + h * 0.85).toFixed(2) +
         '" font-size="' + (fs * 0.95).toFixed(2) + '" fill="#14161a" font-weight="bold">SCALE: ' + esc(texto) + '</text>';
     }
     g += '</g>';
@@ -32693,8 +33448,7 @@
     if (q) { hoja = {}; state.counts.forEach(function (c) { if (ptEnRect(q, c.x, c.y)) hoja[c.cat] = (hoja[c.cat] || 0) + 1; }); }
     catsCount().forEach(function (c) {
       var n = hoja[c.id] || 0; if (!n) return;
-      items.push('<span class="it"><svg width="16" height="14"><circle cx="8" cy="7" r="5.4" fill="' + esc(c.color) +
-        '" fill-opacity="0.9" stroke="#fff" stroke-width="1"/></svg>' + esc(c.nom) + ' (' + n + ')</span>');
+      items.push('<span class="it">' + countMuestraLey(c) + esc(c.nom) + ' (' + n + ')</span>');
     });
     if (!items.length) return '';
     return '<div class="legend' + (arq ? ' arq' : '') + '"><b style="font-size:8px">LEGEND:</b>' + items.join('') + '</div>';
@@ -33378,14 +34132,11 @@
   function cortadores(excl) {
     var out = [];
     function pon(x1, y1, x2, y2, e) { if (Math.hypot(x2 - x1, y2 - y1) > 0.02) out.push({ x1: x1, y1: y1, x2: x2, y2: y2, e: e }); }      // e: de quién es
+    // (F82) un cable en L o curvo, y un lado curvo, cortan por donde se dibujan (tramosDeLinea), no por la recta de punta a punta
+    var va = function (e) { tramosDeLinea(e).forEach(function (t) { pon(t[0], t[1], t[2], t[3], e); }); };
     state.walls.forEach(function (w) { if (!(excl && excl.kind === 'wall' && excl.id === w.id)) pon(w.x1, w.y1, w.x2, w.y2, w); });
-    state.wires.forEach(function (w) { if (!(excl && excl.kind === 'wire' && excl.id === w.id)) pon(w.x1, w.y1, w.x2, w.y2, w); });
-    state.areas.forEach(function (a) {
-      if (excl && excl.kind === 'area' && excl.id === a.id) return;
-      var pts = a.pts || [];
-      for (var i = 0; i + 1 < pts.length; i++) pon(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], a);
-      if (!a.open && pts.length > 2) pon(pts[pts.length - 1][0], pts[pts.length - 1][1], pts[0][0], pts[0][1], a);
-    });
+    state.wires.forEach(function (w) { if (!(excl && excl.kind === 'wire' && excl.id === w.id)) va(w); });
+    state.areas.forEach(function (a) { if (!(excl && excl.kind === 'area' && excl.id === a.id) && Array.isArray(a.pts)) va(a); });
     return out;
   }
   /* (F58, 23/12/2026) Algo que ya traía sus pies se recortó o se alargó hasta una línea de este plano, que ya tiene escala: esa punta sale de
@@ -33410,10 +34161,12 @@
       if (r.u < -1e-6 || r.u > 1 + 1e-6) return;       // fuera del borde
       ts.push(r.t);
     });
-    ts.sort(function (a, b) { return a - b; });
-    // dos cortes en el mismo sitio (esquina de dos paredes) son uno
+    return cortesLimpios(ts);
+  }
+  // en orden, y dos cortes en el mismo sitio (esquina de dos paredes) son uno
+  function cortesLimpios(ts) {
     var out = [];
-    ts.forEach(function (t) { if (!out.length || t - out[out.length - 1] > 1e-4) out.push(t); });
+    ts.sort(function (a, b) { return a - b; }).forEach(function (t) { if (!out.length || t - out[out.length - 1] > 1e-4) out.push(t); });
     return out;
   }
   /* Dónde cayó el dedo sobre el segmento (0..1), pegado al segmento. */
@@ -33422,16 +34175,137 @@
     if (!L2) return 0;
     return Math.max(0, Math.min(1, ((p[0] - x1) * dx + (p[1] - y1) * dy) / L2));
   }
-  /* El tramo del segmento donde cayó el dedo, entre corte y corte (o entre
-     una punta y el primer corte). Devuelve [t0, t1] o null si no hay ningún
-     corte: ahí no hay nada que recortar y hay que decirlo. */
-  function tramoDe(ts, t) {
-    if (!ts.length) return null;
-    var a = 0, b = 1;
+  /* El tramo donde cayó el dedo, entre corte y corte (o entre una punta, `a` o `b`, y el primer corte) */
+  function tramoDe(ts, t, a, b) {
     for (var i = 0; i < ts.length; i++) { if (ts[i] <= t) a = ts[i]; else { b = ts[i]; break; } }
     return [a, b];
   }
-  function ptEn(x1, y1, x2, y2, t) { return [x1 + (x2 - x1) * t, y1 + (y2 - y1) * t]; }
+
+  /* ---- (F82, 24/12/2026) UNA LÍNEA EN PEDAZOS ----
+     Hasta la v36.O, partir (o recortar por el medio) le quitaba el circuito al segundo pedazo de una corrida: seguía dibujado igual y no se cobraba (12/2
+     de 110 ft pasaba a 60, sin decirlo). La regla: PARTIR NO CAMBIA NI UN NÚMERO DEL TAKEOFF, y recortar solo quita los pies que sobran.
+       · los dos pedazos llevan TODO lo de la pieza (circuito o ruta con su drop, estilo, zona, de qué plano es), y `tirada`, igual en los dos, dice que son
+         de la misma. No se muda nada: lo que se cobra una vez se quita al contar (comoSeCobra). Por eso el que queda, si se borra el otro, es una corrida entera;
+       · un lado curvo se corta por su arco, y un cable en L o curvo, por donde se ve;
+       · partir no se fía: saca el takeoff de la hoja con los dos pedazos y lo compara (parte).
+     La v36.O no mira `tirada`: allá la obra partida cuenta el drop y el whip en cada pedazo. */
+  // por dónde va, como polilínea: ella misma; la pared, de punta a punta; el cable, con su L o con los puntos de su curva (los de wireLen)
+  function caminoDe(kind, e) {
+    if (kind === 'area') return e;
+    var P = [[e.x1, e.y1]];
+    if (kind === 'wall') P.push([e.x2, e.y2]); else tramosDeLinea(e).forEach(function (t) { P.push([t[2], t[3]]); });
+    return { open: true, pts: P.filter(function (q, i) { return !i || q[0] !== P[i - 1][0] || q[1] !== P[i - 1][1]; }) };
+  }
+  // el arco del lado i: { cx, cy, R, giro } (el de tramosDeLinea). null si es recto
+  function arcoDeLado(a, i) {
+    var A = a.pts[i], B = a.pts[(i + 1) % a.pts.length], dx = B[0] - A[0], dy = B[1] - A[1], c = Math.hypot(dx, dy), sag = (a.bul && +a.bul[i]) || 0, q = arcoDe(c, sag); if (!q) return null;
+    var h = sag - (sag > 0 ? q.R : -q.R);
+    return { cx: (A[0] + B[0]) / 2 - dy / c * h, cy: (A[1] + B[1]) / 2 + dx / c * h, R: q.R, giro: sag > 0 ? -q.th : q.th };
+  }
+  function largoDeLado(a, i) { var q = arcoDeLado(a, i), A = a.pts[i], B = a.pts[i + 1]; return q ? q.R * Math.abs(q.giro) : Math.hypot(B[0] - A[0], B[1] - A[1]); }
+  // el punto que está a t (0..1) del lado i, por su raya. Con 6 decimales, como las diagonales de un escaneo
+  function ptDeLado(a, i, t) {
+    var A = a.pts[i], B = a.pts[i + 1], q = arcoDeLado(a, i), l = function (v) { return Math.round(v * 1e6) / 1e6; }, g, x, y;
+    if (!q) return [0, 1].map(function (k) { return A[k] === B[k] ? A[k] : l(A[k] + (B[k] - A[k]) * t); });
+    g = q.giro * t; x = A[0] - q.cx; y = A[1] - q.cy;
+    return [l(q.cx + x * Math.cos(g) - y * Math.sin(g)), l(q.cy + x * Math.sin(g) + y * Math.cos(g))];
+  }
+  // y al revés: a cuánto del lado i queda el punto p (fuera del arco, su punta más cercana)
+  function tDeLado(a, i, p) {
+    var A = a.pts[i], B = a.pts[i + 1], q = arcoDeLado(a, i), V = 2 * Math.PI, th, g; if (!q) return tDePunto(p, A[0], A[1], B[0], B[1]);
+    th = Math.abs(q.giro); g = (q.giro < 0 ? -1 : 1) * (Math.atan2(p[1] - q.cy, p[0] - q.cx) - Math.atan2(A[1] - q.cy, A[0] - q.cx)); g = (g % V + V) % V;
+    return g <= th ? g / th : g - th < V - g ? 1 : 0;
+  }
+  // dónde se tocó: { i: el lado, t: a cuánto de él }
+  function ladoTocado(cam, p) {
+    var m = null;
+    for (var i = 0; i + 1 < cam.pts.length; i++) { var t = tDeLado(cam, i, p), q = ptDeLado(cam, i, t), d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (!m || d < m.d) m = { i: i, t: t, d: d }; }
+    return m;
+  }
+  // los cortes de un lado, también si es curvo
+  function cortesDeLado(cam, i, segs) {
+    var A = cam.pts[i], B = cam.pts[i + 1], q = arcoDeLado(cam, i), ts = []; if (!q) return cortesEn(A[0], A[1], B[0], B[1], segs);
+    segs.forEach(function (c) {
+      var dx = c.x2 - c.x1, dy = c.y2 - c.y1, fx = c.x1 - q.cx, fy = c.y1 - q.cy, a = dx * dx + dy * dy, b = 2 * (fx * dx + fy * dy), D = b * b - 4 * a * (fx * fx + fy * fy - q.R * q.R); if (!(a > 0) || D < 0) return;
+      [-1, 1].forEach(function (s) { var u = (-b + s * Math.sqrt(D)) / (2 * a), t = u < -1e-6 || u > 1 + 1e-6 ? 0 : tDeLado(cam, i, [c.x1 + dx * u, c.y1 + dy * u]); if (t > 1e-6 && t < 1 - 1e-6) ts.push(t); });
+    });
+    return cortesLimpios(ts);
+  }
+  // el trozo del camino que va antes de `u` (el lado y a cuánto de él: 2.5 = en medio del tercero), o el de después. null si ahí no queda nada
+  function trozoDeCamino(cam, u, despues) {
+    var B = cam.pts.slice(1).map(function (q, k) { return (cam.bul && +cam.bul[k]) || 0; }), i = Math.round(u), P, b, q, A, s = 0;
+    if (Math.abs(u - i) < 1e-6) { P = despues ? cam.pts.slice(i) : cam.pts.slice(0, i + 1); b = despues ? B.slice(i) : B.slice(0, i); }
+    else {
+      i = Math.floor(u); q = ptDeLado(cam, i, u - i); A = arcoDeLado(cam, i);
+      if (A) s = (B[i] > 0 ? 1 : -1) * A.R * (1 - Math.cos(Math.abs(A.giro) * (despues ? 1 - (u - i) : u - i) / 2));      // el mismo círculo, con la flecha de su pedazo
+      P = despues ? [q].concat(cam.pts.slice(i + 1)) : cam.pts.slice(0, i + 1).concat([q]); b = despues ? [s].concat(B.slice(i + 1)) : B.slice(0, i).concat(s);
+    }
+    return P.length < 2 ? null : { pts: P.map(function (q) { return [q[0], q[1]]; }), bul: b };
+  }
+  // una copia de `e` con ese trozo. (Un cable curvo guarda su curva en un número, `bulge`: se busca el que da el largo de su pedazo)
+  function pedazoCon(kind, e, T, id) {
+    var q = JSON.parse(JSON.stringify(e)), P = T.pts, f = P[P.length - 1], L, a = 0, b = 4, k; if (id) q.id = id;
+    if (kind === 'area') { q.pts = P; if (T.bul.some(Boolean)) q.bul = T.bul; else delete q.bul; return q; }
+    q.x1 = P[0][0]; q.y1 = P[0][1]; q.x2 = f[0]; q.y2 = f[1];
+    if (kind === 'wire' && wireEsCurvo(e)) {
+      L = polyPerim(P, true); q.side = (e.side || 1) * (e.bulge == null ? 1 : e.bulge) < 0 ? -1 : 1;
+      for (k = 0; k < 60; k++) { q.bulge = (a + b) / 2; if (wireLen(q) < L) a = q.bulge; else b = q.bulge; }
+      if (L - Math.hypot(f[0] - P[0][0], f[1] - P[0][1]) < 1e-9) q.bulge = 0;
+    }
+    return q;
+  }
+  // los dos pedazos `P` de `e` (todavía sin poner) son de la misma tirada, y en el corte no hay punta de flecha. Devuelve lo que hay que decir
+  function sonDeUna(kind, e, P) {
+    if (P[0].capE && P[0].capE !== 'none') P[0].capE = 'none'; if (P[1].capS && P[1].capS !== 'none') P[1].capS = 'none';
+    if (kind === 'wall') return '';
+    ponTirada(P, e.tirada || uid());
+    return (esCorrida(e) && rotuloNums(e.circ) !== '?' ? ' · los dos siguen en el ckt ' + rotuloNums(e.circ) : '') + (unaVezTxt(e) ? ' · ' + unaVezTxt(e) : '');
+  }
+  // los pone en el plano, el segundo justo detrás del primero: se dibujan en el mismo orden, y el breaker sale de la misma corrida
+  function ponPedazos(kind, e, P) {
+    var L = piezasDe({ kind: kind }), z;
+    Object.keys(e).forEach(function (k) { if (!(k in P[0])) delete e[k]; }); Object.assign(e, P[0]);
+    if (!P[1]) return '';
+    L.splice(L.indexOf(e) + 1, 0, P[1]);
+    if (kind === 'wall') f38Parte(e, P[1]);
+    if (porMedir[e.id]) porMedir[P[1].id] = porMedir[e.id];      // («mide otra vez»: también el segundo)
+    if (faltaban[e.id]) faltaban[P[1].id] = Object.assign({}, faltaban[e.id]);      // (el número que le puso la app: también, por si se borra el primero)
+    if (rutasProp && Array.isArray(rutasProp.ids) && rutasProp.ids.indexOf(e.id) >= 0) rutasProp.ids.push(P[1].id);      // («quitar las de esta pasada»)
+    if (!zonasProy().length || !lineaVaAlTakeoff({ kind: kind }, e)) return '';
+    z = zonasDeFuente(state, zonaDeHojaAbierta()); z = [e, P[1]].map(function (q) { return zonaDeLinea(z.rects, z.hoja, q); });
+    return z[0] === z[1] ? '' : ' · uno va en «' + nomDeZona(z[0]) + '» y el otro en «' + nomDeZona(z[1]) + '»';
+  }
+  // `t`: su tirada; sin ella, cada una es una corrida entera. `pedazo` es su propio id: así se nota la copia hecha en una versión que no sabe de esto (separaCopias)
+  function ponTirada(L, t) { L.forEach(function (e) { if (t) { e.tirada = String(t); e.pedazo = String(e.id); } else { delete e.tirada; delete e.pedazo; } }); }
+  // una copia estrena tirada: los pedazos que se copiaron juntos siguen siendo una corrida, y el que se copió solo es una entera
+  function tiradasDeCopia(refs) {
+    var G = {}; refs.map(entityOf).forEach(function (e) { if (e && e.tirada) (G[e.tirada] = G[e.tirada] || []).push(e); });
+    Object.keys(G).forEach(function (k) { ponTirada(G[k], G[k].length > 1 ? uid() : ''); });
+  }
+  /* (P8, 24/12/2026) Una obra partida aquí y copiada en la v36.O trae la copia con la tirada de la original: su drop no se cobraría. Se notan porque `pedazo` dice
+     otro id. Las que se copiaron juntas están a la misma distancia de sus originales, estén en la hoja que estén: siguen siendo una corrida partida, con su
+     propia tirada. Al abrir la obra, antes de contar nada. `H`: las líneas de cada hoja. Devuelve cuáles cambió */
+  function separaCopias(H) {
+    var D = {}, toca = [], en = function (e) { return puntosDePieza(e)[0] || [0, 0]; };
+    H.forEach(function (L) { L.forEach(function (e) { if (e && e.id != null) D[e.id] = e; }); });
+    H.forEach(function (L, i) {
+      var G = {};
+      L.forEach(function (e) {
+        if (!e || !e.tirada || !e.pedazo || e.pedazo === String(e.id)) return;
+        var o = D[e.pedazo], k = e.tirada + (o ? [0, 1].map(function (c) { return '|' + Math.round(en(e)[c] - en(o)[c]); }).join('') : '');
+        while (G[k] && G[k].some(function (q) { return q.pedazo === e.pedazo; })) k += '|';      // copiada dos veces
+        (G[k] = G[k] || []).push(e);
+      });
+      Object.keys(G).forEach(function (k) { toca[i] = true; ponTirada(G[k], G[k].length > 1 ? G[k][0].id : ''); });
+    });
+    return toca;
+  }
+  // en la obra que se abre: la hoja abierta, en `state`; las cerradas, solo si traen alguna
+  function separaCopiasDeObra() {
+    var D = (state.sheets || []).map(function (sh, i) { try { return i !== state.curSheet && sh && typeof sh.data === 'string' && sh.data.indexOf('"tirada":') >= 0 ? JSON.parse(sh.data) : null; } catch (e) { return null; } });
+    var de = function (d) { return (Array.isArray(d.areas) ? d.areas : []).concat(Array.isArray(d.wires) ? d.wires : []); };
+    separaCopias([de(state)].concat(D.map(function (d) { return d ? de(d) : []; }))).forEach(function (si, i) { if (si && i) state.sheets[i - 1].data = JSON.stringify(D[i - 1]); });
+  }
 
   /* ---- RECORTAR ---- */
   /* Reparte las puertas y ventanas de una pared entre los pedazos que quedan
@@ -33458,74 +34332,25 @@
   }
   function recorta(ref, p) {
     var e = entityOf(ref); if (!e) return { ok: false, msg: 'Eso ya no está' };
-    var segs = cortadores(ref);
-    if (ref.kind === 'area') return recortaPoli(ref, e, p, segs);
-    var ts = cortesEn(e.x1, e.y1, e.x2, e.y2, segs);
-    if (!ts.length) return { ok: false, msg: 'Nada la cruza: no hay por dónde recortarla. Cruza otra línea encima y vuelve a tocar aquí.' };
-    var t = tDePunto(p, e.x1, e.y1, e.x2, e.y2);
-    var tr = tramoDe(ts, t);
-    var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
+    var linea = ref.kind === 'area';
+    if (linea && (!e.open || !e.pts || e.pts.length < 2)) return { ok: false, msg: 'Una superficie cerrada no se recorta: dejaría de ser un área. Sí sirve de borde para recortar otras.' };
+    var cam = caminoDe(ref.kind, e), n = cam.pts.length - 1, T = ladoTocado(cam, p), segs = cortadores(ref), ts = [], i, tr, P, L, quitadas = 0, nota = '';
+    if (!T) return { ok: false, msg: 'No entendí qué tramo tocaste' };
+    // en una polilínea, solo el lado que se tocó; una pared o un cable (con su L o su curva), entero. Cada corte: el lado y a cuánto de él
+    for (i = linea ? T.i : 0; i < (linea ? T.i + 1 : n); i++) ts = ts.concat(cortesDeLado(cam, i, segs).map(function (t) { return i + t; }));
+    if (!ts.length) return { ok: false, msg: linea ? 'Ese tramo no lo cruza nada: no hay por dónde recortarlo' : 'Nada la cruza: no hay por dónde recortarla. Cruza otra línea encima y vuelve a tocar aquí.' };
+    tr = tramoDe(ts, T.i + T.t, linea ? T.i : 0, linea ? T.i + 1 : n);
+    P = [trozoDeCamino(cam, tr[0], false), trozoDeCamino(cam, tr[1], true)].filter(Boolean);      // lo de antes de lo que sobra, y lo de después
+    if (!P.length) return { ok: false, msg: 'No quedaría nada de esa línea: bórrala' };
+    L = ref.kind === 'wall' ? largo(e) : 0;
+    P = P.map(function (q, k) { return pedazoCon(ref.kind, e, q, k ? uid() : ''); });
+    if (P[1]) nota = sonDeUna(ref.kind, e, P);
     pushUndo();
-    var quitadas = 0, copia = null;
-    if (tr[0] <= 1e-6) {                                     // sobra el principio
-      var pA = ptEn(e.x1, e.y1, e.x2, e.y2, tr[1]);
-      // x1 se corre: lo que sobrevive empieza en tr[1], así que 'pos' baja igual
-      quitadas = repartAberturas(e.id, [{ d0: L * tr[1], d1: L, destino: e.id, restar: L * tr[1] }]);
-      e.x1 = Math.round(pA[0]); e.y1 = Math.round(pA[1]);
-    } else if (tr[1] >= 1 - 1e-6) {                          // sobra el final
-      var pB = ptEn(e.x1, e.y1, e.x2, e.y2, tr[0]);
-      quitadas = repartAberturas(e.id, [{ d0: 0, d1: L * tr[0], destino: e.id, restar: 0 }]);
-      e.x2 = Math.round(pB[0]); e.y2 = Math.round(pB[1]);
-    } else {                                                 // sobra un pedazo del medio: quedan dos
-      var q0 = ptEn(e.x1, e.y1, e.x2, e.y2, tr[0]);
-      var q1 = ptEn(e.x1, e.y1, e.x2, e.y2, tr[1]);
-      copia = JSON.parse(JSON.stringify(e));
-      copia.id = uid();
-      if (ref.kind === 'wall') f38Parte(e, copia);
-      copia.x1 = Math.round(q1[0]); copia.y1 = Math.round(q1[1]);
-      quitadas = repartAberturas(e.id, [
-        { d0: 0, d1: L * tr[0], destino: e.id, restar: 0 },
-        { d0: L * tr[1], d1: L, destino: copia.id, restar: L * tr[1] }
-      ]);
-      e.x2 = Math.round(q0[0]); e.y2 = Math.round(q0[1]);
-      (ref.kind === 'wall' ? state.walls : state.wires).push(copia);
-    }
-    return { ok: true, msg: 'Recortado' + (copia ? ' — quedó partida en dos' : '') +
+    // 'pos' se mide desde x1: si se quitó el principio, baja lo mismo
+    if (L) quitadas = repartAberturas(e.id, (tr[0] > 1e-6 ? [{ d0: 0, d1: L * tr[0], destino: e.id, restar: 0 }] : []).concat(tr[1] < 1 - 1e-6 ? [{ d0: L * tr[1], d1: L, destino: (P[1] || P[0]).id, restar: L * tr[1] }] : []));
+    nota += ponPedazos(ref.kind, e, P);
+    return { ok: true, msg: 'Recortado' + (P[1] ? ' — quedó partida en dos' + nota : '') +
       (quitadas ? ' · ' + quitadas + ' puerta(s)/ventana(s) que estaban en el pedazo quitado se fueron con él' : '') };
-  }
-  /* Polilínea abierta: el tramo que sobra se quita y, si estaba en el medio,
-     queda partida en dos. */
-  function recortaPoli(ref, e, p, segs) {
-    if (!e.open || !e.pts || e.pts.length < 2) return { ok: false, msg: 'Una superficie cerrada no se recorta: dejaría de ser un área. Sí sirve de borde para recortar otras.' };
-    var pts = e.pts, mejor = null;
-    for (var i = 0; i + 1 < pts.length; i++) {
-      var d = distToSeg(p[0], p[1], pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
-      if (!mejor || d.d < mejor.d) mejor = { i: i, d: d.d, t: d.t };
-    }
-    if (!mejor) return { ok: false, msg: 'No entendí qué tramo tocaste' };
-    var i0 = mejor.i;
-    var a = pts[i0], b = pts[i0 + 1];
-    var ts = cortesEn(a[0], a[1], b[0], b[1], segs);
-    if (!ts.length) return { ok: false, msg: 'Ese tramo no lo cruza nada: no hay por dónde recortarlo' };
-    var tr = tramoDe(ts, mejor.t);
-    var q0 = ptEn(a[0], a[1], b[0], b[1], tr[0]);
-    var q1 = ptEn(a[0], a[1], b[0], b[1], tr[1]);
-    pushUndo();
-    var izq = pts.slice(0, i0 + 1), der = pts.slice(i0 + 1);
-    if (tr[0] > 1e-6) izq.push([Math.round(q0[0]), Math.round(q0[1])]);
-    if (tr[1] < 1 - 1e-6) der.unshift([Math.round(q1[0]), Math.round(q1[1])]);
-    var vivos = [];
-    if (izq.length >= 2) vivos.push(izq);
-    if (der.length >= 2) vivos.push(der);
-    if (!vivos.length) { state.areas = state.areas.filter(function (q) { return q.id !== e.id; }); return { ok: true, msg: 'Recortado — no quedó nada de esa línea' }; }
-    e.pts = vivos[0];
-    if (vivos[1]) {
-      var c2 = JSON.parse(JSON.stringify(e));
-      c2.id = uid(); c2.pts = vivos[1];
-      delete c2.circ;   // un homerun partido en dos no son dos circuitos
-      state.areas.push(c2);
-    }
-    return { ok: true, msg: 'Recortado' + (vivos[1] ? ' — quedó partida en dos' : '') };
   }
 
   /* ---- ALARGAR ---- */
@@ -33563,48 +34388,47 @@
   }
 
   /* ---- PARTIR ---- */
+  /* Dónde se puede partir, cerca de donde se tocó y lo mejor primero: en la esquina, si se tocó casi encima; si no, a la pulgada por su raya. Detrás, un poco
+     más acá y más allá, por si justo ahí un redondeo moviera el total. `T`: ladoTocado; `antes`: lo que mide el camino hasta ese lado; `todo`: entero */
+  function sitiosDeCorte(cam, T, antes, todo) {
+    var i = T.i, A = cam.pts[i], B = cam.pts[i + 1], L = largoDeLado(cam, i), d = T.t * L, r = Math.max(1, 6 / (view.z || 1)), k = arcoDeLado(cam, i) ? -1 : A[0] === B[0] ? 1 : A[1] === B[1] ? 0 : -1, S = [];
+    if (i > 0 && d < r && d <= L - d) S.push(i);
+    if (i + 2 < cam.pts.length && L - d < r && L - d < d) S.push(i + 1);
+    if (k >= 0) d = Math.abs(Math.round(A[k] + (B[k] - A[k]) * T.t) - A[k]);
+    [0, 0.25, -0.25, 0.5, -0.5, 1, -1, 1.25, -1.25, 2, -2, 2.75, -2.75].forEach(function (c) { var x = d + c; if (x > 0.05 && L - x > 0.05 && antes + x >= 1 && todo - antes - x >= 1) S.push(i + x / L); });
+    // con las esquinas redondeadas, cada una necesita su sitio: se corre hasta donde ninguna cambia
+    if (cam.rc > 0) [filete(cam, i), filete(cam, i + 1)].forEach(function (f, j) { if (f) { var V = j ? B : A, x = 2 * Math.hypot(f.T1[0] - V[0], f.T1[1] - V[1]) + 0.1; if (x < L - 0.1) S.push(i + (j ? L - x : x) / L); } });
+    return S;
+  }
+  // lo que se compara antes y después de partir: los renglones del takeoff de la hoja (`F`: fuentesTakeoff) y sus corridas
+  function cuentaTxt(F) { var E = buildTakeoffEntries(true, { fuentes: [F] }); return JSON.stringify([E.map(function (e) { return JSON.stringify(e); }).sort(), E.corridas]); }
+  // lo que mide una pieza y, si se cobra por pie, lo que se le cobra (los lados curvos de una tira LED van por la recta)
+  function mideDe(kind, e) { return kind !== 'area' ? [kind === 'wire' ? wireLen(e) : largo(e), 0] : [perimDe(e), porPieDe(e.lineStyle) ? polyPerim(e.pts, true) : 0]; }
   function parte(ref, p) {
-    var e = entityOf(ref); if (!e) return { ok: false, msg: 'Eso ya no está' };
-    if (ref.kind === 'area') {
-      if (!e.open || !e.pts || e.pts.length < 2) return { ok: false, msg: 'Una superficie cerrada no se parte por un punto' };
-      var pts = e.pts, mejor = null;
-      for (var i = 0; i + 1 < pts.length; i++) {
-        var d = distToSeg(p[0], p[1], pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]);
-        if (!mejor || d.d < mejor.d) mejor = { i: i, d: d.d, t: d.t };
-      }
-      if (!mejor) return { ok: false, msg: 'No entendí dónde partirla' };
-      var a = pts[mejor.i], b = pts[mejor.i + 1];
-      var q = ptEn(a[0], a[1], b[0], b[1], mejor.t).map(Math.round);
-      var izq = pts.slice(0, mejor.i + 1).concat([q]);
-      var der = [q].concat(pts.slice(mejor.i + 1));
-      if (izq.length < 2 || der.length < 2) return { ok: false, msg: 'Ahí no se puede partir: cae justo en una punta' };
-      pushUndo();
-      var c2 = JSON.parse(JSON.stringify(e));
-      c2.id = uid(); c2.pts = der; delete c2.circ;
-      e.pts = izq;
-      state.areas.push(c2);
-      return { ok: true, msg: 'Partida en dos' };
-    }
-    var t = tDePunto(p, e.x1, e.y1, e.x2, e.y2);
-    var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
-    if (t * L < 1 || (1 - t) * L < 1) return { ok: false, msg: 'Ahí no se puede partir: cae justo en la punta' };
-    var qp = ptEn(e.x1, e.y1, e.x2, e.y2, t).map(Math.round);
+    var kind = ref.kind, e = entityOf(ref); if (!e) return { ok: false, msg: 'Eso ya no está' };
+    if (kind === 'area' && (!e.open || !e.pts || e.pts.length < 2)) return { ok: false, msg: 'Una superficie cerrada no se parte por un punto' };
+    var cam = caminoDe(kind, e), T = ladoTocado(cam, p), antes = 0, todo = 0, pool = { wall: 'walls', wire: 'wires', area: 'areas' }[kind], F, era, m = mideDe(kind, e), va = null, L;
+    if (!T) return { ok: false, msg: 'No entendí dónde partirla' };
+    for (var i = 0; i + 1 < cam.pts.length; i++) { L = largoDeLado(cam, i); if (i < T.i) antes += L; todo += L; }
+    L = largoDeLado(cam, T.i);
+    if (antes + T.t * L < 1 || todo - antes - T.t * L < 1) return { ok: false, msg: 'Ahí no se puede partir: cae justo en la punta' };
+    // una puerta no se parte: el corte se va a su orilla más cercana
+    if (kind === 'wall') state.openings.forEach(function (o) { var d = T.t * L; if (o.wallId === e.id && Math.abs(d - o.pos) < o.w / 2) { d = o.pos + (d < o.pos ? -1 : 1) * o.w / 2; if (d >= 1 && L - d >= 1) T.t = d / L; } });
+    F = fuentesTakeoff(true)[0]; era = cuentaTxt(F);
+    sitiosDeCorte(cam, T, antes, todo).some(function (u) {
+      var P = [trozoDeCamino(cam, u, false), trozoDeCamino(cam, u, true)], G = Object.assign({}, F), nota, M; if (!P[0] || !P[1]) return false;
+      P = P.map(function (q, k) { return pedazoCon(kind, e, q, k ? uid() : ''); }); M = P.map(function (q) { return mideDe(kind, q); });
+      if ([0, 1].some(function (k) { return Math.abs(M[0][k] + M[1][k] - m[k]) > 1e-3; })) return false;      // no mediría lo mismo
+      nota = sonDeUna(kind, e, P);
+      G[pool] = [].concat.apply([], F[pool].map(function (x) { return x === e ? P : [x]; }));
+      if (kind === 'wall') G.openings = F.openings.map(function (o) { return o.wallId === e.id && o.pos > u * L ? Object.assign({}, o, { wallId: P[1].id, pos: o.pos - u * L }) : o; });      // las puertas pasadas del corte se van con el segundo
+      if (cuentaTxt(G) !== era) return false;
+      va = { P: P, nota: nota, ops: G.openings }; return true;
+    });
+    if (!va) return { ok: false, msg: arcoDeLado(cam, T.i) && porPieDe(e.lineStyle) ? 'Ese lado es curvo y esta línea se cobra por pie: partida ahí cambiaría el total. Pártela en un lado recto o en una esquina' : e.rc > 0 ? 'Ahí la esquina redondeada cambiaría de forma: toca más lejos de la esquina' : 'Ahí cambiaría el total: toca un poco más allá' };
     pushUndo();
-    var copia = JSON.parse(JSON.stringify(e));
-    copia.id = uid();
-    copia.x1 = qp[0]; copia.y1 = qp[1];
-    // las puertas y ventanas pasadas del corte se van con el segundo pedazo
-    if (ref.kind === 'wall') {
-      f38Parte(e, copia);
-      var corte = L * t;
-      state.openings.forEach(function (o) {
-        if (o.wallId !== e.id || o.pos <= corte) return;
-        o.wallId = copia.id; o.pos = o.pos - corte;
-      });
-    }
-    e.x2 = qp[0]; e.y2 = qp[1];
-    (ref.kind === 'wall' ? state.walls : state.wires).push(copia);
-    return { ok: true, msg: 'Partida en dos por ahí' };
+    if (kind === 'wall') state.openings = va.ops;
+    return { ok: true, msg: 'Partida en dos' + va.nota + ponPedazos(kind, e, va.P) };
   }
 
   var trimModo = 'trim';    // trim | extend | break
@@ -35303,7 +36127,7 @@
   var arqFallas = [], arqTruena = null, arqChicas = 0, arqAjusta = false;      // arqTruena: (pruebas) hace fallar un paso a propósito. arqChicas: las medidas de la última hoja armada que salen muy chicas; arqAjusta: esa hoja no salió a la escala pedida, sino a la que cupo
   function apuntaFalla(donde, e) { arqFallas.push(donde + ': ' + (e && e.message || e)); if (arqFallas.length > 200) arqFallas.shift(); try { console.warn('papel de arquitecto · ' + arqFallas[arqFallas.length - 1]); } catch (z) { } }
   window.__arqDbg = { pon: function (v) { arqEnPapel = !!v; }, textos: function () { return textosCotas(); }, clase: function (a) { return claseArq(a); },
-    fallas: function () { return arqFallas.slice(); }, limpiaFallas: function () { arqFallas = []; }, truena: function (f) { arqTruena = f || null; }, chicas: function () { return arqChicas; } };
+    fallas: function () { return arqFallas.slice(); }, limpiaFallas: function () { arqFallas = []; }, truena: function (f) { arqTruena = f || null; }, tope: function (ms) { ARQ_TOPE = ms == null ? 3000 : ms; }, chicas: function () { return arqChicas; } };
   function arqPref() { try { return localStorage.getItem('mxp_sal_arquitecto') !== '0'; } catch (e) { return true; } }
   function papelArq() { return Math.max(1, Math.sqrt(PAPELES[papelActual()].zoom / 1.35)); }      // cuánto crece la letra de la hoja en un papel grande: 1 hasta 11×17, 1.19 y 1.39
   function fondoALaVista() { return !!layerVisible.background && !!(state.bg || state.bg2); }
@@ -35318,6 +36142,12 @@
     var vacio = !AREA_PATTERNS[a.pattern] || a.pattern === 'none';
     return vacio && /^(dashed|dashfina|dotted|centro|fantasma)$/.test(a.lineStyle) ? 'elec' : 'casa';
   }
+  /* (F78, 24/12/2026) ¿VA ENCIMA DE LAS PAREDES? Las corridas, las rutas, los homeruns, las tiras LED y demás líneas eléctricas viven con las
+     superficies, debajo de las paredes, y una pared les tapaba el rótulo («2-1/2" EMT» salía sin el «/2»). En la hoja del arquitecto van
+     encima, con su rótulo: es lo que el electricista viene a leer, y la pared es un gris claro. Lo que tiene fondo (un piso, un
+     mostrador, un relleno de color) y lo del lote se quedan donde estaban, o taparían la pared a ella. Los cables y los símbolos ya
+     iban encima. */
+  function sobreMuros(a) { var c = claseArq(a); return a.open ? c !== 'casa' : c === 'elec' && !a.relleno && (!AREA_PATTERNS[a.pattern] || a.pattern === 'none'); }
   // ¿el grueso se lo puso él? Cuenta la línea «Gruesa (contorno destacado)» y el que escogió a mano. El que trae de fábrica su tipo de
   // línea (0.9, «Normal», en una continua) y el 1.1 con que nace un homerun no: escoger «Normal» la devuelve a lo de siempre
   function gruesoSuyo(a) { var g = numSeguro(a.lw, 0); return a.lineStyle === 'gruesa' || (g > 0 && g !== ((LINE_STYLES[a.lineStyle] || {}).lw || 0.9) && !(a.circ && g === 1.1)); }
@@ -35571,6 +36401,11 @@
      Y LA RAYA SE ABRE donde pasaría por encima del nombre de un cuarto o de una nota (ver abreRaya): el nombre se lee entero.
      Si algo de esto falla, la cota sale con el sitio de la pantalla y la hoja sale (ver apuntaFalla). */
   var ARQ_LETRA_MIN = 1.6;
+  /* (F78, 24/12/2026) EL TOPE DE TIEMPO. Una hoja muy cargada (260 cotas regadas, 2,500 marcas) tardaba hasta 18 segundos en acomodar sus
+     números. Cada hoja tiene 3 segundos para eso: lo que falte cuando se acaban va donde está en la pantalla. Una hoja normal acaba en
+     menos de uno y ni se entera. `fin`: a qué hora se acaba */
+  var ARQ_TOPE = 3000, arqReloj = null;
+  function arqTarde() { return !!arqReloj && performance.now() > arqReloj.fin; }
   // el ancho de un número de cota, por unidad de letra
   function anchoNum(t, F) { return F.font === 'mono' ? t.length * 0.6 : anchoHelv(t, !!F.bold) / 1000 * (F.font === 'cond' ? 0.84 : 1); }
   // ¿cae algo de esos puntos (las esquinas de un número) dentro de lo que sale en la hoja? Sin caja, sale todo
@@ -35665,13 +36500,14 @@
     }
     if (mm7 >= 1.8) bolsa = 1200 + 4 * tams.length * tandas.length;
     var hoy = vuelta(tandas);
-    if (hoy.sucias.length && bolsa > 0) { var otra = vuelta(hoy.sucias.concat(tandas.filter(function (z) { return hoy.sucias.indexOf(z) < 0; }))); if (otra.malo < hoy.malo || (otra.malo === hoy.malo && otra.c < hoy.c)) hoy = otra; }
+    // (F78, si se acaba el tiempo a media vuelta, esa no cuenta: lo de la pantalla no se mide contra lo ya acomodado)
+    if (hoy.sucias.length && bolsa > 0 && !arqTarde()) { var otra = vuelta(hoy.sucias.concat(tandas.filter(function (z) { return hoy.sucias.indexOf(z) < 0; }))); if (!arqTarde() && (otra.malo < hoy.malo || (otra.malo === hoy.malo && otra.c < hoy.c))) hoy = otra; }
     // en un cuarto chico, la que se puso primero no sabía de la otra: las de adentro que están cerca de una tachada vuelven a elegir, cada una
     // con todas las demás en su sitio (dos repasos, y no más de 160 en toda la hoja: 300 cuartos en una carta tardaban ocho segundos)
     for (var vez = 0, quedan = 160; vez < 2; vez++) {
       var malas = hoy.por.filter(function (t) { return t.z.dentro && !t.m.limpio; }); if (!malas.length) break;
       hoy.por.forEach(function (t) {
-        if (!t.z.dentro || quedan < 1 || !malas.some(function (s) { return s === t || t.z.q.some(function (a) { return s.z.q.some(function (b) { return Math.hypot(a.m[0] - b.m[0], a.m[1] - b.m[1]) < a.h + b.h + u(8); }); }); })) return;
+        if (!t.z.dentro || quedan < 1 || arqTarde() || !malas.some(function (s) { return s === t || t.z.q.some(function (a) { return s.z.q.some(function (b) { return Math.hypot(a.m[0] - b.m[0], a.m[1] - b.m[1]) < a.h + b.h + u(8); }); }); })) return;
         quedan--; est.length = fijo; hoy.por.forEach(function (o) { if (o !== t) o.m.va.forEach(estorba); });
         t.m = reparte(t.z);
       });
@@ -35686,8 +36522,8 @@
 
     // el reparto de una tanda. Si falla, el sitio de la pantalla
     function reparte(z) {
-      try { if (arqTruena) arqTruena('tanda'); return reparteTanda(z); } catch (e) { apuntaFalla('el acomodo de una cota', e); }
-      return { va: z.q.map(comoSiempre), c: 60 * z.q.length, limpio: true, puro: true, grado: 0 };
+      if (!arqTarde()) try { if (arqTruena) arqTruena('tanda'); return reparteTanda(z); } catch (e) { apuntaFalla('el acomodo de una cota', e); }
+      return{ va: z.q.map(comoSiempre), c: 60 * z.q.length, limpio: true, puro: true, grado: 0 };
     }
     function dosPuntas(d) { return [[d.x1, d.y1], [d.x2, d.y2]]; }
     /* ¿CADENA DE AFUERA SEGURA? Mide 10' o más, se apartó de lo que mide y tiene detrás su total: otra paralela que la abarca y no mide nada más
@@ -35713,6 +36549,7 @@
       S.forEach(function (q) { q.alto = []; q.caras = dosPuntas(state.dims[q.i]).filter(function (w) { return !state.symbols.some(function (s) { var a = s.x - w[0], b = s.y - w[1]; return Math.hypot(a, b) < 12 && Math.abs(a * q.t[0] + b * q.t[1]) < 1; }); }); });
       S.forEach(function (q) { S.forEach(function (o) { var a = alMarco(q, o.caras), b = a[1]; a = a[0]; if (b && Math.abs(a[0] - b[0]) < 1 && Math.abs(a[0] - q.c) < q.h + 0.5 && a[1] * b[1] < 0) q.alto.push(a[1], b[1]); }); });
       sueltas.concat(sueltas).forEach(function (x) {
+        if (arqTarde()) return;
         var p = x.p, q = p.q, hasta = Math.max(0, Math.min(q.h, Math.max(q.h, anchoNum(fmtFtIn(q.len), q.F) * p.S / 2) - p.w / 2)), en = function (d) { x.s = q.c + d; return esquinas(x, u(0.4), u(0.15)); };
         var z = estorboArq(en(-hasta).concat(en(hasta)), 0), alLado = function (e) { return e.x1 > z.x0 && e.x0 < z.x1 && e.y1 > z.y0 && e.y0 < z.y1; }, muros = (O.muros || []).filter(alLado);
         var cerca = est.filter(function (e) { return e.peso >= 6 && !e.abre && e.de !== q.i && alLado(e); }), corta = [];
@@ -35824,7 +36661,7 @@
       [[1, 1.4], [1, 2.8], [0, 1.4]].forEach(function (v) { if (v[1] === 1.4 || (z.cortas && mm7 >= 1.8)) tams.forEach(function (tam) { if ((tam[1] >= 2.5 ? 1 : 0) === v[0]) modo(tam, v[1]); }); });
       // primero, todas en su renglón
       // (si nada está tachado, no hace falta inclinar más las rayitas; y si solo con achicar la letra ya cuesta más que lo que hay, ni se prueba)
-      if (modos.some(function (o) { if (m && m.limpio && (o.ida > 2 || achica(o.tam[1]) >= m.c)) return false; return prueba(ponDe(o)([]), o.tam); }) || m.limpio) return m;
+      if (modos.some(function (o) { if (m && arqTarde()) return true; if (m && m.limpio && (o.ida > 2 || achica(o.tam[1]) >= m.c)) return false; return prueba(ponDe(o)([]), o.tam); }) || m.limpio) return m;
       // en un cuarto chico, donde la otra cota cruza de lado a lado: antes que tachado, un poco más chico, pero que se lea
       if (z.dentro && [1.75, ARQ_LETRA_MIN].some(function (t) { if (t < tams[tams.length - 1][1]) prueba(acomodaTanda(Q, cerca, [t, t], u(pasa + 0.25 * t / 2.5), 1.4)([]), [t, t]); return m.limpio; }) || !z.cortas) return m;
       // si no, cada seguidilla de cortas por turnos: 0 su renglón, 1 uno más arriba, 2 del otro lado de la raya
@@ -36000,7 +36837,7 @@
         for (var x = filas.length ? filas[filas.length - 1].reduce(function (a, b) { return b.t < a.t ? b : a; }) : null; x; x = x.an) va[x.p.j] = x;
       }
       function ponTanda(R) {
-        var va = [], mas = [], c = 0, grado = 0; bolsa--;
+        var va = [], mas = [], c = 0, grado = 0; bolsa = arqTarde() ? 0 : bolsa - 1;
         // tres filas de números que no se estorban: el segundo renglón, lo que va abajo de la raya y lo que va arriba
         P.forEach(function (p) { p.renglon = R[p.j] || 0; p.va = p.renglon === 1 ? 0 : (p.cabe ? !p.renglon : (p.renglon ? -p.q.lado : p.q.lado) > 0) ? 2 : 1; });
         [0, 1, 2].forEach(function (n) {
@@ -36170,22 +37007,30 @@
         if (nota) { g.style.stroke = ARQ.negro; Array.prototype.forEach.call(g.querySelectorAll('text'), function (t) { t.style.fill = ARQ.negro; }); }
       });
       // --- pisos, mostradores y líneas ---
-      if (gA) gA.innerHTML = areasArq(k, q, circ, fina, pluma(0.18, 0.7)).replace(/url\(#/g, 'url(#' + pfx);
+      if (gA) ponAreas(areasArq(k, q, circ, fina, pluma(0.18, 0.7)));
       Array.prototype.forEach.call(clone.querySelectorAll('pattern[id*="pat_"]'), function (p) {
         tinta(p, '#8a8578', ARQ.patron); Array.prototype.forEach.call(p.querySelectorAll('[stroke-width]'), function (l) { l.setAttribute('stroke-width', u(fina * 0.85)); });
       });
       [gE, gF, gA].forEach(function (g) { tinta(g, PAPEL, '#ffffff'); tinta(g, '#e9e7e1', ARQ.bloque); });
+    } else if (gA && state.areas.some(sobreMuros)) ponAreas(areasArq(0));
+    // (F78) `r`: [lo de la casa, lo eléctrico]. Lo primero se queda donde estaba; lo segundo, en su grupo, encima de las paredes
+    function ponAreas(r) {
+      r = r.map(function (h) { return h.replace(/url\(#/g, 'url(#' + pfx); }); gA.innerHTML = r[0]; if (!r[1]) return;
+      var g = gA.cloneNode(false); g.id = pfx + 'gAreasE'; g.innerHTML = r[1]; gE.parentNode.insertBefore(g, gE); if (!marcas) { tinta(g, PAPEL, '#ffffff'); tinta(g, '#e9e7e1', ARQ.bloque); }
     }
-    var st = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+    var st =document.createElementNS('http://www.w3.org/2000/svg', 'style');
     st.textContent = css; clone.insertBefore(st, clone.querySelector('style') ? clone.querySelector('style').nextSibling : clone.firstChild);
   }
   /* Las superficies y las líneas, dibujadas otra vez con la misma función de la pantalla (renderAreas) pero aparte y con copias: el
-     color y el grueso de cada una según la regla. Devuelve el dibujo; ni la pantalla ni la obra se tocan. */
+     color y el grueso de cada una según la regla. Con `k` en 0 (el plano del ingeniero a la vista), tal como están en la pantalla. Ni la
+     pantalla ni la obra se tocan. (F78) Devuelve dos dibujos: [lo que va debajo de las paredes, lo que va encima]. */
   function areasArq(k, q, circ, fina, tope) {
-    var reales = state.areas, gReal = G.areas, g = document.createElementNS('http://www.w3.org/2000/svg', 'g'), out = '';
+    var reales = state.areas, gReal = G.areas, g = document.createElementNS('http://www.w3.org/2000/svg', 'g'), out = ['', ''];
     try {
       G.areas = g;
-      reales.forEach(function (a) {
+      comoSeCobra(reales).forEach(function (a) {
+        var cual = sobreMuros(a) ? 1 : 0;
+        if (!k) { state.areas = [a]; renderAreas(); out[cual] += g.innerHTML; return; }
         var c = claseArq(a), suyo = gruesoSuyo(a), o = Object.assign({}, a), est = LINE_STYLES[a.lineStyle] || {}, raya = 0;
         if (c === 'casa') { o.color = ARQ.mueble; if (!suyo) o.lw = fina / k; }
         else if (a.color == null || ARQ_NEGRO_FAB.test(colorSeguro(a.color))) o.color = ARQ.negro;
@@ -36200,7 +37045,7 @@
         if (c === 'casa' && !suyo) Array.prototype.forEach.call(g.querySelectorAll('[stroke="' + ARQ.mueble + '"]'), function (n) { n.setAttribute('stroke-width', Math.min(parseFloat(n.getAttribute('stroke-width')) || 0, tope / k)); });
         // su medida escrita («41.7 sq ft») en negro, como los demás números; la de Medir se queda con el color que lleva
         if (a.showLabel && !a.numCaja && !a.med && g.lastChild && g.lastChild.tagName === 'text') g.lastChild.setAttribute('fill', ARQ.negro);
-        out += g.innerHTML;
+        out[cual] += g.innerHTML;
       });
     } finally { G.areas = gReal; state.areas = reales; }
     return out;
@@ -36263,17 +37108,25 @@
     clone.removeAttribute('width'); clone.removeAttribute('height');
     clone.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     area.appendChild(clone);
-    var O = tintaArq(clone), k = 0, f = 0, b = vieja, bar = barV, C = null, txt = 'Graphic / N.T.S.';
+    var O = tintaArq(clone), k = 0, f = 0, b = vieja, bar = barV, C = null, txt = 'Graphic / N.T.S.', ult = null;
+    arqReloj = { fin: performance.now() + ARQ_TOPE };
+    /* (F78) las cotas a `kk`. Buscando la escala se arman varias veces, a escalas casi iguales: si otra vuelta ya no cabe en el tiempo que
+       queda, sirve la última completa (su letra cambia un pelo). Así se gasta el tiempo en una buena, y no en la mitad de tres */
+    var cotasDe = function (kk, lim) {
+      if (ult && Math.abs(kk / ult.k - 1) < 0.1 && performance.now() + ult.ms * 0.9 > arqReloj.fin) return ult.c;
+      var t = performance.now(), c = cotasArq(kk, O, lim, marcas); ult = { k: kk, ms: performance.now() - t, c: c }; return c;
+    };
     if (fija) {
       f = fV;
       k = f ? 25.4 / f : Math.min(W / vieja.w, H / vh) * 25.4;
       if (f) txt = PRINT_SCALES[f];
+      if (planoSinEscala()) txt = 'N.T.S.';      // (F78)
       C = cotasArq(k, O, vieja, marcas);
       if (bar) bar = escalaGrafica(vieja, txt);
     } else {
       // la caja a `kk` mm por unidad y con `mm` de aire: { b, bar, C }. La barra va debajo, a la izquierda del dibujo
       var hechas = {}, arma = function (kk, mm, letrero) {
-        var c = hechas[kk] || (hechas[kk] = cotasArq(kk, O, null, marcas)), t = O.c && c.c ? [Math.min(O.c[0], c.c[0]), Math.min(O.c[1], c.c[1]), Math.max(O.c[2], c.c[2]), Math.max(O.c[3], c.c[3])] : O.c || c.c, m = mm / kk;
+        var c = hechas[kk] || (hechas[kk] = cotasDe(kk, null)), t =O.c && c.c ? [Math.min(O.c[0], c.c[0]), Math.min(O.c[1], c.c[1]), Math.max(O.c[2], c.c[2]), Math.max(O.c[3], c.c[3])] : O.c || c.c, m = mm / kk;
         if (!t) return null;
         // la barra, a 3 mm del dibujo; y debajo de ella el mismo aire que arriba
         var r = { x: t[0] - m, y: t[1] - m, w: t[2] - t[0] + 2 * m, h: t[3] - t[1] + 2 * m }, y = t[3] + Math.min(m, 3 / kk), ba = modo === 'limpia' ? null : barraArq(t[0], y, t[2] - t[0], letrero, kk), sobra;
@@ -36307,7 +37160,7 @@
           return !!sale;
         });
       } else k = 25.4 / f;
-      if (sale) { b = sale.b; bar = sale.bar; C = sale.C; } else { if (!k) k = Math.min(W / vieja.w, H / vh) * 25.4; C = cotasArq(k, O, vieja, marcas); if (bar) bar = escalaGrafica(vieja, txt); }
+      if (sale) { b = sale.b; bar = sale.bar; C = sale.C; } else { if (!k) k = Math.min(W / vieja.w, H / vh) * 25.4; C = cotasDe(k, vieja); if (bar) bar = escalaGrafica(vieja, txt); }
     }
     escSalio = null;
     if (f0 && f !== f0) {
@@ -36342,7 +37195,8 @@
   // «Original»: la página ya mide lo que el plano; solo se visten las marcas
   function arqOriginal(container, b, m) {
     var clone = container.lastElementChild.querySelector('svg'), k = b && m.kx * m.uu / 72 * 25.4, marcas = fondoALaVista();
-    var C = cotasArq(k, tintaArq(clone), b, marcas);
+    var O = tintaArq(clone); arqReloj = { fin: performance.now() + ARQ_TOPE };
+    var C = cotasArq(k, O, b, marcas);
     arqChicas = C.chicas; arqAjusta = false; if (arqMirando) return;
     visteArq(clone, k, marcas); ponCotasArq(clone, C.svg);
   }
@@ -36519,6 +37373,7 @@
       if (opt && opt.caja) { clone.style.position = 'absolute'; ['left', 'top', 'right', 'bottom'].forEach(function (k) { clone.style[k] = '0'; }); clone.style.margin = 'auto'; }
       scaleText = PRINT_SCALES[scaleVal];
     }
+    if (planoSinEscala()) scaleText = 'N.T.S.';      // (F78) con un plano sin escala, ni la barra ni «1/4"» serían verdad
     // la barra ya se midió arriba; ahora se pinta con el texto de la escala
     if (barra) {
       var b0 = { x: b.x, y: b.y, w: b.w, h: b.h - barra.alto };
@@ -37101,6 +37956,15 @@
     return conPlazo(cargo.then(function () { return !muchas && typeof el.decode === 'function' ? el.decode().catch(function () { }) : null; }), 20000);
   }
 
+  /* (F78, 24/12/2026) ¿se va a notar la espera? Con el estilo de arquitecto, lo que tarda es acomodar los números de las cotas: con 200 cotas o
+     más, o con muchas cotas entre muchas cosas (60 entre 2,500 marcas), pasa de medio segundo en la PC y de uno en el iPad. */
+  function vaATardar(hojas) {
+    return arqEnPapel && hojas.reduce(function (n, i) {
+      var h = state; if (i !== state.curSheet) try { h = JSON.parse((state.sheets[i] || {}).data || 'null') || {}; } catch (e) { h = {}; }
+      var c = (h.dims || []).filter(function (d) { return !d.meas; }).length, m = ['counts', 'symbols', 'texts'].reduce(function (a, k) { return a + (h[k] || []).length; }, 0);
+      return n + Math.pow(c / 200, 2) + c * m / 1e5;
+    }, 0) >= 1;
+  }
   function imprimeHojas(trabajo) {
     trabajo = trabajoDe(trabajo, 'imprimir');
     var ps = $('#printSheet'), trabajos = [], avisos = [], bajan = [], chicas = [], gen = genProyecto, hint = $('#hint');
@@ -37184,8 +38048,9 @@
       }).catch(function () { if (!salida.cancelado) faltan.push(j.hoja); }).then(function () { setTimeout(sigue, 0); });
     }
     /* Sin plano de fondo no hay nada que esperar: se imprime al momento, dentro del toque. Con plano, primero el
-       aviso y después las hojas (revisión F40: armar un set de 30 congela la app 2 s, y el aviso salía después). */
-    if (!trabajo.hojas.some(function (i) { return !!fondoDeHoja(i); })) {
+       aviso y después las hojas (revisión F40: armar un set de 30 congela la app 2 s, y el aviso salía después).
+       (F78) Una hoja muy cargada con el estilo de arquitecto también tarda: se dice antes de empezar, igual que con plano. */
+    if (!vaATardar(trabajo.hojas) && !trabajo.hojas.some(function (i) { return !!fondoDeHoja(i); })) {
       arma(); $('#salidaModal').hidden = true; impInfo.impresas++;
       if (chicas.length) setHint('⚠ ' + avisos.concat(avisoChicas(chicas, trabajo.hojas.length > 1)).join(' · '));      // (D11)
       mandaAlPapel(); return;
@@ -37395,6 +38260,22 @@
     fila.hidden = !pc.length || sinCapa;
     txt.textContent = 'Plano del ingeniero más claro, como en pantalla' + (pc.length === 1 ? ' (' + pc[0] + ' %)' : '') + '. Sin la marca sale negro.';
   }
+  /* (F81, 24/12/2026) UNA HOJA CON PLANO Y SIN ESCALA sale con «N.T.S.», pero sus medidas llevan pies que no son de verdad. Se dice en un
+     renglón antes de gastar el papel; no frena nada. En un set, cuáles. No se dice si no hay nada medido (una portada, las notas, los schedules), ni
+     si todo lo medido trae sus propios pies (un escaneo, lo dibujado antes de poner el plano): esos sí valen. `h`: el state, o los datos de otra hoja. */
+  function hojaSinEscala(h) {
+    // de lo dibujado con líneas, lo que lleva pies: una nube de revisión, una raya o un recuadro sin material no miden nada
+    var mide = function (e) { return !!e && (esCorridaORuta(e) || !!porPieDe(e.lineStyle) || !!e.med || !!e.showLabel || !e.open && e.pattern !== 'none' && !!AREA_PATTERNS[e.pattern]); };
+    var L = ['dims', 'areas', 'walls', 'wires'].reduce(function (a, k) { var q = Array.isArray(h[k]) ? h[k] : []; return a.concat(k === 'areas' ? q.filter(mide) : q); }, []);
+    return !!h.bg && !aEscala(h.bg) && L.some(function (e) { return !(e && e.plano > 0); });
+  }
+  function pintaSinEscala() {
+    var el = $('#salSinEscala'), hs = hojasQueSalen(), L; if (!el) return;
+    L = hs.filter(function (i) { return cortosDeHoja(i).sinEscala; });
+    el.hidden = !L.length;
+    el.textContent = !L.length ? '' : '⚠ ' + (hs.length === 1 && L[0] === state.curSheet ? 'Esta hoja no tiene' : L.slice(0, 6).map(noDeHoja).join(', ') + (L.length > 6 ? ' y ' + (L.length - 6) + ' más' : '') + (L.length > 1 ? ' no tienen' : ' no tiene')) + ' escala: sus medidas no valen. Ponla en Escala.';
+    el.title = L.length > 6 ? L.map(noDeHoja).join(', ') : '';
+  }
   /* (N24-2) EL PAPEL «ORIGINAL» en el cuadro: solo en Exportar PDF (al imprimir desde la página, el papel lo pone la
      impresora) y si se sabe lo que mide el plano. Se recuerda en el aparato, aparte para la hoja y para «una parte» (que
      empieza en sí). Deja en salida: original, tamOriginal («24 × 36 in») y sinOriginal (las del set que no tienen tamaño). */
@@ -37423,7 +38304,7 @@
   }
   function marcaSalida() {
     if (salida.vacia) { salida.vacia = false; salidaOcupada(false, ''); }      // cambió algo: el aviso de «no hay nada» se quita
-    pintaTenue(); pintaOriginal();
+    pintaTenue(); pintaSinEscala(); pintaOriginal();
     var pap = salida.original ? 'original' : papelActual(), bP = $('#salParte'), rP = salida.que === 'parte' ? parteMundo() : null;
     if ((salida.que === 'parte' && !rP) || (salida.que === 'hojas' && state.sheets.length < 2)) { salida.que = 'hoja'; marcaSalida(); return; }
     pintaHojas();
@@ -37456,8 +38337,8 @@
   }
   // los fondos de una hoja, leídos una sola vez; y sus datos sin la imagen (30 hojas con su imagen son muchos megas)
   function fondosDeHoja(i) {
-    if (i === state.curSheet) return { bg: state.bg, bg2: state.bg2 };
-    try { var o = JSON.parse((state.sheets[i] || {}).data || 'null') || {}; return { bg: o.bg || null, bg2: o.bg2 || null }; } catch (e) { return { bg: null, bg2: null }; }
+    if (i === state.curSheet) return { bg: state.bg, bg2: state.bg2, sinEscala: hojaSinEscala(state) };
+    try { var o = JSON.parse((state.sheets[i] || {}).data || 'null') || {}; return { bg: o.bg || null, bg2: o.bg2 || null, sinEscala: hojaSinEscala(o) }; } catch (e) { return { bg: null, bg2: null, sinEscala: false }; }
   }
   // (N24-2) se llamaba fondoLigero, como la de «Copia de todo»: la tapaba, y dos planos distintos del mismo largo se daban por iguales
   function fondoCorto(b) {
@@ -37469,7 +38350,7 @@
   function cortosDeHoja(i) {
     var sh = i !== state.curSheet && cortos ? state.sheets[i] : null, c = sh && cortos.get(sh);
     if (c && c.data === sh.data) { c.data = sh.data; return c; }
-    var fs = fondosDeHoja(i); c = { bg: fondoCorto(fs.bg), bg2: fondoCorto(fs.bg2) };
+    var fs = fondosDeHoja(i); c = { bg: fondoCorto(fs.bg), bg2: fondoCorto(fs.bg2), sinEscala: fs.sinEscala };
     if (sh) { c.data = sh.data; cortos.set(sh, c); }
     return c;
   }
@@ -39958,7 +40839,7 @@
     }
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'c') { copySel(); return; }
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'v' && clipboard) { ev.preventDefault(); pasteClip(lastMouseWorld); return; }
-    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'd') { ev.preventDefault(); copySel(); pasteClip(null, 24); return; }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'd') { ev.preventDefault(); pasteClip(null, 24, copySel('pega')); return; }
     switch (ev.key) {
       case 'Escape':
         // un desplegable de grupo o el panel Barras abiertos se cierran primero
@@ -41802,7 +42683,7 @@
             var ftG = (hojaR[t.k] || {}).ft || 0;
             html += '<div class="tmItem' + (rutaActiva === t.k ? ' cur' : '') + '" data-k="' + esc(t.k) + '">' +
               '<span class="cntChip" style="background:' + esc(t.color) + '"></span><span>' + esc(t.mat || t.subj) +
-              (ftG ? ' <span class="muted">· ' + Math.ceil(ftG / 12) + ' ft en esta hoja</span>' : '') + '</span></div>';
+              (ftG ? ' <span class="muted">· ' + pieEntero(ftG) + ' ft en esta hoja</span>' : '') + '</span></div>';
           });
         });
         html += '<div class="tmHead">De la tirada</div>';
@@ -42119,6 +43000,7 @@
       var bp = $('#btnPal'), bq = $('#btnProps');
       if (bp) bp.classList.toggle('active', palOpen);
       if (bq) bq.classList.toggle('active', propsOpen);
+      if (cartelAviso) cartelLuego();      // (F82) el aviso se pone en lo que deja la gaveta
     }
     if ($('#btnPal')) $('#btnPal').addEventListener('click', function () {
       palOpen = !palOpen; if (palOpen) propsOpen = false; syncDrawers();
