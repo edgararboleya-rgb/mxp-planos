@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#071A2E">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=v36.P">
+<link rel="stylesheet" href="css/app.css?v=v36.Q">
 </head>
 <body>
 <div id="app">
@@ -124,7 +124,9 @@
         <button class="cat" data-cat="outdoor" data-ico="outdoor">Outdoor Kitchen</button>
         <button class="cat" data-cat="site" data-ico="landscape">Landscape</button>
         <button class="cat" data-cat="siteplan" data-ico="siteplan">Site Plan</button>
+        <button class="cat" data-cat="techos" data-ico="techo" title="Tipos de techo: escoge uno y toca dentro del cuarto">Techos</button>
       </div>
+      <div id="symSub" role="group" aria-label="Clase" hidden></div>
       <div id="symList"></div>
     </aside>
     <div id="palGrip" title="Clic: esconder o mostrar la paleta de símbolos"><span class="tab"></span></div>
@@ -192,6 +194,9 @@
           <g id="gAreas"></g>
           <g id="gFurniture"></g>
           <g id="gWalls"></g>
+          <!-- D15 (26/12): los techos, encima de paredes y muebles y debajo de lo eléctrico; gAreasT = las corridas que pasan por un techo -->
+          <g id="gTechos"></g>
+          <g id="gAreasT"></g>
           <g id="gElectrical"></g>
           <g id="gAnnot"></g>
           <g id="gCount"></g>
@@ -268,9 +273,10 @@
               <label class="lay" title="Lo que trajo el escaneo de MXP Scan, tal cual, en gris debajo de las paredes. Es referencia para dibujar encima: no cuenta en materiales, no se agarra y no sale en el papel (salvo con la casilla de Imprimir / Exportar PDF)."><input type="checkbox" data-layer="escaneo" checked> 📷 Escaneo (referencia gris, no cuenta)</label>
               <label class="lay"><input type="checkbox" data-layer="architecture" checked> Paredes</label>
               <label class="lay"><input type="checkbox" data-layer="annotation" checked> Cotas y textos</label>
-              <label class="lay"><input type="checkbox" data-layer="areas" checked> Áreas y techos</label>
+              <label class="lay"><input type="checkbox" data-layer="areas" checked> Áreas y líneas</label>
               <label class="lay"><input type="checkbox" data-layer="furniture" checked> Muebles y plomería</label>
               <label class="lay"><input type="checkbox" data-layer="grid" checked> Cuadrícula (solo en pantalla)</label>
+              <label class="lay" title="Ceiling tile, drywall, madera, vigas… Apagada, no se ven ni salen en el papel"><input type="checkbox" data-layer="techos" checked> Techos</label>
             </div>
           </details>
           <details class="prGrupo rpGrupo" id="rpgTam" data-k="tam">
@@ -848,13 +854,13 @@
 <!-- ======= HOJA DE IMPRESIÓN ======= -->
 <div id="printSheet" hidden></div>
 
-<script src="js/icons.js?v=v36.P"></script>
-<script src="js/vendor/pdf.min.js?v=v36.P"></script>
-<script src="js/logo.js?v=v36.P"></script>
-<script src="js/config.js?v=v36.P"></script>
-<script src="js/symbols.js?v=v36.P"></script>
-<script src="js/takeoff-lib.js?v=v36.P"></script>
-  <script src="js/nec.js?v=v36.P"></script>
-<script src="js/app.js?v=v36.P"></script>
+<script src="js/icons.js?v=v36.Q"></script>
+<script src="js/vendor/pdf.min.js?v=v36.Q"></script>
+<script src="js/logo.js?v=v36.Q"></script>
+<script src="js/config.js?v=v36.Q"></script>
+<script src="js/symbols.js?v=v36.Q"></script>
+<script src="js/takeoff-lib.js?v=v36.Q"></script>
+  <script src="js/nec.js?v=v36.Q"></script>
+<script src="js/app.js?v=v36.Q"></script>
 </body>
 </html>

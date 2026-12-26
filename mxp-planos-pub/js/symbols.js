@@ -1160,6 +1160,617 @@
     svg: R(-24, -6, 48, 12) +
       '<line x1="-24" y1="2" x2="24" y2="2" stroke-dasharray="4 3"/>' };
 
+  /* ============ D13 · MUEBLES DE OFICINA, MÉDICOS, DE ESCUELA, ESTANTES Y GABINETES (26/12/2026) ============
+     Edgar: «me gustaria que me agregaras muebles como escritorios o mesas con sillas de distintas medidas mesa de recepcion tambien
+     simbolos medicos de muebles medicos y de cosas escolares tambien tambien shelves».
+     Las reglas (docs/D13-D15-MUEBLES-GABINETES-TECHOS.md):
+       · pulgadas de verdad; la espalda, la que va contra la pared, arriba (−y); el que se sienta, abajo;
+       · la caja (w, h) NO se escribe a mano: sale de lo que se dibuja, y el dibujo queda centrado en ella (bx y by en 0), así el marco
+         de selección, las guías y las asas caen donde está el mueble;
+       · una silla metida bajo la mesa se dibuja solo hasta el borde de la mesa, porque aquí nada lleva relleno;
+       · `fondo` es la forma del cuerpo: tapa el piso donde está el mueble y no en el hueco de una L ni entre silla y silla. Lo que va en
+         alto (repisas, gabinetes de pared, el riel de la cortina) y los espacios de ADA no tapan nada: bg 'none';
+       · lo escondido o en alto, discontinuo. Letras, solo donde el dibujo no se entiende sin ellas.
+     Las medidas salen de números: para otra mesa se cambia el número, no el trazo. Todo vive en esta función para no chocar con lo demás. */
+  (function () {
+    var CU = { f: 1 }, FI = { g: 0.5 }, HI = { g: 0.4 }, OF = { g: 0.5, d: '3 2.2' }, PU = { g: 0.5, n: 1 };
+    // el contorno de lo que va en alto: la raya, más larga cuanto más grande la pieza, o de lejos se ve como una línea entera
+    function raya(w) { return { d: w > 80 ? '7 5' : w > 50 ? '5 3.5' : '3 2.2' }; }
+    function dos(v) { return String(Math.round(v * 100) / 100); }
+
+    /* LA PLUMA: dibuja en sus propias coordenadas y va llevando la cuenta de la caja y del fondo. Las opciones: f = es cuerpo (tapa el
+       piso), g = grueso del detalle, d = rayas, n = relleno negro (un punto). Los giros se resuelven aquí, no con transform: la caja
+       sale exacta y en el DXF cada trazo es el suyo. */
+    function Pluma(ox, oy) { this.m = [1, 0, 0, 1, ox || 0, oy || 0]; this.s = ''; this.f = ''; this.b = [1e9, 1e9, -1e9, -1e9]; this.mb = this.b.slice(); this.si = 0; this.n = 0; }
+    Pluma.prototype = {
+      a: function (x, y) { var m = this.m; return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; },
+      // (D13-V6) `mb` es la caja sin las sillas arrimadas (`si`): lo que mide la mesa
+      caja: function (q) { [this.b].concat(this.si ? [] : [this.mb]).forEach(function (b) { if (q[0] < b[0]) b[0] = q[0]; if (q[1] < b[1]) b[1] = q[1]; if (q[0] > b[2]) b[2] = q[0]; if (q[1] > b[3]) b[3] = q[1]; }); },
+      pon: function (t, o) {
+        this.s += '<' + t + (o && o.g ? ' stroke-width="' + o.g + '"' : '') + (o && o.d ? ' stroke-dasharray="' + o.d + '"' : '') + (o && o.n ? ' fill="#14161a"' : '') + '/>'; this.n++;
+      },
+      // dibuja `fn` corrido a (x, y) y girado `r` grados; con `esp`, además en espejo
+      en: function (x, y, r, fn, esp) {
+        var v = this.m, q = this.a(x, y), t = (r || 0) * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), k = esp ? -1 : 1;
+        this.m = [(v[0] * c + v[2] * s) * k, (v[1] * c + v[3] * s) * k, -v[0] * s + v[2] * c, -v[1] * s + v[3] * c, q[0], q[1]]; fn(this); this.m = v;
+      },
+      // un trazo: ['M',x,y, 'L',x,y, 'A',radio,grande,sentido,x,y, 'C',…, 'Z']
+      d: function (L) {
+        var i = 0, out = '', x = 0, y = 0, q, esp = this.m[0] * this.m[3] - this.m[1] * this.m[2] < 0, P = this;
+        while (i < L.length) {
+          var c = L[i++];
+          if (c === 'Z') { out += 'Z'; continue; }
+          if (c === 'A') {
+            var r = L[i], gr = L[i + 1], se = L[i + 2], X = L[i + 3], Y = L[i + 4]; i += 5;
+            arco(x, y, r, gr, se, X, Y).forEach(function (p) { P.caja(P.a(p[0], p[1])); });
+            q = P.a(X, Y); out += 'A' + dos(r) + ' ' + dos(r) + ' 0 ' + gr + ' ' + (esp ? 1 - se : se) + ' ' + dos(q[0]) + ' ' + dos(q[1]); x = X; y = Y;
+          } else if (c === 'C') {
+            var z = L.slice(i, i + 6); i += 6; out += 'C';
+            for (var t = 1; t <= 12; t++) { var u = t / 12, w = 1 - u; P.caja(P.a(w * w * w * x + 3 * w * w * u * z[0] + 3 * w * u * u * z[2] + u * u * u * z[4], w * w * w * y + 3 * w * w * u * z[1] + 3 * w * u * u * z[3] + u * u * u * z[5])); }
+            for (var j = 0; j < 6; j += 2) { q = P.a(z[j], z[j + 1]); out += (j ? ' ' : '') + dos(q[0]) + ' ' + dos(q[1]); }
+            x = z[4]; y = z[5];
+          } else { x = L[i]; y = L[i + 1]; i += 2; q = P.a(x, y); P.caja(q); out += c + dos(q[0]) + ' ' + dos(q[1]); }
+        }
+        return out;
+      },
+      p: function (L, o) { var d = this.d(L); this.pon('path d="' + d + '"', o); if (o && o.f) this.f += d; return this; },
+      // el fondo solo, sin raya (la parte de una silla que se ve)
+      tapa: function (L) { var b = this.b.slice(), mb = this.mb.slice(); this.f += this.d(L); this.b = b; this.mb = mb; return this; },
+      l: function (x1, y1, x2, y2, o) { var a = this.a(x1, y1), b = this.a(x2, y2); this.caja(a); this.caja(b); this.pon('line x1="' + dos(a[0]) + '" y1="' + dos(a[1]) + '" x2="' + dos(b[0]) + '" y2="' + dos(b[1]) + '"', o); return this; },
+      g: function (Q, o) {
+        var P = this, z = Q.map(function (q) { var a = P.a(q[0], q[1]); P.caja(a); return dos(a[0]) + ',' + dos(a[1]); });
+        this.pon('polygon points="' + z.join(' ') + '"', o); if (o && o.f) this.f += 'M' + z.join('L') + 'Z'; return this;
+      },
+      r: function (x, y, w, h, rx, o) {
+        var m = this.m, a = this.a(x, y), b = this.a(x + w, y + h), rr = Math.min(rx || 0, w / 2, h / 2);
+        if (Math.abs(m[0] * m[1]) > 1e-6) { return rr ? this.p(['M', x + rr, y, 'L', x + w - rr, y, 'A', rr, 0, 1, x + w, y + rr, 'L', x + w, y + h - rr, 'A', rr, 0, 1, x + w - rr, y + h, 'L', x + rr, y + h, 'A', rr, 0, 1, x, y + h - rr, 'L', x, y + rr, 'A', rr, 0, 1, x + rr, y, 'Z'], o) : this.g([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], o); }
+        this.caja(a); this.caja(b);
+        var X = Math.min(a[0], b[0]), Y = Math.min(a[1], b[1]), W = Math.abs(a[0] - b[0]), H = Math.abs(a[1] - b[1]);
+        this.pon('rect x="' + dos(X) + '" y="' + dos(Y) + '" width="' + dos(W) + '" height="' + dos(H) + '"' + (rr ? ' rx="' + dos(rr) + '"' : ''), o);
+        if (o && o.f) {      // siempre en el mismo sentido que lo demás: donde dos cuerpos se pisan, el fondo no se cancela
+          var esp = m[0] * m[3] - m[1] * m[2] < 0, X2 = X + W, Y2 = Y + H, k = rr < 2 ? 0 : rr, Q = [[X + k, Y], [X2 - k, Y], [X2, Y + k], [X2, Y2 - k], [X2 - k, Y2], [X + k, Y2], [X, Y2 - k], [X, Y + k]];
+          if (esp) Q.reverse();
+          this.f += Q.map(function (q, i) { return (!i ? 'M' : k && i % 2 === 0 ? 'A' + dos(k) + ' ' + dos(k) + ' 0 0 ' + (esp ? 0 : 1) + ' ' : 'L') + dos(q[0]) + ' ' + dos(q[1]); }).filter(function (t, i) { return k || !i || i % 2; }).join('') + (k ? 'A' + dos(k) + ' ' + dos(k) + ' 0 0 ' + (esp ? 0 : 1) + ' ' + dos(Q[0][0]) + ' ' + dos(Q[0][1]) : '') + 'Z';
+        }
+        return this;
+      },
+      rc: function (cx, cy, w, h, rx, o) { return this.r(cx - w / 2, cy - h / 2, w, h, rx, o); },
+      c: function (cx, cy, r, o) {
+        var q = this.a(cx, cy); this.caja([q[0] - r, q[1] - r]); this.caja([q[0] + r, q[1] + r]); this.pon('circle cx="' + dos(q[0]) + '" cy="' + dos(q[1]) + '" r="' + dos(r) + '"', o);
+        if (o && o.f) { var se = this.m[0] * this.m[3] - this.m[1] * this.m[2] < 0 ? 0 : 1, h = dos(r) + ' ' + dos(r) + ' 0 1 ' + se + ' '; this.f += 'M' + dos(q[0] - r) + ' ' + dos(q[1]) + 'A' + h + dos(q[0] + r) + ' ' + dos(q[1]) + 'A' + h + dos(q[0] - r) + ' ' + dos(q[1]) + 'Z'; }
+        return this;
+      },
+      // óvalo (solo sin girar o a 90°)
+      e: function (cx, cy, rx, ry, o) {
+        var q = this.a(cx, cy), g = Math.abs(this.m[0]) < 0.5, X = g ? ry : rx, Y = g ? rx : ry; this.caja([q[0] - X, q[1] - Y]); this.caja([q[0] + X, q[1] + Y]);
+        this.pon('ellipse cx="' + dos(q[0]) + '" cy="' + dos(q[1]) + '" rx="' + dos(X) + '" ry="' + dos(Y) + '"', o); return this;
+      },
+      // letras: siempre derechas, con su centro en (x, y)
+      t: function (x, y, alto, txt) { var q = this.a(x, y); this.s += T(dos(q[0]), dos(q[1] + alto * 0.36), alto, txt); return this; }
+    };
+    // puntos de un arco de círculo (el de SVG), para saber cuánto ocupa
+    function arco(x0, y0, r, gr, se, x1, y1) {
+      var dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy) || 1e-9, h = Math.sqrt(Math.max(0, r * r - L * L / 4)) * (gr === se ? -1 : 1);
+      var cx = (x0 + x1) / 2 - dy / L * h, cy = (y0 + y1) / 2 + dx / L * h, a0 = Math.atan2(y0 - cy, x0 - cx), a1 = Math.atan2(y1 - cy, x1 - cx), d = a1 - a0, out = [];
+      if (se && d < 0) d += 2 * Math.PI; if (!se && d > 0) d -= 2 * Math.PI;
+      for (var i = 0; i <= 48; i++) out.push([cx + r * Math.cos(a0 + d * i / 48), cy + r * Math.sin(a0 + d * i / 48)]);
+      return out;
+    }
+
+    /* EL MUEBLE: se dibuja dos veces, la primera para saber cuánto ocupa y la segunda ya centrado. `m(clave, nombre, corto, clase, busca, dibujo)` */
+    function m(k, nombre, corto, sub, busca, fn, bg) {
+      var a = new Pluma(0, 0); fn(a);
+      var P = new Pluma(-(a.b[0] + a.b[2]) / 2, -(a.b[1] + a.b[3]) / 2); fn(P);
+      var d = S[k] = { name: nombre, short: corto, cat: 'furniture', layer: 'furniture', sub: sub, busca: busca, w: +dos(a.b[2] - a.b[0]), h: +dos(a.b[3] - a.b[1]), svg: P.s };
+      if (bg) d.bg = bg; else if (P.f) d.fondo = P.f;
+      // (D13-V6) lo que mide la mesa sola, si las sillas sobresalen: Propiedades lo dice (Ancho y Fondo son de todo el dibujo)
+      var mw = P.mb[2] - P.mb[0], mh = P.mb[3] - P.mb[1]; if (d.w - mw > 3 || d.h - mh > 3) d.mesa = [+dos(mw), +dos(mh)];
+    }
+
+    /* ---- las sillas. Miran hacia arriba (−y) y el respaldo queda abajo; el borde de la mesa pasa por y = 0. `b(x)` dice a qué altura
+       está ese borde en cada x (en una mesa redonda baja a los lados); sin `b`, la silla va suelta y se dibuja entera. ---- */
+    function recto() { return 0; }
+    function respaldo(P, hw, y, sag, g) {      // la banda curva: su lado de adentro pasa por (0, y)
+      var R0 = (hw * hw + sag * sag) / (2 * sag), R1 = R0 + g, cy = y - R0, s = hw / R0, c = Math.sqrt(1 - s * s), xe = R1 * s, ye = cy + R1 * c;
+      P.p(['M', -hw, y - sag, 'A', g / 2, 0, 0, -xe, ye, 'A', R1, 0, 0, xe, ye, 'A', g / 2, 0, 0, hw, y - sag, 'A', R0, 0, 1, -hw, y - sag, 'Z']); return [xe, ye, R1];
+    }
+    function sillaDe(P, b, hw, fon, rr, sag, g, bz) {
+      var y0 = b ? -5 : 0, ys = y0 + fon, e; P.si = b ? 1 : 0;
+      if (b) P.p(['M', -hw, b(-hw), 'L', -hw, ys - rr, 'A', rr, 0, 0, -hw + rr, ys, 'L', hw - rr, ys, 'A', rr, 0, 0, hw, ys - rr, 'L', hw, b(hw)]);
+      else P.r(-hw, y0, hw * 2, fon, rr);
+      e = respaldo(P, hw + 0.4, ys + 0.7, sag, g);
+      if (bz) { P.r(-hw - 3, y0 + 6, 2.2, 10, 1.1); P.r(hw + 0.8, y0 + 6, 2.2, 10, 1.1); }
+      var x = hw + (bz ? 3 : 0), yb = y0 + 6; P.tapa(['M', -hw, y0, 'L', hw, y0, 'L', hw, yb, 'L', x, yb, 'L', x, ys - sag, 'L', e[0], e[1], 'A', e[2], 0, 1, -e[0], e[1], 'L', -x, ys - sag, 'L', -x, yb, 'L', -hw, yb, 'Z']); P.si = 0;
+    }
+    function sOf(P, b) { sillaDe(P, b, 10, 18.5, 4.5, 2.6, 2.8, 1); }        // de oficina, con brazos: 26 × 22
+    function sVi(P, b) { sillaDe(P, b, 8.2, 16.5, 2, 1.2, 1.8, 0); }          // sencilla: 17.5 × 19
+    function sNi(P, b) { sillaDe(P, b, 7.2, 14.5, 2, 1, 1.6, 0); }            // de alumno: 15 × 17
+    function banqueta(P, b) {      // redonda, metida 4" bajo la mesa (la mesa, siempre recta)
+      if (!b) { P.c(0, 7, 7, CU); return; }
+      var h = Math.sqrt(49 - 9); P.si = 1; P.p(['M', -h, 0, 'A', 7, 1, 0, h, 0]); P.tapa(['M', -h, 0, 'L', h, 0, 'A', 7, 1, 1, -h, 0, 'Z']); P.p(['M', -3.5, 0, 'A', 4.6, 1, 0, 3.5, 0], HI); P.si = 0;
+    }
+    // sillas en fila: `xs` a lo largo del lado que cae en y; `r` = hacia dónde mira ese lado (0 abajo, 180 arriba, 90 izquierda, −90 derecha)
+    function fila(P, silla, xs, y, r) { xs.forEach(function (x) { P.en(x, y, r, function (Q) { silla(Q, recto); }); }); }
+    function reparte(n, paso) { var o = []; for (var i = 0; i < n; i++) o.push((i - (n - 1) / 2) * paso); return o; }
+    // n sillas alrededor de una mesa redonda de radio R, la primera a `a0` grados
+    function ronda(P, silla, n, R, a0) { for (var i = 0; i < n; i++) (function (g) { P.en(-R * Math.sin(g * Math.PI / 180), R * Math.cos(g * Math.PI / 180), g, function (Q) { silla(Q, function (x) { return Math.sqrt(R * R - x * x) - R; }); }); })(a0 + i * 360 / n); }
+    // la mesa rectangular con sillas: `l` en cada lado largo, y con `c` una en cada cabecera
+    function mesaCon(P, w, h, rr, silla, l, paso, c) {
+      P.rc(0, 0, w, h, rr, CU); fila(P, silla, reparte(l, paso), h / 2, 0); fila(P, silla, reparte(l, paso), -h / 2, 180);
+      if (c) { P.en(-w / 2, 0, 90, function (Q) { silla(Q, recto); }); P.en(w / 2, 0, -90, function (Q) { silla(Q, recto); }); }
+    }
+
+    // la computadora, vista por el que se sienta: el borde del escritorio pasa por y = 0 y `f` es el fondo que tiene delante
+    function compu(P, f, w) { w = w || 21; var y = -Math.min(f - 3.5, 20); P.rc(0, y, w, 1.6, 0.5, FI); P.r(-4, y - 2.4, 8, 1.6, 0.4, HI); P.r(-8.5, -9.5, 17, 5.5, 0.8, FI); P.e(12, -6.4, 1.3, 2, HI); }
+    // el frente de unas puertas o gavetas, a 1" del borde: `n` partes con su tirador
+    function frente(P, x, y, w, n, tir) {
+      P.l(x, y, x + w, y, FI); for (var i = 0; i < n; i++) { var a = x + w / n * i, c = a + w / n / 2, t = tir || Math.min(3, w / n / 5); if (i) P.l(a, y, a, y + 1, FI); P.l(c - t, y - 0.9, c + t, y - 0.9, FI); }
+    }
+    function escritorio(P, w, h) { P.rc(0, 0, w, h, 0.6, CU); P.en(0, h / 2, 0, function (Q) { compu(Q, h); sOf(Q, recto); }); }
+
+    /* ============================ OFICINA ============================ */
+    var OFI = 'oficina', E = 'escritorio con silla mesa de trabajo computadora desk chair ';
+    m('of_desk48', 'Desk 48×24 (with chair)', 'Desk 48×24', OFI, E, function (P) { escritorio(P, 48, 24); });
+    m('of_desk60', 'Desk 60×24 (with chair)', 'Desk 60×24', OFI, E, function (P) { escritorio(P, 60, 24); });
+    m('of_desk66', 'Desk 66×30 (with chair)', 'Desk 66×30', OFI, E, function (P) { escritorio(P, 66, 30); });
+    m('of_desk72', 'Desk 72×30 (with chair)', 'Desk 72×30', OFI, E, function (P) { escritorio(P, 72, 30); });
+    // el ejecutivo: el borde de la madera y sus dos juegos de gavetas (abajo, escondidas)
+    m('of_desk_exec', 'Executive Desk 72×36 (with chair)', 'Exec Desk 72×36', OFI, E + 'ejecutivo jefe gerente', function (P) {
+      P.rc(0, 0, 72, 36, 1.5, CU); P.rc(0, 0, 68, 32, 0.8, HI);
+      P.r(-33, -10, 16, 25, 0, OF); P.r(17, -10, 16, 25, 0, OF); P.en(0, 18, 0, function (Q) { compu(Q, 32); sOf(Q, recto); });
+    });
+    // en L: el escritorio contra la pared y el retorno a un lado de la silla
+    function enL(P, w, esp) {
+      var h = w / 2; P.en(0, 0, 0, function (Q) {
+        Q.g([[-h, -h], [h, -h], [h, 24 - h], [24 - h, 24 - h], [24 - h, h], [-h, h]], CU); Q.l(24 - h, 24 - h, 24 - h, -h, FI);
+        var cx = 24 - h + (w - 24) / 2; Q.en(cx, 24 - h, 0, function (Z) { compu(Z, 24); sOf(Z, recto); });
+        Q.r(1 - h, h - 21, 22, 20, 0, OF);
+      }, esp);
+    }
+    var EL = 'escritorio en L esquinero esquina con silla retorno ';
+    m('of_L60_izq', 'L-Desk 60×60 (return at left, with chair)', 'L-Desk 60×60 left', OFI, EL + 'izquierda', function (P) { enL(P, 60); });
+    m('of_L60_der', 'L-Desk 60×60 (return at right, with chair)', 'L-Desk 60×60 right', OFI, EL + 'derecha', function (P) { enL(P, 60, 1); });
+    m('of_L72_izq', 'L-Desk 72×72 (return at left, with chair)', 'L-Desk 72×72 left', OFI, EL + 'izquierda', function (P) { enL(P, 72); });
+    m('of_L72_der', 'L-Desk 72×72 (return at right, with chair)', 'L-Desk 72×72 right', OFI, EL + 'derecha', function (P) { enL(P, 72, 1); });
+    // en U: la credenza contra la pared, el puente a la izquierda y el escritorio al frente, mirando a quien entra
+    m('of_U72', 'U-Desk 72×108 (with chair)', 'U-Desk 72×108', OFI, 'escritorio en U con silla ejecutivo credenza puente', function (P) {
+      P.g([[-36, -54], [36, -54], [36, -30], [-12, -30], [-12, 24], [36, 24], [36, 54], [-36, 54]], CU);
+      P.l(-36, -30, -12, -30, FI); P.l(-36, 24, -12, 24, FI); frente(P, -36, -31, 72, 4);
+      P.en(12, 24, 180, function (Q) { compu(Q, 30); sOf(Q, recto); });
+    });
+    // los puestos (cubículos): la mampara de 2 1/2" con la entrada abajo a la derecha, la superficie en L y su silla
+    function puesto(P, W, D, u) {
+      var w = W / 2, d = D / 2, t = 2.5, ala = W - 2 * t - 36;
+      P.g([[-w, -d], [w, -d], [w, d], [w - t, d], [w - t, t - d], [t - w, t - d], [t - w, d - t], [t - w + ala, d - t], [t - w + ala, d], [-w, d]], CU);
+      var a = t - w, b = t - d, c = w - t, e = d - t;      // el piso de adentro no se tapa: solo la mampara y la superficie
+      P.tapa(['M', a, b, 'L', c, b].concat(u ? ['L', c, e - 20, 'L', c - 20, e - 20, 'L', c - 20, b + 24] : ['L', c, b + 24], ['L', a + 24, b + 24, 'L', a + 24, e, 'L', a, e, 'Z']));
+      P.p((u ? ['M', c, e - 20, 'L', c - 20, e - 20, 'L', c - 20, b + 24] : ['M', c, b + 24]).concat(['L', a + 24, b + 24, 'L', a + 24, e]));
+      P.r(a + 1, e - 21, 22, 20, 0, OF); P.en(u ? (a + 24 + c - 20) / 2 : (a + 24 + c) / 2, b + 24, 0, function (Q) { compu(Q, 24); sOf(Q, recto); });
+    }
+    var CUB = 'puesto de trabajo cubiculo mampara estacion workstation cubicle ';
+    m('of_cub66', 'Workstation 72×72 (cubicle 6×6 ft)', 'Cubicle 6×6 ft', OFI, CUB, function (P) { puesto(P, 72, 72); });
+    m('of_cub68', 'Workstation 72×96 (cubicle 6×8 ft)', 'Cubicle 6×8 ft', OFI, CUB, function (P) { puesto(P, 72, 96); });
+    m('of_cub88', 'Workstation 96×96 (cubicle 8×8 ft)', 'Cubicle 8×8 ft', OFI, CUB, function (P) { puesto(P, 96, 96, 1); });
+    // la mesa corrida: enfrentados, con la mampara baja al centro
+    function corrida(P, w, n) {
+      P.rc(0, 0, w, 60, 0.6, CU); P.rc(0, 0, w - 2, 1.6, 0, FI); for (var i = 1; i < n; i++) { P.l(-w / 2 + w / n * i, -30, -w / 2 + w / n * i, -0.8, FI); P.l(-w / 2 + w / n * i, 0.8, -w / 2 + w / n * i, 30, FI); }
+      reparte(n, w / n).forEach(function (x) { [0, 180].forEach(function (g) { P.en(g ? -x : x, g ? -30 : 30, g, function (Q) { compu(Q, 26); sOf(Q, recto); }); }); });
+    }
+    var BEN = 'mesa corrida compartida bench escritorios enfrentados con sillas puestos ';
+    m('of_bench2', 'Bench Desk 60×60 (2 people)', 'Bench 60×60 (2)', OFI, BEN + 'dos', function (P) { corrida(P, 60, 1); });
+    m('of_bench4', 'Bench Desk 120×60 (4 people)', 'Bench 120×60 (4)', OFI, BEN + 'cuatro', function (P) { corrida(P, 120, 2); });
+
+    // sillas sueltas: el respaldo arriba, contra la pared
+    function suelta(silla) { return function (P) { P.en(0, 0, 180, function (Q) { silla(Q); }); }; }
+    m('of_silla', 'Office Chair 26×22', 'Office Chair', OFI, 'silla de oficina ejecutiva giratoria con ruedas butaca', suelta(sOf));
+    m('of_silla_visita', 'Guest Chair 23×24', 'Guest Chair', OFI, 'silla de visita con brazos sala de espera butaca', function (P) {
+      P.r(-8.5, -8, 17, 18.5, 2.5, CU); P.r(-11.5, -11, 3, 21, 1.4, CU); P.r(8.5, -11, 3, 21, 1.4, CU); P.r(-11.5, -13.5, 23, 4, 1.8, CU); P.l(-7, -7.2, 7, -7.2, HI);
+    });
+    m('of_silla_apilable', 'Stacking Chair 19×19', 'Stacking Chair', OFI, 'silla apilable plegable sencilla banquete', suelta(sVi));
+    // la fila de espera: asientos en una viga, con brazos entre uno y otro
+    function espera(P, n) {
+      var w = n * 23 + 2, x0 = -w / 2; P.tapa(['M', x0, -11, 'L', -x0, -11, 'L', -x0, 9, 'L', x0, 9, 'Z']);
+      for (var i = 0; i < n; i++) { P.r(x0 + 2 + i * 23, -9, 21, 21.5, 2.5, CU); P.r(x0 + 2 + i * 23, -12.5, 21, 3.5, 1.5, CU); }
+      for (i = 0; i <= n; i++) P.r(x0 + i * 23, -8, 2, 17, 0.9);
+    }
+    [2, 3, 4].forEach(function (n) {
+      m('of_espera' + n, 'Waiting Room Chairs ' + (n * 23 + 2) + '×25 (' + n + ' seats)', 'Waiting Chairs ×' + n, OFI, 'fila de espera sillas sala de espera asientos ' + { 2: 'dos', 3: 'tres', 4: 'cuatro' }[n] + ' puestos', function (P) { espera(P, n); });
+    });
+    m('of_mesa_centro', 'Coffee Table 48×24', 'Coffee Table 48×24', OFI + ' casa', 'mesa de centro sala mesita', function (P) { P.rc(0, 0, 48, 24, 2, CU); P.rc(0, 0, 44, 20, 1.2, FI); });
+    m('of_mesa_esquina', 'End Table 24×24', 'End Table 24×24', OFI + ' casa', 'mesa esquinera auxiliar mesita con lampara', function (P) { P.rc(0, 0, 24, 24, 1.5, CU); P.c(0, 0, 7, FI); P.c(0, 0, 2.6, FI); P.l(-4.5, 0, 4.5, 0, HI); P.l(0, -4.5, 0, 4.5, HI); });
+
+    // mesas con sus sillas
+    var MS = 'mesa con sillas comedor reunion cafeteria table chairs ';
+    m('of_mesa36_4', 'Table 36×36 with 4 Chairs', 'Table 36×36 (4)', OFI, MS + 'cuadrada cuatro', function (P) { mesaCon(P, 36, 36, 1, sVi, 1, 0, 1); });
+    m('of_mesa48_4', 'Table 48×30 with 4 Chairs', 'Table 48×30 (4)', OFI, MS + 'rectangular cuatro', function (P) { mesaCon(P, 48, 30, 1, sVi, 2, 23); });
+    m('of_mesa60_6', 'Table 60×30 with 6 Chairs', 'Table 60×30 (6)', OFI, MS + 'rectangular seis', function (P) { mesaCon(P, 60, 30, 1, sVi, 2, 26, 1); });
+    m('of_mesa72_6', 'Table 72×30 with 6 Chairs', 'Table 72×30 (6)', OFI, MS + 'rectangular seis', function (P) { mesaCon(P, 72, 30, 1, sVi, 3, 23.5); });
+    m('of_mesa96_8', 'Table 96×30 with 8 Chairs', 'Table 96×30 (8)', OFI, MS + 'rectangular ocho', function (P) { mesaCon(P, 96, 30, 1, sVi, 4, 23.5); });
+    function redonda(P, d, n, silla, a0) { P.c(0, 0, d / 2, CU); ronda(P, silla, n, d / 2, a0 || 0); }
+    m('of_red36_2', 'Round Table 36" with 2 Chairs', 'Round 36" (2)', OFI, MS + 'redonda dos', function (P) { redonda(P, 36, 2, sVi, 90); });
+    m('of_red42_4', 'Round Table 42" with 4 Chairs', 'Round 42" (4)', OFI, MS + 'redonda cuatro', function (P) { redonda(P, 42, 4, sVi, 0); });
+    m('of_red60_8', 'Round Table 60" with 8 Chairs', 'Round 60" (8)', OFI, MS + 'redonda ocho', function (P) { redonda(P, 60, 8, sVi, 0); });
+    function plegable(P, w) { P.rc(0, 0, w, 30, 1.5, CU); [-1, 1].forEach(function (s) { P.r(s * (w / 2 - 8) - 0.7, -12, 1.4, 24, 0, OF); P.l(s * (w / 2 - 8.7), 0, s * 4, 0, OF); }); P.l(0, -15, 0, 15, FI); }
+    m('of_pleg72', 'Folding Table 72×30', 'Fold Table 72×30', OFI, 'mesa plegable portatil sin sillas', function (P) { plegable(P, 72); });
+    m('of_pleg96', 'Folding Table 96×30', 'Fold Table 96×30', OFI, 'mesa plegable portatil sin sillas', function (P) { plegable(P, 96); });
+
+    // conferencia: la mesa, sus tomas al centro y sillas de oficina
+    function tomas(P, xs) { xs.forEach(function (x) { P.rc(x, 0, 10, 4, 0.8, FI); P.c(x - 2.5, 0, 0.9, HI); P.c(x + 2.5, 0, 0.9, HI); }); }
+    var CO = 'mesa de conferencia reuniones junta sala de juntas con sillas conference ';
+    m('of_conf72', 'Conference Table 72×36 with 6 Chairs', 'Conf 72×36 (6)', OFI, CO + 'seis', function (P) { mesaCon(P, 72, 36, 3, sOf, 2, 31, 1); tomas(P, [0]); });
+    m('of_conf96', 'Conference Table 96×48 with 8 Chairs', 'Conf 96×48 (8)', OFI, CO + 'ocho', function (P) { mesaCon(P, 96, 48, 3, sOf, 3, 30, 1); tomas(P, [0]); });
+    // la de bote: los lados largos hacen barriga y las cabeceras son más angostas
+    function bote(P, L, W, l, paso, cajas) {
+      var s = 5, R = (L * L / 4 + s * s) / (2 * s), y = W / 2 - s, bo = function (x) { return W / 2 - R + Math.sqrt(R * R - x * x); };
+      P.p(['M', -L / 2, -y, 'A', R, 0, 1, L / 2, -y, 'L', L / 2, y, 'A', R, 0, 1, -L / 2, y, 'Z'], CU);
+      reparte(l, paso).forEach(function (x) { P.en(x, bo(x), 0, function (Q) { sOf(Q, function (z) { return bo(x + z) - bo(x); }); }); P.en(x, -bo(x), 180, function (Q) { sOf(Q, function (z) { return bo(x - z) - bo(x); }); }); });
+      P.en(-L / 2, 0, 90, function (Q) { sOf(Q, recto); }); P.en(L / 2, 0, -90, function (Q) { sOf(Q, recto); }); tomas(P, cajas);
+    }
+    m('of_conf120', 'Boat Conference Table 120×48 with 10 Chairs', 'Conf 120×48 (10)', OFI, CO + 'bote ovalada diez', function (P) { bote(P, 120, 48, 4, 28, [-24, 24]); });
+    m('of_conf144', 'Boat Conference Table 144×48 with 12 Chairs', 'Conf 144×48 (12)', OFI, CO + 'bote ovalada doce', function (P) { bote(P, 144, 48, 5, 28, [-36, 0, 36]); });
+    m('of_conf192', 'Boat Conference Table 192×54 with 16 Chairs', 'Conf 192×54 (16)', OFI, CO + 'bote ovalada dieciseis', function (P) { bote(P, 192, 54, 7, 27, [-54, 0, 54]); });
+
+    // recepción: la repisa alta (12") del lado del público, arriba; la superficie de trabajo y la silla, abajo
+    var RE = 'recepcion mostrador de recepcion mesa counter front desk con silla repisa ';
+    function recep(P, w, h, n) { P.rc(0, 0, w, h, 0.6, CU); P.l(-w / 2, 12 - h / 2, w / 2, 12 - h / 2); P.l(-w / 2, 10.5 - h / 2, w / 2, 10.5 - h / 2, FI); reparte(n, w / n).forEach(function (x) { P.en(x, h / 2, 0, function (Q) { compu(Q, 18.5); sOf(Q, recto); }); }); }
+    m('of_recep72', 'Reception Desk 72×30', 'Reception 72×30', OFI, RE + 'recta', function (P) { recep(P, 72, 30, 1); });
+    m('of_recep96', 'Reception Desk 96×30', 'Reception 96×30', OFI, RE + 'recta', function (P) { recep(P, 96, 30, 1); });
+    function recepL(P, W) {
+      var w = W / 2; P.g([[-w, -36], [w, -36], [w, 36], [w - 24, 36], [w - 24, -6], [-w, -6]], CU);
+      P.p(['M', -w, -24, 'L', w - 12, -24, 'L', w - 12, 36]); P.p(['M', -w, -25.5, 'L', w - 10.5, -25.5, 'L', w - 10.5, 36], FI);
+      P.en((-w + w - 24) / 2, -6, 0, function (Q) { compu(Q, 18.5); sOf(Q, recto); });
+    }
+    m('of_recepL72', 'L-Reception Desk 72×72', 'Recep. L 72×72', OFI, RE + 'en L esquina', function (P) { recepL(P, 72); });
+    m('of_recepL96', 'L-Reception Desk 96×72', 'Recep. L 96×72', OFI, RE + 'en L esquina', function (P) { recepL(P, 96); });
+    // la curva: un arco de 96" de punta a punta y 30" de fondo
+    m('of_recep_curva', 'Curved Reception Desk 96×42', 'Curved Recep. 96"', OFI, RE + 'curva redonda circular', function (P) {
+      var s = 0.8, c = 0.6, q = function (r, z) { return [z * r * s, -r * c]; }, a = q(60, -1), b = q(60, 1), e = q(30, 1), f = q(30, -1), g = q(48, -1), h = q(48, 1), i = q(49.5, -1), j = q(49.5, 1);
+      P.p(['M', a[0], a[1], 'A', 60, 0, 1, b[0], b[1], 'L', e[0], e[1], 'A', 30, 0, 0, f[0], f[1], 'Z'], CU);
+      P.p(['M', g[0], g[1], 'A', 48, 0, 1, h[0], h[1]]); P.p(['M', i[0], i[1], 'A', 49.5, 0, 1, j[0], j[1]], FI);
+      // la silla, 3" más afuera: el borde baja a los lados y se comía los brazos (D13-V7)
+      P.en(0, -30, 0, function (Q) { compu(Q, 18.5, 18); }); P.en(0, -27, 0, function (Q) { sOf(Q, function (x) { return 27 - Math.sqrt(900 - x * x); }); });
+    });
+
+    /* ---- aparatos ---- */
+    m('of_copiadora', 'Floor Copier 46×28', 'Copier 46×28', OFI, 'copiadora fotocopiadora impresora grande multifuncional printer copy machine', function (P) {
+      P.r(-13, -14, 26, 28, 1, CU); P.r(-11, -12, 22, 17.5, 0.8, FI); P.r(-11, -12, 22, 4, 0.8, FI); P.r(-3, 7.5, 13, 4.5, 0.6, FI); P.r(-10.5, 8, 5, 3.5, 0.4, HI);
+      P.r(-22, -8, 9, 14, 0.8, CU); P.l(-20, -5.5, -13, -5.5, HI); P.l(-20, 3.5, -13, 3.5, HI); P.r(13, -10, 11, 17, 0.8, CU); P.l(15.5, -7, 15.5, 4, HI); P.l(18, -7, 18, 4, HI); P.t(0, -1.2, 5, 'COPIER');
+    });
+    m('of_impresora', 'Desktop Printer 18×16', 'Printer 18×16', OFI, 'impresora de mesa', function (P) { P.rc(0, 0, 18, 16, 1.2, CU); P.r(-5.5, -6.5, 11, 3.4, 0, FI); P.l(-7, -1.2, 7, -1.2, FI); P.r(-5.5, 1, 11, 7, 0, FI); P.l(-3.5, 3, 3.5, 3, HI); P.l(-3.5, 4.6, 3.5, 4.6, HI); P.c(7.2, 5.6, 0.7, HI); });
+    m('of_plotter', 'Plotter 64×28', 'Plotter 64×28', OFI, 'plotter impresora de planos de rollo gran formato', function (P) {
+      P.r(-32, -14, 64, 15, 1.5, CU); P.r(-32, -12, 7, 11, 0.8, FI); P.r(25, -12, 7, 11, 0.8, FI); P.r(-23, -11.5, 46, 4, 1.5, FI); P.l(-23, -4.5, 23, -4.5, FI);
+      P.g([[-19, 1], [19, 1], [19, 14], [-19, 14]], CU); [4, 7, 10].forEach(function (y) { P.l(-15, y, y > 8 ? 4 : 13, y, HI); }); P.p(['M', -23, 1, 'L', -23, 8, 'L', -19, 11], FI); P.p(['M', 23, 1, 'L', 23, 8, 'L', 19, 11], FI);
+    });
+    m('of_trituradora', 'Paper Shredder 16×12', 'Shredder', OFI, 'trituradora de papel destructora', function (P) { P.rc(0, 0, 16, 12, 1.2, CU); P.r(-5.5, -4, 11, 1.4, 0.4, FI); reparte(8, 1.3).forEach(function (x) { P.l(x, -1.4, x, 3.6, HI); }); });
+    m('of_cafetera', 'Coffee Maker 12×16', 'Coffee Maker', OFI, 'cafetera cafe', function (P) { P.rc(0, 0, 12, 16, 1, CU); P.r(-5, -7, 10, 5, 0.6, FI); P.c(0, 2.4, 4, FI); P.c(0, 2.4, 2.8, HI); P.p(['M', 3.6, 4.1, 'C', 6.2, 5, 5, 8, 2.2, 6], FI); });
+    m('of_rack', 'Server Rack 24×42', 'Server Rack 24×42', OFI, 'rack de servidores gabinete de datos red telecomunicaciones cuarto de datos IDF MDF', function (P) { P.rc(0, 0, 24, 42, 0, CU); P.l(-12, -19, 12, -19, FI); P.l(-12, 19, 12, 19, FI); P.rc(0, 0, 19, 30, 0, OF); P.l(4, 20, 8, 20, FI); P.t(0, 0, 5.5, 'RACK'); });
+    m('of_rack_pared', 'Wall Rack 24×18', 'Wall Rack 24×18', OFI, 'rack de pared gabinete de datos red telecomunicaciones IDF', function (P) { P.rc(0, 0, 24, 18, 0, CU); P.l(-12, -6.5, 12, -6.5, FI); P.l(-12, 7, 12, 7, FI); P.l(4, 8, 8, 8, FI); P.t(0, 0.3, 5.5, 'RACK'); });
+    m('of_caja_fuerte', 'Safe 24×24', 'Safe 24×24', OFI, 'caja fuerte seguridad bobeda', function (P) { P.rc(0, 0, 24, 24, 1, CU); P.r(-9.5, -9.5, 19, 17, 0.5, FI); P.l(-12, 9.5, 12, 9.5, FI); P.c(4.5, 10.8, 0.9, FI); P.l(-7, 10.8, 0, 10.8, FI); P.t(0, -1, 5, 'SAFE'); });
+    m('of_pantalla', 'Wall Display 48×4 (55" TV)', 'Wall Display 48"', OFI, 'pantalla de pared television televisor tv monitor display', function (P) { P.r(-6, -2, 12, 1.8, 0, FI); P.r(-24, -0.2, 48, 2.2, 0.6, CU); P.l(-22, 1.2, 22, 1.2, HI); });
+
+    /* ---- guardar ---- */
+    var AR = 'archivo archivador archivero file filing cabinet gavetas ';
+    m('of_arch36', 'Lateral File 36×18', 'Lateral File 36×18', OFI, AR + 'lateral', function (P) { P.rc(0, 0, 36, 18, 0, CU); frente(P, -18, 7.6, 36, 1, 5); P.t(0, -1, 5.5, 'FILE'); });
+    m('of_arch42', 'Lateral File 42×18', 'Lateral File 42×18', OFI, AR + 'lateral', function (P) { P.rc(0, 0, 42, 18, 0, CU); frente(P, -21, 7.6, 42, 1, 6); P.t(0, -1, 5.5, 'FILE'); });
+    m('of_arch_v', 'Vertical File 15×28', 'File Cab. 15×28', OFI, AR + 'vertical', function (P) { P.rc(0, 0, 15, 28, 0, CU); frente(P, -7.5, 12.6, 15, 1, 2.2); P.t(0, -1, 5, 'FILE'); });
+    m('of_credenza', 'Credenza 72×20', 'Credenza 72×20', OFI, 'credenza aparador mueble bajo buffet', function (P) { P.rc(0, 0, 72, 20, 0.6, CU); frente(P, -36, 8.6, 72, 4); P.l(-36, -8.4, 36, -8.4, HI); });
+    m('of_gabinete', 'Storage Cabinet 36×18', 'Storage Cab. 36×18', OFI, 'gabinete de guardar armario metalico papeleria suministros', function (P) { P.rc(0, 0, 36, 18, 0, CU); P.l(-18, 7.6, 18, 7.6, FI); P.l(0, 7.6, 0, 9, FI); P.l(-4, 8.3, -1.6, 8.3, FI); P.l(1.6, 8.3, 4, 8.3, FI); P.l(-18, -9, 18, 7.6, HI); P.l(18, -9, -18, 7.6, HI); });
+    m('of_pedestal', 'Mobile Pedestal 15×22', 'Pedestal 15×22', OFI, 'pedestal cajonera gavetas con ruedas bajo escritorio', function (P) { P.rc(0, 0, 15, 22, 0.6, CU); P.rc(0, -1, 12, 17, 0.4, FI); frente(P, -7.5, 9.6, 15, 1, 2.5); });
+
+    /* ============================ MÉDICO ============================ */
+    var MED = 'medico', CA = 'camilla ';
+    // el fregadero con su llave: la cubeta, el desagüe y el caño que cae adentro
+    function pila(P, cx, cy, w, h, doble) {
+      var n = doble ? 2 : 1, a = (w - (n - 1) * 1.6) / n; for (var i = 0; i < n; i++) { var x = cx - w / 2 + i * (a + 1.6); P.r(x, cy - h / 2, a, h, 2.2, FI); P.c(x + a / 2, cy + (doble ? 0 : 1), 0.9, HI); }
+      P.c(cx, cy - h / 2 - 1.5, 0.9, FI); P.l(cx, cy - h / 2 - 0.6, cx, cy - h / 2 + 4, FI);
+    }
+    m('med_camilla', 'Exam Table 27×72', 'Exam Table 27×72', MED, CA + 'de examen consultorio examinacion mesa sala de examen', function (P) {
+      P.rc(0, 0, 27, 72, 3, CU); P.r(-10.5, -35, 21, 3, 1.4, FI); P.l(-10.5, -32, -10.5, 25, FI); P.l(10.5, -32, 10.5, 25, FI); P.r(-8.5, -30, 17, 10.5, 4, FI); P.l(-10.5, 25, 10.5, 25, FI);
+      P.l(-13.5, -14, -10.5, -14, FI); P.l(10.5, -14, 13.5, -14, FI); P.r(-9.5, 27, 19, 7, 1, FI); P.l(-9.5, 30.5, 9.5, 30.5, HI);
+    });
+    m('med_camilla_elec', 'Power Exam Table 28×74', 'Power Exam 28×74', MED, CA + 'de examen electrica sillon mesa sala de examen consultorio', function (P) {
+      P.rc(0, 0, 28, 74, 5, CU); P.r(-8, -35, 16, 9, 3.5, FI); P.p(['M', -14, -23, 'C', -7, -20, 7, -20, 14, -23], FI); P.p(['M', -14, 5, 'C', -7, 8, 7, 8, 14, 5], FI); P.l(-14, 25, 14, 25, FI);
+      P.r(-13.2, -8, 2.2, 18, 1.1, FI); P.r(11, -8, 2.2, 18, 1.1, FI); P.r(-7, -14, 14, 32, 1, OF); P.r(-8, 28, 16, 6, 1.5, FI);
+    });
+    m('med_procedimientos', 'Procedure Table 30×76', 'Procedure 30×76', MED, 'mesa de procedimientos cirugia quirofano operaciones con lampara', function (P) {
+      P.r(-9, -38, 18, 12, 3.5, CU); P.r(-15, -25.4, 30, 31, 2, CU); P.r(-15, 6.2, 30, 14, 1.5, CU); P.r(-15, 20.8, 30, 17.2, 3, CU); P.r(-6, -35.5, 12, 7, 2.5, FI);
+      P.c(0, -4, 12.5, OF); [0, 120, 240].forEach(function (g) { var a = g * Math.PI / 180; P.c(5.6 * Math.sin(a), -4 - 5.6 * Math.cos(a), 3.6, HI); }); P.l(-15, 13, 15, 13, HI);
+    });
+    m('med_cama', 'Hospital Bed 36×88', 'Hospital Bed 36×88', MED, 'cama de hospital con barandas paciente habitacion', function (P) {
+      P.r(-18, -44, 36, 3, 1.2, CU); P.r(-18, 41, 36, 3, 1.2, CU); P.r(-16, -40.4, 32, 80.8, 3, CU); P.r(-11.5, -37.5, 23, 13, 4.5, FI);
+      P.l(-16, -16, 16, -16, FI); P.l(-16, -11, 16, -11, FI); P.l(16, 28, 4, 40.4, FI);
+      [-1, 1].forEach(function (s) { var x = s < 0 ? -18 : 16.4; P.r(x, -29, 1.6, 22, 0.8, CU); P.r(x, -3, 1.6, 26, 0.8, CU); });
+    });
+    m('med_ruedas', 'Stretcher 32×83', 'Stretcher 32×83', MED, CA + 'de ruedas de transporte emergencia con barandas gurney', function (P) {
+      P.rc(0, 0, 26, 75, 4, CU); P.r(-8.5, -34.5, 17, 11, 4, FI); P.l(-13, -14, 13, -14, FI); P.l(-13, 8, 13, 8, FI);
+      [-1, 1].forEach(function (s) {
+        P.r(s < 0 ? -16 : 14.4, -20, 1.6, 44, 0.8, CU); [-16, 2, 20].forEach(function (y) { P.l(s * 13, y, s * 14.4, y, FI); }); [-19, 29].forEach(function (y) { P.c(s * 8.5, y, 3, OF); });
+        P.p(['M', -8.5, s * 37.5, 'L', -8.5, s * 40, 'A', 1.5, 0, s < 0 ? 1 : 0, -7, s * 41.5, 'L', 7, s * 41.5, 'A', 1.5, 0, s < 0 ? 1 : 0, 8.5, s * 40, 'L', 8.5, s * 37.5], { g: 0.6 });
+      });
+    });
+    m('med_fisio', 'Treatment Table 30×73', 'Treatment 30×73', MED, CA + 'mesa de fisioterapia masaje terapia quiropractico massage', function (P) {
+      P.rc(0, 0, 30, 73, 3, CU); P.rc(0, 0, 27, 70, 2, HI); P.e(0, -29, 5.6, 6, FI); P.p(['M', -2.4, -32.5, 'C', -3.6, -28, -2.6, -26, -1.5, -24.6, 'L', 1.5, -24.6, 'C', 2.6, -26, 3.6, -28, 2.4, -32.5, 'C', 1.4, -33.6, -1.4, -33.6, -2.4, -32.5, 'Z'], FI); P.l(-15, -20, 15, -20, FI); P.l(-15, 14, 15, 14, FI);
+    });
+    m('med_cuna', 'Pediatric Crib 30×54', 'Crib 30×54', MED + ' casa', 'cuna de bebe nino pediatria con barandas', function (P) {
+      P.rc(0, 0, 30, 54, 1, CU); P.rc(0, 0, 26, 50, 2, FI); reparte(12, 4).forEach(function (y) { P.l(-15, y, -13, y, FI); P.l(13, y, 15, y, FI); }); P.l(-13, -4, 13, -4, FI); P.l(-13, 0, 13, 0, HI); P.l(13, 13, 1, 25, HI);
+    });
+    m('med_bacinete', 'Bassinet 18×32', 'Bassinet 18×32', MED, 'cuna de recien nacido bebe maternidad bacinete', function (P) {
+      P.rc(0, 0, 18, 32, 2, CU); P.r(-7.5, -14, 15, 25, 3.5, FI); P.c(0, -7, 2.7, FI); P.p(['M', -2.2, -5.4, 'C', -5.5, -2, -4.6, 5, 0, 8, 'C', 4.6, 5, 5.5, -2, 2.2, -5.4], FI); P.p(['M', -4, -2, 'L', 3.6, 3.4], HI); P.l(-6, 13.6, 6, 13.6, FI);
+    });
+
+    // el sillón dental con lo suyo: la escupidera a un lado, la bandeja del doctor al otro y la lámpara encima
+    m('med_dental', 'Dental Chair with Unit 66×76', 'Dental Chair + Unit', MED, 'sillon dental silla de dentista con unidad lampara odontologia', function (P) {
+      P.r(-5.5, -38, 11, 9, 3.5, CU); P.p(['M', -7, -28.5, 'C', -13.8, -28.5, -11.6, -12, -10.5, -1.5, 'L', 10.5, -1.5, 'C', 11.6, -12, 13.8, -28.5, 7, -28.5, 'Z'], CU);
+      P.p(['M', -10.5, -1, 'L', -11, 13, 'C', -10.5, 22, -8, 26, -7.6, 34, 'A', 4, 0, 0, -3.6, 38, 'L', 3.6, 38, 'A', 4, 0, 0, 7.6, 34, 'C', 8, 26, 10.5, 22, 11, 13, 'L', 10.5, -1, 'Z'], CU); P.p(['M', -10.7, 13, 'C', -4, 16, 4, 16, 10.7, 13], FI);
+      P.r(-14.2, -10, 2.6, 17, 1.3, CU); P.r(11.6, -10, 2.6, 17, 1.3, CU);
+      P.r(-33, -14, 12, 21, 3, CU); P.c(-27, -7, 4.4, FI); P.c(-27, -7, 0.8, FI); P.c(-27, 2, 1.7, FI); P.l(-21, 0, -14.2, 0, FI);
+      P.r(17, -15, 16, 11, 1.5, CU); [20, 23, 26, 29.5].forEach(function (x) { P.l(x, -12.5, x, -6.5, FI); }); P.p(['M', 25, -4, 'L', 25, 3, 'L', 14.2, 3], FI);
+      P.p(['M', -27, -14, 'L', -21, -25, 'L', -6, -20], FI); P.r(-6, -23, 12, 5, 2.4, FI);
+    });
+    m('med_infusion', 'Infusion Recliner 33×62', 'Infusion Chair 33×62', MED, 'sillon de infusion quimioterapia dialisis reclinable tratamiento', function (P) {
+      P.r(-11, -31, 22, 22, 4, CU); P.r(-8, -29, 16, 7.5, 3, FI); P.r(-11, -8.6, 22, 18.6, 2, CU); P.r(-10.5, 10.4, 21, 20.6, 3.5, CU); P.r(-16.5, -17, 5, 26, 2.2, CU); P.r(11.5, -17, 5, 26, 2.2, CU); P.l(-10.5, 20, 10.5, 20, HI);
+    });
+    m('med_sangre', 'Blood Draw Chair 30×30', 'Blood Draw Chair', MED, 'silla para sacar sangre flebotomia laboratorio phlebotomy', function (P) {
+      P.r(-9.5, -15, 19, 3.6, 1.6, CU); P.r(-9.5, -11, 19, 18.5, 2.5, CU); P.r(-15, -9, 5, 20, 2.2, CU); P.r(10, -9, 5, 20, 2.2, CU); P.r(-13, 11.2, 26, 3.8, 1.8, CU); P.c(12.5, 9.2, 0.9, FI);
+    });
+    m('med_silla_ruedas', 'Wheelchair 26×42', 'Wheelchair 26×42', MED, 'silla de ruedas discapacitado ada accesible', function (P) {
+      P.r(-8.6, -9, 17.2, 17, 1.5, CU); P.r(-9.4, -12, 18.8, 2.6, 1.2, CU);
+      [-1, 1].forEach(function (s) {
+        P.r(s < 0 ? -13 : 11.2, -15, 1.8, 24, 0.9, CU); P.r(s < 0 ? -10.8 : 9, -8.6, 1.8, 13, 0.8, CU); P.r(s < 0 ? -11.4 : 10, 11.5, 1.4, 6, 0.7, CU); P.l(s * 8.2, -12, s * 8.2, -17, { g: 0.9 }); P.l(s * 6, 8, s * 6, 18.5, FI); P.r(s < 0 ? -8.4 : 1.4, 18.5, 7, 6.5, 1, CU);
+      });
+    });
+    m('med_banqueta', 'Rolling Stool 16"', 'Rolling Stool', MED, 'banqueta con ruedas taburete doctor giratorio', function (P) { P.c(0, 0, 8, CU); P.c(0, 0, 6.2, HI); for (var i = 0; i < 5; i++) { var a = i * 72 * Math.PI / 180, s = Math.sin(a), c = -Math.cos(a); P.l(8 * s, 8 * c, 9.6 * s, 9.6 * c); P.c(11 * s, 11 * c, 1.4); } });
+
+    /* ---- carros, mesas y divisiones ---- */
+    m('med_mayo', 'Mayo Stand 21×16', 'Mayo Stand', MED, 'mesa de mayo instrumentos bandeja cirugia', function (P) {
+      P.rc(0, 0, 21, 16, 2, CU); P.rc(0, 0, 18.4, 13.4, 1.4, FI); P.l(-6, -4, -6, 4, FI); P.l(-3.4, -4, -3.4, 3, FI); P.l(-0.8, -4, -0.8, 4.4, FI);
+      P.l(3, -4.4, 5.8, 2, FI); P.l(6.4, -4.4, 3.6, 2, FI); P.c(3.2, 3.2, 1.2, FI); P.c(6.2, 3.2, 1.2, FI);
+    });
+    m('med_carro', 'Instrument Cart 36×20', 'Instrum. Cart 36×20', MED, 'carro de instrumentos con ruedas carrito curaciones', function (P) {
+      P.rc(0, 0, 36, 20, 1.2, CU); P.rc(0, 0, 33, 17, 0.8, FI); P.r(-14, -6, 13, 9, 1, FI); [-11.5, -9, -6.5, -4].forEach(function (x) { P.l(x, -4, x, 1.4, HI); }); P.c(6, -1, 4, FI); P.c(6, -1, 3, HI); P.c(12.5, -4.5, 1.7, FI); P.c(12.5, 0, 1.7, FI); P.c(12.5, 4.5, 1.7, FI);
+    });
+    m('med_paro', 'Crash Cart 32×25', 'Crash Cart 32×25', MED, 'carro de paro codigo azul emergencia desfibrilador', function (P) {
+      P.rc(0, 0, 32, 25, 1.2, CU); P.l(-16, -10.6, 16, -10.6, FI); P.r(-13.5, -9, 14, 9.5, 1, FI); P.p(['M', -5.6, -7.6, 'L', -8.4, -3.8, 'L', -5.4, -4.8, 'L', -8, -1], FI); P.r(4, -9, 5, 9.5, 2.4, FI); P.r(10.4, -9, 3.4, 9.5, 0.6, FI); P.t(0, 5, 5, 'CRASH'); frente(P, -16, 11, 32, 1, 5);
+    });
+    m('med_suero', 'IV Pole 22"', 'IV Pole', MED, 'soporte de suero porta sueros pedestal intravenoso', function (P) {
+      P.c(0, 0, 11, OF); P.c(0, 0, 1.3); for (var i = 0; i < 5; i++) { var a = i * 72 * Math.PI / 180, s = Math.sin(a), c = -Math.cos(a); P.l(1.3 * s, 1.3 * c, 7.6 * s, 7.6 * c); P.c(9 * s, 9 * c, 1.4); }
+      P.r(-2, 2.8, 4, 6, 1.2, FI); P.l(0, 1.3, 0, 2.8, FI);
+    }, 'none');
+    m('med_puente', 'Overbed Table 30×15', 'Overbed Table', MED, 'mesa puente para cama hospital comida', function (P) { P.rc(0, 0, 30, 15, 2, CU); P.rc(0, 0, 27.4, 12.4, 1.2, HI); P.l(-12, -4, 10, -4, OF); P.l(-12, 4, 10, 4, OF); P.l(-12, -4, -12, 4, OF); });
+    m('med_velador', 'Bedside Cabinet 20×18', 'Bedside Cab. 20×18', MED, 'velador mesa mesita de noche hospital buro', function (P) { P.rc(0, 0, 20, 18, 1, CU); P.r(-8, -7, 16, 11, 1, HI); P.c(-3.5, -2, 3, FI); P.c(-3.5, -2, 1, FI); frente(P, -10, 7.6, 20, 1, 3); });
+    m('med_biombo', 'Folding Screen 72×12 (3 panels)', 'Folding Screen 72"', MED, 'biombo mampara privacidad division', function (P) {
+      var Q = [[-36, 4.6], [-12, -6], [12, 4.6], [36, -6]]; for (var i = 0; i < 3; i++) P.g([Q[i], Q[i + 1], [Q[i + 1][0], Q[i + 1][1] + 1.4], [Q[i][0], Q[i][1] + 1.4]], CU);
+      [1, 2].forEach(function (j) { P.c(Q[j][0], Q[j][1] + 0.7, 0.7, FI); });
+    });
+    m('med_cortina', 'Cubicle Curtain Track 96×84', 'Curtain Track 96×84', MED, 'cortina de cubiculo riel hospital division privacidad', function (P) {
+      P.p(['M', -48, -42, 'L', -48, 30, 'A', 12, 0, 0, -36, 42, 'L', 36, 42, 'A', 12, 0, 0, 48, 30, 'L', 48, -42], raya(96));
+      [-1, 1].forEach(function (s) { var L = ['M', s * 46.4, -42]; for (var i = 0; i < 9; i++) { L.push('A', 1.6, 0, (i % 2 ? 1 : 0) ^ (s > 0 ? 1 : 0), s * 46.4, -42 + (i + 1) * 2.6); } P.p(L, FI); });
+    }, 'none');
+
+    /* ---- mostradores, laboratorio y equipos ---- */
+    m('med_mostrador', 'Counter with Sink 60×24', 'Counter+Sink 60×24', MED, 'mostrador con lavamanos consultorio mueble fregadero gabinete', function (P) { P.rc(0, 0, 60, 24, 0, CU); P.l(-30, -11, 30, -11, HI); pila(P, 13, 0.5, 18, 14); frente(P, -30, 11, 60, 4); });
+    function microscopio(P, x, y) { P.en(x, y, 0, function (Q) { Q.r(-3, -4.5, 6, 9, 1.4, FI); Q.c(0, -0.6, 1.8, FI); Q.l(0, 1.2, 0, 3.4, FI); }); }
+    function labo(P, w, n) { P.rc(0, 0, w, 30, 0.6, CU); P.r(-w / 2, -15, w, 7, 0, FI); reparte(Math.round(w / 6) - 1, 6).forEach(function (x, i) { P.c(x, -11.5, i % 3 === 1 ? 2 : 1.4, HI); }); reparte(n, w / n).forEach(function (x) { microscopio(P, x - 11, 2); P.en(x + 3, 15, 0, function (Q) { banqueta(Q, recto); }); }); }
+    m('med_autoclave', 'Autoclave 20×22', 'Autoclave 20×22', MED, 'autoclave esterilizador esterilizacion sterilizer', function (P) { P.rc(0, 0, 20, 22, 1.4, CU); P.r(-7.5, -9, 15, 15, 5, OF); P.l(-10, 8, 10, 8, FI); P.r(-7, 8, 9, 3, 0.8, FI); P.c(6, 9.5, 0.9, FI); P.t(0, -1.5, 4.5, 'STER'); });
+    m('med_refri', 'Medical Refrigerator 28×32', 'Med Fridge 28×32', MED, 'refrigerador medico nevera de laboratorio muestras freezer congelador', function (P) { P.rc(0, 0, 28, 32, 0.8, CU); P.l(-14, 13, 14, 13, FI); P.l(7, 14.5, 11, 14.5, FI); P.t(0, -4, 5.5, 'MED'); P.t(0, 3, 5.5, 'REF'); });
+    m('med_balanza', 'Physician Scale 15×21', 'Scale 15×21', MED, 'balanza pesa bascula peso', function (P) { P.r(-7.5, -4.5, 15, 15, 1.6, CU); [-1.5, 1.5, 4.5, 7.5].forEach(function (y) { P.l(-5.4, y, 5.4, y, HI); }); P.r(-2.4, -8.4, 4.8, 3.9, 0.6, CU); P.r(-7.5, -10.5, 15, 2.1, 0.6, CU); P.r(1.6, -10.5, 2, 2.1, 0, HI); });
+    m('med_ultrasonido', 'Ultrasound Machine 22×36', 'Ultrasound 22×36', MED, 'ultrasonido sonograma ecografia maquina equipo', function (P) {
+      P.r(-9, -18, 18, 22, 2, CU); P.r(-10, -5, 20, 2.2, 1, CU); P.r(-11, 4, 22, 12, 4, CU); P.r(-7, 16, 14, 2, 1, CU); P.c(0, 12.4, 1.9, FI); P.r(-7, 6, 14, 3.6, 0.6, FI); P.c(-6, 12.4, 1, FI); P.c(6, 12.4, 1, FI); P.t(0, -11.5, 5.5, 'US');
+    });
+    m('med_rayosx', 'X-Ray Table 32×84 (with tube column)', 'X-Ray Table 32×84', MED, 'rayos x radiografia mesa y columna radiologia placa', function (P) {
+      P.r(-16, -42, 32, 84, 2, CU); P.r(-12, -39, 24, 78, 1, HI); P.l(0, 13, 0, 39, OF); P.r(-30, -42, 3, 84, 0, FI); P.r(-34, -14, 11, 15, 1.2, CU); P.l(-23, -8.4, -8, -8.4); P.l(-23, -4.6, -8, -4.6); P.r(-8, -13, 16, 13, 2.5, CU); P.rc(0, -6.5, 8, 8, 0, FI); P.l(0, -10.5, 0, -2.5, FI); P.l(-4, -6.5, 4, -6.5, FI); P.t(0, -26, 6, 'X-RAY');
+    });
+    m('med_tomografo', 'CT Scanner 84×142', 'CT Scanner 84×142', MED, 'tomografo tomografia escaner ct cat scan resonancia', function (P) {
+      P.r(-42, -71, 84, 40, 9, CU); P.r(-13, -31, 26, 102, 3, CU); P.r(-9, -28, 18, 96, 2.5, FI); P.r(-5.5, -25, 11, 9, 3, FI); P.l(-14, -71, -14, -31, OF); P.l(14, -71, 14, -31, OF); P.l(-42, -53, -14, -53, HI); P.l(14, -53, 42, -53, HI); P.p(['M', -26, -31, 'C', -22, -39, -14, -42, -14, -42], FI); P.p(['M', 26, -31, 'C', 22, -39, 14, -42, 14, -42], FI); P.l(-9, 40, 9, 40, HI); P.t(0, -52, 9, 'CT');
+    });
+    var EN = 'estacion de enfermeria enfermeras mostrador nurse station counter con sillas ';
+    m('med_estacion', 'Nurses Station 96×30 (2 seats)', 'Nurse Sta. 96×30', MED, EN + 'recta', function (P) { recep(P, 96, 30, 2); });
+    m('med_estacion_L', 'L-Nurses Station 120×96 (3 seats)', 'Nurse Sta. L 120×96', MED, EN + 'en L', function (P) {
+      P.g([[-60, -48], [60, -48], [60, 48], [30, 48], [30, -18], [-60, -18]], CU); P.p(['M', -60, -36, 'L', 48, -36, 'L', 48, 48]); P.p(['M', -60, -37.5, 'L', 49.5, -37.5, 'L', 49.5, 48], FI);
+      [-39, -2].forEach(function (x) { P.en(x, -18, 0, function (Q) { compu(Q, 18.5); sOf(Q, recto); }); }); P.en(30, 24, 90, function (Q) { compu(Q, 18.5); sOf(Q, recto); });
+    });
+
+    /* ---- farmacia (Edgar, 25/12: «medico que tenga cosas de farmacia») ---- */
+    var FA = 'farmacia pharmacy ';
+    // la caja registradora, vista por quien cobra (abajo): la pantallita del cliente, la pantalla y las teclas
+    function cobro(P, x, y) { P.en(x, y, 0, function (Q) { Q.r(-7.5, -7, 15, 14, 1, FI); Q.r(-5.5, -5, 11, 3, 0.4, FI); [-3.5, 0, 3.5].forEach(function (a) { [0.8, 4].forEach(function (b) { Q.rc(a, b, 2.2, 1.9, 0.3, HI); }); }); }); }
+    function entrega(P, w, n) { P.rc(0, 0, w, 30, 0.6, CU); P.l(-w / 2, -3, w / 2, -3); P.l(-w / 2, -4.5, w / 2, -4.5, FI); P.t(0, -9.6, 5.5, 'PICKUP'); reparte(n, w / n).forEach(function (x) { cobro(P, x - 8, 6); P.r(x + 7, 0.5, 8, 11, 0.4, FI); P.l(x + 7, 3, x + 15, 3, HI); P.r(n > 1 ? (x < 0 ? -30 : 26.4) : -26, -11.5, 3.6, 5.4, 0.6, FI); }); }
+    m('far_entrega72', 'Pharmacy Pickup Counter 72×30', 'Pickup 72×30', MED, FA + 'mostrador de entrega recetas caja registradora', function (P) { entrega(P, 72, 1); });
+    m('far_entrega96', 'Pharmacy Pickup Counter 96×30', 'Pickup 96×30', MED, FA + 'mostrador de entrega recetas caja registradora dos', function (P) { entrega(P, 96, 2); });
+    m('far_recibo', 'Pharmacy Drop-Off Counter 48×30', 'Drop-Off 48×30', MED, FA + 'mostrador de recibir recetas dejar receta', function (P) { P.rc(0, 0, 48, 30, 0.6, CU); P.l(-24, -3, 24, -3); P.l(-24, -4.5, 24, -4.5, FI); P.t(0, -9.6, 5.5, 'DROP-OFF'); P.en(-6, 15, 0, function (Q) { compu(Q, 18.5); }); P.r(12, 1, 8.5, 11, 0.6, FI); P.r(13, 2.4, 6.5, 8, 0, HI); });
+    m('far_consulta', 'Consultation Window 42×36 (2 partitions)', 'Consult Window', MED, FA + 'ventanilla de consulta privada consejeria mamparas', function (P) { P.r(-19.5, -6, 39, 24, 0, CU); P.r(-21, -18, 1.5, 36, 0, CU); P.r(19.5, -18, 1.5, 36, 0, CU); P.l(-19.5, 5, 19.5, 5, FI); P.l(-19.5, 6.4, 19.5, 6.4, FI); P.r(-6, 3.4, 12, 4.6, 0.6, FI); P.t(0, -0.8, 5, 'CONSULT'); });
+    m('far_drive', 'Drive-Thru Window 48×24', 'Drive-Thru 48×24', MED, FA + 'ventanilla de drive thru carro auto servicio', function (P) { P.r(-24, -12, 48, 5, 0, CU); P.l(-21, -10.2, 3, -10.2, FI); P.l(-3, -8.8, 21, -8.8, FI); P.l(-21, -12, -21, -7, FI); P.l(21, -12, 21, -7, FI); P.r(-24, -7, 48, 19, 0.6, CU); P.r(-9, -7, 18, 9, 0, OF); P.t(0, 6.4, 4.5, 'DRIVE-THRU'); });
+    // los frascos: unos redondos y otros en caja, para que el estante se lea lleno; la fila, centrada
+    function frascos(P, w, y, alto) {
+      var x = 0, A = [3, 3, 3.8, 3, 0, 3, 3.8, 0, 3], F = [], i = 0, g; for (;;) { g = A[i % 9] || 3.2; if (x + g > w - 3.4) break; F.push([x, g, A[i++ % 9]]); x += g + 0.5; }
+      var x0 = -(x - 0.5) / 2; F.forEach(function (q) { if (q[2]) P.c(x0 + q[0] + q[1] / 2, y + alto - q[1] / 2, q[1] / 2, HI); else P.r(x0 + q[0], y + alto - 3, q[1], 3, 0, HI); });
+    }
+    function estMed(P, w) { P.rc(0, 0, w, 12, 0, CU); P.l(-w / 2, -4.8, w / 2, -4.8, FI); P.r(-w / 2, -6, 1.2, 12, 0, FI); P.r(w / 2 - 1.2, -6, 1.2, 12, 0, FI); frascos(P, w, -3.4, 3.8); frascos(P, w, 1.2, 3.8); }
+    m('far_gavetero', 'Medicine Drawers 36×24', 'Rx Drawers 36×24', MED, FA + 'gavetero de medicinas gavetas medicamentos cajonera', function (P) { P.rc(0, 0, 36, 24, 0, CU); P.l(-18, 11, 18, 11, FI); reparte(3, 12).forEach(function (x) { P.r(x - 5.2, -10.6, 10.4, 20.4, 0, FI); P.l(x, -10.6, x, 9.8, HI); [-5.5, -0.4, 4.7].forEach(function (y) { P.l(x - 5.2, y, x + 5.2, y, HI); }); P.l(x - 1.8, 11.6, x + 1.8, 11.6, FI); }); });
+    m('far_bolsas', 'Will-Call Bag Rack 36×12', 'Will-Call 36×12', MED, FA + 'bolsas por recoger recetas listas ganchos colgadas', function (P) { P.rc(0, 0, 36, 12, 0, CU); P.l(-18, 0, 18, 0); reparte(12, 2.8).forEach(function (x) { P.r(x - 0.7, -4.4, 1.4, 8.8, 0.3, HI); }); });
+    // la bandeja de contar: la canal a un lado, las pastillas y la espátula
+    function conteoRx(P, x, y) { P.en(x, y, 0, function (Q) { Q.g([[-6, -4], [6, -4], [6, 2.6], [4, 5], [-6, 5]], FI); Q.l(-3.4, -4, -3.4, 5, FI); [[-1, -1.6], [0.8, 0.2], [2.6, -1.4], [-0.6, 2], [2.4, 2.4], [4.2, 0.6]].forEach(function (q) { Q.c(q[0], q[1], 0.55, HI); }); Q.l(8, -4, 8, 4, FI); Q.r(7.1, 2, 1.8, 3, 0.4, FI); }); }
+    function surtido(P, w, n) { P.rc(0, 0, w, 30, 0.6, CU); P.l(-w / 2, -14, w / 2, -14, HI); reparte(n, w / n).forEach(function (x) { P.en(x - w / n / 4, 15, 0, function (Q) { compu(Q, 26, 18); }); conteoRx(P, x + w / n / 4 - 3, 8.4); P.rc(x + w / n / 4, -7.4, 9, 9, 0.8, FI); P.l(x + w / n / 4 - 3, -4.6, x + w / n / 4 + 3, -4.6, FI); }); }
+    m('far_surtido72', 'Rx Filling Table 72×30', 'Filling Table 72×30', MED, FA + 'mesa de preparacion surtir recetas computadora', function (P) { surtido(P, 72, 1); });
+    m('far_surtido96', 'Rx Filling Table 96×30', 'Filling Table 96×30', MED, FA + 'mesa de preparacion surtir recetas computadora dos', function (P) { surtido(P, 96, 2); });
+    m('far_conteo', 'Pill Counting Table 36×24', 'Pill Count 36×24', MED, FA + 'mesa bandeja de contar pastillas', function (P) { P.rc(0, 0, 36, 24, 0.6, CU); conteoRx(P, -3, 4.6); P.c(-12.5, -7.4, 1.8, FI); P.c(-8, -7.4, 1.8, FI); P.c(-3.5, -7.4, 1.8, FI); P.r(3, -10, 9, 6, 0.6, FI); P.l(4.6, -7, 10.4, -7, HI); });
+    m('far_robot', 'Automatic Dispenser 60×30', 'Auto Dispenser 60×30', MED, FA + 'dispensador automatico robot de pastillas', function (P) { P.rc(0, 0, 60, 30, 0.8, CU); P.l(-30, 12, 30, 12, FI); reparte(9, 6).forEach(function (x) { P.r(x - 2.5, -13, 5, 5, 0.6, FI); P.r(x - 2.5, 5, 5, 5, 0.6, FI); }); P.r(17, 12, 10, 1.8, 0, FI); P.l(-24, 13.4, 6, 13.4, FI); P.t(0, -1.4, 5.5, 'DISPENSER'); });
+    m('far_campana', 'Compounding Hood 48×32', 'Comp. Hood 48×32', MED, FA + 'campana de preparados flujo laminar esteril compounding', function (P) { P.rc(0, 0, 48, 32, 0.8, CU); P.l(-24, -9, 24, -9, FI); reparte(11, 4).forEach(function (x) { P.l(x, -14.6, x, -10.4, HI); }); P.r(-21.5, -9, 43, 21, 0, FI); P.l(-21.5, 8, 21.5, 8, OF); P.l(-24, 12, 24, 12, FI); P.t(0, 0, 6, 'HOOD'); });
+    function refriVac(P, w, n) { P.rc(0, 0, w, 30, 0.8, CU); P.l(-w / 2, 12, w / 2, 12, FI); for (var i = 0; i < n; i++) { var a = -w / 2 + w / n * i, L = w / n; if (i) P.l(a, 12, a, 15, FI); P.r(a + 2, 12.8, L - 4, 1.2, 0, HI); } P.l(-w / 2 + 2, -13, w / 2 - 2, -13, HI); P.t(0, -4.4, 5, 'VACCINE'); P.t(0, 2.4, 5, 'REF'); }
+    m('far_vacunas1', 'Vaccine Refrigerator 28×30 (1 door)', 'Vaccine Ref 28×30', MED, FA + 'refrigerador de vacunas nevera una puerta', function (P) { refriVac(P, 28, 1); });
+    m('far_vacunas2', 'Vaccine Refrigerator 54×30 (2 doors)', 'Vaccine Ref 54×30', MED, FA + 'refrigerador de vacunas nevera dos puertas', function (P) { refriVac(P, 54, 2); });
+    m('far_control', 'Controlled Drug Cabinet 24×20', 'C-II Cabinet 24×20', MED, FA + 'gabinete de controlados con llave narcoticos seguro', function (P) { P.rc(0, 0, 24, 20, 0, CU); P.r(-10.4, -8.4, 20.8, 14.6, 0, FI); P.l(-12, 7.8, 12, 7.8, FI); P.c(0, 8.9, 0.8, FI); P.l(5, 8.9, 8, 8.9, FI); P.t(0, -1, 5.5, 'C-II'); });
+    m('far_presion', 'Blood Pressure Kiosk 32×50', 'BP Kiosk 32×50', MED, FA + 'quiosco de presion arterial tomar la presion maquina', function (P) { P.r(-16, -25, 32, 17, 2.5, CU); P.r(-9, -11.4, 18, 2, 0.8, FI); P.r(-15, -8, 8, 15, 2.5, CU); P.r(-14, -4, 6, 8, 2.4, FI); P.r(-6, -8, 12, 11, 0, { g: 0.5, f: 1 }); P.tapa(['M', -4, 3, 'L', 4, 3, 'L', 4, 7, 'L', -4, 7, 'Z']); P.r(-10, 7, 20, 18, 3, CU); P.l(-4, 3, -4, 7, FI); P.l(4, 3, 4, 7, FI); P.t(0, -17.6, 6, 'BP'); });
+    m('far_silla_vacuna', 'Vaccination Chair with Side Table 42×24', 'Vaccine Chair+Table', MED, FA + 'silla de vacunas con mesita inyeccion inmunizacion', function (P) {
+      P.r(-18, -6.5, 17, 18.5, 2.5, CU); P.r(-21, -9.5, 3, 21, 1.4, CU); P.r(-1, -9.5, 3, 21, 1.4, CU); P.r(-21, -12, 23, 4, 1.8, CU);
+      P.r(5, -8, 16, 16, 1, CU); P.r(6.6, -6.4, 6, 5, 0.6, FI); P.c(17, -3.6, 1.6, FI); P.l(7.6, 3.4, 15.4, 3.4, FI); P.r(9.4, 2.4, 4, 2, 0.4, FI); P.l(7.6, 2.4, 7.6, 4.4, FI);
+    });
+
+    /* ============================ ESCUELA ============================ */
+    var ESC = 'escuela', PU2 = 'pupitre escolar school ';
+    m('esc_pupitre', 'Student Desk 24×18 (with chair)', 'Student Desk 24×18', ESC, PU2 + 'mesa de alumno con silla estudiante salon de clases', function (P) { P.rc(0, 0, 24, 18, 1.2, CU); P.l(-9, -6.6, 9, -6.6, FI); P.l(-9, -5.4, 9, -5.4, FI); P.en(0, 9, 0, function (Q) { sNi(Q, recto); }); });
+    // el de paleta: la silla con su tabla al frente, sujeta por el brazo derecho
+    m('esc_paleta', 'Tablet Arm Desk 24×30', 'Tablet Desk 24×30', ESC, PU2 + 'de paleta silla con paleta brazo estudiante', function (P) {
+      P.p(['M', -12, -10, 'A', 5, 0, 1, -7, -15, 'L', 7, -15, 'A', 5, 0, 1, 12, -10, 'L', 12, 4, 'A', 2, 0, 1, 8, 4, 'L', 8, -1.5, 'A', 3, 0, 0, 5, -4.5, 'L', -9, -4.5, 'A', 3, 0, 1, -12, -7.5, 'Z'], CU); P.l(-7, -13, 6, -13, HI);
+      P.en(-1.4, -2.4, 0, function (Q) { Q.r(-7.2, 0, 14.4, 14.5, 2.4, CU); respaldo(Q, 7.6, 15.6, 1, 1.8); Q.tapa(['M', -7.2, 0, 'L', 7.2, 0, 'L', 8.2, 14.4, 'L', 7.6, 16.8, 'L', -7.6, 16.8, 'L', -8.2, 14.4, 'Z']); });
+    });
+    m('esc_mesa2', 'Student Table 60×24 with 2 Chairs', 'Student Tbl 60×24', ESC, 'mesa de dos alumnos con sillas estudiantes salon de clases escolar school desk', function (P) { P.rc(0, 0, 60, 24, 1, CU); P.l(0, -12, 0, 12, HI); fila(P, sNi, [-15, 15], 12, 0); });
+    // un solo juego de gavetas, a la derecha: a la izquierda cruzaba la computadora y la silla (D13-V7)
+    m('esc_maestro', 'Teacher Desk 60×30 (with chair)', 'Teacher Desk 60×30', ESC, 'escritorio del maestro profesor con silla salon de clases escolar school', function (P) {
+      P.rc(0, 0, 60, 30, 0.8, CU); P.r(14, -9, 15, 23, 0, OF); P.en(-8, 15, 0, function (Q) { compu(Q, 28, 18); }); P.r(5, -12, 7.5, 10, 0.3, FI); [-9.6, -7.6, -5.6].forEach(function (y) { P.l(6.4, y, 11, y, HI); }); P.en(-8, 15, 0, function (Q) { sOf(Q, recto); });
+    });
+    m('esc_silla', 'Student Chair 17×17', 'Student Chair', ESC, 'silla de alumno estudiante nino escolar school', suelta(sNi));
+    var AC = 'mesa de actividad con sillas ninos salon de clases activity table ';
+    m('esc_act_redonda', 'Round Activity Table 48" with 6 Chairs', 'Activity Round 48"', ESC, AC + 'redonda seis', function (P) { redonda(P, 48, 6, sNi, 0); });
+    m('esc_act_rect', 'Activity Table 72×30 with 6 Chairs', 'Activity 72×30 (6)', ESC, AC + 'rectangular seis', function (P) { mesaCon(P, 72, 30, 2, sNi, 3, 23.5); });
+    m('esc_trapecio', 'Trapezoid Table 60×30 with 5 Chairs', 'Trapezoid 60×30', ESC, AC + 'trapecio trapezoidal cinco', function (P) {
+      P.g([[-15, -15], [15, -15], [30, 15], [-30, 15]], CU); fila(P, sNi, [-14, 14], 15, 0); fila(P, sNi, [0], -15, 180); var g = Math.atan2(30, 15) * 180 / Math.PI; P.en(-22.5, 0, 90 + (90 - g), function (Q) { sNi(Q, recto); }); P.en(22.5, 0, -90 - (90 - g), function (Q) { sNi(Q, recto); });
+    });
+    // riñón: dos lóbulos, el lomo por fuera y la escotadura donde se sienta la maestra
+    m('esc_rinon', 'Kidney Table 72×48 with 5 Chairs', 'Kidney 72×48 (5)', ESC, AC + 'rinon media luna cinco maestra', function (P) {
+      var R = 36.1, cy = 12.1, ux = 22 / 22.1, uy = -2.1 / 22.1, tx = R * ux, ty = cy + R * uy, d = 23.86, nx = 12 * 22 / 26, ny = d - 12 * 13.86 / 26;
+      P.p(['M', -tx, ty, 'A', R, 0, 1, tx, ty, 'A', 14, 0, 1, nx, ny, 'A', 12, 0, 0, -nx, ny, 'A', 14, 0, 1, -tx, ty, 'Z'], CU);
+      [-68, -23, 23, 68].forEach(function (a) { var s = Math.sin(a * Math.PI / 180), c = Math.cos(a * Math.PI / 180); P.en(R * s, cy - R * c, 180 + a, function (Q) { sNi(Q, function (x) { return Math.sqrt(R * R - x * x) - R; }); }); });
+      P.en(0, d - 12, 0, function (Q) { sNi(Q, function (x) { return 12 - Math.sqrt(144 - x * x); }); });
+    });
+    m('esc_herradura', 'Horseshoe Table 66×60 with 6 Chairs', 'Horseshoe 66×60 (6)', ESC, AC + 'herradura en U seis maestra', function (P) {
+      P.p(['M', -33, 3, 'A', 33, 0, 1, 33, 3, 'L', 33, 26, 'A', 4, 0, 1, 29, 30, 'L', 18, 30, 'A', 4, 0, 1, 14, 26, 'L', 14, 3, 'A', 14, 0, 0, -14, 3, 'L', -14, 26, 'A', 4, 0, 1, -18, 30, 'L', -29, 30, 'A', 4, 0, 1, -33, 26, 'Z'], CU);
+      [-52, 0, 52].forEach(function (a) { var s = Math.sin(a * Math.PI / 180), c = Math.cos(a * Math.PI / 180); P.en(33 * s, 3 - 33 * c, 180 + a, function (Q) { sNi(Q, function (x) { return Math.sqrt(1089 - x * x) - 33; }); }); });
+      P.en(-33, 15, 90, function (Q) { sNi(Q, recto); }); P.en(33, 15, -90, function (Q) { sNi(Q, recto); }); P.en(0, -11, 0, function (Q) { sNi(Q, function (x) { return 14 - Math.sqrt(196 - x * x); }); });
+    });
+    m('esc_ciencias', 'Science Table 72×30 with Sink and 2 Stools', 'Science Tbl 72×30', ESC, 'mesa de ciencias laboratorio con fregadero y banquetas', function (P) {
+      P.rc(0, 0, 72, 30, 0.8, CU); P.rc(0, 0, 69, 27, 0, HI); pila(P, 0, -2.5, 14, 12); [-24, 24].forEach(function (x) { P.c(x, -8.4, 1.6, FI); P.l(x - 3.4, -8.4, x - 1.6, -8.4, FI); P.l(x + 1.6, -8.4, x + 3.4, -8.4, FI); }); [-20, 20].forEach(function (x) { P.en(x, 15, 0, function (Q) { banqueta(Q, recto); }); });
+    });
+
+    /* ---- comedor, auditorio y gimnasio ---- */
+    m('esc_cafeteria', 'Cafeteria Table 144×56 (12 ft, with benches)', 'Cafeteria Tbl 12 ft', ESC, 'mesa de cafeteria comedor escolar con bancos doce pies', function (P) {
+      P.rc(0, 0, 144, 30, 1.5, CU); P.l(0, -15, 0, 15, FI); [-1, 1].forEach(function (s) { P.rc(0, s * 23, 144, 10, 1.5, CU); P.l(0, s * 18, 0, s * 28, FI); [-48, -20, 20, 48].forEach(function (x) { P.l(x - 1, s * 15, x - 1, s * 18, FI); P.l(x + 1, s * 15, x + 1, s * 18, FI); }); });
+    });
+    m('esc_cafe_redonda', 'Round Cafeteria Table 60" with 8 Stools', 'Cafeteria Rnd 60"', ESC, 'mesa redonda de cafeteria con banquetas comedor escolar ocho', function (P) {
+      P.c(0, 0, 30, CU); for (var i = 0; i < 8; i++) P.en(0, 0, i * 45, function (Q) { Q.si = 1; Q.l(-0.9, 30, -0.9, 30.6, FI); Q.l(0.9, 30, 0.9, 30.6, FI); Q.c(0, 36.6, 6, CU); Q.c(0, 36.6, 4.4, HI); Q.si = 0; }); P.l(-30, 0, 30, 0, HI);
+    });
+    // la butaca del auditorio: 22" de centro a centro, brazos compartidos
+    function butacas(P, n) {
+      var w = n * 22 + 2, x0 = -w / 2; P.tapa(['M', x0, -11, 'L', -x0, -11, 'L', -x0, 6, 'L', x0, 6, 'Z']);
+      for (var i = 0; i < n; i++) { var c = x0 + 12 + i * 22; P.r(c - 9.4, -8.6, 18.8, 22.6, 4, CU); P.p(['M', c - 9.4, -10, 'A', 40, 0, 1, c + 9.4, -10, 'L', c + 9, -13, 'A', 60, 0, 0, c - 9, -13, 'Z'], CU); }
+      for (i = 0; i <= n; i++) P.r(x0 + i * 22, -11, 2, 17, 0.9);
+    }
+    m('esc_butacas5', 'Auditorium Seats 112×28 (row of 5)', 'Auditorium Row ×5', ESC, 'butacas de auditorio teatro fila de cinco asientos', function (P) { butacas(P, 5); });
+    m('esc_butacas10', 'Auditorium Seats 222×28 (row of 10)', 'Auditorium Row ×10', ESC, 'butacas de auditorio teatro fila de diez asientos', function (P) { butacas(P, 10); });
+    m('esc_grada', 'Bleachers 180×81 (15 ft, 4 rows)', 'Bleachers 15 ft', ESC, 'grada gradas tribuna gimnasio cancha bleacher', function (P) {
+      P.tapa(['M', -90, -40.5, 'L', 90, -40.5, 'L', 90, 40.5, 'L', -90, 40.5, 'Z']);
+      for (var i = 0; i < 4; i++) { var y = -40.5 + i * 23; P.r(-90, y, 180, 12, 0.6); P.l(-90, y + 6, 90, y + 6, HI); if (i < 3) P.r(-90, y + 13.5, 180, 8, 0.4, FI); } [-84, -28, 28, 84].forEach(function (x) { for (i = 0; i < 3; i++) P.l(x, -28.5 + i * 23, x, -27 + i * 23, FI); });
+    });
+
+    /* ---- guardar y lo demás ---- */
+    function lockers(P, n) { var w = n * 12; P.rc(0, 0, w, 12, 0, CU); P.l(-w / 2, 5, w / 2, 5, FI); for (var i = 0; i < n; i++) { var x = -w / 2 + i * 12; if (i) P.l(x, -6, x, 6); P.r(x + 8.4, 3.6, 1.4, 1.4, 0, FI); P.l(x + 3, -3.6, x + 9, -3.6, HI); P.l(x + 3, -2.2, x + 9, -2.2, HI); } }
+    m('esc_lockers3', 'Lockers 36×12 (3 of 12×12)', 'Lockers ×3', ESC, 'lockers casilleros taquillas tres', function (P) { lockers(P, 3); });
+    m('esc_lockers6', 'Lockers 72×12 (6 of 12×12)', 'Lockers ×6', ESC, 'lockers casilleros taquillas seis', function (P) { lockers(P, 6); });
+    m('esc_casilleros', 'Cubbies 48×15', 'Cubbies 48×15', ESC, 'casilleros abiertos cubiculos mochilas ninos', function (P) { P.tapa(['M', -24, -7.5, 'L', 24, -7.5, 'L', 24, 7.5, 'L', -24, 7.5, 'Z']); P.p(['M', -24, 7.5, 'L', -24, -7.5, 'L', 24, -7.5, 'L', 24, 7.5]); [-12, 0, 12].forEach(function (x) { P.l(x, -7.5, x, 7.5); }); P.l(-24, 7.5, 24, 7.5, OF); [-18, -6, 6, 18].forEach(function (x) { P.r(x - 3.6, -5, 7.2, 8, 2, HI); P.l(x - 2, -1, x + 2, -1, HI); }); });
+    m('esc_perchero', 'Coat Hooks 48×5', 'Coat Hooks 48"', ESC, 'percheros ganchos abrigos mochilas', function (P) { P.r(-24, -2.5, 48, 1.4, 0, CU); reparte(6, 8).forEach(function (x) { P.p(['M', x, -1.1, 'L', x, 1, 'A', 1.5, 0, 0, x + 3, 1, 'L', x + 3, 0.4]); }); });
+    function fuente(P, x, y, w, h) { P.en(x, y, 0, function (Q) { Q.p(['M', -w / 2, 0, 'L', w / 2, 0, 'L', w / 2, h - 6, 'A', 6, 0, 1, w / 2 - 6, h, 'L', 6 - w / 2, h, 'A', 6, 0, 1, -w / 2, h - 6, 'Z'], CU); Q.e(0, h * 0.56, w * 0.36, h * 0.27, FI); Q.c(0, h * 0.6, 0.9, FI); Q.c(w * 0.24, h * 0.22, 1.1, FI); Q.p(['M', w * 0.24 - 1, h * 0.25, 'L', 1, h * 0.46], FI); }); }
+    m('esc_colchoneta', 'Nap Mat 24×48', 'Nap Mat 24×48', ESC, 'colchoneta de siesta ninos guarderia', function (P) { P.rc(0, 0, 24, 48, 1.6, CU); [-12, 0, 12].forEach(function (y) { P.l(-12, y, 12, y, FI); }); P.r(-8, -21.6, 16, 7, 2.6, FI); });
+    m('esc_carro_laptops', 'Laptop Cart 42×25', 'Laptop Cart 42×25', ESC, 'carro de laptops computadoras chromebook cargador tabletas', function (P) { P.rc(0, 0, 38, 25, 1, CU); P.r(-21, -9, 2, 18, 0.9, CU); P.r(19, -9, 2, 18, 0.9, CU); P.l(-19, 11, 19, 11, FI); P.l(0, 11, 0, 12.5, FI); reparte(12, 2.8).forEach(function (x) { P.r(x - 0.6, -9.5, 1.2, 9, 0.2, HI); }); P.t(0, 5, 5, 'LAPTOPS'); });
+
+    /* ============================ ESTANTES ============================ */
+    var EST = 'estantes', EP = 'estante repisa de pared shelf en alto estanteria anaquel shelves ';
+    // el de pared va en alto: discontinuo, con sus soportes, y no tapa lo que hay debajo
+    [24, 36, 48, 72, 96].forEach(function (w) {
+      m('est_pared' + w, 'Wall Shelf ' + w + '×12', 'Wall Shelf ' + w + '×12', EST, EP, function (P) { P.rc(0, 0, w, 12, 0, raya(w)); var n = Math.max(2, Math.round(w / 24)); reparte(n, w / n).forEach(function (x) { P.l(x, -6, x, 3, OF); }); P.l(-w / 2, -6, w / 2, -6, FI); }, 'none');
+    });
+    // el metálico: los cuatro postes y la cruz de atrás
+    function metal(P, w, h) { var a = w / 2, b = h / 2; P.rc(0, 0, w, h, 0, CU); [[-a, -b], [a - 1.8, -b], [-a, b - 1.8], [a - 1.8, b - 1.8]].forEach(function (q) { P.r(q[0], q[1], 1.8, 1.8, 0, FI); }); P.l(1.8 - a, 1.8 - b, a - 1.8, b - 1.8, HI); P.l(1.8 - a, b - 1.8, a - 1.8, 1.8 - b, HI); }
+    [[36, 18], [48, 18], [48, 24], [72, 24]].forEach(function (q) { m('est_metal' + q[0] + '_' + q[1], 'Metal Shelving ' + q[0] + '×' + q[1], 'Metal Shelf ' + q[0] + '×' + q[1], EST, 'estante metalico anaquel estanteria repisa almacen deposito rack shelves', function (P) { metal(P, q[0], q[1]); }); });
+    m('est_alambre', 'Wire Shelving 48×18', 'Wire Shelf 48×18', EST, 'estante de alambre anaquel estanteria repisa cromado cocina shelves', function (P) { P.rc(0, 0, 48, 18, 2, CU); [[-22, -7], [22, -7], [-22, 7], [22, 7]].forEach(function (q) { P.c(q[0], q[1], 1.2, FI); }); reparte(15, 2.8).forEach(function (x) { P.l(x, -7.6, x, 7.6, HI); }); P.l(-20, 0, 20, 0, FI); });
+    // los libros: lomos de distinto grueso, y uno que otro recostado
+    function libros(P, w, y0, y1, s) { var x = -w / 2 + 1.6, i = s || 0, G = [1.4, 2, 1.1, 1.7, 2.4, 1.2, 1.5, 1.9, 1.1], F = w / 2 - 1.6; while (x < F - 1) { var g = G[i++ % 9], a = Math.min(F, x + g), h = i % 4 === 2 ? 1.4 : i % 3 === 0 ? 0.7 : 0; P.l(a, y0 + h, a, y1, HI); P.l(x, y0 + h, a, y0 + h, HI); x = a; if (i % 9 === 5 && x < F - 5) { P.l(x + 0.4, y1, x + 2.6, y0 + 0.4, HI); x += 3.2; P.l(x, y0, x, y1, HI); } } }
+    function librero(P, w) { P.rc(0, 0, w, 12, 0, CU); P.r(-w / 2, -6, 1, 12, 0, FI); P.r(w / 2 - 1, -6, 1, 12, 0, FI); P.l(1 - w / 2, -5, w / 2 - 1, -5, FI); if (w > 40) P.l(0, -5, 0, 6, FI); if (w > 40) { P.en(-w / 4, 0, 0, function (Q) { libros(Q, w / 2 + 0.6, -3.4, 4.6); }); P.en(w / 4, 0, 0, function (Q) { libros(Q, w / 2 + 0.6, -3.4, 4.6, 4); }); } else libros(P, w, -3.4, 4.6); }
+    m('est_librero36', 'Bookcase 36×12', 'Bookcase 36×12', EST + ' casa oficina escuela', 'librero estante de libros biblioteca librera estanteria anaquel repisa bookshelf shelves', function (P) { librero(P, 36); });
+    m('est_librero48', 'Bookcase 48×12', 'Bookcase 48×12', EST + ' casa oficina escuela', 'librero estante de libros biblioteca librera estanteria anaquel repisa bookshelf shelves', function (P) { librero(P, 48); });
+    m('est_librero_doble', 'Double Bookcase 36×24', 'Bookcase 36×24 dbl', EST + ' escuela', 'librero doble estante de libros biblioteca dos lados estanteria anaquel repisa bookshelf shelves', function (P) { P.en(0, 6, 0, function (Q) { librero(Q, 36); }); P.en(0, -6, 180, function (Q) { librero(Q, 36); }); });
+    // la góndola: el panel del centro y las repisas a cada lado (la base sale más que las de arriba)
+    function gondola(P, w) { P.rc(0, 0, w, 36, 0, CU); P.r(-w / 2, -1, w, 2, 0, FI); var n = w / 48; for (var i = 0; i <= n; i++) { var x = -w / 2 + i * 48; P.r(Math.min(Math.max(x - 0.8, -w / 2), w / 2 - 1.6), -1.8, 1.6, 3.6, 0, FI); if (i && i < n) { P.l(x, -18, x, -1, FI); P.l(x, 1, x, 18, FI); } } [-1, 1].forEach(function (s) { P.l(-w / 2, s * 14, w / 2, s * 14, FI); P.l(-w / 2, s * 16.8, w / 2, s * 16.8, HI); }); }
+    m('est_gondola48', 'Gondola Shelving 48×36', 'Gondola 48×36', EST, 'gondola de tienda estante doble supermercado estanteria anaquel repisa shelf shelves', function (P) { gondola(P, 48); });
+    m('est_gondola96', 'Gondola Shelving 96×36', 'Gondola 96×36', EST, 'gondola de tienda estante doble supermercado estanteria anaquel repisa shelf shelves', function (P) { gondola(P, 96); });
+    m('est_cabecera', 'Gondola End Cap 36×16', 'End Cap 36×16', EST, 'cabecera de gondola punta de tienda estante anaquel repisa shelf shelves', function (P) { P.rc(0, 0, 36, 16, 0, CU); P.r(-18, -8, 36, 2, 0, FI); P.l(-18, 4, 18, 4, FI); P.l(-18, 6.8, 18, 6.8, HI); P.r(-18, -8, 1.6, 3.6, 0, FI); P.r(16.4, -8, 1.6, 3.6, 0, FI); });
+    // el rack de tarimas: los marcos, las vigas y dos tarimas de 40"
+    function tarimas(P, w) {
+      var a = w / 2; P.rc(0, 0, w, 42, 0, CU); [-1, 1].forEach(function (s) { P.r(s < 0 ? -a : a - 3, -21, 3, 42, 0, FI); P.r(s < 0 ? -a : a - 3, -21, 3, 3, 0, FI); P.r(s < 0 ? -a : a - 3, 18, 3, 3, 0, FI); P.l(s * (a - 3), -18, s * a, 18, HI); P.l(3 - a, s * 18.4, a - 3, s * 18.4, FI); });
+      var c = (w - 6) / 4; [-1, 1].forEach(function (s) { P.r(s * c - 20, -16, 40, 32, 0, FI); P.l(s * c - 20, -16, s * c + 20, 16, HI); P.l(s * c - 20, 16, s * c + 20, -16, HI); });
+    }
+    m('est_tarimas96', 'Pallet Rack 96×42', 'Pallet Rack 96×42', EST, 'rack de tarimas paletas almacen bodega warehouse', function (P) { tarimas(P, 96); });
+    m('est_tarimas108', 'Pallet Rack 108×42', 'Pallet Rack 108×42', EST, 'rack de tarimas paletas almacen bodega warehouse', function (P) { tarimas(P, 108); });
+    // la vitrina: el vidrio del lado del público (arriba) y las puertas corredizas del que atiende (abajo)
+    function vitrina(P, w) { var a = w / 2; P.rc(0, 0, w, 20, 0, CU); P.p(['M', 1.4 - a, 7.4, 'L', 1.4 - a, -8.6, 'L', a - 1.4, -8.6, 'L', a - 1.4, 7.4], FI); P.l(1.4 - a, 7.4, 1.5, 7.4, FI); P.l(-1.5, 8.7, a - 1.4, 8.7, FI); P.l(1.4 - a, 0, a - 1.4, 0, HI); [-a + 6, a - 14].forEach(function (x) { P.l(x, -2, x + 4.6, -6.6, HI); P.l(x + 2.6, -2, x + 7.2, -6.6, HI); }); }
+    m('est_vitrina48', 'Glass Display Case 48×20', 'Showcase 48×20', EST, 'vitrina mostrador de vidrio exhibidor joyeria tienda', function (P) { vitrina(P, 48); });
+    m('est_vitrina72', 'Glass Display Case 72×20', 'Showcase 72×20', EST, 'vitrina mostrador de vidrio exhibidor joyeria tienda', function (P) { vitrina(P, 72); });
+    function cooler(P, n) { var w = n * 26 + (n > 2 ? 0 : 2), a = w / 2; P.rc(0, 0, w, 30, 0.8, CU); P.l(-a, 11.6, a, 11.6, FI); for (var i = 0; i < n; i++) { var x = -a + w / n * i, L = w / n; if (i) P.l(x, 11.6, x, 15, FI); P.r(x + 2, 12.4, L - 4, 1.2, 0, HI); P.l(x + (i < n / 2 ? L - 1.2 : 1.2), 12.2, x + (i < n / 2 ? L - 1.2 : 1.2), 14.4, FI); } P.l(2 - a, -12.6, a - 2, -12.6, HI); P.t(0, -1.4, 6, 'COOLER'); }
+    m('est_cooler2', 'Glass Door Cooler 54×30 (2 doors)', 'Cooler 2-Door 54×30', EST, 'cooler nevera refrigerador puertas de vidrio bebidas tienda dos freezer congelador', function (P) { cooler(P, 2); });
+    m('est_cooler3', 'Glass Door Cooler 78×30 (3 doors)', 'Cooler 3-Door 78×30', EST, 'cooler nevera refrigerador puertas de vidrio bebidas tienda tres freezer congelador', function (P) { cooler(P, 3); });
+    m('est_caja', 'Cash Register 15×14', 'Cash Register', EST, 'caja registradora punto de venta pos', function (P) { P.rc(0, 0, 15, 14, 1, CU); P.r(-5.5, -5, 11, 3, 0.4, FI); [-3.5, 0, 3.5].forEach(function (a) { [0.8, 4].forEach(function (b) { P.rc(a, b, 2.2, 1.9, 0.3, FI); }); }); });
+    m('est_cobro', 'Checkout Counter 60×24', 'Checkout 60×24', EST, 'mostrador de cobro caja registradora tienda', function (P) { P.rc(0, 0, 60, 24, 0.8, CU); P.l(-30, -8.6, 30, -8.6, FI); cobro(P, 14, 2.6); P.r(2, 0, 3.6, 5.4, 0.6, FI); P.r(-26, -5, 13, 13, 0.8, FI); P.l(-23.5, -1, -15.5, -1, HI); P.l(-23.5, 3, -15.5, 3, HI); });
+    m('est_cobro_banda', 'Checkout Lane 120×36 (with belt)', 'Checkout Lane 120"', EST, 'mostrador de cobro con banda caja registradora supermercado carril', function (P) {
+      P.g([[-60, -18], [60, -18], [60, 6], [24, 6], [24, 18], [-6, 18], [-6, 6], [-60, 6]], CU); P.r(-57, -15, 48, 18, 1, FI); reparte(7, 6).forEach(function (x) { P.l(-33 + x, -15, -33 + x, 3, HI); }); P.r(-6, -12.5, 10, 12, 0.6, FI); P.l(-3.5, -9, 1.5, -4, HI); P.l(1.5, -9, -3.5, -4, HI); cobro(P, 9, 10); P.r(27, -15, 30, 18, 1, FI); P.l(27, -6, 57, -6, HI); P.r(8, -14, 3.6, 5.4, 0.6, FI);
+    });
+
+    /* ============================ GABINETES, PIEZAS SUELTAS ============================
+       El corrido, el que hace la L solo, se dibuja (D14). Estos son de uno en uno: la espalda arriba, y abajo la raya de las puertas a 1"
+       del borde del mostrador, con su junta y sus tiradores. */
+    var GAB = 'gabinetes', GB = 'gabinete base de cocina bajo mueble cabinet kitchen ';
+    [9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 42, 48].forEach(function (w) { m('gab_base' + w, 'Base Cabinet ' + w + '×24', 'Base ' + w + '×24', GAB, GB + 'b' + w, function (P) { P.rc(0, 0, w, 24, 0, CU); frente(P, -w / 2, 11, w, w >= 27 ? 2 : 1, w < 27 ? Math.min(3, w / 6) : 2.4); }); });
+    [18, 24].forEach(function (w) { m('gab_gavetas' + w, 'Drawer Base Cabinet ' + w + '×24', 'Drawers ' + w + '×24', GAB, GB + 'de gavetas cajones gavetero db' + w, function (P) { P.rc(0, 0, w, 24, 0, CU); frente(P, -w / 2, 11, w, 1, w / 5); P.r(1.8 - w / 2, -9.4, w - 3.6, 17.6, 0, OF); }); });
+    [30, 33, 36].forEach(function (w) { m('gab_fregadero' + w, 'Sink Base Cabinet ' + w + '×24', 'Sink Base ' + w + '×24', GAB, GB + 'de fregadero lavaplatos sink sb' + w, function (P) { P.rc(0, 0, w, 24, 0, CU); frente(P, -w / 2, 11, w, 2, 2.4); pila(P, 0, 0.6, w - 6, 16, w > 30); }); });
+    // las dos esquinas: la de plato giratorio, con el frente en L, y la ciega, que se mete detrás del gabinete de al lado
+    m('gab_esquina36', 'Corner Base Cabinet 36×36 (lazy susan)', 'Corner Base 36×36', GAB, GB + 'esquinero esquina giratorio lazy susan en L', function (P) { P.g([[-18, -18], [18, -18], [18, 6], [6, 6], [6, 18], [-18, 18]], CU); P.p(['M', 18, 5, 'L', 5, 5, 'L', 5, 18], FI); P.c(-4.6, -4.6, 11.4, OF); P.c(-4.6, -4.6, 1, FI); P.l(7, 4.1, 10, 4.1, FI); });
+    m('gab_esquina_ciega', 'Blind Corner Base Cabinet 42×24', 'Blind Corner 42×24', GAB, GB + 'esquinero esquina ciega', function (P) { P.rc(0, 0, 42, 24, 0, CU); P.l(3, -12, 3, 12, OF); P.l(-21, -12, 3, 12, OF); P.l(3, 11, 21, 11, FI); P.l(5, 10.1, 9, 10.1, FI); });
+    [[18, 24], [24, 24], [36, 24]].forEach(function (q) { var w = q[0]; m('gab_alto' + w, 'Tall Cabinet ' + w + '×24 (pantry)', 'Tall Pantry ' + w + '×24', GAB, 'gabinete alto despensa alacena pantry cocina kitchen', function (P) { P.rc(0, 0, w, 24, 0, CU); P.l(-w / 2, -12, w / 2, 11, FI); P.l(w / 2, -12, -w / 2, 11, FI); frente(P, -w / 2, 11, w, w > 24 ? 2 : 1, 2.4); }); });
+    [24, 30, 36].forEach(function (w) { m('gab_pared' + w, 'Wall Cabinet ' + w + '×12', 'Wall Cab ' + w + '×12', GAB, 'gabinete de pared elevado alto cocina alacena kitchen w' + w, function (P) { P.rc(0, 0, w, 12, 0, raya(w)); P.l(w > 24 ? 0 : w / 2 - 3, 3.4, w > 24 ? 0 : w / 2 - 3, 6, FI); }, 'none'); });
+    m('gab_pared_esq', 'Corner Wall Cabinet 24×24', 'Wall Corner 24×24', GAB, 'gabinete de pared esquinero esquina elevado cocina diagonal kitchen', function (P) { P.g([[-12, -12], [12, -12], [12, 0], [0, 12], [-12, 12]], raya(24)); P.l(8, 1, 9.4, 2.4, FI); }, 'none');
+    // la isla: el mostrador entero, y debajo, discontinuo, hasta dónde llega el gabinete: lo que falta es el vuelo donde se sientan
+    function isla(P, w, h, v) { P.rc(0, 0, w, h, 1, CU); P.r(1 - w / 2, 1 - h / 2, w - 2, h - 1 - v, 0, OF); var n = Math.round(w / 24); for (var i = 1; i < n; i++) P.l(1 - w / 2 + (w - 2) / n * i, 1 - h / 2, 1 - w / 2 + (w - 2) / n * i, 3 - h / 2, FI); reparte(n, (w - 2) / n).forEach(function (x) { P.l(x - 2.4, 2.2 - h / 2, x + 2.4, 2.2 - h / 2, FI); }); }
+    var IS = 'isla de cocina mostrador desayunador vuelo ';
+    m('gab_isla60', 'Kitchen Island 60×36', 'Island 60×36', GAB, IS, function (P) { isla(P, 60, 36, 11); });
+    m('gab_isla72', 'Kitchen Island 72×36', 'Island 72×36', GAB, IS, function (P) { isla(P, 72, 36, 11); });
+    m('gab_isla96', 'Kitchen Island 96×42', 'Island 96×42', GAB, IS, function (P) { isla(P, 96, 42, 15); });
+
+    /* ---- lo que sale en más de una sección va al final, para que cada una empiece por lo suyo ---- */
+    m('of_agua', 'Water Cooler 12×13', 'Water Cooler', OFI + ' escuela', 'dispensador de agua fria enfriador botellon bebedero', function (P) { P.rc(0, 0, 12, 13, 1, CU); P.c(0, -1, 5, FI); P.c(0, -1, 2, FI); P.rc(-2.2, 5.3, 1.6, 1.2, 0.2, HI); P.rc(2.2, 5.3, 1.6, 1.2, 0.2, HI); });
+    m('esc_bebedero', 'Drinking Fountain 18×19', 'Drinking Fountain', ESC + ' oficina medico', 'bebedero sencillo fuente de agua water', function (P) { fuente(P, 0, 0, 18, 19); });
+    m('esc_bebedero2', 'Dual Drinking Fountain 37×19', 'Dual Fountain 37"', ESC + ' oficina medico', 'bebedero doble fuente de agua water ada accesible', function (P) { fuente(P, -9.5, 0, 18, 19); fuente(P, 9.5, 0, 18, 19); });
+    m('of_maquina', 'Vending Machine 39×35', 'Vending 39×35', OFI + ' escuela', 'maquina de vender expendedora refrescos sodas snacks', function (P) { P.rc(0, 0, 39, 35, 0.8, CU); P.l(-19.5, 14.5, 19.5, 14.5, FI); P.r(-17.5, 14.5, 25, 1.6, 0, FI); P.r(10.5, 14.5, 6, 1.6, 0, FI); P.l(9, 14.5, 9, 17.5, FI); P.t(0, 0, 6, 'VENDING'); });
+    m('of_pizarra', 'Whiteboard 72×3', 'Whiteboard 72"', OFI + ' escuela', 'pizarra blanca pizarron tablero de pared', function (P) { P.r(-36, -1.5, 72, 1.2, 0, CU); P.r(-34, -0.3, 68, 1.8, 0, FI); [-20, -14, 16].forEach(function (x) { P.l(x, 0.7, x + 4, 0.7, FI); }); });
+    m('esc_pizarra_int', 'Interactive Whiteboard 78×6', 'Interactive Board', ESC + ' oficina', 'pizarra interactiva pantalla tactil digital smart', function (P) { P.r(-39, -3, 78, 2.6, 0.4, CU); P.r(-37, -0.4, 74, 0.9, 0, FI); P.r(-12, 0.5, 24, 2.5, 0.6, FI); [-8, -2, 4].forEach(function (x) { P.l(x, 1.8, x + 4, 1.8, FI); }); P.r(-36, -0.4, 5, 2.4, 0.4, FI); P.r(31, -0.4, 5, 2.4, 0.4, FI); });
+    m('of_proyector', 'Projector with Screen 96×132', 'Projector + Screen', OFI + ' escuela', 'proyector con pantalla de techo cine sala de juntas', function (P) {
+      P.r(-48, -66, 96, 3, 0); P.l(-46, -62, 46, -62, FI); P.rc(0, 60.5, 14, 11, 1.2); P.c(0, 55.6, 2.2, FI); P.c(0, 60.5, 1, FI); P.l(-1.5, 54, -46, -62, OF); P.l(1.5, 54, 46, -62, OF);
+    }, 'none');
+    m('of_podio', 'Podium 24×20', 'Podium 24×20', OFI + ' escuela', 'podio atril orador lectern', function (P) { P.g([[-12, -10], [12, -10], [10, 10], [-10, 10]], CU); P.g([[-9.5, -5], [9.5, -5], [8.4, 7], [-8.4, 7]], FI); P.l(-8.4, 5.4, 8.4, 5.4, HI); P.p(['M', 5, -8, 'C', 5, -5, 1, -6, 1, -2.5], FI); P.c(1, -1.8, 0.8, PU); });
+    m('esc_compu', 'Computer Table 72×30 with 2 Chairs', 'Computer Tbl 72×30', ESC + ' oficina', 'mesa de computadoras con sillas laboratorio dos', function (P) { P.rc(0, 0, 72, 30, 0.8, CU); P.l(0, -15, 0, 15, FI); [-18, 18].forEach(function (x) { P.en(x, 15, 0, function (Q) { compu(Q, 26, 20); sVi(Q, recto); }); }); });
+    m('med_lab60', 'Lab Table 60×30 with Stool', 'Lab Table 60×30', MED + ' escuela', 'mesa de laboratorio con banqueta microscopio', function (P) { labo(P, 60, 1); });
+    m('med_lab72', 'Lab Table 72×30 with 2 Stools', 'Lab Table 72×30', MED + ' escuela', 'mesa de laboratorio con banquetas microscopio dos', function (P) { labo(P, 72, 2); });
+    m('med_lavamanos', 'Hand Sink 20×18', 'Hand Sink 20×18', MED + ' escuela', 'lavamanos de pared lavabo lavar manos', function (P) {
+      P.p(['M', -10, -9, 'L', 10, -9, 'L', 10, 1, 'A', 8, 0, 1, 2, 9, 'L', -2, 9, 'A', 8, 0, 1, -10, 1, 'Z'], CU); P.e(0, 1.2, 7.4, 5.6, FI); P.c(0, 2.4, 0.9, FI); P.c(0, -6.7, 1, FI); P.l(0, -5.7, 0, -1.2, FI); P.l(-5.4, -7.4, -2, -6.7, FI); P.l(5.4, -7.4, 2, -6.7, FI);
+    });
+    m('far_est36', 'Medicine Shelf 36×12', 'Rx Shelf 36×12', MED + ' estantes', FA + 'estante de medicinas medicamentos anaquel repisa estanteria shelves', function (P) { estMed(P, 36); });
+    m('far_est48', 'Medicine Shelf 48×12', 'Rx Shelf 48×12', MED + ' estantes', FA + 'estante de medicinas medicamentos anaquel repisa estanteria shelves', function (P) { estMed(P, 48); });
+    m('far_est_doble', 'Double Medicine Shelf 48×24', 'Rx Shelf 48×24 dbl', MED + ' estantes', FA + 'estante doble de medicinas medicamentos anaquel dos lados repisa estanteria shelves', function (P) { P.en(0, 6, 0, function (Q) { estMed(Q, 48); }); P.en(0, -6, 180, function (Q) { estMed(Q, 48); }); });
+    // los espacios de ADA: dicen lo que hay que dejar libre, y no tapan nada
+    m('med_ada_giro', 'Wheelchair Turning Circle 60" (ADA)', 'ADA Turning 60"', MED + ' oficina escuela', 'circulo de giro silla de ruedas ada accesible discapacitado', function (P) { P.c(0, 0, 30, raya(60)); P.l(-30, 0, -25, 0, FI); P.l(25, 0, 30, 0, FI); P.l(0, -30, 0, -25, FI); P.l(0, 25, 0, 30, FI); P.t(0, -4, 6, 'ADA'); P.t(0, 4, 6, '60" DIA'); }, 'none');
+    m('med_ada_libre', 'Clear Floor Space 30×48 (ADA)', 'ADA Clear 30×48', MED + ' oficina escuela', 'espacio libre de piso silla de ruedas ada accesible', function (P) { P.rc(0, 0, 30, 48, 0, raya(60)); P.t(0, -4, 6, 'ADA'); P.t(0, 4, 6, '30x48'); }, 'none');
+
+    /* ---- los de siempre: no cambia su dibujo ni su medida. Se buscan en español, y el escritorio de 60×30 sale también en Oficina ---- */
+    S.desk.sub = 'casa oficina'; S.desk.mesa = [60, 30]; S.dining6.mesa = [72, 36]; S.table_round.mesa = [48, 48];      // (D13-V6) los de siempre que traen sillas
+    var YA = {
+      bed_king: 'cama king matrimonial dormitorio cuarto', bed_queen: 'cama queen matrimonial dormitorio cuarto', bed_twin: 'cama individual sencilla twin nino dormitorio cuarto', sofa: 'sofa mueble sala tres puestos', loveseat: 'sofa de dos puestos loveseat sala',
+      armchair: 'butaca sillon sala', dining6: 'comedor mesa de comedor con sillas seis', table_round: 'mesa redonda comedor con sillas cuatro', desk: 'escritorio con silla oficina estudio', dresser: 'comoda gavetero dormitorio', nightstand: 'mesa de noche mesita velador buro dormitorio',
+      tv_console: 'mueble de television televisor consola tv sala', fireplace: 'chimenea sala', shelfrod: 'repisa de closet barra tubo de ropa armario estante',
+      toilet: 'inodoro sanitario poceta taza bano', vanity24: 'mueble de bano gabinete lavamanos lavabo', vanity30: 'mueble de bano gabinete lavamanos lavabo', vanity36: 'mueble de bano gabinete lavamanos lavabo', vanity48: 'mueble de bano gabinete lavamanos lavabo', vanity60: 'mueble de bano gabinete lavamanos lavabo doble dos',
+      vanity72: 'mueble de bano gabinete lavamanos lavabo doble dos', lavatory: 'mueble de bano gabinete lavamanos lavabo', lavatory2: 'mueble de bano gabinete lavamanos lavabo doble dos', sink_pedestal: 'lavamanos de pedestal lavabo bano', kitchen_sink1: 'fregadero lavaplatos de cocina una cubeta', kitchen_sink: 'fregadero lavaplatos de cocina doble dos cubetas',
+      tub: 'tina banera bano', tub_oval: 'tina banera exenta bano', tub_oval60: 'tina banera exenta bano', shower: 'ducha regadera bano', range: 'estufa cocina electrica hornillas horno', fridge: 'nevera refrigerador cocina freezer congelador', dishwasher: 'lavaplatos lavavajillas cocina', washer: 'lavadora de ropa lavanderia', dryer: 'secadora de ropa lavanderia',
+      washer_dryer_torre: 'lavadora secadora apilada lavanderia', water_heater: 'calentador de agua boiler', cabinet_base: 'gabinete base bajo cocina mueble kitchen', cabinet_wall: 'gabinete de pared elevado alacena cocina kitchen'
+    };
+    Object.keys(YA).forEach(function (k) { if (S[k]) S[k].busca = YA[k]; });
+  })();
+
   // grosores de línea afinados por categoría (los alzados van más finos y refinados)
   Object.keys(S).forEach(function (k) {
     var c = S[k].cat;

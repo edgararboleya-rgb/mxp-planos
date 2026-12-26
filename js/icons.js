@@ -71,6 +71,8 @@
     outdoor: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>',
     landscape: '<path d="M11.9 9.6c-.5 4.1-1.7 7.7-3.7 11.1"/><path d="M11.9 9.4C9.6 6.2 6.4 5.9 3.7 8.4"/><path d="M11.9 9.4c2.3-3.2 5.5-3.5 8.4-1"/><path d="M11.9 9.4C11.2 5.5 9.9 3.4 7.7 2.9"/><path d="M11.9 9.4c.7-3.9 2-6 4.2-6.5"/>',
     siteplan: '<rect x="3.5" y="4" width="17" height="13" rx="1.3"/><rect x="8.6" y="7.6" width="6.8" height="5.8" rx="1"/><path d="M3 20.6h18"/>',
+    /* D15 (26/12): la pestaña Techos: la rejilla de ceiling tile con su luz */
+    techo: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.3"/><path d="M3.5 9.5h17M3.5 14.5h17M12 4.5v5M12 14.5v5"/><path d="M8.6 12h6.8"/>',
     escala: '<rect x="3" y="9" width="18" height="6" rx="1.3"/><path d="M9 9v6M15 9v6"/>',
     tijera: '<circle cx="6.5" cy="6.5" r="3"/><circle cx="6.5" cy="17.5" r="3"/><path d="M20.5 4 8.6 15.9"/><path d="M14.6 14.5 20.5 20.4"/><path d="M8.6 8.6 12 12"/>',
     papelera: '<path d="M4.5 6.5h15"/><path d="M8 6.5V5a1.5 1.5 0 0 1 1.5-1.5h5A1.5 1.5 0 0 1 16 5v1.5"/><path d="M6.5 6.5 7.3 19a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2-1.9l.8-12.5"/><path d="M10 10.5v6M14 10.5v6"/>',

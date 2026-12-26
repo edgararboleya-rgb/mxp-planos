@@ -429,6 +429,13 @@ body.touch .pbody .cotaFmt .cotaNum button { flex: 1 1 36px; min-width: 36px; pa
   background: linear-gradient(180deg, #2E62E0 0%, var(--mp-navy) 100%); color: #F4FBFF; border-color: rgba(27,60,140,.55);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.28), inset 0 -1px 0 rgba(7,26,46,.25), 0 3px 8px rgba(27,60,140,.28);
 }
+/* (D13) las clases dentro de una pestaña (Furniture: Casa, Oficina, Médico…): más chicas que las pestañas, para que no se confundan */
+#symSub { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px 8px; border-top: 1px solid var(--mp-line); padding-top: 8px; }
+#symSub[hidden] { display: none; }
+#symSub .subCat { border: 1px solid transparent; background: transparent; color: var(--mp-ink-2); border-radius: 8px; font-size: 11px; font-weight: 600; padding: 4px 8px; cursor: pointer; }
+#symSub .subCat:hover { background: var(--mp-sky-2); }
+#symSub .subCat.active { background: var(--mp-sky-3); color: var(--mp-navy); border-color: rgba(27,60,140,.28); }
+.symDibuja { border-style: dashed; }
 /* grid-auto-rows explicito: sin el, en el iPad la fila se quedaba en la altura
    minima tactil (36 px) y el boton recortaba el dibujo y el nombre del simbolo. */
 #symList { flex: 1; overflow-y: auto; padding: 4px 8px 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-content: start; grid-auto-rows: minmax(min-content, max-content); }
@@ -611,6 +618,13 @@ body.touch #pjEntrar { min-height: 40px; padding: 6px 14px; font-size: 14px; }
 #countsBody tr.dobleAviso div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 body.touch #countsBody tr.dobleAviso td { font-size: 14px; }
 body.touch #countsBody tr.dobleAviso button { min-height: 44px; font-size: 14px; }
+/* (F84, 26/12/2026) al final de Materiales: lo existente y lo futuro, que no se cobra, en gris y con su botón para cambiarlo */
+#countsBody tr.fueraNo:not(.cat) td { color: var(--mp-ink-2); }
+#countsBody #fueraCambia { padding: 1px 7px; font-size: 11px; }
+#countsBody tr.fueraNo #fueraCambia { float: right; }
+#countsBody tr.fueraSi td { padding: 6px 4px; }
+body.touch #countsBody #fueraCambia { min-height: 44px; min-width: 88px; font-size: 14px; }
+body.touch #countsBody tr.cat.fueraNo td { line-height: 44px; }
 
 /* Count (fase 5.5): el conteo manual dentro del panel Materiales */
 .cntCod { display: inline-block; font-size: 9.5px; font-weight: 600; letter-spacing: .03em; color: var(--mp-teal-text, #0b7285); background: var(--mp-sky-3, #DCEEF7); border-radius: 4px; padding: 0 4px; margin-left: 4px; vertical-align: 1px; white-space: nowrap; }
@@ -759,6 +773,9 @@ body.sumandoSel #btnSumar { background: rgba(140,240,106,.18); color: var(--mp-l
 
 /* ===== Print ===== */
 @media print {
+  /* (F88, 26/12) el papel es blanco: el celeste de la app salía en una franja de media pulgada debajo del
+     marco cuando en el cuadro de imprimir está marcado «Gráficos de fondo» */
+  html, body { background: #fff !important; }
   /* (auditoria 31/08, GRAVE) html/body llevan height:100% + overflow:hidden
      para la app, y eso tambien regia al imprimir: el SET de hojas salia
      recortado a la PRIMERA pagina. En papel el documento crece lo que haga
@@ -1078,6 +1095,7 @@ body.touch .symBtn { padding: 10px 6px 8px; }
 body.touch .symBtn svg { width: 68px; height: 52px; }
 body.touch .symBtn .nm { font-size: 11px; }
 body.touch .symBtn .favstar { font-size: 17px; top: 4px; right: 7px; }
+body.touch #symSub .subCat { font-size: 13px; padding: 10px 12px; min-height: 44px; }
 body.touch #catTabs .cat { font-size: 13.5px; padding: 11px 14px; min-height: 44px; }
 /* dedo con guantes: 44 px de alto en todo lo que se toca (guía §6) */
 body.touch #symSearch { min-height: 44px; font-size: 16px; }
@@ -2136,6 +2154,7 @@ body.touch #cartel button { height: 44px; min-width: 44px; font-size: 14px; }
 #askTitle .askLinea { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 10px; white-space: normal; line-height: 1.4; padding: 9px 0; border-top: 1px solid var(--mp-line, #ddd); }
 #askTitle .askLinea:first-of-type { margin-top: 8px; }
 #askTitle .askLinea span { flex: 1 1 230px; }
+#askTitle .askLinea.varios span { flex-basis: 100%; }      /* (F84) con varios botones, van juntos debajo */
 #askTitle .askLinea button { flex: none; max-width: 100%; padding: 6px 12px; border: 1px solid #1e2530; background: #fff; color: #1e2530; border-radius: 6px; cursor: pointer; font-size: 13px; }
 body.touch #askTitle .askLinea button { min-height: 44px; }
 /* (F67, 24/12/2026) «Ver qué cambia»: renglón, antes, después. Si son muchos, corre por dentro y los botones se quedan a la vista */

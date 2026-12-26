@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v36.P';
+  var APP_VERSION = 'v36.Q';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -96,7 +96,9 @@
     // (24/12/2026) `lineas`, [{ t, b }…]: varias cosas en un solo cuadro, una por renglón, con su botón si lo lleva (contesta 'linea0', 'linea1'…)
     (opts.lineas || []).forEach(function (q, i) {
       var d = document.createElement('div'), s = document.createElement('span'), b; d.className = 'askLinea'; s.textContent = '\n⚠ ' + q.t; d.appendChild(s);
-      if (q.b) { b = document.createElement('button'); b.type = 'button'; b.textContent = q.b; b.addEventListener('click', function () { askClose('linea' + i); }); d.appendChild(b); }
+      // (F84) `b` puede traer varios botones: el primero contesta igual, 'linea0', y los demás 'linea0_1', 'linea0_2'…
+      if (Array.isArray(q.b)) d.classList.add('varios');
+      if (q.b) [].concat(q.b).forEach(function (t, j) { b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.addEventListener('click', function () { askClose('linea' + i + (j ? '_' + j : '')); }); d.appendChild(b); });
       tit.appendChild(d);
     });
     // (F67) `tabla`, { cab: [títulos], filas: [[celda…]…] }: una lista corta de números debajo de la pregunta (una celda de más va en letra chica, con la primera). `mas`, { t, L }: otra lista detrás, un texto por renglón. `pie`: lo que va detrás
@@ -288,6 +290,28 @@
       content: '<circle cx="4" cy="5" r="0.5" fill="#8a8578" stroke="none"/><circle cx="14" cy="3" r="0.5" fill="#8a8578" stroke="none"/>' +
         '<circle cx="9" cy="12" r="0.5" fill="#8a8578" stroke="none"/><circle cx="17" cy="16" r="0.5" fill="#8a8578" stroke="none"/><circle cx="3" cy="17" r="0.5" fill="#8a8578" stroke="none"/>' }
   };
+  /* (D15, 26/12/2026: «poder dibujar tipos de techos, aunque sean más transparentes, pero que asemejen a techos distintos… ceiling tile entre otros»)
+     LOS TECHOS. Son superficies de siempre con uno de estos patrones (techo: 1): así guardan, copian, estiran y deshacen sin más, y una versión de
+     antes los abre como un contorno sin relleno. No se pintan con un <pattern>: son líneas de verdad, recortadas al cuarto (dibujoTecho).
+       cod    lo que dice su rótulo en el plano          m      el panel, en pulgadas [a lo largo, de alto]: solo los de rejilla
+       ejes   hacia dónde se puede correr lo que lleva   mu     de qué tamaño es la muestra de su tarjeta */
+  var TECHOS = {
+    techo_act24:  { name: 'Ceiling Tile 2×4 (ACT)', cod: 'ACT 2×4', short: 'Tile 2×4', m: [48, 24], ejes: 'xy', mu: 96, busca: 'techo losa plafon suspendido acustico act drop ceiling tile grid' },
+    techo_act22:  { name: 'Ceiling Tile 2×2 (ACT)', cod: 'ACT 2×2', short: 'Tile 2×2', m: [24, 24], ejes: 'xy', mu: 96, busca: 'techo losa plafon suspendido acustico act drop ceiling tile grid' },
+    techo_act11:  { name: 'Ceiling Tile 1×1 (ACT)', cod: 'ACT 1×1', short: 'Tile 1×1', m: [12, 12], ejes: 'xy', mu: 72, busca: 'techo losa plafon acustico act pegado glued ceiling tile' },
+    techo_gyp:    { name: 'Drywall Ceiling (GYP BD)', cod: 'GYP BD', short: 'Drywall', ejes: '', mu: 96, busca: 'techo liso yeso sheetrock gypsum board drywall ceiling' },
+    techo_wood:   { name: 'Wood Plank Ceiling 6"', cod: 'WOOD 6"', short: 'Wood 6"', ejes: 'y', mu: 60, busca: 'techo madera tablas machihembrado tongue groove planks ceiling' },
+    techo_slat:   { name: 'Slat Ceiling 4" (linear)', cod: 'SLAT 4"', short: 'Slats 4"', ejes: 'y', mu: 36, busca: 'techo tablillas listones lineal linear slats ceiling' },
+    techo_beam:   { name: 'Exposed Beams at 4\' O.C.', cod: 'BEAMS 4\' OC', short: 'Beams 4\'', ejes: 'x', mu: 144, busca: 'techo vigas a la vista expuestas madera beams ceiling' },
+    techo_coffer: { name: 'Coffered Ceiling 4×4', cod: 'COFFER 4×4', short: 'Coffer 4×4', ejes: 'xy', mu: 144, busca: 'techo casetones artesonado cuadros coffer coffered ceiling' },
+    techo_metal:  { name: 'Metal Ceiling (corrugated)', cod: 'METAL', short: 'Metal', ejes: 'y', mu: 48, busca: 'techo metal corrugado lamina lineal deck corrugated ceiling' },
+    techo_open:   { name: 'Open Ceiling (exposed joists 5\' O.C.)', cod: 'OPEN', short: 'Open / joists', ejes: 'x', mu: 160, busca: 'techo abierto viguetas cerchas estructura vista exposed open joists ceiling' },
+    techo_conc:   { name: 'Concrete Slab Ceiling', cod: 'CONC SLAB', short: 'Concrete', ejes: '', mu: 72, busca: 'techo losa concreto cemento hormigon slab concrete ceiling' },
+    techo_tray:   { name: 'Tray Ceiling (18" border)', cod: 'TRAY', short: 'Tray', ejes: '', mu: 132, busca: 'techo bandeja charola escalon tray ceiling' }
+  };
+  // (D14) los que son piso: con gabinetes corridos se pintan debajo de ellos (enOrdenGab)
+  ['wood_floor', 'tile18', 'tile', 'carpet', 'concrete', 'gravel', 'pavers', 'pavers45', 'pavers_rb', 'deck'].forEach(function (k) { AREA_PATTERNS[k].piso = 1; });
+  Object.keys(TECHOS).forEach(function (k) { var t = TECHOS[k]; t.techo = 1; t.w = t.h = 4; t.content = ''; t.busca += ' cielo raso cielorraso'; AREA_PATTERNS[k] = t; });
 
   var state = {
     walls: [],     // {id,x1,y1,x2,y2,type,t}
@@ -456,6 +480,7 @@
     furn: $('#gFurniture'), elec: $('#gElectrical'), annot: $('#gAnnot'), count: $('#gCount'),
     meas: $('#gMeasure'), prev: $('#gPreview'), sel: $('#gSel'), world: $('#world')
   };
+  G.techos = $('#gTechos'); G.areasT = $('#gAreasT');      // (D15) los techos, y las corridas que pasan por uno
 
   /* ---------------- deshacer / rehacer ---------------- */
   var undoStack = [], redoStack = [];
@@ -475,6 +500,7 @@
       counts: state.counts, countCats: state.countCats,
       linMano: (state.project && state.project.linMano) || [],
       sinCableBien: (state.project && state.project.sinCableBien) || undefined,      // (F82) los pedazos sin cable que están bien así
+      fueraModo: (state.project && state.project.fueraModo) || undefined,            // (F84) ¿se cobra lo existente y lo futuro?
       zonaRects: zonaRectsHoja().length ? state.zonaRects : undefined,   // (N5) los recuadros de zona de la hoja…
       zonas: zonasProy().length ? state.project.zonas : undefined,       // …la lista de zonas del proyecto (y las borradas)…
       zonasIdas: zonasBorradas().length ? state.project.zonasIdas : undefined,
@@ -828,7 +854,7 @@
      número sale de este dibujo y es de este plano, y si la escala estaba mal cambia con él. Esc no es «Son 8'»: va con el plano. */
   function preguntaEstirada(e) {
     if (e) delete porMedir[e.id];
-    if (!e || !(e.plano > 0) || !state.bg) return;
+    if (!e || !(e.plano > 0) || !state.bg || esGab(e)) return;      // (D14) un gabinete es un mueble: no se pregunta por sus pies
     var b = state.bg, p = e.plano, g = e.ancla, mide = e.pts && !e.open ? (areaDe(e) / 144).toFixed(1) + ' sq ft' : fmtFtIn(e.pts ? perimDe(e) : state.wires.indexOf(e) >= 0 ? wireLen(e) : Math.hypot(e.x2 - e.x1, e.y2 - e.y1));
     ponPlano(e); piesDeParedes();
     if (e.plano > 0) { if (g) e.ancla = g; return; }         // la pared de un escaneo, o una cota de esquina a esquina: sus pies son de verdad
@@ -891,7 +917,7 @@
   var pushPerdio = null;   // lo que se llevó por delante el último paso: { fuera: los más viejos, redo, t } (popUndoVacio, tocaHerramienta)
   function pushUndo(snap) {
     var t0 = ultimoPushT; ultimoPushT = Date.now();
-    if (cartelAviso && cartelAviso.b) quitaAviso();      // (D10) cambió otra cosa: el «Deshacer» del cartel ya no es de lo último
+    if (cartelAviso && (cartelAviso.b || cartelAviso.fuera)) quitaAviso();      // (D10) cambió otra cosa: el «Deshacer» del cartel ya no es de lo último. (F84) ni «se sigue cobrando» es verdad
     var ajeno = !!drag && !!drag.snap && !snap;      // (F69) entró otra cosa a medio arrastre: el paso del arrastre siempre trae su foto (pasoDeArrastre)
     snap = snap || snapshot(); if (primerPaso === null) primerPaso = snap;
     if (ajeno) (drag.otros = drag.otros || []).push(snap);
@@ -956,7 +982,7 @@
      (con el fondo arriba) siguen abriendo igual. Un solo embudo para autosave,
      💾 Guardar y el rescate de la barra roja. */
   function payloadProyecto() {
-    syncSheet();
+    syncSheet(); apuntaFuera();      // (F84) con piezas existentes o futuras, la obra dice que no se cobran: al abrirla no se confunde con una vieja
     var st = state, sh = state.sheets && state.sheets[state.curSheet];
     if ((state.bg || state.bg2) && sh && typeof sh.data === 'string') {
       st = Object.assign({}, state, { bg: null, bg2: null, bgEnHoja: 1 });
@@ -997,7 +1023,7 @@
      conteo y los circuitos —el trabajo de verdad, el que no se puede rehacer—
      pesan kilobytes; los fondos se vuelven a importar del PDF en un minuto. */
   function payloadSinFondos() {
-    syncSheet();
+    syncSheet(); apuntaFuera();      // (F84)
     function pela(bg) {
       if (!bg || typeof bg !== 'object') return bg || null;
       var o = Object.assign({}, bg); delete o.url; delete o.origUrl; o.sinImagen = 1; return o;
@@ -2366,6 +2392,7 @@
     state.counts = o.counts || [];
     state.countCats = o.countCats || [];
     if (state.project) { if (o.linMano && o.linMano.length) state.project.linMano = o.linMano; else delete state.project.linMano; if (o.sinCableBien) state.project.sinCableBien = o.sinCableBien; else delete state.project.sinCableBien; }
+    if (state.project) { if (o.fueraModo) state.project.fueraModo = o.fueraModo; else delete state.project.fueraModo; }      // (F84)
     zonasDePaso(o);                // (N5) la lista de zonas, los recuadros de la hoja y la zona de la hoja entera
     state.panels = o.panels || [];
     state.guia = o.guia || [];
@@ -2525,7 +2552,8 @@
       var d = Math.hypot(p[0] - x, p[1] - y);
       if (d < r && (!best || d < best.d)) best = { x: x, y: y, d: d, kind: kind };
     }
-    state.walls.forEach(function (w) {
+    if (gabTraza) esquinasGab(p, r).forEach(function (q) { cand(q[0], q[1], 'end'); });      // (D14) un gabinete va en el rincón de las caras, no en el eje de las paredes
+    else state.walls.forEach(function (w) {
       cand(w.x1, w.y1, 'end'); cand(w.x2, w.y2, 'end');
       cand((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2, 'mid');
     });
@@ -2557,7 +2585,7 @@
       }
     });
     state.wires.forEach(function (w) { cand(w.x1, w.y1, 'end'); cand(w.x2, w.y2, 'end'); });
-    state.areas.forEach(function (a) { a.pts.forEach(function (q) { cand(q[0], q[1], 'end'); }); });
+    state.areas.forEach(function (a) { if (!esTecho(a)) a.pts.forEach(function (q) { cand(q[0], q[1], 'end'); }); });      // (D15) un techo no llama a lo que se dibuja debajo
     state.dims.forEach(function (d) { cand(d.x1, d.y1, 'end'); cand(d.x2, d.y2, 'end'); });
     return best;
   }
@@ -2905,7 +2933,7 @@
       ps.push([w.x1, w.y1, w]); ps.push([w.x2, w.y2, w]);
     });
     state.areas.forEach(function (a) {
-      if (!a.pts) return;
+      if (!a.pts || esTecho(a)) return;
       ps.push([a.pts[0][0], a.pts[0][1], a]);
       ps.push([a.pts[a.pts.length - 1][0], a.pts[a.pts.length - 1][1], a]);
     });
@@ -2986,7 +3014,7 @@
       if (!mejorX && !mejorY) {
         var mejorP = null;
         state.areas.forEach(function (a) {
-          if (!a.pts || a.pts.length < 2) return;
+          if (!a.pts || a.pts.length < 2 || esTecho(a)) return;
           for (var t2 = 0; t2 + 1 < a.pts.length; t2++) {
             var A2 = a.pts[t2], B2 = a.pts[t2 + 1];
             var vx2 = B2[0] - A2[0], vy2 = B2[1] - A2[1];
@@ -3043,6 +3071,7 @@
       var gs0 = 1 / (state.precision || 4);
       return [Math.round(p[0] / gs0) * gs0, Math.round(p[1] / gs0) * gs0];
     }
+    if (gabTraza) { var gsG = 1 / (state.precision || 4); return snapGab(p) || [Math.round(p[0] / gsG) * gsG, Math.round(p[1] / gsG) * gsG]; }      // (D14) la cara, no el eje
     // 1) extremos y puntos medios de paredes existentes (las esquinas mandan)
     for (var i = 0; i < state.walls.length; i++) {
       var w = state.walls[i];
@@ -3301,7 +3330,11 @@
     /* -- cercas y control de erosión -- */
     cerca:     { site: 1, name: 'FENCE — cerca (—x—x—)', dash: '', glifo: 'x', paso: 96, lw: 0.6 },
     cercaLink: { site: 1, name: 'CHAIN LINK — malla (—o—o—)', dash: '', glifo: 'o', paso: 96, lw: 0.6 },
-    silt:      { site: 1, name: 'SILT FENCE — control de erosión', dash: '', glifo: 'silt', paso: 72, lw: 0.9 }
+    silt:      { site: 1, name: 'SILT FENCE — control de erosión', dash: '', glifo: 'silt', paso: 72, lw: 0.9 },
+
+    /* -- (D14, 26/12/2026) el gabinete corrido: se traza la espalda y sale el gabinete (`gab`: su fondo de fábrica, en pulgadas). Ver gabGeom -- */
+    gabBase: { name: '▥ Gabinete corrido — el de abajo, 24" de fondo', dash: '', lw: 0.9, gab: 24 },
+    gabAlto: { name: '▥ Gabinete de pared corrido — en alto, 12" de fondo', dash: '6 3', lw: 0.8, gab: 12 }
   };
   /* TAMANO DEL ROTULO. Aqui hay una trampa de escala que solo se ve al
      dibujar un lote entero: una letra de 11" es perfecta en un plano de
@@ -4380,6 +4413,7 @@
     Object.keys(LINE_STYLES).forEach(function (k) {
       if (LINE_STYLES[k].homerun && actual !== k && !(corr && e.circ)) return;   // el homerun se traza con su herramienta (a una corrida sí se le puede devolver)
       if (LINE_STYLES[k].lib && actual !== k) return;       // (v36.D) los cables medidos salen de la biblioteca
+      if (LINE_STYLES[k].gab && actual !== k && (!e || !e.open || corr || esAreaMedida(e))) return;       // (D14) un gabinete es una línea abierta que no se cobra ni mide
       var ft = corr && !!porPieDe(k); if (ft && actual !== k) return;
       var o = '<option value="' + k + '"' + (actual === k ? ' selected' : '') + (ft ? ' disabled' : '') + '>' +
         esc(LINE_STYLES[k].name) + '</option>';
@@ -4389,6 +4423,7 @@
       '<optgroup label="🗺 SITE PLAN">' + si + '</optgroup>';
   }
   var curLineStyle = 'solid';
+  var gabTraza = '';          // (D14) 'gabBase' | 'gabAlto': la polilínea que se está trazando es un gabinete. Aparte de curLineStyle: la próxima línea no sale gabinete
   var curLineCap = 'none';    // la herramienta Línea: ➤ Flecha pone punta al final
   // forma de la herramienta Rect: rectangulo o poligono regular (poly3, poly5...)
   var curShapeKind = 'rect';
@@ -5243,6 +5278,8 @@
   // el rombo de curvatura solo cabe en lados que miden más de dos asas
   function ladoConRombo(a, i, avr) {
     var n = a.pts.length, A = a.pts[i], B = a.pts[(i + 1) % n];
+    if (esGab(a)) return false;      // (D14) un gabinete no se curva
+    if (esTecho(a) && ladoDePuente(a.pts, i)) return false;      // (D15) el puente a un bloque del medio no es un lado
     return Math.hypot(B[0] - A[0], B[1] - A[1]) >= 2.2 * avr;
   }
   // recorte del pico para la esquina redondeada: hasta donde llega cada lado
@@ -5329,6 +5366,7 @@
   // PERIMETRO con los lados curvos (el arco mide mas que la cuerda)
   function perimDe(a) {
     var base = polyPerim(a.pts, !!a.open);
+    if (esTecho(a)) base = anillosTecho(a.pts).reduce(function (s, r) { return s + polyPerim(r, false); }, 0);      // (D15) sin el puente a un bloque del medio
     base += fileteDelta(a).perim;
     if (!a.bul) return base;
     var n = a.pts.length, segs = nLados(a);
@@ -5757,9 +5795,546 @@
       '<text x="' + c.x + '" y="' + (c.y + c.fs * 0.36) + '" font-size="' + c.fs + '"' + (numCual(a) === 'chico' ? ' font-weight="bold"' : '') + ' text-anchor="middle" fill="' + colorSeguro(a.numC || a.color) +
       '" stroke="none" style="pointer-events:none" font-family="Arial, sans-serif">' + esc(c.txt) + '</text>';
   }
+
+  /* ================== (D14, 26/12/2026) EL GABINETE CORRIDO ==================
+     Pedido: «gabinetes de los que van abajo, de medidas estándar, o que los dibujemos, o que cuando una dos formen la L». Es una polilínea abierta de
+     siempre (areas, open) con lineStyle 'gabBase' (24" de fondo) o 'gabAlto' (el de pared, 12", discontinuo). Sus puntos son la ESPALDA, la que va contra
+     la pared, y todo lo demás sale de ellos: por eso guarda, deshace, copia, estira, gira y se parte sin nada nuevo.
+     Campos de más, solo si no es lo de fábrica: gabF (fondo, en pulgadas) · gabL (−1: sale a la izquierda según se dibujó) · gabD (0: sin divisiones) ·
+     gabN (1: escribe B36) · gabT (1: granito).
+     NO CUENTA en ningún sitio: ni pies, ni piezas, ni al estimador.
+     La geometría está entera en gabGeom, sin tocar nada de fuera; la usan el dibujo, la vista previa, Propiedades, el toque y la prueba.
+     docs/D13-D15-MUEBLES-GABINETES-TECHOS.md · tools/prueba-gabinetes.js */
+  function esGab(a) { return !!a && !!a.open && !!(LINE_STYLES[a.lineStyle] || {}).gab && !a.circ && !a.ruta && !a.med && Array.isArray(a.pts); }
+  function gabFondo(a) { var f = numSeguro(a.gabF, 0); return f >= 6 && f <= 60 ? f : (LINE_STYLES[a.lineStyle] || {}).gab || 24; }
+  function gabLado(a) { return +a.gabL === -1 ? -1 : 1; }      // 1: a la derecha, según se dibuja (hacia abajo si va de izquierda a derecha)
+  /* EN QUÉ ANCHOS SE REPARTE un tramo: parejo, en múltiplos de 3" entre 9" y 36", los más anchos primero. `sobra`: lo que queda, menos de 3", va de relleno
+     al final. 99" = 33 + 33 + 33; 100", lo mismo y 1" de relleno. Con menos de 9" no cabe ninguno. (Las 6 centésimas son de lo que redondea un imán) */
+  function reparteGab(largo) {
+    var u = Math.floor((largo + 0.06) / 3), n = Math.ceil(u / 12), A = [], i;
+    if (!(u >= 3)) return { anchos: [], sobra: Math.max(0, largo || 0) };
+    for (i = 0; i < n; i++) A.push(3 * (Math.floor(u / n) + (i < u % n ? 1 : 0)));
+    return { anchos: A, sobra: Math.max(0, largo - u * 3) };
+  }
+  /* LA UNIÓN DE POLÍGONOS CONVEXOS, todos en el mismo sentido (R: [{ p: sus puntos, k: qué es cada lado, t: de qué tramo }]). El gabinete es la suma de la
+     banda de cada tramo y la cuña de cada esquina de afuera; su contorno son los lados que ningún otro tapa. Así no hay nudo posible, ni en una U angosta
+     donde los frentes se cruzan, ni en un tramo más corto que el fondo: se ve la figura entera.
+     gabLibres: los pedazos de la raya A-B que no tapa ningún polígono de R. k: el suyo · min: lo tapado que mida menos de esto no cuenta */
+  function gabLibres(A, B, R, k, min) {
+    var dx = B[0] - A[0], dy = B[1] - A[1], L = Math.hypot(dx, dy), H = [], out = [], x = 0; if (L < 1e-3) return out;
+    R.forEach(function (r, m) {
+      if (m === k) return;
+      var t0 = 0, t1 = 1, borde = 0, par = [];
+      function corta(a, b) { if (a <= 0 && b <= 0) t1 = -1; else if (a < 0) t0 = Math.max(t0, a / (a - b)); else if (b < 0) t1 = Math.min(t1, a / (a - b)); }
+      r.p.forEach(function (C, i) {
+        var D = r.p[(i + 1) % r.p.length], ex = D[0] - C[0], ey = D[1] - C[1], l = Math.hypot(ex, ey), a, b; if (l < 1e-6) return;
+        a = (ex * (A[1] - C[1]) - ey * (A[0] - C[0])) / l; b = (ex * (B[1] - C[1]) - ey * (B[0] - C[0])) / l;      // a cuánto quedan, hacia adentro
+        if (Math.abs(b - a) < 0.01 * L) par.push([a, b, ex * dx + ey * dy > 0 ? 1 : -1]); else corta(a, b);
+      });
+      // los lados que van casi paralelos, al final: si en lo que comparten van uno sobre otro (una esquina de 90.05°), es el mismo lado, y lo es visto desde los dos
+      par.forEach(function (q) { if (t1 > t0 && Math.max(Math.abs(q[0] + (q[1] - q[0]) * t0), Math.abs(q[0] + (q[1] - q[0]) * t1)) < 0.06) borde = q[2]; else corta(q[0], q[1]); });
+      // dos que comparten un lado: si están a la misma mano, se queda en uno; si están espalda con espalda, es una raya de adentro y no va en ninguno
+      if ((t1 - t0) * L > (min || 1e-3) && (borde <= 0 || m < k)) H.push([t0, t1]);
+    });
+    H.sort(function (p, q) { return p[0] - q[0]; }).forEach(function (h) { if ((h[0] - x) * L > 1e-3) out.push([x, h[0]]); x = Math.max(x, h[1]); });
+    if ((1 - x) * L > 1e-3) out.push([x, 1]);
+    return out.map(function (h) { return h.map(function (t) { return [A[0] + dx * t, A[1] + dy * t]; }); });
+  }
+  function gabPiezas(R) {
+    var out = [];
+    R.forEach(function (r, k) {
+      r.p.forEach(function (C, i) {
+        gabLibres(C, r.p[(i + 1) % r.p.length], R, k).forEach(function (z) { if (Math.hypot(z[1][0] - z[0][0], z[1][1] - z[0][1]) > 0.01) out.push({ a: z[0], b: z[1], k: r.k[i], t: r.t }); });
+      });
+    });
+    return out;
+  }
+  // los pedazos, uno detrás de otro: [{ p: puntos, cerrado }], sin los puntos que están en medio de una recta
+  function gabHila(Z) {
+    var L = Z.slice(), out = [], di = function (p, q) { return Math.hypot(p[0] - q[0], p[1] - q[1]); };
+    while (L.length) {
+      var i0 = 0, c, m, d0, cerrado = false, u;
+      L.some(function (z, i) { if (!L.some(function (q) { return q !== z && di(q.b, z.a) < 0.05; })) { i0 = i; return true; } return false; });      // el que no tiene otro delante
+      u = L.splice(i0, 1)[0]; c = [u.a, u.b];
+      for (;;) {
+        // el que empieza donde acaba este; o el primero, y cierra. (Hasta 1/4": dos lados casi en la misma raya se cortan muy al sesgo, y ahí la cuenta baila)
+        u = c[c.length - 1]; m = -1; d0 = 0.25;
+        L.forEach(function (q, i) { var d = di(q.a, u); if (d < d0) { d0 = d; m = i; } });
+        if (c.length > 3 && di(u, c[0]) < Math.min(d0 + 0.02, 0.25)) { c.pop(); cerrado = true; break; }
+        if (m < 0) break;
+        c.push(L.splice(m, 1)[0].b);
+      }
+      for (m = c.length - 1; m >= 0 && c.length > 2; m--) if ((cerrado || m > 0 && m < c.length - 1) && gabRecto(c[(m - 1 + c.length) % c.length], c[m], c[(m + 1) % c.length])) c.splice(m, 1);
+      out.push({ p: c, cerrado: cerrado });
+    }
+    return out;
+  }
+  // ¿q está en medio de la recta de p a r?
+  function gabRecto(p, q, r) {
+    var x = r[0] - p[0], y = r[1] - p[1], l = Math.hypot(x, y);
+    return l > 0.1 && Math.abs((q[0] - p[0]) * y - (q[1] - p[1]) * x) / l < 0.05 && (q[0] - p[0]) * (r[0] - q[0]) + (q[1] - p[1]) * (r[1] - q[1]) > 0;
+  }
+  function gabDentro(R, p, tol, salvo) {      // ¿el punto cae dentro de alguno? (tol: más adentro que eso) · salvo(r): esos no se miran
+    return R.some(function (r) {
+      return !(salvo && salvo(r)) && r.p.every(function (C, i) { var D = r.p[(i + 1) % r.p.length], ex = D[0] - C[0], ey = D[1] - C[1], l = Math.hypot(ex, ey); return l < 1e-6 || (ex * (p[1] - C[1]) - ey * (p[0] - C[0])) / l > tol; });
+    });
+  }
+  /* LA GEOMETRÍA, entera, de un gabinete `a` ({ pts, lineStyle, gabF, gabL }). null si no tiene dos puntos distintos. Da:
+       F, lado, largo (la espalda), anillo (da toda la vuelta) · tramos: [{ A, B, L, ini, fin (lo que se aparta para la esquina en cada punta), anchos, sobra }]
+       esquinas: [{ adentro, a, b (lo que ocupa a cada lado) }] · lazos: el contorno, uno o más polígonos cerrados · puertas: la raya de las puertas, a 1" del frente
+       divisiones: [[p, q]], de la espalda al frente · cuerpos: [{ x, y, w, ang }], cada gabinete · polis: las bandas y cuñas, para el toque · avisos: 'cruce', 'choca' */
+  // (guardada mientras no cambien los puntos, el fondo ni el lado: con 200 gabinetes, cada repintado tardaba 41 ms. El que la pide solo la lee)
+  var gabMemo = {}, gabMemoN = 0;
+  function gabGeom(a) {
+    var k = JSON.stringify([a.pts, gabFondo(a), gabLado(a)]);
+    if (!(k in gabMemo)) { if (++gabMemoN > 1500) { gabMemo = {}; gabMemoN = 1; } gabMemo[k] = gabCuenta(a); }
+    return gabMemo[k];
+  }
+  function gabCuenta(a) {
+    var F = gabFondo(a), s = gabLado(a), P = [], T = [], E = [], av = {}, div = [], cuerpos = [], anillo = false, R, H, n, i;
+    var di = function (p, q) { return Math.hypot(p[0] - q[0], p[1] - q[1]); };
+    (a.pts || []).forEach(function (q) { q = [numSeguro(q[0], 0), numSeguro(q[1], 0)]; if (!P.length || di(q, P[P.length - 1]) > 0.1) P.push(q); });
+    if (P.length > 3 && di(P[0], P[P.length - 1]) < 1) { anillo = true; P.pop(); }
+    for (i = P.length - 2; i > 0; i--) if (gabRecto(P[i - 1], P[i], P[i + 1])) P.splice(i, 1);
+    if (anillo && P.length > 2 && gabRecto(P[P.length - 2], P[P.length - 1], P[0])) P.pop();
+    if (anillo && P.length > 2 && gabRecto(P[P.length - 1], P[0], P[1])) P.shift();
+    n = P.length; if (n < 2) return null;
+    for (i = 0; i < (anillo ? n : n - 1); i++) {
+      var A = P[i], B = P[(i + 1) % n], L = di(A, B), ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L;
+      T.push({ i: i, A: A, B: B, L: L, ux: ux, uy: uy, nx: -uy * s, ny: ux * s, ini: 0, fin: 0, anchos: [], sobra: 0 });
+    }
+    // las esquinas: hacia adentro (la de un cuarto: los dos tramos se comen el mismo rincón) o hacia afuera (la de una columna). k: lo que el inglete le quita, o le pone, al frente
+    T.forEach(function (t, j) {
+      var q = T[j + 1] || (anillo ? T[0] : null), c, g; if (!q) return;
+      c = (t.ux * q.uy - t.uy * q.ux) * s; g = Math.atan2(Math.abs(c), t.ux * q.ux + t.uy * q.uy);
+      E.push({ t: t, q: q, adentro: c > 1e-9, giro: g, k: F * Math.tan(Math.min(g, 2.6) / 2), esquina: g > 0.52 });
+    });
+    function pt(t, x, y) { return [t.A[0] + t.ux * x + t.nx * y, t.A[1] + t.uy * x + t.ny * y]; }
+    function en(t, q) { var x = q[0] - t.A[0], y = q[1] - t.A[1]; return [x * t.ux + y * t.uy, x * t.nx + y * t.ny]; }      // [a lo largo, de fondo]
+    /* la banda del tramo t con fondo D: [desde, hasta, fondo al empezar, fondo al acabar, ¿cortada?]. Donde otro tramo de la espalda se le atraviesa delante
+       (otra pared), llega solo hasta ella: un gabinete no pasa al otro lado de una pared */
+    function franjas(t, D) {
+      var S = [], c = [0, t.L], out = [];
+      T.forEach(function (q) {
+        if (q === t) return;
+        var p = en(t, q.A), r = en(t, q.B);
+        if (Math.max(p[1], r[1]) < 1e-3 || Math.min(p[1], r[1]) > D - 1e-3 || Math.max(p[0], r[0]) < 1e-3 || Math.min(p[0], r[0]) > t.L - 1e-3 || Math.abs(p[0] - r[0]) < 1e-6) return;
+        // (la espalda que vuelve por donde vino, a 1/2" o menos, es la misma pared: una península con gabinetes a los dos lados)
+        if ([0, t.L].map(function (x) { x = Math.max(Math.min(p[0], r[0]), Math.min(Math.max(p[0], r[0]), x)); return p[1] + (r[1] - p[1]) * (x - p[0]) / (r[0] - p[0]); }).every(function (v) { return v <= 0.5; })) return;
+        S.push([p, r]); c.push(p[0], r[0]);
+        [0, D].forEach(function (y) { if ((p[1] - y) * (r[1] - y) < 0) c.push(p[0] + (r[0] - p[0]) * (y - p[1]) / (r[1] - p[1])); });
+      });
+      var y = function (g, x) { return g[0][1] + (g[1][1] - g[0][1]) * (x - g[0][0]) / (g[1][0] - g[0][0]); };
+      S.forEach(function (g, j) { S.slice(j + 1).forEach(function (h) { var m1 = (g[1][1] - g[0][1]) / (g[1][0] - g[0][0]), m2 = (h[1][1] - h[0][1]) / (h[1][0] - h[0][0]); if (Math.abs(m1 - m2) > 1e-9) c.push((h[0][1] - m2 * h[0][0] - g[0][1] + m1 * g[0][0]) / (m1 - m2)); }); });
+      c = c.filter(function (x) { return x >= 0 && x <= t.L; }).sort(function (p, q) { return p - q; });
+      c.forEach(function (x1, j) {
+        var x0 = c[j - 1], m = (x0 + x1) / 2, h = D, cual = null, an = out[out.length - 1]; if (!j || x1 - x0 < 1e-4) return;
+        S.forEach(function (g) { var v; if (m < Math.min(g[0][0], g[1][0]) || m > Math.max(g[0][0], g[1][0])) return; v = y(g, m); if (v > 1e-3 && v < h) { h = v; cual = g; } });
+        if (!cual && an && !an[4]) { an[1] = x1; return; }
+        out.push(cual ? [x0, x1, Math.max(0, Math.min(D, y(cual, x0))), Math.max(0, Math.min(D, y(cual, x1))), 1] : [x0, x1, D, D, 0]);
+      });
+      return out;
+    }
+    // todo el gabinete con fondo D, en polígonos
+    function region(D) {
+      var out = [];
+      function pon(p, k, t) {
+        var ar = 0, m = p.length, lon = 0; p.forEach(function (q, j) { var r = p[(j + 1) % m]; ar += q[0] * r[1] - r[0] * q[1]; lon = Math.max(lon, di(q, r)); });
+        if (Math.abs(ar) < 0.1 * lon + 0.01) return;      // una astilla (de una esquina de 90.05°): solo estorba
+        if (ar < 0) { p = p.slice().reverse(); k = k.map(function (z, j) { return k[(2 * m - 2 - j) % m]; }); }
+        out.push({ p: p, k: k, t: t });
+      }
+      T.forEach(function (t) { franjas(t, D).forEach(function (f) { pon([pt(t, f[0], 0), pt(t, f[1], 0), pt(t, f[1], f[3]), pt(t, f[0], f[2])], ['espalda', 'punta', f[4] ? 'tope' : 'frente', 'punta'], t.i); }); });
+      // la cuña de una esquina de afuera, a inglete; de más de 90°, con la punta cortada: si no, saldría una espina
+      E.forEach(function (e) {
+        if (e.adentro || e.giro < 1e-4) return;
+        var t = e.t, q = e.q, k = D * Math.min(1, Math.tan(e.giro / 2)), p = [pt(t, t.L, 0), pt(t, t.L, D), pt(t, t.L + k, D)]; if (!(k > 0)) k = D;
+        if (e.giro > Math.PI / 2 + 1e-6) pon(p.concat([pt(q, -k, D), pt(q, 0, D)]), ['raya', 'frente', 'frente', 'frente', 'raya'], -1); else pon(p.concat([pt(q, 0, D)]), ['raya', 'frente', 'frente', 'raya'], -1);
+      });
+      return out;
+    }
+    R = region(F);
+    H = gabHila(gabPiezas(R)).filter(function (h) { var l = h.p.reduce(function (v, q, j) { return j ? v + di(q, h.p[j - 1]) : 0; }, 0); if (!h.cerrado && l > 2) av.abierto = 1; return h.cerrado || l > 2; });      // (una migaja suelta de ese baile no es contorno)
+    // las puertas: el mismo frente, 1" más adentro, y solo donde el frente se ve
+    var pu = F > 4 ? gabPiezas(region(F - 1)).filter(function (z) { return z.k === 'frente'; }) : [], puertas = [];
+    pu.forEach(function (z) {
+      var l = di(z.a, z.b), ox = (z.b[1] - z.a[1]) / l, oy = (z.a[0] - z.b[0]) / l;
+      gabLibres([z.a[0] + ox, z.a[1] + oy], [z.b[0] + ox, z.b[1] + oy], R, -1, 4).forEach(function (q) { puertas.push({ a: [q[0][0] - ox, q[0][1] - oy], b: [q[1][0] - ox, q[1][1] - oy] }); });
+    });
+    // LAS DIVISIONES. La esquina de adentro se aparta entera (36" desde el rincón en uno de 24" de fondo: el mueble esquinero; justo el fondo si el tramo no da)
+    T.forEach(function (t) {
+      var fr = franjas(t, F), ea = E.filter(function (e) { return e.q === t; })[0], eb = E.filter(function (e) { return e.t === t; })[0], x0, x1, r, q, x, X = [], cruza = false;
+      var ap = function (e, mas) { return !e || !e.adentro ? 0 : !e.esquina ? e.k : Math.max(F, e.k) + mas; }, rincones = [ea, eb].some(function (e) { return e && e.adentro && e.esquina; });
+      var alto = function (v) { var f = fr.filter(function (g) { return v >= g[0] - 1e-6 && v <= g[1] + 1e-6; })[0]; return f ? f[2] + (f[3] - f[2]) * (v - f[0]) / (f[1] - f[0]) : 0; };
+      function mide(mas) { x0 = ap(ea, mas); x1 = ap(eb, mas); r = t.L - x0 - x1; }
+      mide(12); if (rincones && (r < -0.06 || r >= 3 && r < 8.94)) mide(0);
+      // ¿el frente de este tramo queda debajo del de otro que no es su vecino?
+      for (x = 3; x < t.L; x += 6) if (gabDentro(R, pt(t, x, F - 0.5), 0.01, function (z) { return z.t < 0 || z.t === t.i || E.some(function (e) { return e.t === t && e.q.i === z.t || e.q === t && e.t.i === z.t; }); })) av.cruce = 1;
+      if (r < -0.06) { t.ini = t.L * x0 / (x0 + x1); t.fin = t.L - t.ini; return; }      // no hay más que esquina
+      t.ini = x0; t.fin = x1; q = reparteGab(Math.max(0, r));
+      x = x0; q.anchos.forEach(function (w) {
+        [1, w / 2, w - 1].forEach(function (d) { if (alto(x + d) < F - 0.01) { cruza = true; av.choca = 1; } else if (gabDentro(R, pt(t, x + d, F - 0.5), 0.01, function (z) { return z.t === t.i; })) { cruza = true; av.cruce = 1; } });
+        x += w;
+      });
+      if (cruza) return;      // ahí no hay gabinete que valga: sin divisiones
+      t.anchos = q.anchos; t.sobra = q.sobra;
+      if (ea && (ea.k > 0.3 || !ea.adentro)) X.push(x0);
+      // (donde va su letra: en uno hondo, en la mitad de delante, o la tacha el frente del de pared que lleva encima)
+      x = x0; t.anchos.forEach(function (w) { var c = pt(t, x + w / 2, F > 15 ? F * 0.73 : F / 2); cuerpos.push({ x: c[0], y: c[1], w: w, ang: Math.atan2(t.uy, t.ux) * 180 / Math.PI }); x += w; X.push(x); });
+      if (eb) X.push(t.L - x1);
+      X.filter(function (v, j) { return (v > 0.3 || ea) && (v < t.L - 0.3 || eb) && !X.slice(0, j).some(function (w) { return Math.abs(w - v) < 0.3; }); }).forEach(function (v) { v = Math.min(v, t.L); if (alto(v) > 0.5) div.push([pt(t, v, 0), pt(t, v, alto(v))]); });
+    });
+    var lazos = H.map(function (h) { return h.p; }).filter(function (p) { return p.length > 2 && polyArea(p) > 0.5; }), xs = [], ys = [];
+    lazos.forEach(function (p) { p.forEach(function (q) { xs.push(q[0]); ys.push(q[1]); }); });
+    return { F: F, lado: s, anillo: anillo, largo: T.reduce(function (v, t) { return v + t.L; }, 0), tramos: T, lazos: lazos, polis: R, puertas: gabHila(puertas).map(function (h) { return h.cerrado ? h.p.concat([h.p[0]]) : h.p; }),
+      esquinas: E.filter(function (e) { return e.esquina; }).map(function (e) { return { adentro: e.adentro, a: e.adentro ? e.t.fin : F, b: e.adentro ? e.q.ini : F, V: e.t.B }; }),
+      divisiones: div, cuerpos: cuerpos, avisos: Object.keys(av), caja: xs.length ? [Math.min.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, xs), Math.max.apply(null, ys)] : null };
+  }
+  /* EL DIBUJO. El de abajo tapa lo que tiene debajo, con el color del papel (o granito encima). El de pared va en alto: discontinuo y sin tapar nada, y se
+     pinta después de los de abajo (enOrdenGab). Son polígonos y rayas sueltas, no un camino: así las esquinas salen exactas en el DXF.
+     op: { col, lw, rel (relleno), id, prev } */
+  function gabMarkup(a, op) {
+    var G = gabGeom(a), est = LINE_STYLES[a.lineStyle] || {}, n2 = function (v) { return +v.toFixed(3); }, ps = function (p) { return p.map(function (q) { return n2(q[0]) + ',' + n2(q[1]); }).join(' '); };
+    if (!G || !G.lazos.length) return '';
+    var id = op.id != null ? ' data-id="' + esc(op.id) + '"' : '', ray = est.dash ? ' stroke-dasharray="' + est.dash + '"' : '', fino = ' fill="none" stroke="' + op.col + '" stroke-width="' + n2(op.lw * 0.55) + '"' + ray, out = '', alto = est.gab === 12;
+    // de una vuelta entera salen dos contornos, uno dentro del otro. El relleno va en un solo camino, para que el centro quede libre; las rayas, cada una en su polígono: en el DXF un camino pierde las esquinas
+    var uno = G.lazos.length === 1, forma = function (mas) { return uno ? '<polygon points="' + ps(G.lazos[0]) + '"' + mas + '/>' : '<path fill-rule="evenodd" d="' + G.lazos.map(function (p) { return 'M' + ps(p).replace(/ /g, ' L') + ' Z'; }).join(' ') + '"' + mas + '/>'; };
+    var rell = op.rel || (alto ? 'none' : PAPEL), raya = '" stroke="' + op.col + '" stroke-width="' + n2(op.lw) + '" stroke-linejoin="round"' + ray;
+    if (uno) out += forma(id + ' fill="' + rell + raya);
+    else out += (rell === 'none' || +a.gabT === 1 && !op.rel ? '' : forma(' data-adorno="1" fill="' + rell + '" stroke="none"')) + G.lazos.map(function (p) { return '<polygon' + id + ' points="' + ps(p) + '" fill="none' + raya + '/>'; }).join('');
+    if (+a.gabT === 1 && !alto && !op.rel) out = forma(' data-adorno="1" fill="' + PAPEL + '" stroke="none"') + forma(' data-adorno="1" fill="url(#' + ensurePattern('countertop', 0) + ')" stroke="none"') + out.replace(' fill="' + PAPEL + '"', ' fill="none"');
+    G.puertas.forEach(function (p) { out += '<polyline' + id + ' points="' + ps(p) + '"' + fino + '/>'; });
+    if (+a.gabD !== 0 || a.gabD == null) {
+      G.divisiones.forEach(function (q) { out += '<line' + id + ' x1="' + n2(q[0][0]) + '" y1="' + n2(q[0][1]) + '" x2="' + n2(q[1][0]) + '" y2="' + n2(q[1][1]) + '"' + fino + '/>'; });
+      if (+a.gabN === 1 && !op.prev) G.cuerpos.forEach(function (c) {
+        var g = c.ang > 90.01 ? c.ang - 180 : c.ang < -89.99 ? c.ang + 180 : c.ang;
+        out += '<text x="0" y="0" transform="translate(' + n2(c.x) + ' ' + n2(c.y) + ') rotate(' + n2(g) + ')" font-size="' + n2(Math.min(6, G.F * 0.45)) + '" text-anchor="middle" dominant-baseline="central" fill="' + op.col + '" stroke="none" style="pointer-events:none" font-family="Arial, sans-serif">' + (alto ? 'W' : 'B') + c.w + '</text>';
+      });
+    }
+    return out;
+  }
+  function gabDibujo(a) {      // en el DXF van con los muebles (data-capa)
+    return '<g data-capa="A-FURN"' + opAttr(a) + '>' + gabMarkup(a, { col: colorSeguro(a.color), lw: numSeguro(a.lw, 0) || LINE_STYLES[a.lineStyle].lw, id: a.id }) + '</g>';
+  }
+  // mientras se traza: el gabinete como va a quedar, hacia el lado que va a salir. (De uno de Mi cofre, con su fondo y sus divisiones)
+  function gabPrevia(pts) { var e = {}; estampaCofre('area', e); return gabMarkup({ open: true, pts: pts, lineStyle: gabTraza, gabL: ladoGab(pts), gabF: e.gabF, gabD: e.gabD }, { col: '#0b84ff', lw: 1.2, rel: 'rgba(11,132,255,.12)', prev: 1 }); }
+  /* EN QUÉ ORDEN SE PINTAN. Solo cambia si hay gabinetes: lo eléctrico que se dibujó antes que uno (un homerun, una ruta) va encima, que su relleno lo tapaba;
+     los de pared, al final; y el piso que se dibuja después (`piso`: loseta, madera, alfombra…), debajo, que las rayas cruzaban los gabinetes. El que está
+     entero sobre un gabinete (a 3" de él o menos) es una encimera de loseta: se queda encima. Lo demás, como está guardado */
+  function enOrdenGab(L) {
+    if (!L.some(esGab)) return L;
+    var u = -1, pr = -1, out = [], pend = [], altos = [], alto = function (a) { return LINE_STYLES[a.lineStyle].gab === 12; }, bajos = [];
+    L.forEach(function (a, i) { if (esGab(a) && !alto(a)) { u = i; if (pr < 0) pr = i; } });
+    if (pr >= 0) bajos = L.filter(function (a, i) {
+      return i > pr && !a.open && (AREA_PATTERNS[a.pattern] || {}).piso && !L.some(function (g) { var G = esGab(g) && !alto(g) ? gabGeom(g) : null; return G && a.pts.every(function (p) { return gabDentro(G.polis, p, -3); }); });
+    });
+    L.forEach(function (a, i) {
+      if (i === pr) out = out.concat(bajos);
+      if (bajos.indexOf(a) >= 0) return;
+      if (esGab(a) && alto(a)) altos.push(a); else if (i < u && a.open && !esGab(a) && claseArq(a) !== 'casa') pend.push(a); else out.push(a);
+      if (i === u) out = out.concat(pend);
+    });
+    return out.concat(altos);
+  }
+  // los puntos que se ven de una pieza con puntos: los suyos; de un gabinete, también su contorno (la espalda sola no dice dónde está)
+  function puntosVista(e) { var G = esGab(e) ? gabGeom(e) : null; return G ? [].concat.apply(e.pts, G.lazos) : e.pts; }
+  // el toque: { d: 0 si cae dentro; si no, a cuánto de su orilla · area }
+  function tocaGab(p, e) {
+    var G = gabGeom(e), d = 1e9; if (!G) return { d: e.pts.length ? Math.hypot(p[0] - e.pts[0][0], p[1] - e.pts[0][1]) : d, area: 1 };
+    if (gabDentro(G.polis, p, -1e-6)) d = 0;
+    else G.lazos.forEach(function (l) { l.forEach(function (q, i) { var r = l[(i + 1) % l.length]; d = Math.min(d, distToSeg(p[0], p[1], q[0], q[1], r[0], r[1]).d); }); });
+    return { d: d, area: G.lazos.reduce(function (s, l) { return s + polyArea(l); }, 0) };
+  }
+  /* DE QUÉ LADO SALE: hacia el cuarto. Con la espalda pegada a una pared (a 6" o menos de su cara), al otro lado de ella; mandan las paredes con más largo en
+     común, y las más pegadas. Sin pared, o calcada justo sobre el eje, a la derecha según se dibuja. Devuelve 1 o −1 */
+  function ladoGab(pts) {
+    var v = 0;
+    pts.forEach(function (B, i) {
+      var A = pts[i - 1], L = A ? Math.hypot(B[0] - A[0], B[1] - A[1]) : 0; if (L < 1) return;
+      var ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L, en = function (x, y) { return [(x - A[0]) * ux + (y - A[1]) * uy, -(x - A[0]) * uy + (y - A[1]) * ux]; };      // [a lo largo, a la derecha]
+      state.walls.forEach(function (w) {
+        var p = en(w.x1, w.y1), q = en(w.x2, w.y2), l = Math.hypot(q[0] - p[0], q[1] - p[1]), a = Math.max(0, Math.min(p[0], q[0])), b = Math.min(L, Math.max(p[0], q[0])), d, cara;
+        if (l < 1 || Math.abs(q[1] - p[1]) / l > 0.17 || b - a < Math.min(6, L / 2)) return;
+        d = p[1] + (q[1] - p[1]) * ((a + b) / 2 - p[0]) / (q[0] - p[0]); cara = Math.max(0, Math.abs(d) - (w.t || 0) / 2);
+        if (cara <= 6 && Math.abs(d) >= 0.5) v += (d > 0 ? -1 : 1) * (b - a) / (1 + cara);
+      });
+    });
+    return v < -1e-6 ? -1 : 1;
+  }
+
+  /* LOS IMANES, trazando un gabinete o llevando una punta suya: la CARA de la pared y el rincón entre dos caras. El eje de la pared, que es el que llama con
+     las demás herramientas, dejaba la espalda metida dentro de ella. La cara de una forrada es la del forro. */
+  function carasGab(w) {
+    var g = wallGeom(w), h = (w.t || 0) / 2, dry = (WALL_TYPES[w.type] || {}).dry ? w.drySide || 1 : 0;
+    return { w: w, g: g, off: [h + (dry === 1 ? 1.5 : 0), -h - (dry === -1 ? 1.5 : 0)] };
+  }
+  function esquinasGab(p, r) {      // los rincones a menos de r del punto: donde se cortan dos caras
+    var C = state.walls.filter(function (w) { return distToSeg(p[0], p[1], w.x1, w.y1, w.x2, w.y2).d < r + (w.t || 0) / 2 + 4; }).slice(0, 14).map(carasGab), out = [];
+    C.forEach(function (a, i) {
+      C.slice(i + 1).forEach(function (b) {
+        var cr = a.g.ux * b.g.uy - a.g.uy * b.g.ux; if (Math.abs(cr) < 0.2) return;
+        a.off.forEach(function (oa) { b.off.forEach(function (ob) {
+          var ax = a.w.x1 + a.g.nx * oa, ay = a.w.y1 + a.g.ny * oa, bx = b.w.x1 + b.g.nx * ob, by = b.w.y1 + b.g.ny * ob, s = ((bx - ax) * b.g.uy - (by - ay) * b.g.ux) / cr, t = ((bx - ax) * a.g.uy - (by - ay) * a.g.ux) / cr;
+          if (s > -b.w.t - 2 && s < a.g.len + b.w.t + 2 && t > -a.w.t - 2 && t < b.g.len + a.w.t + 2) out.push([Math.round((ax + a.g.ux * s) * 64) / 64, Math.round((ay + a.g.uy * s) * 64) / 64]);
+        }); });
+      });
+    });
+    return out;
+  }
+  /* A CUÁNTO LLAMAN, en pulgadas; con el dedo, que tapa lo que toca, más lejos. cara: la de una pared · esq: el rincón, o la punta de otro gabinete · recto: un
+     tramo que ya va por una pared y acaba a esto de ella, se endereza · pulso: lo que se suele fallar */
+  function alcanceGab() { var z = view.z || 1; return punteroDedo ? { cara: 14 / z, esq: 16 / z, recto: 20 / z, pulso: 5 / z } : { cara: 6 / z, esq: 9 / z, recto: 16 / z, pulso: 2.5 / z }; }
+  function snapGab(p, salvo) {      // el punto pegado a lo que llama, o null. `salvo`: el gabinete que se está estirando
+    var R = alcanceGab(), m = null, pon = function (q, r) { var d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (d < r && (!m || d < m.d)) m = { d: d, q: q }; };
+    state.areas.forEach(function (o) { if (o !== salvo && esGab(o) && o.pts.length) { pon(o.pts[0], R.esq); pon(o.pts[o.pts.length - 1], R.esq); } });
+    esquinasGab(p, R.esq + 2).forEach(function (q) { pon(q, R.esq + 2); });
+    if (m) return [m.q[0], m.q[1]];
+    state.walls.forEach(function (w) {
+      var c = carasGab(w), g = c.g, x = (p[0] - w.x1) * g.ux + (p[1] - w.y1) * g.uy, y = (p[0] - w.x1) * g.nx + (p[1] - w.y1) * g.ny, tol = R.cara; if (g.len < 1 || x < -tol || x > g.len + tol) return;
+      c.off.forEach(function (o) { var d = Math.abs(y - o); if ((d < tol || y < c.off[0] && y > c.off[1]) && (!m || d < m.d)) m = { d: d, w: w, g: g, x: x, o: o }; });      // tocando la pared por dentro, su cara más cercana
+    });
+    if (!m) return null;
+    var gs = 1 / (state.precision || 4), k = Math.max(0, Math.min(m.g.len, Math.round(m.x / gs) * gs));
+    return [Math.round((m.w.x1 + m.g.ux * k + m.g.nx * m.o) * 64) / 64, Math.round((m.w.y1 + m.g.uy * k + m.g.ny * m.o) * 64) / 64];
+  }
+  /* LA ESPALDA, DERECHA Y TODA DEL MISMO LADO DE LAS PAREDES. Una pared de 4 1/2" a 100 % son 4 px: con el pulso de siempre, un punto caía en la cara de dentro y
+     el siguiente en la de fuera, y el gabinete salía torcido, metido en la pared o por fuera de la casa. El lado no se escoge punto por punto: los tramos que
+     van a lo largo de una pared van todos a la misma mano, que es hacia donde sale el gabinete. De las dos manos, la que queda más cerca de donde se tocó; y
+     si no está claro, la del cuarto. Con eso los rincones salen de cruzar las caras, y el tramo queda derecho.
+     T: [{ c: donde se tocó, s: donde lo dejó su imán, fijo: ese no se mueve }]. Devuelve los puntos */
+  function alineaGab(T) {
+    var R = alcanceGab(), out = T.map(function (q) { return [q.s[0], q.s[1]]; }), S = [], gira = 0, mejor = null, i;
+    for (i = 1; i < T.length; i++) S.push(paredGab(T[i - 1], T[i], R));
+    if (!S.some(Boolean)) return out;
+    var cruz = function (a, b) { return a.g.ux * b.g.uy - a.g.uy * b.g.ux; };
+    S.forEach(function (t, i) { var a = S[i - 1], c = t && a ? cruz(a, t) * a.va * t.va : 0; if (Math.abs(c) >= 0.2) gira += c > 0 ? 1 : -1; });
+    [1, -1].forEach(function (lado) {
+      var v = gira * lado > 0 ? -3 : 0, hay = 0;      // una L casi siempre va por dentro del rincón
+      S.forEach(function (t, i) {
+        if (!t) return;
+        var o = caraGab(t, lado);
+        [T[i], T[i + 1]].forEach(function (q, k) { var y = (k ? t.yb : t.ya) - o; v += q.fijo ? Math.abs(y) > 0.3 ? 1e6 : 0 : y * y / (2 * R.pulso * R.pulso); });
+        hay += cuartoGab(t, lado) - cuartoGab(t, -lado);
+      });
+      if (hay > 0) v -= 2;
+      if (!mejor || v < mejor.v) mejor = { v: v, lado: lado };
+    });
+    if (mejor.v > 1e5) return out;
+    var pto = function (t, k) { var o = caraGab(t, mejor.lado); return [Math.round((t.w.x1 + t.g.nx * o + t.g.ux * k) * 64) / 64, Math.round((t.w.y1 + t.g.ny * o + t.g.uy * k) * 64) / 64]; };
+    T.forEach(function (q, i) {
+      var a = S[i - 1], b = S[i], t = a || b, en, k; if (q.fijo || !t) return;
+      en = enPared(t, q.s);
+      if (a && b && Math.abs(cruz(a, b)) >= 0.2) {      // el rincón: donde se cortan las dos caras
+        var A = pto(a, 0), B = pto(b, 0); k = ((B[0] - A[0]) * b.g.uy - (B[1] - A[1]) * b.g.ux) / cruz(a, b); out[i] = pto(a, k); return;
+      }
+      k = a && b ? null : rinconGab(t, mejor.lado, enPared(t, q.c)[0], b ? b.xb : a.xa, R.esq + 2);
+      if (Math.abs(en[1] - caraGab(t, mejor.lado)) < 0.02 && (k == null || puntaDeGab(q.s))) return;      // ya está en su sitio
+      out[i] = pto(t, k == null ? en[0] : k);
+    });
+    return out;
+  }
+  function enPared(t, q) { var x = q[0] - t.w.x1, y = q[1] - t.w.y1; return [x * t.g.ux + y * t.g.uy, x * t.g.nx + y * t.g.ny]; }      // [a lo largo de la pared, a cuánto de su eje]
+  function caraGab(t, lado) { return t.off[lado * t.va > 0 ? 0 : 1]; }      // la cara de donde sale el gabinete, si sale a esa mano
+  function puntaDeGab(q) { return state.areas.some(function (o) { return esGab(o) && [o.pts[0], o.pts[o.pts.length - 1]].some(function (r) { return r && Math.hypot(r[0] - q[0], r[1] - q[1]) < 0.05; }); }); }
+  /* ¿a lo largo de qué pared va el tramo de A a B? Las dos puntas cerca de la misma, o de dos que siguen en la misma raya; o una sola, y la otra casi. null si de
+     ninguna, o si cada punta se tocó en una pared distinta. { w, g, off, va: 1 o −1 (hacia dónde la recorre), xa, ya, xb, yb } */
+  function paredGab(A, B, R) {
+    var pa = A.fijo ? A.s : A.c, pb = B.fijo ? B.s : B.c, L = [], de = function (a, b) { return a.d - b.d; }, dos, a, b, r;
+    state.walls.forEach(function (w) {
+      var t = carasGab(w), p = enPared(t, pa), q = enPared(t, pb), dx = Math.abs(q[0] - p[0]), n = t.g.len, m = R.cara + (w.t || 0), f = function (y) { return Math.max(0, y - t.off[0], t.off[1] - y); };
+      if (n < 1 || dx < 3 || Math.abs(q[1] - p[1]) > dx * 0.6 || Math.min(n, Math.max(p[0], q[0])) - Math.max(0, Math.min(p[0], q[0])) < Math.min(6, dx / 2)) return;
+      t.xa = p[0]; t.ya = p[1]; t.xb = q[0]; t.yb = q[1]; t.va = q[0] > p[0] ? 1 : -1; t.fa = f(p[1]); t.fb = f(q[1]);
+      t.a = t.fa <= R.cara && p[0] > -m && p[0] < n + m; t.b = t.fb <= R.cara && q[0] > -m && q[0] < n + m;
+      if (t.a || t.b) L.push(t);
+    });
+    dos = L.filter(function (t) { t.d = t.fa + t.fb + (Math.abs(t.ya) + Math.abs(t.yb)) * 0.01; return t.a && t.b; }).sort(de)[0];
+    if (dos) r = dos;
+    else {
+      a = L.filter(function (t) { t.d = t.fa + Math.abs(t.ya) * 0.01; return t.a; }).sort(de)[0]; b = L.filter(function (t) { t.d = t.fb + Math.abs(t.yb) * 0.01; return t.b; }).sort(de)[0];
+      if (a && b) { var u = enPared(a, [b.w.x1, b.w.y1])[1], v = a.g.nx * b.g.nx + a.g.ny * b.g.ny, C = b.off.map(function (o) { return u + v * o; }); if (Math.abs(v) > 0.9998 && Math.abs(Math.max(C[0], C[1]) - a.off[0]) < 0.3 && Math.abs(Math.min(C[0], C[1]) - a.off[1]) < 0.3) r = a; }
+      else r = a && a.fb <= R.recto ? a : b && b.fa <= R.recto ? b : null;
+    }
+    // un punto que ya estaba puesto lejos de las dos caras: esa espalda no va contra esta pared
+    if (r && [[A, r.ya], [B, r.yb]].some(function (q) { return q[0].fijo && Math.abs(q[1] - r.off[0]) > 0.3 && Math.abs(q[1] - r.off[1]) > 0.3; })) r = null;
+    return r || null;
+  }
+  // ¿hay más casa a esa mano? 1 si desde la mitad del tramo se ve otra pared, a no más de 60 ft
+  function cuartoGab(t, lado) {
+    var o = caraGab(t, lado), s = lado * t.va > 0 ? 1 : -1, m = (t.xa + t.xb) / 2, x = t.w.x1 + t.g.ux * m + t.g.nx * o, y = t.w.y1 + t.g.uy * m + t.g.ny * o;
+    return state.walls.some(function (w) { var r = w === t.w ? null : cruceRectas(x, y, x + t.g.nx * s * 720, y + t.g.ny * s * 720, w.x1, w.y1, w.x2, w.y2); return !!r && r.t > 0.002 && r.t <= 1 && r.u >= 0 && r.u <= 1; }) ? 1 : 0;
+  }
+  /* LA PUNTA QUE LLEGA A UNA ESQUINA. x: a cuánto se tocó a lo largo de la pared · otro: dónde acaba la otra punta. Si la pared que se atraviesa sale hacia el
+     lado del gabinete, hasta su cara de acá; si es la esquina de fuera de la casa, hasta la de allá, a ras. Da a cuánto a lo largo, o null */
+  function rinconGab(t, lado, x, otro, r) {
+    var o = caraGab(t, lado), s = lado * t.va > 0 ? 1 : -1, ax = t.w.x1 + t.g.nx * o, ay = t.w.y1 + t.g.ny * o, m = null;
+    state.walls.forEach(function (w) {
+      var c = w === t.w ? null : carasGab(w), g = c && c.g, cr = c ? t.g.ux * g.uy - t.g.uy * g.ux : 0, K, med, d, sale, fin; if (Math.abs(cr) < 0.2) return;
+      K = c.off.map(function (q) { var bx = w.x1 + g.nx * q - ax, by = w.y1 + g.ny * q - ay, l = (bx * t.g.uy - by * t.g.ux) / cr; return l > -(t.w.t || 0) - 2 && l < g.len + (t.w.t || 0) + 2 ? (bx * g.uy - by * g.ux) / cr : null; });
+      if (K[0] == null || K[1] == null) return;
+      med = (K[0] + K[1]) / 2; fin = otro > med ? -1 : 1;      // hacia dónde acaba
+      sale = Math.max(((w.x1 - ax) * t.g.nx + (w.y1 - ay) * t.g.ny) * s, ((w.x2 - ax) * t.g.nx + (w.y2 - ay) * t.g.ny) * s) > 6;
+      d = Math.min(Math.abs(K[0] - x), Math.abs(K[1] - x)); if (d > r) return; if (!sale) d += r;      // (la que se atraviesa manda sobre la que solo llega por detrás)
+      if (m && m.d <= d) return;
+      if (!sale) {      // (si la pared del gabinete sigue de largo, ahí no hay esquina)
+        var px = t.w.x1 + t.g.ux * (med + fin * ((w.t || 0) + 12)), py = t.w.y1 + t.g.uy * (med + fin * ((w.t || 0) + 12));
+        if (state.walls.some(function (q) { return q !== w && distToSeg(px, py, q.x1, q.y1, q.x2, q.y2).d < 1.5; })) return;
+      }
+      m = { d: d, k: (sale ? -fin : fin) > 0 ? Math.max(K[0], K[1]) : Math.min(K[0], K[1]) };
+    });
+    return m ? m.k : null;
+  }
+  // EL TRAZO A MEDIAS. drawing.tocado guarda dónde se tocó cada punto; drawing.pts, dónde queda, que se vuelve a mirar con cada uno que se pone
+  function puntoGab(crudo, p, np, ev) {      // con Shift, con Alt, sin imanes o con el largo tecleado (sin `crudo`), el punto es ese y no se mueve
+    if (!crudo || !imanesOn || ev && (ev.shiftKey || ev.altKey)) return { c: np, s: np, fijo: 1 };
+    return { c: wantOrtho(ev) ? p : crudo, s: snapGab(p) || np };
+  }
+  function tocadoGab(q) {
+    var P = drawing.pts, T = (drawing.tocado || []).slice(0, P.length);
+    while (T.length < P.length) T.push({ c: P[T.length], s: P[T.length], fijo: 1 });
+    return q ? T.concat([q]) : T;
+  }
+  function alineaTrazo() { if (gabTraza && drawing && drawing.mode === 'areachain') { drawing.tocado = tocadoGab(); drawing.pts = alineaGab(drawing.tocado); } }
+  /* SOLTADO ENTERO a 3" o menos de la cara de una pared, se pega a ella (y a las dos, en un rincón). `e`: ya movido */
+  function pegaGab(e) {
+    var L = [], s = gabLado(e), dx, dy;
+    e.pts.forEach(function (B, i) {
+      var A = e.pts[i - 1]; if (!A || Math.hypot(B[0] - A[0], B[1] - A[1]) < 1) return;
+      state.walls.forEach(function (w) {
+        var t = carasGab(w), p = enPared(t, A), q = enPared(t, B), l = Math.abs(q[0] - p[0]), d; if (t.g.len < 1 || Math.abs(q[1] - p[1]) > l * 0.02 || Math.min(t.g.len, Math.max(p[0], q[0])) - Math.max(0, Math.min(p[0], q[0])) < Math.min(6, l / 2)) return;
+        t.va = q[0] > p[0] ? 1 : -1; d = caraGab(t, s) - (p[1] + q[1]) / 2; if (Math.abs(d) <= 3) L.push({ d: d, nx: t.g.nx, ny: t.g.ny });
+      });
+    });
+    var a = L.sort(function (p, q) { return Math.abs(p.d) - Math.abs(q.d); })[0], b = a && L.filter(function (q) { return Math.abs(a.nx * q.ny - a.ny * q.nx) > 0.2; })[0], cr; if (!a) return;
+    if (b) { cr = a.nx * b.ny - a.ny * b.nx; dx = (a.d * b.ny - b.d * a.ny) / cr; dy = (a.nx * b.d - b.nx * a.d) / cr; } else { dx = a.nx * a.d; dy = a.ny * a.d; }
+    if (Math.hypot(dx, dy) < 0.01 || Math.hypot(dx, dy) > 6) return;
+    e.pts = e.pts.map(function (q) { return [Math.round((q[0] + dx) * 64) / 64, Math.round((q[1] + dy) * 64) / 64]; });
+  }
+
+  // SE EMPIEZA (la tarjeta de la paleta, Línea ▾, Mi cofre): se traza como cualquier polilínea, una vez. Línea se queda con lo que tenía
+  function empiezaGab(k) {
+    setTool('pline'); gabTraza = k; pintaOpciones(tool); enciendeCapa('areas', 'Áreas');
+    setHint((LINE_STYLES[k].gab === 12 ? 'GABINETE DE PARED CORRIDO' : 'GABINETE CORRIDO') + ': marca la espalda, contra la pared: donde empieza y cada esquina · doble clic o Enter termina · al doblar hace la L');
+  }
+  function ponGab(pts) {
+    var k = gabTraza, e = { id: uid(), pts: pts, pattern: 'none', rot: 0, open: true, lineStyle: k }, G;
+    pushUndo(); estampaCofre('area', e); e.lineStyle = k; delete e.gabL; if (ladoGab(pts) < 0) e.gabL = -1;
+    state.areas.push(e); sel = { kind: 'area', id: e.id }; selGroup = null;
+    setTool('select'); refresh();
+    if (uneGab(e.id)) return;
+    // (lo que hay que hacer si salió mal va delante: en el iPad la barra se corta a las 57 letras, y la lista está también en Propiedades)
+    G = gabGeom(e); setHint('✔ Puesto · ¿al revés? «Voltear» en Propiedades · Gabinete ' + (LINE_STYLES[k].gab === 12 ? 'de pared' : 'corrido') + ' de ' + fmtFtIn(G ? G.largo : 0) + (G && gabTexto(G) ? ': ' + gabTexto(G) : ''));
+  }
+  /* DOS GABINETES QUE SE ENCUENTRAN SON UNO. Al terminar de dibujar uno, o al soltarlo después de moverlo o estirarlo: si una punta suya y una de otro del mismo
+     tipo y fondo se encuentran en esquina (las espaldas se cortan a no más del fondo + 6" de las dos puntas), o siguen en la misma raya, punta con punta.
+     Los dos tienen que salir hacia el mismo lado; si no está claro, no se unen. Si una espalda PASA de largo del corte más de 6", no es una esquina: es una
+     península que sale de en medio, y unirlos la recortaría. Tampoco si en lo que se añade hay una pared o una puerta, ni si a los dos les falta más del
+     fondo para llegar a la esquina: ahí va otra cosa (la nevera). Ni si el que se acaba de poner trae su propio color o su granito, que se perderían.
+     juntaGab: cómo quedaría `o` con `e`, o null */
+  function pintaGab(e) { return colorSeguro(e.color) + (+e.gabT === 1 ? ' granito' : ''); }
+  // ¿hay una pared atravesada entre p y q?
+  function paredEntre(p, q) { return state.walls.some(function (w) { var r = cruceRectas(p[0], p[1], q[0], q[1], w.x1, w.y1, w.x2, w.y2); return !!r && r.t > 0.001 && r.t < 0.999 && r.u > -0.001 && r.u < 1.001; }); }
+  // ¿y una puerta en la pared en que se apoyan? (una ventana no estorba)
+  function puertaEntre(p, q) {
+    return state.openings.some(function (o) {
+      var w = o.type === 'window' ? null : state.walls.filter(function (x) { return x.id === o.wallId; })[0], a, b, k; if (!w) return false;
+      k = { w: w, g: wallGeom(w) }; a = enPared(k, p); b = enPared(k, q); if (Math.max(Math.abs(a[1]), Math.abs(b[1])) > (w.t || 0) / 2 + 6) return false;
+      return Math.min(Math.max(a[0], b[0]), o.pos + o.w / 2) - Math.max(Math.min(a[0], b[0]), o.pos - o.w / 2) > 3;
+    });
+  }
+  function juntaGab(o, e) {
+    var F = gabFondo(o), m = null; if (!esGab(o) || !esGab(e) || o.lineStyle !== e.lineStyle || Math.abs(F - gabFondo(e)) > 0.26 || o.plano !== e.plano || pintaGab(e) !== pintaGab({}) && pintaGab(e) !== pintaGab(o)) return null;
+    var limpia = function (q) { return q.pts.filter(function (p, i) { return !i || Math.hypot(p[0] - q.pts[i - 1][0], p[1] - q.pts[i - 1][1]) > 0.1; }); }, PO = limpia(o), PE = limpia(e); if (PO.length < 2 || PE.length < 2) return null;
+    [0, 1].forEach(function (vo) { [0, 1].forEach(function (ve) {
+      if (gabLado(o) * (vo ? -1 : 1) !== gabLado(e) * (ve ? -1 : 1)) return;
+      var P = vo ? PO.slice().reverse() : PO, Q = ve ? PE.slice().reverse() : PE, a = P[P.length - 2], b = P[P.length - 1], c = Q[0], d = Q[1], l1 = Math.hypot(b[0] - a[0], b[1] - a[1]), l2 = Math.hypot(d[0] - c[0], d[1] - c[1]);
+      var ux = (b[0] - a[0]) / l1, uy = (b[1] - a[1]) / l1, vx = (d[0] - c[0]) / l2, vy = (d[1] - c[1]) / l2, cr = ux * vy - uy * vx, giro = Math.atan2(Math.abs(cr), ux * vx + uy * vy), x, y, X, v;
+      // hacia dónde sale cada uno, 1": lo que se atraviese se mira un poco por delante de la espalda, que detrás está la pared de siempre
+      var sG = gabLado(o) * (vo ? -1 : 1), n1 = [-uy * sG, ux * sG], n2 = [-vy * sG, vx * sG], va = function (q) { return [].slice.call(arguments, 1).reduce(function (r, k) { return [r[0] + k[0], r[1] + k[1]]; }, q); };
+      if (giro < 0.035) {
+        x = (c[0] - b[0]) * ux + (c[1] - b[1]) * uy; y = Math.abs((c[1] - b[1]) * ux - (c[0] - b[0]) * uy); if (Math.abs(x) > 3 || y > 1 || paredEntre(va(b, n1), va(c, n2))) return;
+        X = [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2]; v = Math.abs(x) + y; if (gabRecto(a, X, d)) X = null;
+      } else {
+        if (giro < 0.52 || giro > 2.62) return;
+        x = ((c[0] - b[0]) * vy - (c[1] - b[1]) * vx) / cr;       // lo que le falta a la espalda de o para llegar al corte (menos: lo que se pasó)
+        y = ((b[0] - c[0]) * uy - (b[1] - c[1]) * ux) / cr;       // y a la de e
+        if (x < -6 || y < -6 || x > F + 6 || y > F + 6 || x > F + 0.5 && y > F + 0.5 || l1 + x < 3 || l2 + y < 3) return;
+        X = [+(b[0] + ux * x).toFixed(3), +(b[1] + uy * x).toFixed(3)]; v = Math.abs(x) + Math.abs(y);
+        var dentroG = cr * sG > 0, falta = dentroG ? 1.5 : 0;      // (en un rincón, la otra pared está en X: se mira hasta un poco antes)
+        if (x > 2 && paredEntre(va(b, n1), va(X, n1, [-ux * falta, -uy * falta])) || y > 2 && paredEntre(va(c, n2), va(X, n2, [vx * falta, vy * falta])) || dentroG && paredEntre(va(b, n1, n2), va(c, n1, n2))) return;
+        if (x > 3 && puertaEntre(b, X) || y > 3 && puertaEntre(X, c)) return;
+      }
+      if (!m || v < m.v) m = { v: v, recta: giro < 0.035, pts: P.slice(0, -1).concat(X ? [X] : [], Q.slice(1)).map(function (q) { return [q[0], q[1]]; }), lado: gabLado(o) * (vo ? -1 : 1), vo: vo };
+    }); });
+    if (m && m.vo) { m.pts.reverse(); m.lado = -m.lado; }      // sigue recorrido como estaba `o`: el relleno no le cambia de punta
+    return m;
+  }
+  function uneGab(id) {      // devuelve si unió. Ctrl+Z los separa y deja los dos donde estaban
+    var e = entityOf({ kind: 'area', id: id }), n = 0, recta = true, tomo = false, J, o; if (!esGab(e) || !layerVisible.areas) return false;
+    for (;;) {
+      J = null; state.areas.forEach(function (q) { var j = q !== e && juntaGab(q, e); if (j && (!J || j.v < J.v)) { J = j; o = q; } });
+      if (!J) break;
+      if (!n++) pushUndo();
+      tomo = tomo || pintaGab(o) !== pintaGab(e); if (+e.gabN === 1) o.gabN = 1;      // (las letras las conserva si las llevaba cualquiera)
+      recta = recta && J.recta; o.pts = J.pts; if (J.lado < 0) o.gabL = -1; else delete o.gabL; delete o.bul; ponTirada([o], '');
+      state.areas = state.areas.filter(function (q) { return q !== e; }); e = o;
+    }
+    if (!n) return false;
+    sel = { kind: 'area', id: e.id }; selGroup = null; refresh(); renderSel();
+    var G = gabGeom(e), c = G ? G.esquinas.length : 0, t = recta ? 'Los gabinetes quedaron en uno solo' : 'Los gabinetes se unieron' + (c === 1 ? ' en L' : c === 2 ? ' en U' : '');
+    setHint('✔ ' + t + ' · Ctrl+Z los separa'); if (!drawing) ponAviso({ cls: 'bien', t: t, s: (tomo ? 'con el color y el relleno del que ya estaba · ' : '') + (G ? gabTexto(G) : ''), b: ['deshaz', 'Separarlos'], dura: 9000 });
+    return true;
+  }
+  // lo que salió, dicho: «2 de 33", 1 de 30", esquina 36×36, 1" de relleno»
+  function gabPulg(v) { var q = Math.round(v * 4) / 4, e = Math.floor(q); return (e || q === e ? e : '') + { 0: '', 0.25: '¼', 0.5: '½', 0.75: '¾' }[q - e]; }
+  function gabTexto(G) {
+    var W = {}, Q = {}, orden = [], sobra = 0, out = [];
+    G.tramos.forEach(function (t) { t.anchos.forEach(function (w) { W[w] = (W[w] || 0) + 1; }); if (t.anchos.length || t.ini + t.fin > 0) sobra += t.sobra; });
+    out = Object.keys(W).sort(function (p, q) { return q - p; }).map(function (w) { return W[w] + ' de ' + w + '"'; });
+    G.esquinas.forEach(function (e) { var k = (e.adentro ? '' : ' de afuera') + ' ' + gabPulg(Math.max(e.a, e.b)) + '×' + gabPulg(Math.min(e.a, e.b)); if (!Q[k]) orden.push(k); Q[k] = (Q[k] || 0) + 1; });
+    orden.forEach(function (k) { out.push((Q[k] > 1 ? Q[k] + ' esquinas' : 'esquina') + k); });
+    if (sobra >= 0.2) out.push(gabPulg(sobra) + '" de relleno');
+    return out.join(', ');
+  }
+  // PROPIEDADES: lo suyo, y nada de lo que es para una línea que se cobra
+  function htmlGab(e) {
+    var G = gabGeom(e), alto = LINE_STYLES[e.lineStyle].gab === 12, si = +e.gabD !== 0 || e.gabD == null, t = G ? gabTexto(G) : '';
+    return '<div><b>Gabinete ' + (alto ? 'de pared ' : '') + 'corrido</b> · espalda <b>' + fmtFtIn(G ? G.largo : 0) + '</b></div>' +
+      (si && t ? '<div class="small" id="prGabLista">' + esc(t) + '</div>' : '') +
+      (G && G.avisos.indexOf('cruce') >= 0 ? '<div class="small" style="color:#a33">⚠ Los frentes se cruzan: ahí no caben dos gabinetes de ' + gabPulg(G.F) + '" de fondo</div>' : G && G.avisos.indexOf('choca') >= 0 ? '<div class="small" style="color:#a33">⚠ Otra pared le corta el fondo</div>' : '') +
+      '<button id="prGabVolt" style="width:100%;margin:4px 0 6px" title="Sale hacia el otro lado de la espalda">⇄ Voltear: hacia el otro lado</button>' +
+      '<div class="row"><label>Fondo (pulg)</label><input id="prGabF" type="number" inputmode="decimal" min="6" max="60" step="0.5" value="' + gabFondo(e) + '" title="De la pared al frente. De fábrica, ' + LINE_STYLES[e.lineStyle].gab + '"></div>' +
+      '<div class="row"><label style="flex:1">Divisiones</label><input id="prGabD" type="checkbox"' + (si ? ' checked' : '') + ' title="Reparte cada tramo en gabinetes de medida estándar: de 9 a 36 pulgadas, de 3 en 3"></div>' +
+      '<div class="row"><label style="flex:1">Escribir ' + (alto ? 'W36, W24…' : 'B36, B24…') + '</label><input id="prGabN" type="checkbox"' + (+e.gabN === 1 ? ' checked' : '') + (si ? '' : ' disabled') + ' title="La medida de cada gabinete, escrita en el plano"></div>' +
+      (alto ? '' : '<div class="row"><label>Relleno</label><select id="prGabT"><option value="">Blanco</option><option value="1"' + (+e.gabT === 1 ? ' selected' : '') + '>Granito</option></select></div>') +
+      '<div class="muted small">Es solo dibujo: no va al takeoff ni al estimador.</div>';
+  }
+  function enganchaGab(on) {      // on: el de showProps
+    // cada cambio, un paso de Ctrl+Z. `v` null = lo de fábrica: el campo se quita
+    var pon = function (k, v) { var e = findSel(); if (!esGab(e)) return; pushUndo(); if (v == null) delete e[k]; else e[k] = v; refresh(); };
+    on('prGabVolt', 'click', function () { var e = findSel(); if (esGab(e)) { pon('gabL', gabLado(e) > 0 ? -1 : null); setHint('✔ Volteado: ahora sale hacia el otro lado · Ctrl+Z lo deshace'); } });
+    on('prGabF', 'change', function (n) {
+      var v = parseFloat(n.value), e = findSel(); if (!esGab(e)) return;
+      if (!(v >= 6 && v <= 60)) { setHint('⚠ El fondo va de 6 a 60 pulgadas'); showProps(); return; }
+      if (v !== gabFondo(e)) pon('gabF', v === LINE_STYLES[e.lineStyle].gab ? null : v);
+    });
+    on('prGabD', 'change', function (n) { pon('gabD', n.checked ? null : 0); });
+    on('prGabN', 'change', function (n) { pon('gabN', n.checked ? 1 : null); });
+    on('prGabT', 'change', function (n) { pon('gabT', n.value ? 1 : null); });
+  }
+  // una línea pasó a ser gabinete, o dejó de serlo («Line» en Propiedades). era: su tipo de antes
+  function trasGab(e, era) {
+    var g = !!(LINE_STYLES[era] || {}).gab;
+    if (!esGab(e)) { if (g) ['gabF', 'gabL', 'gabD', 'gabN', 'gabT'].forEach(function (k) { delete e[k]; }); }
+    else if (e.lineStyle !== era) { delete e.gabF; if (!g && ladoGab(e.pts) < 0) e.gabL = -1; }      // (el fondo de fábrica no es el mismo)
+  }
+  window.__gabDbg = { geom: gabGeom, reparte: reparteGab, lado: ladoGab, empieza: empiezaGab, traza: function () { return gabTraza; }, une: uneGab, junta: juntaGab, iman: snapGab, alinea: alineaGab, texto: function (a) { return gabTexto(gabGeom(a)); }, orden: enOrdenGab };      // gancho de pruebas
+
   function renderAreas() {
-    var out = '';
-    comoSeCobra(state.areas).forEach(function (a) {      // (F82) el rótulo de una ruta partida dice los pies que se cobran de cada pedazo
+    var out = '', subeT = '', cajasT = G.areas.id ? cajasTechos() : null;      // (D15) sin id es el dibujo aparte de la hoja del arquitecto (areasArq)
+    enOrdenGab(comoSeCobra(state.areas)).forEach(function (a) {      // (F82) el rótulo de una ruta partida dice los pies que se cobran de cada pedazo
+      if (esTecho(a)) return;      // (D15) van en su propio grupo: renderTechos
+      if (esGab(a)) { out += gabDibujo(a); return; }      // (D14)
+      var iniT = out.length;
       var pdef = AREA_PATTERNS[a.pattern];
       var fill;
       if (a.open || a.pattern === 'none' || !pdef) fill = 'none';
@@ -5822,8 +6397,357 @@
         if (a.open) { cy -= 6; }
         out += '<text x="' + cx + '" y="' + cy + '" font-size="9" font-weight="bold" text-anchor="middle" fill="#1c5fa8" stroke="none" style="pointer-events:none" font-family="Arial, sans-serif">' + esc(txt) + '</text>';
       }
+      if (cajasT && pasaPorTecho(a, cajasT)) { subeT += out.slice(iniT); out = out.slice(0, iniT); }      // (D15) una corrida que pasa por un techo va encima de él
     });
     G.areas.innerHTML = out;
+    if (G.areas.id) renderTechos(subeT);      // (D15)
+  }
+
+  /* ==================================================================
+     D15 (26/12/2026) · LOS TECHOS
+     Un techo es una superficie cerrada de siempre (state.areas) con un patrón de TECHOS. Campos de más, solo si no son los de fábrica:
+       tAlt   su altura, en pulgadas                      tDx, tDy   lo que se corrió la rejilla desde el centro, en pulgadas
+       rot    el giro de la rejilla (el campo de siempre)  tRot       0 = sin rótulo
+       tOp    cuánto se transparenta, en % (55 de fábrica)
+       tRx, tRy   dónde se puso el rótulo a mano: de 0 a 1 dentro de la caja del techo (0, 0 = arriba a la izquierda). Así va con él si se mueve o se estira
+     Con un bloque en el medio (los baños de una nave), `pts` lleva los dos contornos en uno, unidos por un puente de ancho cero, ida y vuelta por los
+     mismos dos puntos: la superficie, los paneles y las rayas salen bien sin más, y el puente no se dibuja (anillosTecho).
+     Se dibujan en gTechos: encima de paredes y muebles, debajo de lo eléctrico y las marcas, en gris claro y sin rellenar nada. NO cuentan: ni pies
+     cuadrados al takeoff, ni al CSV, ni al estimador, ni disparan el aviso de «no tiene escala».
+     ================================================================== */
+  var TECHO_OP = 55, TECHO_COL = '#36404d', TECHO_LW = 0.45, techoRotulos = {}, techoMemo = {};
+  function esTecho(a) { return !!a && !a.open && !!(AREA_PATTERNS[a.pattern] || {}).techo; }
+  function transpTecho(a) { return Math.max(0, Math.min(95, a.tOp == null ? TECHO_OP : numSeguro(a.tOp, TECHO_OP))); }
+  function capaTechos() { return typeof layerVisible === 'undefined' || layerVisible.techos !== false; }
+  // lo que entra de un archivo: números que sean números, y lo que es de fábrica, fuera
+  function saneaTecho(o) {
+    ['tAlt', 'tDx', 'tDy', 'tOp', 'tRot', 'tRx', 'tRy'].forEach(function (k) { if (o[k] === undefined) return; var v = o[k] === null || o[k] === '' ? NaN : Number(o[k]); if (isFinite(v)) o[k] = v; else delete o[k]; });
+    if (!(o.tAlt > 0 && o.tAlt < 12000)) delete o.tAlt;
+    if (!o.tDx) delete o.tDx;
+    if (!o.tDy) delete o.tDy;
+    if (o.tRot !== 0) delete o.tRot;
+    if (o.tOp === TECHO_OP) delete o.tOp;
+    if (!(Math.abs(o.tRx) < 50 && Math.abs(o.tRy) < 50)) { delete o.tRx; delete o.tRy; }
+    if (o.lineStyle && esTecho(o)) delete o.lineStyle;      // no se vería, y una tira LED se cobra por pie
+  }
+  // el contorno en puntos; un lado curvo o una esquina redondeada, en tramitos
+  function contornoTecho(a) {
+    var P = [];
+    if (!(a.rc > 0)) return (a.bul || []).some(function (b) { return Math.abs(b || 0) > 0.01; }) ? tramosDeLinea(a).map(function (t) { return [t[0], t[1]]; }) : a.pts;
+    (trayectoSvg(areaPath(a), function (x, y) { return [x, y]; })[0] || []).forEach(function (q) {
+      var u = P[P.length - 1], k, t, r;
+      if (q[0] === 'M' || q[0] === 'L') P.push([q[1], q[2]]);
+      else if (q[0] === 'C') for (k = 1; k <= 8; k++) { t = k / 8; r = 1 - t; P.push([0, 1].map(function (i) { return r * r * r * u[i] + 3 * r * r * t * q[1 + i] + 3 * r * t * t * q[3 + i] + t * t * t * q[5 + i]; })); }
+    });
+    return P;
+  }
+  /* LOS CONTORNOS DE UN TECHO, sin los puentes: [el de afuera, los de los bloques del medio…]. Un puente es un lado que se recorre de ida y de vuelta */
+  function anillosTecho(P) {
+    var n = P.length, van = {}, i, j, A, B, R;
+    for (i = 0; n > 7 && i < n; i++) {
+      A = P[i].join(); B = P[(i + 1) % n].join(); j = van[B + '|' + A];
+      if (j !== undefined) {
+        R = anillosTecho(P.slice(0, j + 1).concat(P.slice(i + 2))).concat(anillosTecho(P.slice(j + 1, i))).filter(function (r) { return r.length > 2; });
+        return R.length ? R.sort(function (a, b) { return polyArea(b) - polyArea(a); }) : [P];
+      }
+      van[A + '|' + B] = i;
+    }
+    return [P];
+  }
+  function ladoDePuente(P, i) {
+    var n = P.length, A = P[i], B = P[(i + 1) % n];
+    return n > 7 && P.some(function (q, j) { var r = P[(j + 1) % n]; return q[0] === B[0] && q[1] === B[1] && r[0] === A[0] && r[1] === A[1]; });
+  }
+  function trazoDeAnillos(R) { return R.map(function (r) { return 'M' + r.map(function (q) { return q[0] + ',' + q[1]; }).join(' L') + ' Z'; }).join(' '); }
+  function contornoSvgTecho(a) { var R = anillosTecho(contornoTecho(a)); return R.length > 1 ? trazoDeAnillos(R) : areaPath(a); }
+  // el techo derecho: su contorno girado para que la rejilla quede a escuadra, su caja, y `w` para volver al plano
+  function marcoTecho(a) {
+    var r = numSeguro(a.rot, 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r), M = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    if (Math.abs(c) < 1e-9 || Math.abs(s) < 1e-9) { c = Math.round(c); s = Math.round(s); }
+    M.P = contornoTecho(a).map(function (q) {
+      var x = q[0] * c + q[1] * s, y = q[1] * c - q[0] * s;
+      M.x0 = Math.min(M.x0, x); M.x1 = Math.max(M.x1, x); M.y0 = Math.min(M.y0, y); M.y1 = Math.max(M.y1, y);
+      return [x, y];
+    });
+    M.w = function (x, y) { return [x * c - y * s, x * s + y * c]; };
+    return M;
+  }
+  /* DÓNDE CAEN LAS RAYAS entre d0 y d1, cada `m` pulgadas. Centradas: los pedazos de las dos orillas miden lo mismo, y nunca menos de medio panel (si
+     sobra poco, se quita un panel entero y se reparte entre los dos lados, como lo pone un instalador). Si caben justos, son todos enteros. `corr` =
+     lo que se corrió a mano. G = todas, desde la de antes de d0 hasta la de después de d1 (los cuadros); L = las de adentro; orillas = lo que miden */
+  function ejeTecho(d0, d1, m, corr) {
+    var D = d1 - d0, k = Math.floor((D + 0.063) / m), r = D - k * m, x, R = { G: [], L: [] };      // (1/16" de más o de menos es caber justo)
+    R.centro = Math.abs(r) < 0.063 ? d0 + r / 2 : k ? d0 + (r + m) / 2 : d0 - (m - D) / 2;
+    x = R.centro + numSeguro(corr, 0);
+    x -= Math.ceil((x - d0 - 0.1) / m) * m;
+    for (; R.G.length < 20000; x += m) { R.G.push(x); if (x > d0 + 0.1 && x < d1 - 0.1) R.L.push(x); if (x >= d1 - 0.1) break; }
+    R.orillas = R.L.length ? [R.L[0] - d0, d1 - R.L[R.L.length - 1]] : [D, D];
+    return R;
+  }
+  // los pedazos de la recta «eje = v» (0: x, 1: y) que caen dentro del contorno: [[desde, hasta]…]
+  function tramosEnTecho(P, eje, v) {
+    var o = 1 - eje, T = [], out = [], i, j, A, B;
+    for (i = 0, j = P.length - 1; i < P.length; j = i++) { A = P[j]; B = P[i]; if ((A[eje] <= v) !== (B[eje] <= v)) T.push(A[o] + (v - A[eje]) * (B[o] - A[o]) / (B[eje] - A[eje])); }
+    T.sort(function (a, b) { return a - b; });
+    for (i = 0; i + 1 < T.length; i += 2) if (T[i + 1] - T[i] > 0.02) { if (out.length && T[i] - out[out.length - 1][1] < 0.001) out[out.length - 1][1] = T[i + 1]; else out.push([T[i], T[i + 1]]); }      // (en un puente, la raya sigue entera)
+    return out;
+  }
+  // de dos contornos, qué parte del primero y qué parte del segundo es la misma: [0 a 1, 0 a 1]. Por franjas
+  function comunTecho(A, B) {
+    var a = cajaDePuntos(A), b = cajaDePuntos(B), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[3], b[3]), n = 80, i, sA = 0, sB = 0, s = 0;
+    function largo(T) { return T.reduce(function (m, t) { return m + t[1] - t[0]; }, 0); }
+    for (i = 0; i < n; i++) {
+      var y = y0 + (i + 0.5) * (y1 - y0) / n, TA = tramosEnTecho(A, 1, y), TB = tramosEnTecho(B, 1, y);
+      sA += largo(TA); sB += largo(TB);
+      TA.forEach(function (t) { TB.forEach(function (u) { s += Math.max(0, Math.min(t[1], u[1]) - Math.max(t[0], u[0])); }); });
+    }
+    return [sA ? s / sA : 0, sB ? s / sB : 0];
+  }
+  // el pedazo de un polígono de un lado de «eje = v» (mas: el lado de los números grandes)
+  function mitadTecho(P, eje, v, mas) {
+    var out = [], i, j, A, B, a, b;
+    for (i = 0, j = P.length - 1; i < P.length; j = i++) {
+      A = P[j]; B = P[i]; a = mas ? A[eje] >= v : A[eje] <= v; b = mas ? B[eje] >= v : B[eje] <= v;
+      if (a !== b) { var t = (v - A[eje]) / (B[eje] - A[eje]); out.push([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]); }
+      if (b) out.push(B);
+    }
+    return out;
+  }
+  /* LA REJILLA DE UN TECHO DE PANEL. Una sola cuenta: con ella se dibuja, con ella Propiedades dice cuántos paneles van, y es la que mira la prueba. Pura:
+     no toca nada. Devuelve null si el techo no es de panel. `sinCuenta`: solo las líneas (para dibujar, que es a cada rato).
+     { m, lineas: [[x1, y1, x2, y2]…] en el plano, enteros, cortados, orillas: { x: [izq, der], y: [arriba, abajo] } en pulgadas } */
+  function rejillaTecho(a, sinCuenta) {
+    var m = (AREA_PATTERNS[a.pattern] || {}).m; if (!m || !a.pts || a.pts.length < 3) return null;
+    var M = marcoTecho(a), X = ejeTecho(M.x0, M.x1, m[0], a.tDx), Y = ejeTecho(M.y0, M.y1, m[1], a.tDy), R = { m: m, lineas: [], orillas: { x: X.orillas, y: Y.orillas }, enteros: 0, cortados: 0 };
+    X.L.forEach(function (x) { tramosEnTecho(M.P, 0, x).forEach(function (t) { R.lineas.push(M.w(x, t[0]).concat(M.w(x, t[1]))); }); });
+    Y.L.forEach(function (y) { tramosEnTecho(M.P, 1, y).forEach(function (t) { R.lineas.push(M.w(t[0], y).concat(M.w(t[1], y))); }); });
+    if (!sinCuenta) for (var j = 0; j + 1 < Y.G.length; j++) {
+      var F = mitadTecho(mitadTecho(M.P, 1, Y.G[j], true), 1, Y.G[j + 1], false); if (F.length < 3) continue;
+      for (var i = 0; i + 1 < X.G.length; i++) {
+        var C = mitadTecho(mitadTecho(F, 0, X.G[i], true), 0, X.G[i + 1], false), s = C.length < 3 ? 0 : polyArea(C);
+        if (s >= m[0] * m[1] - (m[0] + m[1]) / 15) R.enteros++; else if (s > 1) R.cortados++;      // (con su 1/16")
+      }
+    }
+    return R;
+  }
+  // un número parejo entre 0 y 1 que siempre es el mismo para el mismo sitio: los puntitos y las juntas no bailan al volver a dibujar
+  function azarTecho(i, j) { var v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); }
+  /* LO QUE SE DIBUJA de un techo: capas de líneas [{ d, w: su grueso (1 = la línea del techo), dash, recto }]. La primera es el contorno. Pura también.
+     `recto`: solo lleva rectas, y al DXF van tal cual, de punta a punta. Se recuerda mientras el techo no cambie: renderAreas corre a cada rato */
+  function dibujoTecho(a) {
+    var clave = [a.pattern, numSeguro(a.rot, 0), numSeguro(a.tDx, 0), numSeguro(a.tDy, 0), numSeguro(a.rc, 0), (a.bul || []).join(), a.pts.join(';')].join('|'), ya = techoMemo[a.id];
+    if (ya && ya.clave === clave) return ya.capas;
+    var k = a.pattern, M = marcoTecho(a), P = M.P, curvo = a.rc > 0 || (a.bul || []).some(function (b) { return Math.abs(b || 0) > 0.01; }), a1 = [], a2 = [], n = P.length, i, j, X, Y, An = anillosTecho(P);
+    var capas = [{ d: contornoSvgTecho(a), w: 1.15, recto: curvo && An.length < 2 ? 0 : 1 }];
+    function num(v) { return Math.round(v * 100) / 100; }
+    function pon(L, x1, y1, x2, y2) { var p = M.w(x1, y1), q = M.w(x2, y2); L.push('M' + num(p[0]) + ',' + num(p[1]) + ' L' + num(q[0]) + ',' + num(q[1])); }
+    function raya(L, eje, v) { tramosEnTecho(P, eje, v).forEach(function (t) { if (eje) pon(L, t[0], v, t[1], v); else pon(L, v, t[0], v, t[1]); }); }
+    // un pedazo cualquiera de recta, recortado al contorno
+    function trozo(L, x1, y1, x2, y2) {
+      var T = [0, 1], dx = x2 - x1, dy = y2 - y1, e, f, A, B, ex, ey, den, t, u;
+      for (e = 0, f = n - 1; e < n; f = e++) {
+        A = P[f]; B = P[e]; ex = B[0] - A[0]; ey = B[1] - A[1]; den = dx * ey - dy * ex; if (Math.abs(den) < 1e-9) continue;
+        t = ((A[0] - x1) * ey - (A[1] - y1) * ex) / den; u = ((A[0] - x1) * dy - (A[1] - y1) * dx) / den;
+        if (t > 0 && t < 1 && u >= 0 && u <= 1) T.push(t);
+      }
+      T.sort(function (p, q) { return p - q; });
+      for (e = 0; e + 1 < T.length; e++) { t = (T[e] + T[e + 1]) / 2; if ((T[e + 1] - T[e]) * Math.hypot(dx, dy) > 0.05 && pointInPoly([x1 + dx * t, y1 + dy * t], P)) pon(L, x1 + dx * T[e], y1 + dy * T[e], x1 + dx * T[e + 1], y1 + dy * T[e + 1]); }
+    }
+    // puntitos sueltos cada `s` pulgadas más o menos (nunca más de unos 2,500); `tri`: además, uno de cada tantos es un triangulito (la piedra del concreto)
+    function puntos(s, tri) {
+      s = Math.max(s, Math.sqrt((M.x1 - M.x0) * (M.y1 - M.y0) / 2500) || s);
+      for (j = 0; M.y0 + j * s < M.y1; j++) for (i = 0; M.x0 + i * s < M.x1; i++) {
+        var x = M.x0 + (i + 0.15 + 0.7 * azarTecho(i, j)) * s, y = M.y0 + (j + 0.15 + 0.7 * azarTecho(j + 57, i)) * s; if (!pointInPoly([x, y], P)) continue;
+        if (tri && azarTecho(i + 13, j + 91) < tri) { var g = azarTecho(j, i + 5) * 6.28, q = [0, 2.2, 4.1].map(function (d) { return [x + 1.5 * Math.cos(g + d), y + 1.5 * Math.sin(g + d)]; }); if (q.every(function (v) { return pointInPoly(v, P); })) { pon(a2, q[0][0], q[0][1], q[1][0], q[1][1]); pon(a2, q[1][0], q[1][1], q[2][0], q[2][1]); pon(a2, q[2][0], q[2][1], q[0][0], q[0][1]); } }
+        else pon(a1, x, y, x + 0.4, y);
+      }
+    }
+    if (AREA_PATTERNS[k].m) {
+      rejillaTecho(a, true).lineas.forEach(function (l) { a1.push('M' + num(l[0]) + ',' + num(l[1]) + ' L' + num(l[2]) + ',' + num(l[3])); });
+      capas.push({ d: a1.join(''), w: k === 'techo_act11' ? 0.7 : 1, recto: 1 });
+    } else if (k === 'techo_gyp') {
+      puntos(26); capas.push({ d: a1.join(''), w: 3, recto: 1, punto: 1 });
+    } else if (k === 'techo_conc') {
+      puntos(9, 0.16); capas.push({ d: a1.join(''), w: 1.8, recto: 1, punto: 1 }, { d: a2.join(''), w: 0.8, recto: 1 });
+    } else if (k === 'techo_wood') {
+      Y = ejeTecho(M.y0, M.y1, 6, a.tDy); Y.L.forEach(function (y) { raya(a1, 1, y); });
+      // cada tabla de 8 pies, con sus juntas corridas de una fila a otra
+      for (j = 0; j + 1 < Y.G.length; j++) for (i = M.x0 - 96 * azarTecho(j, 3); i < M.x1; i += 96) if (i > M.x0 + 2 && i < M.x1 - 2) trozo(a2, i, Y.G[j], i, Y.G[j + 1]);
+      capas.push({ d: a1.join(''), w: 0.8, recto: 1 }, { d: a2.join(''), w: 0.8, recto: 1 });
+    } else if (k === 'techo_slat') {      // tablilla de 2-3/4" y su hueco de 1-1/4"
+      ejeTecho(M.y0, M.y1, 4, a.tDy).G.forEach(function (y) { [y - 0.62, y + 0.62].forEach(function (v) { if (v > M.y0 + 0.3 && v < M.y1 - 0.3) raya(a1, 1, v); }); });
+      capas.push({ d: a1.join(''), w: 0.7, recto: 1 });
+    } else if (k === 'techo_metal') {     // la cresta, entera; el valle, a rayas
+      ejeTecho(M.y0, M.y1, 6, a.tDy).G.forEach(function (y) { if (y > M.y0 + 0.3 && y < M.y1 - 0.3) raya(a1, 1, y); if (y + 3 < M.y1 - 0.3 && y + 3 > M.y0 + 0.3) raya(a2, 1, y + 3); });
+      capas.push({ d: a1.join(''), w: 1, recto: 1 }, { d: a2.join(''), w: 0.6, dash: '4 3', recto: 1 });
+    } else if (k === 'techo_beam') {      // vigas de 6"
+      ejeTecho(M.x0, M.x1, 48, a.tDx).L.forEach(function (x) { raya(a1, 0, x - 3); raya(a1, 0, x + 3); });
+      capas.push({ d: a1.join(''), w: 1.5, recto: 1 });
+    } else if (k === 'techo_coffer') {    // cada cuadro, metido 3" de la mitad de la viga, y su fondo
+      X = ejeTecho(M.x0, M.x1, 48, a.tDx); Y = ejeTecho(M.y0, M.y1, 48, a.tDy);
+      for (j = 0; j + 1 < Y.G.length; j++) for (i = 0; i + 1 < X.G.length; i++) [[a1, 3], [a2, 7]].forEach(function (q) {
+        var xa = X.G[i] + q[1], xb = X.G[i + 1] - q[1], ya1 = Y.G[j] + q[1], yb = Y.G[j + 1] - q[1];
+        trozo(q[0], xa, ya1, xb, ya1); trozo(q[0], xb, ya1, xb, yb); trozo(q[0], xb, yb, xa, yb); trozo(q[0], xa, yb, xa, ya1);
+      });
+      capas.push({ d: a1.join(''), w: 1.2, recto: 1 }, { d: a2.join(''), w: 0.6, recto: 1 });
+    } else if (k === 'techo_open') {      // viguetas: dos cuerdas y el alma en zigzag
+      X = ejeTecho(M.x0, M.x1, 60, a.tDx).L;
+      var pz = Math.max(12, X.length * (M.y1 - M.y0) / 4000);
+      X.forEach(function (x) { raya(a1, 0, x - 3); raya(a1, 0, x + 3); for (j = 0; M.y0 + j * pz < M.y1; j++) trozo(a2, x + (j % 2 ? 3 : -3), M.y0 + j * pz, x + (j % 2 ? -3 : 3), M.y0 + (j + 1) * pz); });
+      capas.push({ d: a1.join(''), w: 1.2, recto: 1 }, { d: a2.join(''), w: 0.7, recto: 1 });
+    } else if (k === 'techo_tray') {      // el escalón, a 18" de la pared, con su bajada de 3" y las esquinas a inglete
+      [[a1, 18], [a2, 21]].forEach(function (q, z) {
+        An.forEach(function (R, k2) {      // (alrededor de un bloque del medio, hacia el otro lado)
+          var I = offsetPolyIn(R, q[1], k2 > 0); if (!I) return;
+          I.forEach(function (p, e) { var r = I[(e + 1) % I.length]; pon(q[0], p[0], p[1], r[0], r[1]); if (!z && !curvo) pon(a2, R[e][0], R[e][1], p[0], p[1]); });
+        });
+      });
+      capas.push({ d: a1.join(''), w: 1.3, recto: 1 }, { d: a2.join(''), w: 0.6, recto: 1 });
+    }
+    capas = capas.filter(function (c) { return c.d; });
+    if (a.id) techoMemo[a.id] = { clave: clave, capas: capas };
+    return capas;
+  }
+  // las capas de un techo, en SVG: `col` y `lw` son el color y el grueso de su línea
+  function pintaTecho(capas, col, lw) {
+    return capas.map(function (c) {
+      return '<path d="' + c.d + '" fill="none" stroke="' + col + '" stroke-width="' + +(lw * c.w).toFixed(3) + '" stroke-linejoin="round"' + (c.punto ? ' stroke-linecap="round"' : '') + (c.dash ? ' stroke-dasharray="' + c.dash + '"' : '') + (c.recto ? ' data-recto="1"' : '') + '/>';
+    }).join('');
+  }
+  /* EL RÓTULO: el tipo y la altura en un óvalo («ACT 2×4 · 9'-0"»). Se pone solo donde menos estorba: cerca del centro, y no encima del nombre del cuarto,
+     de una luz, de una corrida, de una cota o del rótulo de otro techo si hay otro sitio. En un cuarto angosto va en dos renglones, y si no, con la letra
+     más chica. Con el plano del ingeniero de fondo, pegado a una esquina de arriba: en el centro tapaba el nombre del cuarto, que es parte de la imagen.
+     Si se arrastra, se queda donde se puso (tRx, tRy). */
+  function txtTecho(a) { return [(AREA_PATTERNS[a.pattern] || {}).cod || ''].concat(a.tAlt > 0 ? [fmtFtIn(a.tAlt)] : []); }
+  function estorbosTecho() {      // lo que hay dibujado encima, con cuánto molesta taparlo: cajas [x0, y0, x1, y1] o tramos (s), con su aire
+    var E = [], LV = layerVisible, caja = function (x0, y0, x1, y1, p) { E.push({ c: [x0, y0, x1, y1], p: p }); }, tramo = function (t, p, aire) { E.push({ s: t, p: p, a: aire }); };
+    if (LV.annotation) {
+      state.texts.forEach(function (t) { var b = bboxDe('text', t); if (b) caja(b.x, b.y, b.x + b.w, b.y + b.h, 12); });
+      state.leaders.forEach(function (l) { var b = leaderCaja(l); caja(b.x, b.y, b.x + b.w, b.y + b.h, 12); tramo([b.x + b.w / 2, b.y + b.h / 2, l.tx, l.ty], 5, 1); });
+      state.dims.forEach(function (d) { var L = Math.hypot(d.x2 - d.x1, d.y2 - d.y1) || 1, o = d.off == null ? 14 : d.off, nx = -(d.y2 - d.y1) / L * o, ny = (d.x2 - d.x1) / L * o; tramo([d.x1 + nx, d.y1 + ny, d.x2 + nx, d.y2 + ny], 7, 5); });
+    }
+    state.symbols.forEach(function (s) {
+      var d = SYMBOLS[s.key], q = d && symCorners(s), el = d && d.layer === 'electrical'; if (!q || !LV[el ? 'electrical' : 'furniture']) return;
+      var xs = q.map(function (p) { return p[0]; }), ys = q.map(function (p) { return p[1]; }), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), at = attrsTexto(s);
+      caja(Math.min.apply(null, xs) - 1, y0 - 1, x1 + 1, Math.max.apply(null, ys) + 1, el ? 10 : 2.5);
+      if (at.length) caja(s.x, y0 - 6, x1 + at.reduce(function (m, t) { return Math.max(m, t.length); }, 0) * 2.8, y0 + at.length * 5.8, 9);
+    });
+    if (LV.count) state.counts.forEach(function (c) { var r = countR(); caja(c.x - r, c.y - r, c.x + r, c.y + r, 10); });
+    if (LV.electrical) state.wires.forEach(function (w) { tramosDeLinea(w).forEach(function (t) { tramo(t, 6, 1); }); });
+    if (LV.areas) state.areas.forEach(function (a) {
+      var gG = esGab(a) ? gabGeom(a) : null; if (gG) gG.polis.forEach(function (q) { caja.apply(null, cajaDePuntos(q.p).concat(2.5)); });      // (D14) un gabinete corrido, por piezas: molesta lo que un mueble
+      if (!sobreMuros(a) || !a.pts || a.pts.length < 2) return;
+      tramosDeLinea(a).forEach(function (t) { tramo(t, 6, 1); });
+      var tr = a.circ || a.ruta ? largoTramos(a.pts, false) : null, P = tr && tr.segs.length ? puntoEn(tr, tr.tot / 2) : null; if (!P || modoRotulo() === 'nada') return;
+      var g = P.ang * Math.PI / 180, h = 60; tramo([P.x - Math.cos(g) * h, P.y - Math.sin(g) * h, P.x + Math.cos(g) * h, P.y + Math.sin(g) * h], 9, 9);
+    });
+    return E;
+  }
+  function rotuloDeTecho(a, E) {      // { x, y: su centro, hw, hh, fs, L: los renglones }, o null si no lleva
+    if (+a.tRot === 0 && a.tRot != null) return null;
+    var P = contornoTecho(a), T = txtTecho(a), xs = P.map(function (q) { return q[0]; }), ys = P.map(function (q) { return q[1]; }), x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+    var formas = [], cen = puntoInterior(P), diag = Math.hypot(x1 - x0, y1 - y0) || 1, mejor = null, cerca = E.filter(function (e) { var c = e.c || [Math.min(e.s[0], e.s[2]), Math.min(e.s[1], e.s[3]), Math.max(e.s[0], e.s[2]), Math.max(e.s[1], e.s[3])]; return c[2] > x0 && c[0] < x1 && c[3] > y0 && c[1] < y1; });
+    [6, 5, 4].forEach(function (fs) {
+      [[T.join(' · ')], T].slice(0, T.length).forEach(function (L) {
+        var w = Math.max.apply(null, L.map(function (t) { return anchoHelv(t, true) / 1000 * fs; }));
+        formas.push({ fs: fs, L: L, hw: w / 2 + fs * (L.length > 1 ? 1.1 : 0.9), hh: L.length > 1 ? fs * 1.55 : fs * 0.95 });
+      });
+    });
+    if (a.tRx != null) {      // puesto a mano: ahí, con la letra más grande que quepa en su cuarto
+      var F = formas.filter(function (f) { return 2 * f.hw + 6 <= x1 - x0 && 2 * f.hh + 6 <= y1 - y0; })[0] || formas[formas.length - 1];
+      return { x: x0 + a.tRx * (x1 - x0), y: y0 + a.tRy * (y1 - y0), hw: F.hw, hh: F.hh, fs: F.fs, L: F.L };
+    }
+    var fondo = !!(state.bg && state.bg.url), lejos = function (c, f) {      // de dónde se quiere cerca: el centro, o una esquina de arriba
+      var arr = c[1] - y0 - f.hh - 3; return fondo ? Math.min(Math.hypot(c[0] - x0 - f.hw - 3, arr), Math.hypot(x1 - f.hw - 3 - c[0], arr) + diag * 0.03) : Math.hypot(c[0] - cen[0], c[1] - cen[1]);
+    };
+    formas.some(function (f, i) {
+      var ult = i === formas.length - 1, C = [cen], gx, gy;
+      for (gy = 0; gy < 7; gy++) for (gx = 0; gx < 7; gx++) C.push([x0 + f.hw + 3 + (x1 - x0 - 2 * f.hw - 6) * gx / 6, y0 + f.hh + 3 + (y1 - y0 - 2 * f.hh - 6) * gy / 6]);
+      C.forEach(function (c, z) {
+        var R = { x0: c[0] - f.hw, y0: c[1] - f.hh, x1: c[0] + f.hw, y1: c[1] + f.hh }, v = 4 * lejos(c, f) / diag + i * 0.6;
+        if (!(z === 0 && ult) && ![[R.x0, R.y0], [R.x1, R.y0], [R.x1, R.y1], [R.x0, R.y1], [c[0], R.y0], [c[0], R.y1]].every(function (q) { return pointInPoly(q, P); })) return;      // que quepa entero (el último recurso: en el centro, como quede)
+        cerca.forEach(function (e) {
+          if (mejor && v >= mejor.v) return;
+          if (e.c ? e.c[2] > R.x0 && e.c[0] < R.x1 && e.c[3] > R.y0 && e.c[1] < R.y1 : segCortaRect({ x0: R.x0 - e.a, y0: R.y0 - e.a, x1: R.x1 + e.a, y1: R.y1 + e.a }, e.s[0], e.s[1], e.s[2], e.s[3])) v += e.p;
+        });
+        if (!mejor || v < mejor.v) mejor = { v: v, x: c[0], y: c[1], hw: f.hw, hh: f.hh, fs: f.fs, L: f.L };
+      });
+      return !!mejor && mejor.v < 5;      // con un sitio limpio basta: no se achica la letra por gusto
+    });
+    return mejor;
+  }
+  // el rótulo, a un sitio del plano: se guarda como parte de la caja del techo
+  function ponRotuloTecho(a, x, y) {
+    var c = cajaDePuntos(contornoTecho(a)), f = function (v, d0, d1) { return +((v - d0) / (d1 - d0 || 1)).toFixed(5); };
+    a.tRx = f(x, c[0], c[2]); a.tRy = f(y, c[1], c[3]);
+  }
+  function sitioRotuloTecho(a) { var c = cajaDePuntos(contornoTecho(a)); return a.tRx == null ? null : [c[0] + a.tRx * (c[2] - c[0]), c[1] + a.tRy * (c[3] - c[1])]; }
+  // `col`: la raya y la letra · `papel`: con qué se aclara lo de abajo para que se lea (no lo tapa del todo)
+  function pintaRotuloTecho(r, col, lw, papel) {
+    var num = function (v) { return +v.toFixed(2); }, x0 = r.x - r.hw + r.hh, x1 = r.x + r.hw - r.hh, h = num(r.hh);
+    return '<path d="M' + num(x0) + ',' + num(r.y - r.hh) + ' L' + num(x1) + ',' + num(r.y - r.hh) + ' A' + h + ',' + h + ' 0 0 1 ' + num(x1) + ',' + num(r.y + r.hh) + ' L' + num(x0) + ',' + num(r.y + r.hh) + ' A' + h + ',' + h + ' 0 0 1 ' + num(x0) + ',' + num(r.y - r.hh) + ' Z" fill="' + papel + '" fill-opacity="0.82" stroke="' + col + '" stroke-width="' + +lw.toFixed(3) + '"/>' +
+      r.L.map(function (t, i) {
+        var y = r.y + r.fs * 0.36 + (r.L.length > 1 ? (i - 0.5) * r.fs * 1.2 : 0), w = anchoHelv(t, true) / 1000 * r.fs;
+        return '<text x="' + num(r.x - w / 2) + '" y="' + num(y) + '" font-size="' + r.fs + '" font-weight="bold" fill="' + col + '" stroke="none" style="pointer-events:none" font-family="Arial, Helvetica, sans-serif">' + esc(t) + '</text>';
+      }).join('');
+  }
+  /* TODOS LOS TECHOS de la hoja. Sin `arq`, los de la pantalla (y del papel de siempre): gris, transparentes, y el rótulo un poco más fuerte. Con él,
+     { lw: el grueso, tope: el gris de la casa, letra }, los de la hoja de arquitecto: gris de verdad, sin transparencia (lo que el usuario
+     aclaró u oscureció con «Transparencia» se nota igual). El color que él le puso a uno, se respeta. */
+  function mezclaBlanco(c, p) { var h = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c); return h ? '#' + [1, 2, 3].map(function (i) { return ('0' + Math.round(255 - (255 - parseInt(h[i], 16)) * p).toString(16)).slice(-2); }).join('') : c; }
+  function techosHtml(arq) {
+    var T = state.areas.filter(function (a) { return esTecho(a) && a.pts && a.pts.length > 2; }), E = null, rot = {}, out;
+    if (!T.length) { if (!arq) techoRotulos = {}; return ''; }
+    function rotula(a) {      // y el que sigue no se le pone encima
+      if (a.tRot != null && +a.tRot === 0) return null;
+      if (!rot[a.id]) { if (!E) E = estorbosTecho(); var q = rot[a.id] = rotuloDeTecho(a, E); if (q) E.push({ c: [q.x - q.hw - 1, q.y - q.hh - 1, q.x + q.hw + 1, q.y + q.hh + 1], p: 11 }); }
+      return rot[a.id];
+    }
+    T.forEach(function (a) { if (a.tRx != null) rotula(a); });      // primero, los puestos a mano
+    out = T.map(function (a) {
+      var suyo = a.color != null && !/^#(14161a|000000|000)$/i.test(a.color) ? colorSeguro(a.color) : '', op = (1 - transpTecho(a) / 100) * (a.op == null ? 1 : Math.max(0.03, Math.min(1, numSeguro(a.op, 100) / 100))), r = rotula(a);
+      var g = +a.lw > 0 ? Math.min(4, a.lw / 0.9) : 1, col = suyo || (arq ? arq.tope : TECHO_COL);
+      if (arq) return '<g class="techo" data-techo="' + esc(a.id) + '">' + pintaTecho(dibujoTecho(a), mezclaBlanco(col, op * 1.2 > 1 ? 1 : op * 1.2), arq.lw * g) + (r ? pintaRotuloTecho(r, suyo || arq.letra, arq.lw, '#ffffff') : '') + '</g>';
+      return '<g class="techo" data-techo="' + esc(a.id) + '"><g opacity="' + +op.toFixed(3) + '">' + pintaTecho(dibujoTecho(a), col, TECHO_LW * g) + '</g>' + (r ? '<g opacity="' + +Math.max(0.35, Math.min(1, op + 0.35)).toFixed(3) + '">' + pintaRotuloTecho(r, col, TECHO_LW, PAPEL) + '</g>' : '') + '</g>';
+    }).join('');
+    if (!arq) techoRotulos = rot;
+    return out;
+  }
+  function renderTechos(corridas) {
+    if (!G.techos) return;
+    var h = techosHtml(null); if (G.techos._h !== h) { G.techos.innerHTML = h; G.techos._h = h; }
+    if (G.areasT && (corridas || G.areasT.firstChild)) G.areasT.innerHTML = corridas;
+  }
+  /* LAS CORRIDAS, ENCIMA DEL TECHO. Los homeruns, las rutas, las tiras de luz y lo medido viven con las superficies, debajo de las paredes: con un techo
+     encima, su rejilla les pasaba por el rótulo. Las que pasan por un techo a la vista se pintan encima de él (gAreasT); sin techos, o con su capa
+     apagada, nada cambia de sitio. */
+  function cajasTechos() {
+    if (!G.areasT || !capaTechos()) return null;
+    var L = state.areas.filter(function (a) { return esTecho(a) && a.pts && a.pts.length > 2; }).map(function (a) { return cajaDePuntos(a.pts); });
+    return L.length ? L : null;
+  }
+  function cajaDePuntos(P) { return P.reduce(function (c, q) { return [Math.min(c[0], q[0]), Math.min(c[1], q[1]), Math.max(c[2], q[0]), Math.max(c[3], q[1])]; }, [Infinity, Infinity, -Infinity, -Infinity]); }
+  function pasaPorTecho(a, L) {
+    if (!a.pts || a.pts.length < 2 || !(sobreMuros(a) || esAreaMedida(a) && !a.relleno)) return false;
+    var c = cajaDePuntos(a.pts); return L.some(function (t) { return c[2] >= t[0] && c[0] <= t[2] && c[3] >= t[1] && c[1] <= t[3]; });
+  }
+  // a cuánto queda un punto de la orilla de un techo (los puentes no son orilla)
+  function aLaOrillaTecho(p, P) {
+    return anillosTecho(P).reduce(function (m, R) { return R.reduce(function (m2, A, i) { var B = R[(i + 1) % R.length]; return Math.min(m2, distToSeg(p[0], p[1], A[0], A[1], B[0], B[1]).d); }, m); }, Infinity);
+  }
+  /* DÓNDE SE TOCÓ UN TECHO: { id, parte: 'rotulo' | 'orilla' | 'dentro' } o null. No compite con lo demás (hitTest lo mira al final): lo que hay
+     debajo se escoge antes */
+  function tocaTecho(p, tol) {
+    var mejor = null, orden = { rotulo: 0, orilla: 1, dentro: 2 }, pon = function (id, parte, d) { if (!mejor || orden[parte] < orden[mejor.parte] || parte === mejor.parte && d < mejor.d) mejor = { id: id, parte: parte, d: d }; };
+    if (!capaTechos()) return null;
+    state.areas.forEach(function (a) {
+      if (!esTecho(a) || !a.pts || a.pts.length < 3) return;
+      var r = techoRotulos[a.id], P = contornoTecho(a), d;
+      if (r && Math.abs(p[0] - r.x) <= r.hw && Math.abs(p[1] - r.y) <= r.hh) { pon(a.id, 'rotulo', 0); return; }
+      d = aLaOrillaTecho(p, P);
+      if (d <= tol) pon(a.id, 'orilla', d); else if (pointInPoly(p, P)) pon(a.id, 'dentro', polyArea(P));
+    });
+    return mejor;
   }
 
   /* ---------------- render: símbolos ---------------- */
@@ -5906,14 +6830,69 @@
     var quiere = (s.bg == null) ? (def.layer === 'furniture' && def.bg !== 'none') : !!s.bg;
     if (!quiere || def.bg === 'none') return '';
     var w = def.w, h = def.h, bx = def.bx || 0, by = def.by || 0;
+    var fin = '" fill="' + PAPEL + '" stroke="none" data-fondo="1"/>';      // (D13-V1) data-fondo: es papel, no es dibujo. El DXF no lo saca
+    if (def.fondo) return '<path d="' + def.fondo + fin;      // (D13) el que no es un rectángulo ni un óvalo (un escritorio en L) dice su forma
     if (def.bg === 'ellipse') {
-      return '<ellipse cx="' + bx + '" cy="' + by + '" rx="' + (w / 2) + '" ry="' + (h / 2) + '" fill="' + PAPEL + '" stroke="none"/>';
+      return '<ellipse cx="' + bx + '" cy="' + by + '" rx="' + (w / 2) + '" ry="' + (h / 2) + fin;
     }
     var c = cuerpoSym(def);
-    if (c && c.t === 'c') return '<circle cx="' + c.cx + '" cy="' + c.cy + '" r="' + c.r + '" fill="' + PAPEL + '" stroke="none"/>';
-    if (c) return '<rect x="' + c.x + '" y="' + c.y + '" width="' + c.w + '" height="' + c.h + (c.rx ? '" rx="' + c.rx : '') + '" fill="' + PAPEL + '" stroke="none"/>';
-    return '<rect x="' + (bx - w / 2) + '" y="' + (by - h / 2) + '" width="' + w + '" height="' + h +
-      '" fill="' + PAPEL + '" stroke="none"/>';
+    if (c && c.t === 'c') return '<circle cx="' + c.cx + '" cy="' + c.cy + '" r="' + c.r + fin;
+    if (c) return '<rect x="' + c.x + '" y="' + c.y + '" width="' + c.w + '" height="' + c.h + (c.rx ? '" rx="' + c.rx : '') + fin;
+    return '<rect x="' + (bx - w / 2) + '" y="' + (by - h / 2) + '" width="' + w + '" height="' + h + fin;
+  }
+  /* (D13-V4 y V9, 26/12/2026) LAS LETRAS DE UN MUEBLE SIEMPRE SE LEEN. El que se volteó con el Espejo lleva `esp` (symTransform lo dibuja al revés) y sus
+     letras se voltean otra vez, cada una en su sitio. Y si el mueble queda de cabeza (más de 90° de giro), se enderezan, todas alrededor del mismo centro:
+     dos renglones siguen en su orden. Solo la capa de muebles, y ahí todas las letras van centradas en su x. */
+  function svgSym(s, def) {
+    var S = def.svg, r = ((numSeguro(s.rot, 0) % 360) + 360) % 360, cabeza = r > 90.5 && r < 269.5;
+    if (def.layer !== 'furniture' || !(s.esp || cabeza) || S.indexOf('<text') < 0) return S;
+    var y0 = 1e9, y1 = -1e9, re = /<text x="[-\d.]+" y="([-\d.]+)" font-size="([\d.]+)"/g, m;
+    while ((m = re.exec(S))) { y0 = Math.min(y0, m[1] - 0.72 * m[2]); y1 = Math.max(y1, +m[1]); }
+    return S.replace(/<text x="([-\d.]+)"/g, function (t, x) {
+      var voltea = !!s.esp !== cabeza;      // de cabeza y en espejo a la vez es solo cambiar arriba por abajo
+      return '<text transform="matrix(' + (voltea ? -1 : 1) + ' 0 0 ' + (cabeza ? -1 : 1) + ' ' + (voltea ? 2 * x : 0) + ' ' + (cabeza ? +(y0 + y1).toFixed(3) : 0) + ')" x="' + x + '"';
+    });
+  }
+  /* (D13-V2, 26/12/2026) LA FORMA DE UN MUEBLE, para escogerlo: con `fondo` cuenta donde está el mueble y no el hueco de la L ni el pasillo del cubículo; el
+     que no tapa nada (bg 'none': el riel de la cortina, el proyector, lo de ADA, las repisas) cuenta por sus rayas. Trozos de puntos, en sus pulgadas. */
+  function formaSym(def) {
+    if (def._forma !== undefined) return def._forma;
+    var L = [], igual = function (x, y) { return [x, y]; };
+    function camino(d) {
+      trayectoSvg(d, igual).forEach(function (sub) {
+        var q = [], cierra = false;
+        sub.forEach(function (o) {
+          if (o[0] === 'Z') { cierra = true; return; }
+          if (o[0] !== 'C') { q.push([o[1], o[2]]); return; }
+          for (var a = q[q.length - 1], i = 1; i <= 6; i++) { var t = i / 6, u = 1 - t; q.push([u * u * u * a[0] + 3 * u * u * t * o[1] + 3 * u * t * t * o[3] + t * t * t * o[5], u * u * u * a[1] + 3 * u * u * t * o[2] + 3 * u * t * t * o[4] + t * t * t * o[6]]); }
+        });
+        if (cierra && q.length) q.push(q[0]);
+        L.push(q);
+      });
+    }
+    camino(def.fondo || ''); L.cuerpo = L.length;      // los primeros son el cuerpo; los demás, las rayas del dibujo (la columna de los rayos X, los ganchos del perchero)
+    var g = document.createElementNS('http://www.w3.org/2000/svg', 'g'); g.innerHTML = def.svg;
+    Array.prototype.forEach.call(g.querySelectorAll('line, rect, circle, ellipse, path, polygon, polyline'), function (n) {
+      var v = function (k) { return +n.getAttribute(k) || 0; }, t = n.tagName.toLowerCase(), x = v('x'), y = v('y'), rx = v('r') || v('rx'), ry = v('r') || v('ry');
+      if (t === 'line') L.push([[v('x1'), v('y1')], [v('x2'), v('y2')]]);
+      else if (t === 'rect') L.push([[x, y], [x + v('width'), y], [x + v('width'), y + v('height')], [x, y + v('height')], [x, y]]);
+      else if (t === 'path') camino(n.getAttribute('d'));
+      else if (t === 'circle' || t === 'ellipse') { for (var q = [], i = 0; i <= 32; i++) q.push([v('cx') + rx * Math.cos(i * Math.PI / 16), v('cy') + ry * Math.sin(i * Math.PI / 16)]); L.push(q); }
+      else camino('M' + n.getAttribute('points') + (t === 'polygon' ? 'Z' : ''));
+    });
+    return (def._forma = L);
+  }
+  /* A cuántas pulgadas del plano está el punto (x, y: en las medidas del símbolo; kx, ky: su escala) de la forma: 0 si cae dentro del cuerpo */
+  function lejosDeForma(def, x, y, kx, ky) {
+    var d = 1e9, w = 0, F = formaSym(def);
+    F.forEach(function (q, n) {
+      for (var i = 0; i + 1 < q.length; i++) {
+        var a = q[i], b = q[i + 1], lado = (b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1]);
+        if (n < F.cuerpo) { if (a[1] <= y) { if (b[1] > y && lado > 0) w++; } else if (b[1] <= y && lado < 0) w--; }      // la misma cuenta con la que se rellena
+        d = Math.min(d, distToSeg(x * kx, y * ky, a[0] * kx, a[1] * ky, b[0] * kx, b[1] * ky).d);
+      }
+    });
+    return w ? 0 : d;
   }
   /* CONTORNO DISCONTINUO (Edgar, 30/08: "que a esos símbolos —meter, panel,
    * disconnect, ATS o lo que fuese— les pongas la opción de tener todo el
@@ -5950,7 +6929,7 @@
   }
   function symTransform(s) {
     var k = symK(SYMBOLS[s.key]);
-    var sx = (s.scale || 1) * (s.sx || 1) * k;
+    var sx = (s.scale || 1) * (s.sx || 1) * k * (s.esp ? -1 : 1);      // (D13-V4) `esp`: volteado con el Espejo. Aparte de sx, que es lo que mide
     var sy = (s.scale || 1) * (s.sy || 1) * k;
     return 'translate(' + numSeguro(s.x, 0) + ' ' + numSeguro(s.y, 0) + ') rotate(' + numSeguro(s.rot, 0) + ') scale(' + numSeguro(sx, 1) + ' ' + numSeguro(sy, 1) + ')';
   }
@@ -5963,7 +6942,7 @@
     var hy = def.h / 2 * (e.scale || 1) * (e.sy || 1) * k;
     var r = (e.rot || 0) * Math.PI / 180, cr = Math.cos(r), sr = Math.sin(r);
     // centro de la caja (puede ir desplazado del origen: def.bx/by)
-    var ox = (def.bx || 0) * (e.scale || 1) * (e.sx || 1) * k, oy = (def.by || 0) * (e.scale || 1) * (e.sy || 1) * k;
+    var ox = (def.bx || 0) * (e.scale || 1) * (e.sx || 1) * k * (e.esp ? -1 : 1), oy = (def.by || 0) * (e.scale || 1) * (e.sy || 1) * k;
     function P(lx, ly) { lx += ox; ly += oy; return [e.x + lx * cr - ly * sr, e.y + lx * sr + ly * cr]; }
     return [P(-hx, -hy), P(hx, -hy), P(hx, hy), P(-hx, hy)];
   }
@@ -6315,7 +7294,7 @@
       var def = SYMBOLS[s.key]; if (!def) return;
       var sw = def.lw ? ' style="stroke-width:' + def.lw + '"' : '';
       var frag = '<g class="sym" data-id="' + s.id + '" transform="' + symTransform(s) + '"' + sw + rayaSym(s) + opAttr(s) + '>' +
-        fondoSym(s, def) + def.svg + '</g>' + attrsSym(s, def);
+        fondoSym(s, def) + svgSym(s, def) + '</g>' + attrsSym(s, def);
       if (def.layer === 'electrical') elec += frag; else furn += frag;
     });
     G.elec.innerHTML = elec;
@@ -7073,6 +8052,7 @@
     for (var q = 0; q < (state.areas || []).length; q++) if (state.areas[q] && state.areas[q].id === id) { a = state.areas[q]; break; }
     if (!a) return true;
     if (a.resalte) return false;
+    if (esTecho(a)) return true;      // (D15) no tapa nada
     var lleno = (a.relleno && a.relleno !== 'none') || (a.pattern && a.pattern !== 'none');
     if (!lleno) return true;
     var lw = +rect.getAttribute('width') || 0, lh = +rect.getAttribute('height') || 0;
@@ -7433,8 +8413,13 @@
       var cjL = leaderCaja(e);
       return '<rect class="sel" x="' + cjL.x + '" y="' + cjL.y + '" width="' + cjL.w + '" height="' + cjL.h + '"/>';
     }
-    if (kind === 'area') return '<path class="sel" d="' + areaPath(e) + '"/>';
+    if (kind === 'area') return selDeArea(e);
     return '';
+  }
+  function selDeArea(e) {      // (D14) un gabinete se marca entero, no solo por la espalda
+    if (esTecho(e)) return '<path class="sel" d="' + contornoSvgTecho(e) + '"/>';      // (D15)
+    var G = esGab(e) ? gabGeom(e) : null; if (!G) return '<path class="sel" d="' + areaPath(e) + '"/>';
+    return G.lazos.map(function (p) { return '<path class="sel" d="M' + p.map(function (q) { return q[0].toFixed(2) + ',' + q[1].toFixed(2); }).join(' L') + ' Z"/>'; }).join('');
   }
 
   function renderSel() {
@@ -7508,7 +8493,7 @@
           s += '<circle class="handle" data-h="1" cx="' + e.x1 + '" cy="' + e.y1 + '" r="' + dhr + '"/>';
           s += '<circle class="handle" data-h="2" cx="' + e.x2 + '" cy="' + e.y2 + '" r="' + dhr + '"/>';
         } else if (sel.kind === 'area') {
-          s += '<path class="sel" d="' + areaPath(e) + '"/>';
+          s += selDeArea(e);
           // una asa por PUNTA: se arrastran igual que los extremos de una pared
           // (Edgar, 08/30: "al cerrar el poligono que yo pueda editar cada punta")
           var ahr = (document.body.classList.contains('touch') ? 9 : 5) / view.z + 2;
@@ -7585,7 +8570,7 @@
   }
 
   /* ---------------- hit testing ---------------- */
-  var layerVisible = { background: true, architecture: true, areas: true, furniture: true, electrical: true, annotation: true, count: true, grid: true, escaneo: true };
+  var layerVisible = { background: true, architecture: true, areas: true, furniture: true, electrical: true, annotation: true, count: true, grid: true, escaneo: true, techos: true };
 
   function hitTest(p) {
     /* QUÉ AGARRA EL CLIC (Edgar, 08/30: "paso mucho trabajo para seleccionar
@@ -7617,7 +8602,7 @@
       var scx = (e.scale || 1) * (e.sx || 1) * kk;
       var scy = (e.scale || 1) * (e.sy || 1) * kk;
       var dxs = p[0] - e.x, dys = p[1] - e.y;
-      var lx = (dxs * Math.cos(rot) - dys * Math.sin(rot)) / scx;
+      var lx = (dxs * Math.cos(rot) - dys * Math.sin(rot)) / scx * (e.esp ? -1 : 1);
       var ly = (dxs * Math.sin(rot) + dys * Math.cos(rot)) / scy;
       // distancia REAL al borde de su caja (0 si el punto cae dentro). La caja
       // puede estar DESPLAZADA del origen (def.bx/by): el origen es el
@@ -7625,7 +8610,16 @@
       var fx = Math.max(0, Math.abs(lx - (def.bx || 0)) - def.w / 2) * scx;
       var fy = Math.max(0, Math.abs(ly - (def.by || 0)) - def.h / 2) * scy;
       var ds = Math.hypot(fx, fy);
-      if (ds <= PX(4)) pon('symbol', e.id, ds, def.layer === 'electrical' ? 9 : 8);
+      if (ds > PX(4)) continue;
+      if (def.layer === 'electrical') { pon('symbol', e.id, ds, 9); continue; }
+      /* (D13-V2, 26/12/2026) UN MUEBLE CUENTA POR SU FORMA, no por su caja: la silla en el hueco de la L, la cama dentro del riel de la cortina o el homerun
+         bajo el proyector no se podían tocar. `mue`: su orden en el dibujo (entre dos muebles gana el de arriba, al final de esta función); `raya`: tocó la
+         línea de uno que no tapa nada; `floja`: cayó dentro de uno de esos, en lo vacío, y solo cuenta si no hay nada más. */
+      var df = def.fondo || def.bg === 'none' ? lejosDeForma(def, lx, ly, scx, scy) : ds, hueco = def.bg === 'none';
+      if (df <= PX(4)) { pon('symbol', e.id, df, 8); cand[cand.length - 1].raya = hueco; }
+      else if (hueco && !ds) { pon('symbol', e.id, 0, 8); cand[cand.length - 1].floja = def.w * scx * def.h * scy; }
+      else continue;
+      cand[cand.length - 1].mue = i + 1;
     }
     // marcas del Count: se dibujan encima de todo, asi que tambien se tocan
     // primero (prio 10). El radio de captura es el de la propia marca.
@@ -7759,9 +8753,15 @@
     // por su línea (preciso, compite de tú a tú) o por su relleno (prioridad
     // baja, que suelen ser grandes y estar debajo de todo).
     if (layerVisible.areas) {
+      var cajasT = cajasTechos();
       for (i = 0; i < state.areas.length; i++) {
         e = state.areas[i];
-        if (!e.pts || e.pts.length < 2) continue;
+        if (!e.pts || e.pts.length < 2 || esTecho(e)) continue;      // (D15) un techo se mira al final: tocaTecho
+        if (esGab(e)) {      // (D14) un gabinete se escoge por cualquier parte, con la prioridad de una superficie: lo que lleva encima se escoge antes
+          var tG = tocaGab(p, e);
+          if (tG.d <= PX(4)) { pon('area', e.id, tG.d, 1 - Math.min(0.9, tG.area / 1e8)); cand[cand.length - 1].gab = 1; }
+          continue;
+        }
         var dBor = 1e9, q2, nLd = nLados(e), nPt = e.pts.length;
         for (q2 = 0; q2 < nLd; q2++) {
           var A6 = e.pts[q2], B6 = e.pts[(q2 + 1) % nPt];
@@ -7787,7 +8787,7 @@
         var lwA = (e.lw || ((LINE_STYLES[e.lineStyle] || {}).lw) || 0.9) / 2;
         // (D10) tocar el número de un recorrido o un área medidos también los agarra, como en las cotas
         var cM = e.numCaja ? cajaNumArea(e) : null;
-        if (dBor - lwA <= PX(4)) pon('area', e.id, Math.max(0, dBor - lwA), 5);
+        if (dBor - lwA <= PX(4)) { pon('area', e.id, Math.max(0, dBor - lwA), 5); if (cajasT && pasaPorTecho(e, cajasT)) cand[cand.length - 1].sube = 1; }      // `sube`: con un techo, se pinta por encima de los muebles
         else if (cM && Math.abs(p[0] - cM.x) <= cM.hw && Math.abs(p[1] - cM.y) <= cM.hh) pon('area', e.id, PX(4), 5);
         else if (!e.open && pointInPoly(p, e.pts)) {
           // (auditoria 31/08) entre varias superficies que contienen el punto
@@ -7798,17 +8798,35 @@
         }
       }
     }
-    if (!cand.length) return null;
+    /* (D15) LOS TECHOS VAN DE ÚLTIMO: cubren el cuarto entero, y sin esto no se podría escoger nada de lo que hay debajo. Por dentro, solo si no hay nada
+       más; por su orilla, si ahí no hay otra cosa que el interior de una superficie; por su rótulo, que se ve encima, también si debajo hay un mueble */
+    var tT = tocaTecho(p, PX(4)), esElTecho = function (prio) { return { kind: 'area', id: tT.id, d: 0, prio: prio, techo: tT.parte }; };
+    if (!cand.length) return tT ? esElTecho(tT.parte === 'dentro' ? 0.05 : 5) : null;
     // gana el más cercano; a igual distancia, el de más arriba en el dibujo.
     // El "casi igual" es medio píxel de pantalla, no una medida del plano.
     // (comprobación N23) primero la distancia más corta y, de las que están a menos de eso de ella, la de más arriba. Antes
     // se ordenaba la lista entera con «casi igual», y una pieza más en la lista podía cambiar la que ganaba.
-    var eps = PX(0.5), dMin = Infinity, gana = null;
+    var eps = PX(0.5), dMin = Infinity, gana = null, flojas = cand.filter(function (c) { return c.floja; });
+    if (flojas.length) cand = cand.filter(function (c) { return !c.floja; });
     cand.forEach(function (c) { if (c.d < dMin) dMin = c.d; });
     cand.forEach(function (c) { if (c.d - dMin <= eps && (!gana || c.prio > gana.prio)) gana = c; });
+    // (D13-V2) entre muebles, el de arriba en el dibujo: el que se ve. La línea de uno que no tapa (la repisa sobre el gabinete) vale en todo su margen
+    if (gana && gana.mue) cand.forEach(function (c) { if (c.mue > gana.mue && (c.raya || c.d - dMin <= eps)) gana = c; });
+    // (D13 × D15) y sobre un mueble, en su misma raya, la corrida que con un techo se pinta por encima de él: es la que se ve
+    if (gana && gana.mue) cand.forEach(function (c) { if (c.sube && c.d - dMin <= eps && (gana.mue || c.d < gana.d)) gana = c; });
+    // y si no hay nada más que un piso, el que no tapa se escoge también por dentro (de varios, el más chico). Un gabinete corrido no es un piso: gana, como uno suelto
+    if (flojas.length && (!gana || gana.prio <= 1 && !gana.gab) && !enNumero.length) gana = flojas.sort(function (a, b) { return a.floja - b.floja; })[0];
     /* (revisión N23) el relleno de una superficie (prio 1 o menos) no le gana al NÚMERO de una cota puesto encima: antes
        se escogía el piso. Una pared, un símbolo o el borde de la superficie sí le siguen ganando. */
     if (enNumero.length && gana.prio <= 1) gana = cand.filter(function (c) { return c.kind === 'dim' && enNumero.indexOf(c.id) >= 0; })[0] || gana;
+    // (D14) una línea fina que pasa por encima de un gabinete (un homerun, un cable, una cota, una toma) sigue llamando desde sus px de siempre. Y la raya de un
+    // mueble que no tapa (`raya`: el soporte de suero, la repisa), igual que encima de un gabinete suelto
+    if (gana.gab) cand.forEach(function (c) {
+      if (c.gab || c.prio < 5 || c.kind === 'opening' || c.prio === 8 && !c.raya || c.kind === 'area' && !(entityOf(c) || {}).open) return;
+      if (gana.gab || c.d < gana.d) gana = c;
+    });
+    // (D15) el techo se escoge por su orilla o por su rótulo. A un mueble, y a un gabinete corrido, que va pegado a esa orilla, solo le gana el rótulo
+    if (tT && tT.parte !== 'dentro' && (gana.prio <= 1 && !gana.gab || tT.parte === 'rotulo' && (gana.gab || gana.kind === 'symbol' && gana.prio === 8))) return esElTecho(5);
     // d y prio: para saber si solo se cayó DENTRO de un área (el enlace entre hojas lo necesita)
     return { kind: gana.kind, id: gana.id, d: gana.d, prio: gana.prio };
   }
@@ -7912,7 +8930,9 @@
        con Deshacer, o al entrar otra obra, el toque siguiente contaba otra. No se crea ninguna: si no hay, nace con el primer toque */
     if (t === 'count') { if (!catCount(catActiva) || esTablero(catCount(catActiva))) catActiva = (catDeSalida() || { id: null }).id; contada = catCount(catActiva) || contada; }
     if (t !== 'place') placingKey = null;
-    pendingAreaLabel = med || false;       // antes de encender los botones: después, se apagaba el de Medir
+    if (t !== 'pan') techoAct = '';        // (D15) el techo escogido es de esa vez: «Superficie» sigue con su patrón (usaTecho lo pone después)
+    gabTraza = '';                         // (D14) el gabinete se traza una vez: empiezaGab lo vuelve a poner
+    pendingAreaLabel = med || false;      // antes de encender los botones: después, se apagaba el de Medir
     if (med) medNum = opc.num === 'grande' ? 'grande' : 'chico';
     drawing = null; G.prev.innerHTML = '';
     if (esquinaZona && (vuelveZona || zonaPausa)) { drawing = esquinaZona; drawing.b = null; pintaZonaPrevia(); }
@@ -8593,7 +9613,8 @@
       case 'wall': return wallDown(p, ev);
       case 'area': case 'pline':
         if (medCadena() && !drawing && escogeMedida(rawP, ev, pVerde)) return;
-        return areaDown(p, ev, pVerde);
+        if (techoAct && tool === 'area' && !drawing && ponTechoEnCuarto(rawP)) return;      // (D15) dentro de un cuarto cerrado, el techo lo llena solo
+        return areaDown(p, ev, pVerde, rawP);
       case 'rect': case 'ellipse': return shapeDown(p, tool, ev);
       case 'cloud': return shapeDown(p, 'cloud', ev);
       case 'homerun': return areaDown(p);
@@ -8716,7 +9737,7 @@
     if (drawing && drawing.mode === 'mover') { moverPreview(p); return; }
     if (tool === 'parte') { parteMove(p); return; }
     if (tool === 'zonaRect') { if (drawing && drawing.mode === 'zona') { drawing.b = p; pintaZonaPrevia(); } return; }
-    var snapMark = '', verdeM = midiendo() ? puntoVerdeTocado(p, ev) : null;      // (D10) lo que se ve antes de tocar es lo que va a quedar
+    var snapMark = '', pCrudo = p, verdeM = midiendo() ? puntoVerdeTocado(p, ev) : null;      // (D10) lo que se ve antes de tocar es lo que va a quedar
     if (ev && ev.pointerType) punteroDedo = ev.pointerType === 'touch';
     if (SNAP_TOOLS[tool]) {
       var so = applyOsnap(p);
@@ -8758,6 +9779,8 @@
       var d2 = drawing.kind === 'cloud' ? cloudPath(spts, true, cloudR({ arco: curCloudArc }))
         : 'M' + spts.map(function (q) { return q[0] + ',' + q[1]; }).join(' L') + ' Z';
       G.prev.innerHTML = '<g class="preview"><path d="' + d2 + '" fill="none" stroke="#0b84ff" stroke-width="1.2"' + (drawing.kind === 'cloud' ? '' : ' stroke-dasharray="5 4"') + '/></g>';
+    } else if (techoAct && tool === 'area' && !drawing && previaTecho(p)) {      // (D15) encima de un cuarto cerrado, el techo se ve antes de ponerlo
+      puntoGuiado = null; snapMark = '';
     } else if ((tool === 'area' || tool === 'pline' || tool === 'homerun' || tool === 'ruta') && !drawing) {
       // AÚN NO HAY LÍNEA: las guías ya trabajan, para que veas DÓNDE empezar.
       // Es lo del refrigerador: el gabinete sigue al otro lado y la guía verde
@@ -8770,7 +9793,12 @@
       var ult = drawing.pts[drawing.pts.length - 1];
       var np = guiaAjusta(snapWallPt(p), ult, ev, ejeLadoPrevio(drawing.pts));
       if (verdeM) np = verdeM;
-      drawing.cursor = np;                                  // el clic usa el punto YA guiado
+      if (gabTraza) {      // (D14) la cara de la pared manda sobre lo recto (una pared un poco inclinada se sigue), y toda la espalda va del mismo lado de ella
+        var trG = alineaGab(tocadoGab(puntoGab(pCrudo, p, np, ev))), npG = trG.pop();
+        if (Math.hypot(npG[0] - np[0], npG[1] - np[1]) > 0.01) guiasVivas = '';
+        np = npG; drawing.pts = trG; ult = trG[trG.length - 1];
+      }
+      drawing.cursor = np;                                 // el clic usa el punto YA guiado
       cartelLuego();
       var d = 'M' + drawing.pts.map(function (q) { return q[0] + ',' + q[1]; }).join(' L') + ' L' + np[0] + ',' + np[1];
       var largoPrev = Math.hypot(np[0] - ult[0], np[1] - ult[1]);
@@ -8785,7 +9813,7 @@
         if (cerca2) cerrarMk += '<path d="M' + drawing.pts.map(function (q) { return q[0] + ',' + q[1]; }).join(' L') +
           ' Z" fill="rgba(10,143,60,.10)" stroke="#0a8f3c" stroke-width="' + (1.2 / (view.z || 1)) + '"/>';
       }
-      G.prev.innerHTML = '<g class="preview">' + guiasVivas + cerrarMk +
+      G.prev.innerHTML = '<g class="preview">' + guiasVivas + cerrarMk + (gabTraza ? gabPrevia(drawing.pts.concat([np])) : '') +
         '<path d="' + d + '" fill="none" stroke="#0b84ff" stroke-width="1.2" stroke-dasharray="5 4"/>' +
         '<text class="lbl" x="' + ((ult[0] + np[0]) / 2 + 8) + '" y="' + ((ult[1] + np[1]) / 2 - 8) +
         '" font-size="9" font-weight="bold">' + fmtFtIn(largoPrev) + '</text></g>';
@@ -8823,9 +9851,9 @@
       var def = SYMBOLS[placingKey];
       // (auditoria 31/08) el fantasma salia 1.43x mas grande que la pieza real
       // (sin symK) y con otro trazo: ahora es exactamente lo que se va a poner
-      var kG = symK(def);
-      G.prev.innerHTML = '<g class="preview"><g class="sym" transform="translate(' + p[0] + ' ' + p[1] + ') rotate(' + placingRot + ') scale(' + kG + ')"' +
-        (def.lw ? ' style="stroke-width:' + def.lw + '"' : '') + '>' + def.svg + '</g></g>';
+      var kG = symK(def), eG = cofrePend && cofrePend.kind === 'symbol' && (cofrePend.props || {}).esp;      // (D13-V4) uno guardado ya volteado
+      G.prev.innerHTML = '<g class="preview"><g class="sym" transform="translate(' + p[0] + ' ' + p[1] + ') rotate(' + placingRot + ') scale(' + (eG ? -kG : kG) + ' ' + kG + ')"' +
+        (def.lw ? ' style="stroke-width:' + def.lw + '"' : '') + '>' + svgSym({ rot: placingRot, esp: eG }, def) + '</g></g>';
     } else {
       hadPreview = false;
     }
@@ -8973,6 +10001,14 @@
         }
       }
     }
+    /* (D15) DENTRO DE UN TECHO, sin nada debajo: arrastrar abre el marco, como en el papel en blanco (si no, en un cuarto con techo no se podía marcar
+       nada, y el techo se iba con la mano), y un toque sin arrastrar lo escoge (onDragEnd). Para moverlo, por su orilla. Sumando (Shift, ＋) a otras cosas,
+       ese toque no fue al techo: se falló, y el techo entraba callado al grupo que después se mueve o se borra. A otros techos sí se suma */
+    if (h && h.techo === 'dentro') {
+      if (!esSumar(ev) && !(sel && mismaRef(sel, h))) ponSel([]);
+      drag = { mode: 'marquee', start: p, cur: p, suma: esSumar(ev), techo: esSumar(ev) && !selRefs().every(function (r) { return r.kind === 'area' && esTecho(entityOf(r)); }) ? null : { kind: 'area', id: h.id } };
+      return;
+    }
     /* SUMAR A LA SELECCIÓN: con Shift (o Ctrl/⌘) en la PC, o con el modo "＋"
        encendido en el iPad, donde no hay teclado.
        VA AQUÍ A PROPÓSITO, no antes: las asas de girar, estirar y curvar se
@@ -9004,11 +10040,19 @@
       drag = { mode: 'marquee', start: p, cur: p };
       return;
     }
+    /* (D15) UN SEGUNDO TOQUE en el mismo sitio de un piso escoge el techo que tiene encima: con un piso del mismo tamaño y sin rótulo no había por dónde.
+       Solo un piso o un contorno cerrado: un homerun, una ruta, una tira LED (también la cerrada, por su raya) o un gabinete corrido siguen escogidos, o un
+       doble clic en uno y Supr borraban el techo */
+    var suelo = tool === 'select' && h.kind === 'area' && !h.techo ? entityOf(h) : null, enSuelo = !!suelo && !suelo.open && !(h.prio > 1 && sobreMuros(suelo)), encima = enSuelo && toqueSuelo && sel && mismaRef(sel, h) && toqueSuelo.id === h.id && Math.hypot(p[0] - toqueSuelo.x, p[1] - toqueSuelo.y) * view.z < 12 ? tocaTecho(p, PX(4)) : null;
+    toqueSuelo = enSuelo ? { id: h.id, x: p[0], y: p[1] } : null;
     selGroup = null;
     sel = h; renderSel(); showProps();
-    var e = findSel();
-    drag = { mode: 'move', kind: h.kind, e: e, start: p, snap: snapshot(), moved: false, orig: JSON.parse(JSON.stringify(e)) };
+    var e = findSel(), rT = h.techo === 'rotulo' && techoRotulos[h.id];
+    // (D15) el rótulo de un techo se arrastra él solo: si cayó encima de algo, se quita de ahí sin llevarse el techo
+    if (rT) { drag = { mode: 'techoRot', kind: 'area', e: e, start: p, x: rT.x, y: rT.y, snap: snapshot(), moved: false }; return; }
+    drag = { mode: 'move', kind: h.kind, e: e, start: p, snap: snapshot(), moved: false, orig: JSON.parse(JSON.stringify(e)), encima: encima && { kind: 'area', id: encima.id } };
   }
+  var toqueSuelo = null;      // (D15) { id, x, y }: el último toque que escogió una superficie, y dónde
 
   function applyGroupDelta(items, dx, dy, paso) {      // paso: a cuánto se redondea lo que se corre (a la pulgada; pasoDedo)
     paso = paso || 1; dx = Math.round(dx / paso) * paso; dy = Math.round(dy / paso) * paso;
@@ -9181,10 +10225,13 @@
       // (D10) un recorrido, los otros recorridos; un área medida, las otras. Por el patrón se llevaba también las corridas
       nom = nombreDe(ref);
       if (LV.areas) state.areas.forEach(function (ar) { if (esAreaMedida(ar) && !!ar.open === !!e.open) out.push({ kind: 'area', id: ar.id }); });
+    } else if (ref.kind === 'area' && esGab(e)) {
+      nom = nombreDe(ref);      // (D14) los otros del mismo tipo
+      if (LV.areas) state.areas.forEach(function (ar) { if (esGab(ar) && ar.lineStyle === e.lineStyle) out.push({ kind: 'area', id: ar.id }); });
     } else if (ref.kind === 'area') {
       // una superficie se parece a otra si lleva el mismo patrón
       nom = (AREA_PATTERNS[e.pattern] && AREA_PATTERNS[e.pattern].name) || 'superficie';
-      if (LV.areas) state.areas.forEach(function (ar) { if ((ar.pattern || '') === (e.pattern || '')) out.push({ kind: 'area', id: ar.id }); });
+      if (esTecho(e) ? LV.techos : LV.areas) state.areas.forEach(function (ar) { if ((ar.pattern || '') === (e.pattern || '')) out.push({ kind: 'area', id: ar.id }); });      // (D15) la de los techos es otra capa
     }
     return { refs: out, comoSeLlama: nom };
   }
@@ -9259,8 +10306,14 @@
       if (dentro) g.push({ kind: 'wire', id: w.id });
     });
     if (LV.areas) state.areas.forEach(function (ar) {
-      var dentro = toca ? poliCortaRect(r, ar.pts, !ar.open) : ar.pts.every(function (q) { return inside(q[0], q[1]); });
+      if (esTecho(ar)) return;
+      var G = toca && esGab(ar) ? gabGeom(ar) : null;      // (D14) un gabinete, por su contorno
+      var dentro = G ? G.lazos.some(function (p) { return poliCortaRect(r, p, true); }) : toca ? poliCortaRect(r, ar.pts, !ar.open) : puntosVista(ar).every(function (q) { return inside(q[0], q[1]); });
       if (dentro) g.push({ kind: 'area', id: ar.id });
+    });
+    // (D15) un techo entra si el marco le toca la orilla, o si cabe entero: con un marco chico dentro del cuarto se cogen los muebles, no el techo
+    if (LV.techos) state.areas.forEach(function (ar) {
+      if (esTecho(ar) && (toca ? anillosTecho(ar.pts).some(function (R) { return poliCortaRect(r, R.concat([R[0]]), false); }) : ar.pts.every(function (q) { return inside(q[0], q[1]); }))) g.push({ kind: 'area', id: ar.id });
     });
     return g;
   }
@@ -9471,6 +10524,12 @@
       var ea = drag.e, ia = drag.i, na = ea.pts.length;
       // Alt = paso fino, igual que al estirar una pared
       var pv = finoOn(ev) ? finoPt(ev, drag.start, drag.ox, drag.oy, p) : p;
+      var enCara = esGab(ea) && imanesOn && !finoOn(ev) ? snapGab(pv, ea) : null;      // (D14) la espalda de un gabinete llega a la cara de la pared, como al trazarla: a la misma en que están las puntas de al lado, y derecha
+      if (esGab(ea) && imanesOn && !finoOn(ev) && !(ev && ev.shiftKey)) {
+        var veG = [ea.pts[ia - 1], 0, ea.pts[ia + 1]].map(function (q) { return q ? { c: q, s: q, fijo: 1 } : q === 0 ? { c: pv, s: enCara || pv } : null; }).filter(Boolean), alG = alineaGab(veG)[ia > 0 ? 1 : 0], sG = enCara || pv;
+        if (alG[0] !== sG[0] || alG[1] !== sG[1]) enCara = alG;
+      }
+      if (enCara) pv = enCara;
       // las dos puntas vecinas (en una polilinea abierta los extremos solo
       // tienen una, y entonces no hay esquina que poner en escuadra)
       var Aq = (ia > 0) ? ea.pts[ia - 1] : (ea.open ? null : ea.pts[na - 1]);
@@ -9482,7 +10541,7 @@
         // SHIFT = llevame ahi exacto. Si no, el iman solo agarra si estan
         // encendidos: la marca es referencia, no obligacion (Edgar, 08/30:
         // "quiero que sea solo para que me senales, no que me obligues")
-        if ((ev && ev.shiftKey) || (cerca && imanesOn)) pv = P90;
+        if ((ev && ev.shiftKey) || (cerca && imanesOn && !enCara)) pv = P90;
         var rr90 = PX(8), pegado = Math.hypot(pv[0] - P90[0], pv[1] - P90[1]) < 0.4;
         marca = '<circle cx="' + P90[0] + '" cy="' + P90[1] + '" r="' + rr90 + '" fill="' +
           (pegado ? 'rgba(22,163,74,.30)' : 'rgba(255,255,255,.75)') + '" stroke="#16a34a" stroke-width="' +
@@ -9505,6 +10564,7 @@
       // (D10) un recorrido cerrado lleva su primer punto otra vez al final: los dos van juntos, o la vuelta se abría
       var par = !ea.med || !ea.open || na < 3 ? -1 : ia === 0 ? na - 1 : ia === na - 1 ? 0 : -1;
       if (par >= 0 && Math.hypot(ea.pts[par][0] - ea.pts[ia][0], ea.pts[par][1] - ea.pts[ia][1]) < 0.02) ea.pts[par] = [+pv[0].toFixed(2), +pv[1].toFixed(2)];
+      if (esTecho(ea)) { var xV = ea.pts[ia][0], yV = ea.pts[ia][1]; ea.pts = ea.pts.map(function (q) { return q[0] === xV && q[1] === yV ? [+pv[0].toFixed(2), +pv[1].toFixed(2)] : q; }); }      // (D15) la punta de un puente está dos veces: van juntas
       ea.pts[ia] = [+pv[0].toFixed(2), +pv[1].toFixed(2)];
       G.prev.innerHTML = marca;
       drag.moved = true;
@@ -9554,10 +10614,17 @@
       refresh(); renderSel();
       return;
     }
+    if (drag.mode === 'techoRot') {      // (D15) el rótulo de un techo
+      var rdx = p[0] - drag.start[0], rdy = p[1] - drag.start[1]; if (Math.hypot(rdx, rdy) < 2 / view.z && !(drag.dedo && drag.moved)) return;
+      if (finoOn(ev)) { rdx *= FINO; rdy *= FINO; }
+      drag.moved = true; ponRotuloTecho(drag.e, drag.x + rdx, drag.y + rdy);
+      renderAreas(); return;
+    }
     if (drag.mode === 'move') {
       var dx = p[0] - drag.start[0], dy = p[1] - drag.start[1];
       if (Math.hypot(dx, dy) < 2 / view.z && !(drag.dedo && drag.moved)) return;      // (con el dedo, si vuelve, la pieza vuelve con él)
-      if (finoOn(ev)) { dx *= FINO; dy *= FINO; setHint('🐢 Fino (Alt): se mueve poquito a poquito'); }
+      drag.fino = finoOn(ev);      // (D14) con Alt, el gabinete se queda donde se suelte
+      if (drag.fino) { dx *= FINO; dy *= FINO; setHint('🐢 Fino (Alt): se mueve poquito a poquito'); }
       // con SHIFT (o ∟ 90°) la pieza se corre en línea recta: o de lado
       // o de arriba abajo, nunca en diagonal
       if (wantOrtho(ev)) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; }
@@ -9644,6 +10711,10 @@
     setTimeout(pintaFlot, 0);   // el arrastre la escondía: vuelve donde quedó la pieza
     if (drag.ajeno) { drag = null; G.prev.innerHTML = ''; return; }
     limpiaPasosDe(drag);
+    if (drag.mode === 'move' && drag.moved && !drag.fino && imanesOn && esGab(drag.e)) {      // (D14) un gabinete soltado a 3" o menos de la pared se pega a ella. (Si así vuelve a donde estaba, no hay nada que deshacer)
+      pegaGab(drag.e); renderAreas(); renderSel();
+      if (!drag.otros && JSON.stringify(drag.e.pts) === JSON.stringify(drag.orig.pts)) drag.moved = false;
+    }
     if (drag.dedo && drag.moved && !drag.calce && snapshot() === (drag.otros ? sinElArrastre(drag, snapshot()) : drag.snap)) drag.moved = false;      // (F59) fue y volvió: no hay nada que deshacer
     if (drag.mode === 'ink') { inkEnd(); drag = null; return; }
     if (drag.mode === 'parte') { drag = null; pintaParte(); return; }
@@ -9659,6 +10730,9 @@
         setHint(n ? n + ' elemento(s) seleccionados (' + (modoM === 'toca' ? 'lo que tocó el marco' : 'lo que entró entero') +
           ') — arrastra cualquiera para mover el grupo · Supr los borra'
           : 'El marco no cogió nada' + (modoM === 'contiene' ? ' — prueba arrastrando hacia la izquierda: así se lleva todo lo que toque' : ''));
+      } else if (drag.techo) {      // (D15) fue un toque, no un marco: el techo
+        var yaT = selRefs(), sinT = yaT.filter(function (r) { return !mismaRef(r, drag.techo); });
+        ponSel(!drag.suma ? [drag.techo] : sinT.length < yaT.length ? sinT : yaT.concat([drag.techo]));
       }
       drag = null;
       return;
@@ -9704,13 +10778,17 @@
       if (cambioE) { pasoDeArrastre(); drag = null; refresh(); if (gE.len >= 2) preguntaEstirada(wE); return; }
     }
     if (drag.mode === 'move' && drag.kind === 'symbol' && drag.moved) renderSymbols();   // la capa completa, una vez, al soltar
+    if (drag.encima && !drag.moved && entityOf(drag.encima)) { ponSel([drag.encima]); setHint('El techo que está encima · otro toque en el mismo sitio vuelve a la superficie'); }      // (D15) segundo toque
+    if (drag.mode === 'techoRot' && drag.moved) { pasoDeArrastre(); showProps(); setHint('Rótulo corrido · en Propiedades, «A su sitio» lo devuelve'); }      // (D15)
     if ((drag.mode === 'move' || drag.mode === 'endpoint' || drag.mode === 'openJamb' || drag.mode === 'dimEnd' || drag.mode === 'wireEnd' || drag.mode === 'wireBul' || drag.mode === 'symResize' || drag.mode === 'areaVtx' || drag.mode === 'areaBul') && drag.moved) {
       pasoDeArrastre();
       if (drag.mode === 'move') { if (drag.kind !== 'leader') acomoda([{ kind: drag.kind, id: drag.e.id }], corridaDe(drag.orig, drag.e)); }      // (de una nota solo se corre el texto: la punta sigue en lo que señala)
       else if (/^(endpoint|dimEnd|wireEnd|areaVtx)$/.test(drag.mode)) preguntaEstirada(drag.wall || drag.dim || drag.wire || drag.e);
       refreshCounts(); showProps();
     }
+    var gabS = drag.moved && (drag.mode === 'move' || drag.mode === 'areaVtx') && esGab(drag.e) ? drag.e.id : '';      // (D14) soltado: si toca a otro, se unen, en su propio paso de Ctrl+Z
     drag = null;
+    if (gabS) uneGab(gabS);
   }
 
   /* --- paredes --- */
@@ -9761,7 +10839,8 @@
 
   /* --- superficies / techos --- */
   // ev y pVerde (D10): solo los dan Polilínea y Superficie. El punto verde manda sobre la guía y sobre lo último que se vio
-  function areaDown(p, ev, pVerde) {
+  // crudo (D14): dónde se tocó de verdad, sin ningún imán; sin él, el punto viene exacto (el largo tecleado)
+  function areaDown(p, ev, pVerde, crudo) {
     if (!drawing && medCadena()) enciendeCapa('areas', 'Áreas');
     // CERRAR TOCANDO EL PRIMER PUNTO (Edgar, 08/30: "no me dejaba cerrar las
     // líneas y se veía como despegado"). Es lo que hace cualquier CAD: el
@@ -9788,9 +10867,11 @@
       var p0 = pVerde || puntoGuiado || snapWallPt(p);
       puntoGuiado = null;
       drawing = { mode: 'areachain', pts: [p0] };
+      if (gabTraza) drawing.tocado = [puntoGab(crudo, p, p0, ev)];
       return;
     }
-    drawing.pts.push(np);
+    if (gabTraza) drawing.tocado = tocadoGab(puntoGab(crudo, p, np, ev));      // (D14)
+    drawing.pts.push(np); alineaTrazo();
   }
   /* --- rectángulo y elipse (se guardan como superficies: patrón, área y movibles) --- */
   function shapePts(kind, a, b, square) {
@@ -9853,6 +10934,7 @@
 
   function finishAreaChain(cerrado) {
     if (!drawing || drawing.mode !== 'areachain') return;
+    alineaTrazo();      // (D14) sin el punto por donde iba la mano
     var pts = drawing.pts;
     var esHomerun = tool === 'homerun';
     var esRutaT = tool === 'ruta';
@@ -9869,6 +10951,11 @@
       var a = pts[pts.length - 1], b = pts[pts.length - 2];
       if (Math.hypot(a[0] - b[0], a[1] - b[1]) < minV) pts.pop(); else break;
     }
+    if (gabTraza && tool === 'pline' && !med) {      // (D14) un gabinete. Si cierra en su primer punto, da la vuelta entera; no se vuelve un polígono
+      if (cerrado && pts.length > 2) pts.push(pts[0].slice());
+      if (pts.length < 2) setHint('Se necesitan al menos 2 puntos: donde empieza el gabinete y donde acaba'); else ponGab(pts);
+      return;
+    }
     if (pts.length < (isLine ? 2 : 3)) {
       setHint(isLine ? 'Se necesitan al menos 2 puntos' : 'Se necesitan al menos 3 esquinas para cerrar la superficie');
       return;
@@ -9878,8 +10965,9 @@
     // seguía siendo lindero: polígono sin relleno y con su tipo de línea. Antes
     // se convertía en 'Pavers 8×4' y sumaba 1666 sq ft de adoquín al takeoff.
     // (D10) lo medido no toma ni el patrón de Superficie ni el último tipo de línea (una cerca), y no los cambia
-    var e = { id: uid(), pts: pts, pattern: (isLine || esPl || med) ? 'none' : curAreaPattern, rot: 0 };
+    var e = { id: uid(), pts: pts, pattern: (isLine || esPl || med) ? 'none' : techoAct || curAreaPattern, rot: 0 };
     if (isLine) e.open = true;
+    if (esTecho(e)) { e.rot = giroDeTecho(pts, e.pattern); enciendeCapa('techos', 'Techos'); }      // (D15) marcado a mano, por sus esquinas
     if ((isLine || esPl) && !med && curLineStyle !== 'solid') e.lineStyle = curLineStyle;
     if (esHomerun) {
       // el circuito: sale con el panel, el cable y el numero siguiente del
@@ -9946,10 +11034,213 @@
         (state.bg && !state.bg.cal ? ' · OJO: este plano no está calibrado' : ''));
       return;
     }
+    if (esTecho(e)) { setHint(diceTecho(e)); return; }      // (D15)
     setHint(isLine
       ? 'Polilínea creada' + lineaDondeCayo('area', e) + ' (' + fmtFtIn(polyPerim(pts, true)) + ') — edítala en Propiedades'
       : 'Superficie creada' + lineaDondeCayo('area', e) + ' (' + (polyArea(pts) / 144).toFixed(1) + ' sq ft) — elige el patrón en Propiedades');
   }
+
+  /* --- (D15, 26/12/2026) poner un techo --- */
+  var techoAct = '';      // el tipo de techo que se está poniendo; '' = la herramienta Superficie, como siempre
+  var cuartosT = { k: null, C: [] }, previaT = '';
+  function usaTecho(k) {
+    if (!esPatronTecho(k)) return;
+    setTool('area'); techoAct = k; pintaOpciones(tool); cartelLuego();
+    setHint('Techo ' + AREA_PATTERNS[k].cod + ': toca dentro de un cuarto cerrado y se llena solo · si no hay cuarto, marca sus esquinas (doble clic o Enter termina)');
+  }
+  function esPatronTecho(k) { return !!(AREA_PATTERNS[k] || {}).techo; }
+  /* LOS CUARTOS CERRADOS, por la cara de ADENTRO de sus paredes: [{ pts, area }]. Los encuentra la cuenta de siempre (detectRoomPolys, `adentro`:
+     también un clóset). Aquí solo se le preparan las paredes y se pasa cada lado del centro de la pared a su cara:
+       · una media pared (barra, pony wall) no llega al techo: no cierra un cuarto;
+       · una punta que muere en la CARA de otra pared, o que casi llega a la esquina, se ve cerrada en el plano (computeJoins la suelda al dibujar), pero
+         su punta no toca el centro de la otra: se alarga hasta él;
+       · detectRoomPolys endereza una pared inclinada menos de 8°, y una casa dibujada un poco girada no cerraba: se le dan giradas de manera que ninguna
+         quede casi derecha, y así toma todas por sus puntas de verdad;
+       · UN HUECO SIN PUERTA DIBUJADA entre dos cuartos: el techo llega hasta él, como si llevara su dintel. Un toque llenaba ese cuarto y todo lo que se
+         comunica con él, media casa. Hueco = dos puntas de pared sueltas, una frente a la otra en la misma línea, a 8 ft o menos y sin otra pared en medio.
+         Si da a la calle, el cuarto sigue abierto y no se llena. El que queda entre una punta y una pared de lado no se cierra (puede ser una aleta de
+         pared): se dice (`paso`, en pulgadas);
+       · UN BLOQUE CERRADO EN EL MEDIO, que no toca las paredes de su cuarto (los baños de una nave, una columna), se le resta por su cara de afuera, con un
+         puente (anillosTecho).
+     Cada uno sale { pts, area, huecos: lo que mide cada hueco que se cerró, paso }. Se recuerdan mientras las paredes no cambien (con el ratón se pregunta a cada rato). */
+  function cuartosTecho() {
+    var k = state.walls.map(function (q) { return [q.x1, q.y1, q.x2, q.y2, q.t, q.type].join(); }).join(';');
+    if (cuartosT.k === k) return cuartosT.C;
+    var C = [], fino0 = scanFino;
+    try { if (state.walls.length <= 1500) C = carasTecho(state.walls.filter(function (w) { return !(WALL_TYPES[w.type] || {}).pony; })); } catch (e) { C = []; } finally { scanFino = fino0; }
+    cuartosT = { k: k, C: C };
+    return C;
+  }
+  function carasTecho(paredes) {
+    var W = paredes.map(function (w) { return { x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2, t: w.t || 4.5, type: w.type, de: w, g: wallGeom(w) }; }).filter(function (w) { return w.g.len > 0.5; }), puntas = [];
+    W.forEach(function (w) {
+      [1, 2].forEach(function (e) {
+        var px = w.de['x' + e], py = w.de['y' + e], mejor = null;
+        W.forEach(function (o) {
+          if (o === w) return;
+          var r = distToSeg(px, py, o.de.x1, o.de.y1, o.de.x2, o.de.y2), cr = w.g.ux * o.g.uy - w.g.uy * o.g.ux;
+          if (r.d > Math.max(o.t, w.t) / 2 + 1 || Math.abs(cr) < 0.05) return;
+          if (!mejor || r.d < mejor.d) mejor = { d: r.d, o: o, cr: cr };
+        });
+        if (!mejor || mejor.d < 0.02) return;
+        // donde se cruzan los dos centros
+        var o = mejor.o, s = ((o.de.x1 - px) * o.g.uy - (o.de.y1 - py) * o.g.ux) / mejor.cr;
+        if (Math.abs(s) <= 2 * Math.max(o.t, w.t) + 2) puntas.push([w, e, px + w.g.ux * s, py + w.g.uy * s]);
+      });
+    });
+    puntas.forEach(function (q) { q[0]['x' + q[1]] = q[2]; q[0]['y' + q[1]] = q[3]; });
+    // los huecos entre dos puntas sueltas (ver arriba): una pared de mentira en cada uno, con el grueso de la suya
+    var sueltas = [], pares = [], pasos = [];
+    W.forEach(function (w) {
+      [1, 2].forEach(function (e) {
+        var x = w['x' + e], y = w['y' + e], s = e === 1 ? -1 : 1;
+        if (!W.some(function (o) { return o !== w && distToSeg(x, y, o.x1, o.y1, o.x2, o.y2).d <= Math.max(o.t, w.t) / 2 + 1; })) sueltas.push({ w: w, x: x, y: y, ux: w.g.ux * s, uy: w.g.uy * s });
+      });
+    });
+    sueltas.forEach(function (a, i) {
+      sueltas.slice(i + 1).forEach(function (b) {
+        var dx = b.x - a.x, dy = b.y - a.y, L = dx * a.ux + dy * a.uy;
+        if (a.w === b.w || !(L > 0 && L <= 96.5) || a.ux * b.ux + a.uy * b.uy > -0.999 || Math.abs(dx * a.uy - dy * a.ux) > Math.max(a.w.t, b.w.t) / 2) return;
+        if (!W.some(function (o) { var r = o !== a.w && o !== b.w && cruceRectas(a.x, a.y, b.x, b.y, o.x1, o.y1, o.x2, o.y2); return r && r.t >= 0 && r.t <= 1 && r.u >= 0 && r.u <= 1; })) pares.push({ a: a, b: b, L: L });
+      });
+    });
+    pares.sort(function (p, q) { return p.L - q.L; }).forEach(function (q) {
+      if (q.a.con || q.b.con) return;
+      q.a.con = q.b.con = 1;
+      var h = { x1: q.a.x, y1: q.a.y, x2: q.b.x, y2: q.b.y, t: q.a.w.t, type: q.a.w.type, hueco: q.L };
+      W.push({ x1: h.x1, y1: h.y1, x2: h.x2, y2: h.y2, t: h.t, type: h.type, de: h, g: wallGeom(h) });
+    });
+    // y lo que queda entre una punta suelta y una pared de lado, si cabe una persona: de 2 a 4 ft
+    sueltas.forEach(function (a) {
+      if (a.con) return;
+      var L = W.reduce(function (m, o) { var r = o !== a.w && cruceRectas(a.x, a.y, a.x + a.ux, a.y + a.uy, o.x1, o.y1, o.x2, o.y2); return r && r.u >= 0 && r.u <= 1 && r.t > 0 ? Math.min(m, r.t - o.t / 2) : m; }, Infinity);
+      if (L >= 24 && L <= 48) pasos.push({ x: a.x + a.ux * L / 2, y: a.y + a.uy * L / 2, L: L });
+    });
+    // dos paredes que se cruzan de lado a lado (sin una punta ahí): se parten en el cruce
+    W.forEach(function (w) { w.cortes = []; });
+    W.forEach(function (w, i) {
+      for (var j = i + 1; j < W.length; j++) {
+        var o = W[j], r = cruceRectas(w.x1, w.y1, w.x2, w.y2, o.x1, o.y1, o.x2, o.y2), a = 1 / w.g.len, b = 1 / o.g.len;
+        if (r && r.t > a && r.t < 1 - a && r.u > b && r.u < 1 - b) { w.cortes.push([r.t, r.x, r.y]); o.cortes.push([r.u, r.x, r.y]); }
+      }
+    });
+    W = [].concat.apply([], W.map(function (w) {
+      if (!w.cortes.length) return [w];
+      var P = [[w.x1, w.y1]].concat(w.cortes.sort(function (a, b) { return a[0] - b[0]; }).map(function (q) { return [q[1], q[2]]; }), [[w.x2, w.y2]]);
+      return P.slice(1).map(function (q, i) { return { x1: P[i][0], y1: P[i][1], x2: q[0], y2: q[1], t: w.t, type: w.type, de: w.de, g: w.g }; });
+    }));
+    // el giro con el que ninguna pared queda casi horizontal ni casi vertical
+    var giro = 45, lejos = -1, f, min, A = W.filter(function (w) { return w.g.len > 6; }).map(function (w) { return Math.atan2(w.g.uy, w.g.ux) * 180 / Math.PI; });
+    for (f = 0; f < 90; f++) { min = 45; A.forEach(function (a) { var d = ((a + f) % 90 + 90) % 90; min = Math.min(min, d, 90 - d); }); if (min > lejos + 1e-9) { lejos = min; giro = f; } }
+    var c = Math.cos(giro * Math.PI / 180), s = Math.sin(giro * Math.PI / 180);
+    W.forEach(function (w) { var a = [w.x1 * c - w.y1 * s, w.x1 * s + w.y1 * c], b = [w.x2 * c - w.y2 * s, w.x2 * s + w.y2 * c]; w.x1 = a[0]; w.y1 = a[1]; w.x2 = b[0]; w.y2 = b[1]; });
+    scanFino = true;      // (con las puntas a su decimal; lo devuelve cuartosTecho)
+    // los cuartos, y la vuelta por fuera de cada pedazo de casa que no toca a los demás (`fuera`): los dos por la cara que da a su lado
+    function caras(L) {
+      return detectRoomPolys(L, { adentro: true }).map(function (q) {
+        var S = q.segs.map(function (g) { return g.wall.de; }), P = caraDeAdentro(q.poly.map(function (p) { return [p[0] * c + p[1] * s, p[1] * c - p[0] * s]; }), S);
+        return P && { pts: P, area: polyArea(P), fuera: q.area > 0, H: S.filter(function (w, i) { return w.hueco && S.indexOf(w) === i; }) };
+      }).filter(function (q) { return q && q.area > (q.fuera ? 16 : 144) && !(q.pts.length < 400 && seCruza(q.pts)); });
+    }
+    function cabeEn(k, r) { return k.area < r.area && k.pts.every(function (q) { return pointInPoly(q, r.pts); }); }
+    function libres(L) { return L.filter(function (q) { return !q.fuera; }); }
+    function bloques(L) { return L.filter(function (q) { return q.fuera; }); }
+    // un hueco que da a la calle no se cierra
+    var C = caras(W), calle = [].concat.apply([], bloques(C).filter(function (k) { return k.H.length && !libres(C).some(function (r) { return cabeEn(k, r); }); }).map(function (k) { return k.H; }));
+    if (calle.length) C = caras(W.filter(function (w) { return calle.indexOf(w.de) < 0; }));
+    return libres(C).map(function (r) {
+      var K = bloques(C).filter(function (k) { return cabeEn(k, r); });
+      var P = K.filter(function (k) { return !K.some(function (o) { return o !== k && cabeEn(k, o); }); }).reduce(function (p, k) { return conPuente(p, k.pts); }, r.pts);
+      return { pts: P, area: polyArea(P), huecos: r.H.map(function (w) { return w.hueco; }), paso: pasos.reduce(function (m, q) { return pointInPoly([q.x, q.y], P) ? Math.max(m, q.L) : m; }, 0) };
+    });
+  }
+  // el contorno P con el bloque H restado: los dos en uno, por el puente más corto entre dos de sus puntas. H va recorrido al revés que P
+  function conPuente(P, H) {
+    var m = Infinity, a = 0, b = 0, giro = function (L) { return L.reduce(function (s, A, i) { var B = L[(i + 1) % L.length]; return s + A[0] * B[1] - B[0] * A[1]; }, 0); };
+    if (giro(P) * giro(H) > 0) H = H.slice().reverse();
+    P.forEach(function (p, i) { H.forEach(function (h, j) { var d = Math.hypot(p[0] - h[0], p[1] - h[1]); if (d < m) { m = d; a = i; b = j; } }); });
+    return P.slice(0, a + 1).concat(H.slice(b), H.slice(0, b + 1), P.slice(a));
+  }
+  // N: los nudos de un cuarto por el centro de sus paredes, en el orden en que los da detectRoomPolys; S: la pared de cada lado (de N[i] a N[i + 1])
+  function caraDeAdentro(N, S) {
+    var L = [], P = [], n = N.length;
+    function misma(a, b) { return a.ux * b.ux + a.uy * b.uy > 0 && Math.abs(a.ux * b.uy - a.uy * b.ux) < 0.002 && Math.abs((b.x - a.x) * a.uy - (b.y - a.y) * a.ux) < 0.05; }
+    function pie(V, l) { var t = (V[0] - l.x) * l.ux + (V[1] - l.y) * l.uy; return [l.x + l.ux * t, l.y + l.uy * t]; }
+    N.forEach(function (A, i) {
+      var B = N[(i + 1) % n], w = S[i], g = wallGeom(w), sg = (B[0] - A[0]) * g.ux + (B[1] - A[1]) * g.uy < 0 ? -1 : 1, ux = g.ux * sg, uy = g.uy * sg, h = (w.t || 4.5) / 2;
+      var l = { x: w.x1 + uy * h, y: w.y1 - ux * h, ux: ux, uy: uy, V: A, h: h };      // (media pared hacia adentro del cuarto)
+      if (!L.length || !misma(L[L.length - 1], l)) L.push(l);      // la misma pared, que sigue después de una T
+    });
+    while (L.length > 1 && misma(L[0], L[L.length - 1])) L[0].V = L.pop().V;
+    if (L.length < 3) return null;
+    L.forEach(function (b, i) {
+      var a = L[(i || L.length) - 1], cr = a.ux * b.uy - a.uy * b.ux, V = b.V, X = null, t;
+      if (Math.abs(cr) > 0.02) { t = ((b.x - a.x) * b.uy - (b.y - a.y) * b.ux) / cr; X = [a.x + a.ux * t, a.y + a.uy * t]; if (Math.hypot(X[0] - V[0], X[1] - V[1]) > 14 * Math.max(a.h, b.h, 1)) X = null; }
+      (X ? [X] : [pie(V, a), pie(V, b)]).forEach(function (q) { P.push([Math.round(q[0] * 1000) / 1000, Math.round(q[1] * 1000) / 1000]); });      // (derechas y de distinto grueso, o la punta de una pared suelta: el escalón)
+    });
+    P = P.filter(function (q, i) { var u = P[(i || P.length) - 1]; return Math.hypot(q[0] - u[0], q[1] - u[1]) > 0.02; });
+    return P.length > 2 ? P : null;
+  }
+  // el cuarto cerrado donde cae el punto (el más chico, si hay uno dentro de otro), o null
+  function cuartoDeTecho(p) { return cuartosTecho().reduce(function (m, q) { return pointInPoly(p, q.pts) && (!m || q.area < m.area) ? q : m; }, null); }
+  /* Hacia dónde va la rejilla: con el lado más largo (un cuarto girado lleva su techo girado). Lo que son líneas corre a lo largo (tablas, tablillas,
+     metal), y las vigas y viguetas, a lo ancho; el ceiling tile no se gira solo: el 2×4 queda igual en todos los cuartos, y se gira en Propiedades */
+  function giroDeTecho(pts, k) {
+    var L = 0, g = 0, M;
+    anillosTecho(pts)[0].forEach(function (A, i, pts) { var B = pts[(i + 1) % pts.length], d = Math.hypot(B[0] - A[0], B[1] - A[1]); if (d > L + 0.01) { L = d; g = Math.atan2(B[1] - A[1], B[0] - A[0]) * 180 / Math.PI; } });
+    g = ((g % 90) + 135) % 90 - 45; if (Math.abs(g) < 0.05) g = 0;
+    M = marcoTecho({ pts: pts, rot: g });
+    if (/^[xy]$/.test(AREA_PATTERNS[k].ejes) && M.y1 - M.y0 > (M.x1 - M.x0) * 1.05) g += 90;
+    return +((g + 360) % 360).toFixed(3);
+  }
+  // pegado a la pared no se llena: ahí se empieza a marcar a mano (un pedazo de cuarto)
+  function techoAqui(p) {
+    var C = cuartoDeTecho(p); if (!C) return null;
+    return aLaOrillaTecho(p, C.pts) < Math.min(PX(6), Math.sqrt(C.area) * 0.15) ? null : C;
+  }
+  function ponTechoEnCuarto(p) {
+    if (esEcoDeDobleClic('techo', p[0], p[1])) return true;
+    var C = techoAqui(p); if (!C) { setHint('Techo ' + AREA_PATTERNS[techoAct].cod + (cuartoDeTecho(p) ? ': pegado a la pared se marca a mano' : ': aquí no hay un cuarto cerrado') + '. Sigue con la próxima esquina · doble clic o Enter termina'); return false; }
+    /* EL CUARTO YA TENÍA TECHO: ese se cambia, no se pone uno encima del otro. Es el suyo si ocupa casi todo el cuarto (y no media casa), o si el cuarto lo
+       contiene y es buena parte de él: una pared se movió, o se quitó, después de ponerlo. Entonces además toma el contorno de ahora */
+    var ya = null, k = [0, 0], pts = C.pts.map(function (q) { return [q[0], q[1]]; }), e, igual, otro, suyo;
+    state.areas.forEach(function (a) {
+      if (!esTecho(a) || !pointInPoly(p, contornoTecho(a))) return;
+      var q = comunTecho(contornoTecho(a), C.pts);
+      if ((q[1] > 0.6 && q[0] > 0.4 || q[0] > 0.9 && q[1] > 0.4) && q[0] * q[1] > k[0] * k[1]) { ya = a; k = q; }
+    });
+    igual = k[0] > 0.9995 && k[1] > 0.9995; otro = !!ya && ya.pattern !== techoAct;
+    if (ya && igual && !otro) { e = JSON.parse(JSON.stringify(ya)); estampaCofre('area', e); }      // (con uno de Mi cofre: ¿trae algo distinto, la altura?)
+    enciendeCapa('techos', 'Techos'); G.prev.innerHTML = ''; previaT = '';
+    if (e && JSON.stringify(e) === JSON.stringify(ya)) { sel = { kind: 'area', id: ya.id }; selGroup = null; refresh(); setHint('Ese cuarto ya tiene ese techo · toca otro cuarto, o escoge otro tipo'); return true; }
+    pushUndo();
+    if (ya) {
+      e = ya; suyo = !otro && Math.abs(numSeguro(e.rot, 0) - giroDeTecho(e.pts, e.pattern)) > 0.01;      // (lo que él giró se queda)
+      if (!igual) { e.pts = pts; delete e.bul; delete e.rc; }
+      if (otro) { delete e.tDx; delete e.tDy; }
+    } else { e = { id: uid(), pts: pts, pattern: techoAct, rot: 0 }; state.areas.push(e); }
+    estampaCofre('area', e); e.pattern = techoAct;
+    if (!suyo) e.rot = giroDeTecho(e.pts, techoAct);
+    sel = { kind: 'area', id: e.id }; selGroup = null;
+    refresh();
+    setHint((!ya ? '' : igual ? 'Techo cambiado. ' : otro ? 'Techo cambiado y ajustado al cuarto. ' : 'Techo ajustado al cuarto. ') + diceTecho(e, C));
+    // con el dedo no se ve antes cómo va a quedar: si el cuarto no estaba cerrado del todo, se dice donde se ve
+    if (C.paso) ponAviso({ cls: 'ojo', t: 'El cuarto está abierto: hay un paso de ' + fmtFtIn(Math.round(C.paso)), s: 'el techo tomó también lo del otro lado. Si no, deshazlo y marca sus esquinas', b: ['deshaz', 'Deshacer'] });
+    return true;
+  }
+  function diceTecho(e, C) {
+    var R = rejillaTecho(e), H = (C || {}).huecos || [];
+    return (H.length ? 'Hasta ' + (H.length > 1 ? 'los huecos de la pared. ' : 'el hueco de ' + fmtFtIn(Math.round(H[0])) + ' de la pared. ') : '') + 'Techo ' + AREA_PATTERNS[e.pattern].cod + ': ' + (areaDe(e) / 144).toFixed(1) + ' sq ft' + (R ? ' · ' + R.enteros + ' paneles enteros y ' + R.cortados + ' cortados' : '') + ' · toca otro cuarto · la altura se escribe en Propiedades';
+  }
+  // con el ratón encima de un cuarto cerrado: cómo va a quedar. ¿Hay uno?
+  function previaTecho(p) {
+    var C = techoAqui(p); if (!C) { previaT = ''; return false; }
+    var h = '<path d="' + trazoDeAnillos(anillosTecho(C.pts)) + '" fill-rule="evenodd" fill="rgba(11,132,255,.07)" stroke="#0b84ff" stroke-width="' + 1.6 / (view.z || 1) + '"/>' + pintaTecho(dibujoTecho({ pts: C.pts, pattern: techoAct, rot: giroDeTecho(C.pts, techoAct) }), '#0b84ff', TECHO_LW);
+    if (h !== previaT || !G.prev.firstChild) { previaT = h; G.prev.innerHTML = '<g class="preview">' + h + '</g>'; }
+    return true;
+  }
+  window.__techosDbg = { rejilla: function (a, sinCuenta) { return rejillaTecho(a, sinCuenta); }, dibujo: function (a) { return dibujoTecho(a); }, usa: function (k) { usaTecho(k); }, act: function () { return techoAct; }, cuarto: function (p) { return cuartoDeTecho(p); }, cuartos: function () { return cuartosTecho(); },
+    toca: function (p) { var h = hitTest(p); return h && { kind: h.kind, id: h.id, techo: h.techo || '' }; }, rotulos: function () { return techoRotulos; }, tipos: function () { return JSON.parse(JSON.stringify(TECHOS)); } };      // gancho de pruebas
 
   /* --- puertas y ventanas --- */
   function openingDown(p, type) {
@@ -10144,8 +11435,10 @@
     pushUndo();
     var e = { id: uid(), key: placingKey, x: Math.round(p[0]), y: Math.round(p[1]), rot: placingRot, scale: 1 };
     estampaCofre('symbol', e);
+    if (esFuera(e)) primeraFuera();      // (F84) una herramienta de Mi cofre puede salir ya marcada existente o futura
     state.symbols.push(e);
     renderSymbols(); refreshCounts();
+    if (esFuera(e)) fueraDice([e]);
   }
 
   /* ---------------- paleta ---------------- */
@@ -10165,34 +11458,127 @@
     catch (e) { return []; }
   }
   function saveFavs(a) { try { localStorage.setItem('mxp_favs', JSON.stringify(a)); } catch (e) {} }
+  /* (D13, 26/12/2026, Edgar: «que aquí me agregaras muebles de oficina… médicos… escolares… shelves») LOS MUEBLES, POR CLASE. Todos siguen en la pestaña
+     Furniture; unas pastillas debajo de las pestañas escogen cuáles se ven. `sub` en symbols.js; sin él, los de siempre (Casa). Se recuerda en el aparato. */
+  var SUBS = { furniture: [['casa', 'Casa'], ['oficina', 'Oficina'], ['medico', 'Médico'], ['escuela', 'Escuela'], ['estantes', 'Estantes'], ['gabinetes', 'Gabinetes']] };
+  var subActiva = {};
+  function subDe(cat) {
+    var L = SUBS[cat]; if (!L) return '';
+    if (!subActiva[cat]) { var g = ''; try { g = localStorage.getItem('mxp_sub_' + cat) || ''; } catch (e) { } subActiva[cat] = L.some(function (x) { return x[0] === g; }) ? g : L[0][0]; }
+    return subActiva[cat];
+  }
+  /* TARJETAS QUE DIBUJAN. Van en la paleta como un símbolo, pero al tocarlas se dibuja en el plano (un gabinete corrido, un techo). { k: su clave, cat y sub:
+     dónde sale, name, short, busca, w, h, svg: su dibujito (como el de un símbolo), usa(): lo que hace al tocarla }. Salen primero en su sección. */
+  var TARJETAS = [];
+  /* (D15, 26/12/2026) la pestaña Techos: una tarjeta por tipo, con el mismo dibujo que sale en el plano. Al tocarla, dentro de un cuarto cerrado el techo lo
+     llena solo; si no, se marcan las esquinas (usaTecho) */
+  Object.keys(TECHOS).forEach(function (k) {
+    var t = TECHOS[k], h = t.mu * 0.75;
+    TARJETAS.push({ k: k, cat: 'techos', name: t.name, short: t.short, busca: t.busca, w: t.mu, h: h, svg: muestraTecho(k, t.mu, h, t.mu / 75), usa: function () { usaTecho(k); } });
+  });
+  // un pedazo de techo de an × al pulgadas, centrado en el 0,0
+  function muestraTecho(k, an, al, lw) { return pintaTecho(dibujoTecho({ pts: [[-an / 2, -al / 2], [an / 2, -al / 2], [an / 2, al / 2], [-an / 2, al / 2]], pattern: k, rot: 0 }), '#5b6675', lw); }
+  function pajarDe(d, k) {
+    var s = (SUBS[d.cat] || []).filter(function (x) { return enSub(d, x[0]); }).map(function (x) { return x[1]; }).join(' ');
+    return paraBuscar(d.name + ' ' + (d.short || '') + ' ' + k.replace(/_/g, ' ') + ' ' + (d.busca || '') + ' ' + (SYMBOL_CATS[d.cat] || d.cat) + ' ' + s);
+  }
+  // `sub` puede decir más de una: 'casa oficina'
+  function enSub(d, sub) { return (' ' + (d.sub || SUBS[d.cat][0][0]) + ' ').indexOf(' ' + sub + ' ') >= 0; }
+  // sin mayúsculas ni tildes, y 60×30 es lo mismo que 60x30 (y que 60 x 30, y que 60"×30")
+  function paraBuscar(t) { var u = String(t || '').toLowerCase().replace(/×/g, 'x').replace(/(\d)["']?\s*x\s*(?=\d)/g, '$1x'); try { u = u.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { } return u; }
+  /* (D13-V3, 26/12/2026) CÓMO SE BUSCA. Cada palabra casa desde el principio de una palabra: «ada» no es «encajonada», «cuna» no es «vacuna» y «2x2» no es
+     72×20. La x de una medida separa: «36» encuentra 24×36, y 30x72 es también 72×30. El plural vale como el singular («camillas», «mostradores», «shelves»)
+     y las palabritas (de, con…) no cuentan. Primero sale lo que se llama así, luego lo que lo lleva en el nombre y al final lo demás. */
+  var BUSCA_SOBRA = / (de|del|la|el|los|las|un|una|con|para|y|en|a|of|with|the|and|for) /;
+  function palabrasDe(t) { return t.split(/\s+/).map(function (w) { return w.replace(/^[^a-z0-9]+|[^a-z0-9"']+$/g, ''); }).filter(function (w) { return w && !BUSCA_SOBRA.test(' ' + w + ' '); }); }
+  // una palabra de las que se escriben, en sus formas: [texto, 1 si tiene que ser la palabra entera]
+  function formasDe(w, sola) {
+    var F = [[w, !sola && /^[a-z]$/.test(w) ? 1 : 0]], m = /^(\d+)x(\d+)$/.exec(w), f = function (quita, pon) { F.push([w.slice(0, -quita) + (pon || ''), 1]); };
+    if (m) F.push([m[2] + 'x' + m[1], 1]);
+    if (w.length < 4 || !/[^s]s$/.test(w)) return F;
+    f(1); if (/([aeiou][lnrdsz]|ch|sh|x)es$/.test(w)) f(2); if (/ces$/.test(w)) f(3, 'z'); if (/ies$/.test(w)) f(3, 'y'); if (/ves$/.test(w)) f(3, 'f');
+    return F;
+  }
+  function casaPalabra(h, F) {
+    return F.some(function (q) {
+      for (var i = h.indexOf(q[0]); i >= 0; i = h.indexOf(q[0], i + 1)) if (!/[a-z0-9]/.test(h.charAt(i - 1)) && !(q[1] && /[a-z0-9]/.test(h.charAt(i + q[0].length)))) return true;
+      return false;
+    });
+  }
+  function conMedidas(t) { return t + ' ' + t.replace(/(\d)x(?=\d)/g, '$1 '); }
+  // 0 = se llama así, con la palabra entera (en inglés, o en español: `busca` empieza por su nombre), o es eléctrico y lo lleva en el nombre: escribiendo «recep»
+  // salen los receptáculos antes que la recepción · 1 = lo lleva en el nombre, o empieza por la primera palabra · 2 = lo demás · 3 = una palabra de su nombre
+  // termina así, de 4 letras en adelante («panel» también es «subpanel», y «washer», «dishwasher») · -1 = no casa
+  function casaBusca(d, k, P) {
+    var h = conMedidas(pajarDe(d, k)), nom = paraBuscar(d.name), cor = paraBuscar(d.short), cola = false;
+    if (!P.every(function (F) {
+      var w = F[0][0]; if (casaPalabra(h, F)) return true;
+      return w.length > 3 && (nom + ' ' + cor).split(/[^a-z0-9]+/).some(function (x) { return x.length > w.length && x.slice(-w.length) === w; }) && (cola = true);
+    })) return -1;
+    if (cola) return 3;
+    var T = [nom, cor, paraBuscar(d.busca)].map(palabrasDe);
+    if (T.some(function (L) { return P.every(function (F, i) { return F.some(function (q) { return L[i] === q[0] || L[i] === q[0] + 's' || L[i] === q[0] + 'es'; }); }); })) return 0;
+    var n = conMedidas(nom + ' ' + cor + ' ' + k.replace(/_/g, ' '));
+    if (P.every(function (F) { return casaPalabra(n, F); })) return d.layer === 'electrical' ? 0 : 1;
+    return T.some(function (L) { return L.length && casaPalabra(L[0], P[0]); }) ? 1 : 2;
+  }
+  function pintaSubs(q) {
+    var el = $('#symSub'), L = q ? null : SUBS[activeCat]; if (!el) return;
+    el.hidden = !L; if (!L) { el.innerHTML = ''; return; }
+    el.innerHTML = L.map(function (x) { var on = x[0] === subDe(activeCat); return '<button type="button" class="subCat' + (on ? ' active' : '') + '" data-sub="' + x[0] + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(x[1]) + '</button>'; }).join('');
+    $$('#symSub .subCat').forEach(function (b) {
+      b.addEventListener('click', function () { subActiva[activeCat] = b.dataset.sub; try { localStorage.setItem('mxp_sub_' + activeCat, b.dataset.sub); } catch (e) { } buildPalette(); $('#symList').scrollTop = 0; });
+    });
+  }
+  // (D14) las dos tarjetas del gabinete corrido, arriba en Gabinetes. Su dibujito: una L vista desde arriba
+  (function () {
+    var busca = 'gabinete corrido mostrador meson encimera tope topes cocina bano armario alacena mueble bajo base de abajo en L en U esquina cabinets cabinet run base counters countertops kitchen casework millwork', L = function (f, e) {
+      return '<path d="M-42,-36 H42 V' + (f - 36) + ' H' + (f - 42) + ' V36 H-42 Z"' + e + '/><path d="M42,' + (f - 39) + ' H' + (f - 45) + ' V36 M' + (f - 30) + ',-36 V' + (f - 36) + ' M' + ((f - 30 + 42) / 2) + ',-36 V' + (f - 36) + ' M-42,' + (f - 24) + ' H' + (f - 42) + '" fill="none" stroke-width="0.6"' + e + '/>';
+    };
+    TARJETAS.push({ k: 'gab_corrido', cat: 'furniture', sub: 'gabinetes', name: 'Gabinete corrido — se dibuja contra la pared y al doblar hace la L', short: 'Gabinete corrido', busca: busca, w: 84, h: 72, svg: L(24, ''), usa: function () { empiezaGab('gabBase'); } },
+      { k: 'gab_pared_corrido', cat: 'furniture', sub: 'gabinetes', name: 'Gabinete de pared corrido — en alto, discontinuo', short: 'De pared, corrido', busca: busca + ' de pared alto aereo elevado colgado wall uppers', w: 84, h: 72, svg: L(12, ' stroke-dasharray="5 3"'), usa: function () { empiezaGab('gabAlto'); } });
+  })();
   function buildPalette() {
-    var q = ($('#symSearch').value || '').toLowerCase();
-    var favs = loadFavs();
+    var q = paraBuscar($('#symSearch').value).trim(), palabras = palabrasDe(q);
+    var favs = loadFavs(), enSu = function (d) { return d.cat === activeCat && (!SUBS[activeCat] || enSub(d, subDe(activeCat))); };
+    // todas las palabras, en cualquier orden: «escritorio 60», «silla dental». (D13-V3) `nota`: qué tan suyo es, y con eso se ordena
+    if (q && !palabras.length) palabras = q.split(/\s+/);
+    var formas = palabras.map(function (w) { return formasDe(w, palabras.length === 1); }), nota = {};
+    var sale = function (d, k) { return (nota[k] = casaBusca(d, k, formas)) >= 0; };
+    // si desde el principio de las palabras no sale nada, se busca también en medio, como antes
+    if (q && !Object.keys(SYMBOLS).some(function (k) { return sale(SYMBOLS[k], k); }) && !TARJETAS.some(function (d) { return sale(d, d.k); }))
+      sale = function (d, k) { var h = pajarDe(d, k); return palabras.every(function (w) { return h.indexOf(w) >= 0; }); };
+    pintaSubs(q);
     // AL BUSCAR se mira TODA la biblioteca, no solo la pestaña abierta (ni
     // solo los favoritos): escribir "torre" estando en Electrical no
     // encontraba nada, y el usuario no tiene por qué saber en qué pestaña
     // vive cada símbolo
-    var keys = q ? Object.keys(SYMBOLS)
+    var keys = q ? Object.keys(SYMBOLS).filter(function (k) { return sale(SYMBOLS[k], k); }).map(function (k, i) { return [nota[k], i, k]; })
+        .sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }).map(function (x) { return x[2]; })
       : activeCat === 'fav' ? favs.filter(function (k) { return SYMBOLS[k]; })
-      : Object.keys(SYMBOLS).filter(function (k) { return SYMBOLS[k].cat === activeCat; });
-    var html = '';
+      : Object.keys(SYMBOLS).filter(function (k) { return enSu(SYMBOLS[k]); });
+    // (al buscar, las tarjetas que dibujan van después de los símbolos: con «ceiling», los 12 techos tapaban Ceiling Light)
+    var html = '', dib = '';
+    TARJETAS.forEach(function (d, i) {
+      if (q ? !sale(d, d.k) : !enSu(d)) return;
+      dib += '<button class="symBtn symDibuja" data-dibuja="' + i + '" title="' + esc(d.name) + '">' + symPreviewSvg(d) + '<span class="nm">✎ ' + esc(d.short || d.name) + '</span></button>';
+    });
     keys.forEach(function (k) {
       var d = SYMBOLS[k];
       // (auditoria 31/08) la busqueda solo miraba `name`: 'KP4', 'S3', 'norte'
       // o 'hidrante' daban "Sin resultados". Ahora tambien short, clave y pestana
-      if (q) {
-        var pajar = (d.name + ' ' + (d.short || '') + ' ' + k.replace(/_/g, ' ') + ' ' + (SYMBOL_CATS[d.cat] || d.cat)).toLowerCase();
-        if (pajar.indexOf(q) < 0) return;
-      }
       var isFav = favs.indexOf(k) >= 0;
       html += '<button class="symBtn' + (tool === 'place' && placingKey === k ? ' active' : '') + '" data-key="' + k + '">' +
         symPreviewSvg(d) + '<span class="nm">' + esc(d.short || d.name) + '</span>' +
         '<span class="favstar' + (isFav ? ' on' : '') + '" data-fav="' + k + '" title="★ Favoritos: tus símbolos de siempre">★</span></button>';
     });
+    html = q ? html + dib : dib + html;
     $('#symList').innerHTML = html || '<span class="muted" style="grid-column:1/-1">' +
       (activeCat === 'fav' ? 'Sin favoritos aún — toca la ★ de cualquier símbolo para agregarlo aquí.' : 'Sin resultados') + '</span>';
     $$('.symBtn').forEach(function (b) {
-      b.addEventListener('click', function () {
+      b.addEventListener('click', function (ev) {
+        if (ev.detail) b.blur();      // (D14, D15) tocada con el ratón o el dedo no se queda con el foco: un Enter o un espacio de después la volvía a apretar (salía otro gabinete, u otro techo)
+        if (b.dataset.dibuja) { TARJETAS[+b.dataset.dibuja].usa(); $$('.symBtn').forEach(function (x) { x.classList.toggle('active', x === b); }); return; }
         placingKey = b.dataset.key; placingRot = 0;
         setTool('place');
         $$('.symBtn').forEach(function (x) { x.classList.toggle('active', x.dataset.key === placingKey); });
@@ -10576,6 +11962,9 @@
     if (!sinUndo) pushUndo();
     // (F71. Duplicar y repetir ponen la copia detrás de la suya: no cambian qué breaker se cuenta)
     var CT = catsAlPegar(), cktAntes = (CT.otra || forceOffset == null) && clipboard.items.some(function (it) { return it.data.circ; }) ? circuitosDeCorridas(corridasDeLaObra()) : null;
+    /* (F84) las marcadas que se pegan: si la obra no tenía ninguna, no se cobran. Menos en la misma obra y sin decidir: copiar, borrar y pegar es como se pasa
+       algo de una hoja a otra, y con la única marcada el total bajaba solo y el aviso se iba */
+    var fueraN = clipboard.items.filter(function (it) { return it.kind === 'symbol' && esFuera(it.data); }).length; if (fueraN && (CT.otra || !fueraPend)) primeraFuera();
     // el mismo plano: no otro igual que se abrió después (el mismo archivo trae otro pdfId)
     var fC = clipboard.fondo, bP = state.bg, mismo = !!clipboard.hoja && clipboard.hoja === (state.sheets || [])[state.curSheet] && (fC ? !!bP && (fC.pdf || '') === (bP.pdfId || '') && esDeEstePlano(fC, senaDeFondo(bP)) : !bP), paredes = {};
     var dx, dy;
@@ -10640,6 +12029,7 @@
     var conZ = nZ + (nZ === 1 ? ' recuadro de zona' : ' recuadros de zona') + ' · Ctrl+Z lo quita todo', deC = avisoDeOtraObra(CT, cktAntes), frases;
     if (clipboard.viejas) { deC = deC || { cls: 'bien', D: [] }; deC.D.push({ p: 3, t: clipboard.viejas === 1 ? 'la corrida pegada va al día; la original, de antes del 15/09, sigue como estaba' : 'las ' + clipboard.viejas + ' corridas pegadas van al día; las originales, de antes del 15/09, siguen como estaban' }); }      // (F67)
     if (clipboard.alDia) { deC = deC || { cls: 'ojo', D: [] }; deC.cls = 'ojo'; deC.D.unshift({ p: 1, t: clipboard.alDia.t + ': ' + clipboard.alDia.s }); delete clipboard.alDia; }      // (V1) una vez
+    if (fueraN && forceOffset == null && fueraModo() === 'no') { deC = deC || { cls: 'ojo', D: [] }; deC.cls = 'ojo'; deC.D.unshift({ p: 1, t: fueraPegadas(fueraN, newRefs.length), ckt: 1 }); }      // (F84. `ckt`: se ve en Materiales, no en Count ▾)
     frases = deC ? deC.D : [];
     if (av) av = avisoQueCabe(av.cls === 'ojo' || !deC ? av.cls : deC.cls, av.t, (av.s ? [{ p: 1, t: av.s }] : []).concat(frases));
     else if (deC) av = avisoQueCabe(deC.cls, frases[0].t.charAt(0).toUpperCase() + frases[0].t.slice(1), frases.slice(1));
@@ -10660,7 +12050,7 @@
     (refs || []).forEach(function (r) {
       var e = entityOf(r);
       if (!e) return;
-      if (e.pts) e.pts.forEach(function (q) { xs.push(q[0]); ys.push(q[1]); });
+      if (e.pts) puntosVista(e).forEach(function (q) { xs.push(q[0]); ys.push(q[1]); });      // (D14) de un gabinete, entero
       else if (e.x1 != null) { xs.push(e.x1, e.x2); ys.push(e.y1, e.y2); }
       else if (r.kind === 'symbol' && SYMBOLS[e.key]) {
         // (auditoria 31/08) con solo el centro, la caja de una cama era un
@@ -10691,6 +12081,7 @@
       if (e.x1 != null) raw.push([e.x1, e.y1, e.x2, e.y2]);
       else if (e.pts) for (var i = 0; i < e.pts.length; i++) {
         var q = e.pts[(i + 1) % e.pts.length];
+        if (r.kind === 'area' && esTecho(e) && ladoDePuente(e.pts, i)) continue;      // (D15) el puente a un bloque del medio no dice hacia dónde va
         raw.push([e.pts[i][0], e.pts[i][1], q[0], q[1]]);
       }
       raw.forEach(function (g) {
@@ -10758,8 +12149,12 @@
     refs.forEach(function (r) {
       var e = entityOf(r);
       if (!e) return;
-      if (e.pts) e.pts = e.pts.map(function (q) { return rot(q[0], q[1]); });
-      else if (e.x1 != null) {
+      if (e.pts) {
+        var roT = r.kind === 'area' && esTecho(e) ? sitioRotuloTecho(e) : null;
+        e.pts = e.pts.map(function (q) { return rot(q[0], q[1]); });
+        if (roT) { roT = rot(roT[0], roT[1]); ponRotuloTecho(e, roT[0], roT[1]); }      // (D15) y su rótulo, si se puso a mano
+        if (r.kind === 'area' && esTecho(e)) e.rot = +(((numSeguro(e.rot, 0) + deg) % 360 + 360) % 360).toFixed(4);      // (D15) la rejilla gira con su cuarto
+      } else if (e.x1 != null) {
         // un tubo en L tiene su codo en (x2,y1): al girar, el codo real cae en
         // una de las dos esquinas posibles; si es la otra, se intercambian las
         // puntas (antes salía la L en espejo — auditoría cables 03/09)
@@ -10807,7 +12202,8 @@
       if (o.x1 != null) { e.x1 = o.x1; e.y1 = o.y1; e.x2 = o.x2; e.y2 = o.y2; }
       if (o.x != null) { e.x = o.x; e.y = o.y; }
       if (o.tx != null) { e.tx = o.tx; e.ty = o.ty; }
-      if (o.rot != null) e.rot = o.rot;
+      if (o.rot != null) e.rot = o.rot; else if (o.pts) delete e.rot;      // (D15: un techo sin giro)
+      if (o.tRx != null) { e.tRx = o.tRx; e.tRy = o.tRy; }      // (D15) su rótulo
     });
   }
   // arranca el arrastre de giro si el clic cayo sobre el circulito
@@ -10899,8 +12295,11 @@
         e.x = mx(e.x); e.y = my(e.y);
         // el glifo no se refleja (las letras seguirian leyendose); la
         // orientacion si: un angulo t pasa a 180-t (eje vertical) o -t
-        var rot = e.rot || 0;
-        e.rot = ((vertical ? 180 - rot : -rot) % 360 + 360) % 360;
+        var rot = e.rot || 0, mueble = (SYMBOLS[e.key] || {}).layer === 'furniture';
+        /* (D13-V4, 26/12/2026) UN MUEBLE SÍ SE REFLEJA: con la cuenta de arriba el escritorio, la camilla o el gabinete acababan con la espalda hacia el
+           cuarto, y de una L izquierda no salía la derecha. `esp` lo dibuja al revés, y el giro es el que le toca: -t (izquierda ↔ derecha) o 180-t */
+        if (mueble) { if (e.esp) delete e.esp; else e.esp = 1; }
+        e.rot = ((vertical !== mueble ? 180 - rot : -rot) % 360 + 360) % 360;
       } else if (r.kind === 'text') {
         e.x = mx(e.x); e.y = my(e.y);
         if (e.rot) e.rot = ((vertical ? 180 - e.rot : -e.rot) % 360 + 360) % 360;
@@ -10913,6 +12312,12 @@
       } else if (r.kind === 'area') {
         e.pts = e.pts.map(function (q) { return [mx(q[0]), my(q[1])]; });
         if (e.bul) e.bul = e.bul.map(function (b) { return b ? -b : b; });   // el pandeo cambia de lado
+        if (esTecho(e)) {      // (D15) y su rejilla se refleja con el cuarto
+          e.rot = +((360 - numSeguro(e.rot, 0) % 360) % 360).toFixed(4);
+          if (e[vertical ? 'tDx' : 'tDy']) e[vertical ? 'tDx' : 'tDy'] *= -1;
+          if (e.tRx != null) e[vertical ? 'tRx' : 'tRy'] = +(1 - e[vertical ? 'tRx' : 'tRy']).toFixed(5);
+        }
+        if (esGab(e)) { if (gabLado(e) > 0) e.gabL = -1; else delete e.gabL; }      // (D14) y el gabinete sigue saliendo hacia el cuarto
       }
     });
     try { escVoltea(escV, vertical, cx, cy); } catch (eF36) { }
@@ -11056,6 +12461,7 @@
       drawing = null; G.prev.innerHTML = '';
       refresh();
       setHint('⤢ Movido ' + fmtFtIn(Math.hypot(dx, dy)) + ' · Ctrl+Z deshace');
+      if (d.refs.length === 1 && d.refs[0].kind === 'area') uneGab(d.refs[0].id);      // (D14) igual que al arrastrarlo
       return;
     }
     // COPIA: se pega con el desplazamiento exacto y se queda esperando otro destino
@@ -11674,6 +13080,73 @@
     n.addEventListener('input', pinta);
     n.addEventListener('change', pinta);
   }
+  /* (D15, 26/12/2026) UN TECHO, EN PROPIEDADES: qué es y cuánto mide; en los de panel, cuántos van; su altura, su rótulo, hacia dónde va la rejilla y
+     cuánto se transparenta. Lo que se deja como de fábrica no se guarda. */
+  var ESQ_TECHO = [[0, 0, '↖', 'arriba a la izquierda'], [1, 0, '↗', 'arriba a la derecha'], [0, 1, '↙', 'abajo a la izquierda'], [1, 1, '↘', 'abajo a la derecha']];
+  function propsTecho(e) {
+    var p = AREA_PATTERNS[e.pattern], R = rejillaTecho(e), ej = p.ejes || '', tr = transpTecho(e), suyo = e.color != null && !/^#(14161a|000000|000)$/i.test(e.color);
+    var LADOS = [['izquierda', 'derecha'], ['arriba', 'abajo'], ['derecha', 'izquierda'], ['abajo', 'arriba']], lado = ((Math.round(numSeguro(e.rot, 0) / 90) % 4) + 4) % 4;      // con la rejilla girada, su «izquierda» es otro lado del plano
+    function orilla(o, a, b) { return Math.abs(o[0] - o[1]) < 0.1 ? fmtFtIn(o[0]) + ' ' + a + ' y ' + b : fmtFtIn(o[0]) + ' ' + a + ' y ' + fmtFtIn(o[1]) + ' ' + b; }
+    var html = '<div><b>Techo ' + esc(p.cod) + '</b> · <b>' + (areaDe(e) / 144).toFixed(1) + ' sq ft</b></div>';
+    if (R) html += '<div id="prTechoN"><b>' + R.enteros + '</b> paneles enteros y <b>' + R.cortados + '</b> cortados</div>' + (numSeguro(e.rot, 0) % 90 ? '' :
+      '<div class="muted small">Orillas: ' + orilla.apply(null, [R.orillas.x].concat(LADOS[lado])) + '; ' + orilla.apply(null, [R.orillas.y].concat(LADOS[(lado + 1) % 4])) + '</div>');
+    html += '<div class="row"><label>Tipo</label><select id="prTechoTipo">' + Object.keys(TECHOS).map(function (k) { return '<option value="' + k + '"' + (e.pattern === k ? ' selected' : '') + '>' + esc(TECHOS[k].name) + '</option>'; }).join('') +
+      '<optgroup label="No es un techo">' + Object.keys(AREA_PATTERNS).filter(function (k) { return !AREA_PATTERNS[k].techo; }).map(function (k) { return '<option value="' + k + '">' + esc(AREA_PATTERNS[k].name) + '</option>'; }).join('') + '</optgroup></select></div>';
+    html += '<div class="row"><label>Altura</label><input id="prTechoAlt" placeholder="ej: 9\' · 9\'-6&quot;" value="' + (e.tAlt > 0 ? esc(fmtFtIn(e.tAlt)) : '') + '" title="Del piso al techo. Sale en su rótulo; vacía, el rótulo dice solo el tipo"></div>';
+    html += '<div class="row"><label style="flex:1" title="Se arrastra en el plano: va él solo, el techo no se mueve">Rótulo en el plano</label>' + (e.tRx != null && e.tRot !== 0 ? '<button id="prTechoSitio" title="Lo corriste a mano: con esto vuelve a ponerse solo donde menos estorba">↺ A su sitio</button>' : '') + '<input id="prTechoRot" type="checkbox"' + (e.tRot === 0 ? '' : ' checked') + ' title="El tipo y la altura en un óvalo"></div>';
+    if (ej) {
+      html += '<div class="row"><button id="prTechoGira" title="Lo que va a lo largo pasa a ir a lo ancho">↻ Girar 90°</button><button id="prTechoCentra"' + (e.tDx || e.tDy ? '' : ' class="on"') + ' title="Los pedazos de las dos orillas quedan iguales, y nunca de menos de medio panel">⌖ Centrar</button></div>';
+      if (ej === 'xy') html += '<div class="row"><label>Empieza en</label><span class="techoEsq">' + ESQ_TECHO.map(function (q, i) { return '<button data-esq="' + i + '" title="El primero, entero, en la esquina de ' + q[3] + '">' + q[2] + '</button>'; }).join('') + '</span></div>';
+      html += '<div class="row"><label title="Desde el centro, en pulgadas">Correr (pulg.)</label>' + (ej !== 'y' ? '<input id="prTechoDx" type="number" step="1" value="' + (+(+e.tDx || 0).toFixed(2)) + '" title="' + (ej === 'x' ? 'De lado' : 'A lo largo del panel') + '" style="flex:1">' : '') + (ej !== 'x' ? '<input id="prTechoDy" type="number" step="1" value="' + (+(+e.tDy || 0).toFixed(2)) + '" title="' + (ej === 'y' ? 'De lado' : 'A lo ancho del panel') + '" style="flex:1">' : '') + '</div>';
+    }
+    html += '<div class="row"><label>Transparencia</label><input id="prTechoOp" type="range" min="0" max="90" step="5" value="' + tr + '" style="flex:1;min-width:0" title="De fábrica, ' + TECHO_OP + ' %. Más a la derecha, más claro"><span id="prTechoOpN" class="muted small" style="width:38px;text-align:right">' + tr + '%</span></div>';
+    html += '<div class="row"><label>Color</label><div class="swRow" id="prTechoCol"><span class="sw' + (suyo ? '' : ' cur') + '" data-c="" title="Gris, el de fábrica" style="background:#aab0b8"></span>' + COLOR_PRESETS.slice(1).map(function (c) { return '<span class="sw' + (suyo && e.color === c[0] ? ' cur' : '') + '" data-c="' + c[0] + '" title="' + c[1] + '" style="background:' + c[0] + '"></span>'; }).join('') + '</div></div>';
+    return html + '<div class="muted small">Es dibujo: no cuenta en Materiales ni va al estimador. Se apaga en Capas → Techos.</div><button class="danger" id="prDelete">' + ICO.svg('papelera') + ' Borrar</button>';
+  }
+  function enganchaTecho() {
+    // un paso de Ctrl+Z por cambio, y ninguno si no cambia nada
+    function cambia(f) { var t = findSel(); if (!t) return; var antes = snapshot(), b = JSON.stringify(t); f(t); saneaTecho(t); if (JSON.stringify(t) === b) { showProps(); return; } pushUndo(antes); refresh(); }
+    function en(id, ev, f) { var n = $('#' + id); if (n) n.addEventListener(ev, function () { f(n); }); }
+    en('prTechoTipo', 'change', function (n) { if (AREA_PATTERNS[n.value]) cambia(function (t) { var era = (AREA_PATTERNS[t.pattern] || {}).ejes; t.pattern = n.value; if (esTecho(t) && AREA_PATTERNS[t.pattern].ejes !== era) t.rot = giroDeTecho(t.pts, t.pattern); delete t.tDx; delete t.tDy; }); });
+    en('prTechoAlt', 'change', function (n) { ponAlturaTecho(n, [sel]); });
+    en('prTechoRot', 'change', function (n) { cambia(function (t) { if (n.checked) delete t.tRot; else t.tRot = 0; }); });
+    en('prTechoSitio', 'click', function () { cambia(function (t) { delete t.tRx; delete t.tRy; }); });
+    en('prTechoGira', 'click', function () { cambia(function (t) { t.rot = (numSeguro(t.rot, 0) + 90) % 180; }); });
+    en('prTechoCentra', 'click', function () { cambia(function (t) { delete t.tDx; delete t.tDy; }); });
+    en('prTechoDx', 'change', function (n) { cambia(function (t) { t.tDx = parseFloat(n.value) || 0; }); });
+    en('prTechoDy', 'change', function (n) { cambia(function (t) { t.tDy = parseFloat(n.value) || 0; }); });
+    $$('.techoEsq button').forEach(function (b) { b.addEventListener('click', function () { var q = ESQ_TECHO[+b.dataset.esq]; cambia(function (t) { empiezaTecho(t, q[0], q[1]); }); }); });
+    $$('#prTechoCol .sw').forEach(function (s) { s.addEventListener('click', function () { cambia(function (t) { if (s.dataset.c) t.color = s.dataset.c; else delete t.color; }); }); });
+    // mientras se arrastra solo se redibuja: refresh() rehacía el panel y se perdía el deslizador
+    var snap = null;
+    en('prTechoOp', 'input', function (n) { var t = findSel(); if (!t) return; if (!snap) { snap = snapshot(); pushUndo(snap); } t.tOp = +n.value; saneaTecho(t); $('#prTechoOpN').textContent = n.value + '%'; renderAreas(); });
+    en('prTechoOp', 'change', function () { snap = null; scheduleAutosave(); });
+  }
+  // la altura, a uno o a varios. Un número solo son PIES, como en toda la app
+  function ponAlturaTecho(n, refs) {
+    var v = String(n.value).trim(), h = v ? parseDist(v) : 0, antes = snapshot(), b;
+    if (h === null || h < 0 || v && !(h >= 12 && h < 12000)) { setHint('⚠ No entendí esa altura — ejemplos: 9\'  ·  9\'-6"  ·  114"'); showProps(); return; }
+    b = refs.map(entityOf).filter(esTecho); if (!b.some(function (t) { return (t.tAlt || 0) !== h; })) { showProps(); return; }
+    pushUndo(antes); b.forEach(function (t) { if (h) t.tAlt = h; else delete t.tAlt; });
+    refresh(); if (h) setHint('Altura del techo: ' + fmtFtIn(h) + (b.length > 1 ? ' en los ' + b.length : ''));
+  }
+  // varios techos a la vez (con «Los parecidos», los de toda la hoja)
+  function filaTechos(refs) {
+    var T = refs.map(function (r) { return r.kind === 'area' ? entityOf(r) : null; }); if (!T.every(esTecho)) return '';
+    var h = T[0].tAlt || 0, varias = T.some(function (t) { return (t.tAlt || 0) !== h; });
+    return '<div class="row"><label>Altura</label><input id="prTechoAltG" placeholder="' + (varias ? 'varias' : 'ej: 9\'') + '" value="' + (h && !varias ? esc(fmtFtIn(h)) : '') + '" title="La misma para los ' + T.length + ' techos"></div>';
+  }
+  /* «EMPIEZA EN ESTA ESQUINA»: la rejilla se corre para que el primer panel vaya entero en esa esquina (lx, ly: 0 = izquierda / arriba del plano). En un
+     cuarto en L, la esquina de verdad más cercana a ese lado */
+  function empiezaTecho(t, lx, ly) {
+    var p = AREA_PATTERNS[t.pattern], m = p.m || [48, 48], M = marcoTecho(t), P = contornoTecho(t), c = cajaDePuntos(P), V = [lx ? c[2] : c[0], ly ? c[3] : c[1]];
+    var i = P.reduce(function (b, q, j) { return Math.hypot(q[0] - V[0], q[1] - V[1]) < Math.hypot(P[b][0] - V[0], P[b][1] - V[1]) - 0.01 ? j : b; }, 0);
+    ['tDx', 'tDy'].forEach(function (k, eje) {
+      var X = ejeTecho(eje ? M.y0 : M.x0, eje ? M.y1 : M.x1, m[eje], 0), d = (M.P[i][eje] - X.centro) % m[eje];
+      if (d > m[eje] / 2) d -= m[eje]; if (d < -m[eje] / 2) d += m[eje];
+      t[k] = Math.abs(d) < 0.01 ? 0 : +d.toFixed(3);
+    });
+  }
   function quitaFmtCota(e) { COTA_FMT.forEach(function (k) { delete e[k]; }); }
   function enganchaParecidos() {
     var b = $('#prParecidos');
@@ -11688,6 +13161,7 @@
         botonParecidos() +
         botonesFormato(true, selGroup.length) +
         filaZonaDeLinea(selGroup) +       // (N5) todas líneas y con zonas en la obra: se le pone la misma a todas
+        filaTechos(selGroup) +            // (D15) todos techos: la misma altura a todos
         bloqueMasivo(selGroup) +
         '<div style="display:flex;gap:6px;margin:6px 0">' +
         '<button id="prRotL" style="flex:1" title="Girar 90 a la izquierda">↺ 90°</button>' +
@@ -11706,6 +13180,7 @@
       enganchaMasivo(selGroup);
       var zG = $('#prZona');
       if (zG) zG.addEventListener('change', function () { if (zG.value !== '__varias') lineasPonZona(selGroup, zG.value); });
+      var aT = $('#prTechoAltG'); if (aT) aT.addEventListener('change', function () { ponAlturaTecho(aT, selGroup); });      // (D15)
       var bg = $('#prDelGroup');
       if (bg) bg.addEventListener('click', deleteGroup);
       var bl = $('#prRotL'), br = $('#prRotR'), b8 = $('#prRot180');
@@ -11850,8 +13325,11 @@
         // tina a la medida...) — ancho y fondo independientes, en ft-in
         // con symK: en los devices (factor del proyecto) la medida real es la que se ve en el plano
         var kD = symK(def2);
-        html += '<div class="row"><label>Ancho</label><input id="prSymW" value="' + fmtFtIn(def2.w * kD * (e.scale || 1) * (e.sx || 1)) + '"></div>';
-        html += '<div class="row"><label>Fondo</label><input id="prSymH" value="' + fmtFtIn(def2.h * kD * (e.scale || 1) * (e.sy || 1)) + '"></div>';
+        // (D13-V6, 26/12/2026) en los que traen sillas, la medida es la de todo el dibujo: se dice, y el título da la de la mesa sola
+        var mS = def2.mesa, kW = kD * (e.scale || 1) * (e.sx || 1), kH = kD * (e.scale || 1) * (e.sy || 1);
+        var conSilla = function (i, que) { return mS && (i ? def2.h : def2.w) - mS[i] > 3 ? '<label title="' + esc('Mide el dibujo entero, con la silla. La mesa sola: ' + fmtFtIn(mS[0] * kW) + ' × ' + fmtFtIn(mS[1] * kH)) + '">' + que + ' (con silla)</label>' : '<label>' + que + '</label>'; };
+        html += '<div class="row">' + conSilla(0, 'Ancho') + '<input id="prSymW" value="' + fmtFtIn(def2.w * kD * (e.scale || 1) * (e.sx || 1)) + '"></div>';
+        html += '<div class="row">' + conSilla(1, 'Fondo') + '<input id="prSymH" value="' + fmtFtIn(def2.h * kD * (e.scale || 1) * (e.sy || 1)) + '"></div>';
       }
       html += '<div class="row"><label>Contorno</label><select id="prSymRaya">' +
         [['', '——— Continuo (va en este contrato)'],
@@ -11977,9 +13455,13 @@
         '</div>';
       html += '<div class="muted small">Doble clic sobre la nota también la edita. Arrastra la nota para moverla; la flecha se queda en su punto.</div>';
       html += '<button class="danger" id="prDelete">' + ICO.svg('papelera') + ' Borrar</button>';
+    } else if (sel.kind === 'area' && esTecho(e)) {
+      html += propsTecho(e);      // (D15)
     } else if (sel.kind === 'area') {
       var vE = e.tirada ? comoSeCobra(state.areas)[state.areas.indexOf(e)] : e;      // (F82) lo que se cobra de este pedazo
-      if (e.open && e.circ) {
+      var gabE = esGab(e);      // (D14) un gabinete corrido: lo suyo, y nada de puntas, esquinas redondas ni convertir
+      if (gabE) html += htmlGab(e);
+      else if (e.open && e.circ) {
         var c = e.circ;
         var tpP = tipoCorrida(c), nCk = Math.max(1, +c.ckts || 1), nBrk = nCk;
         // (F67) una corrida vieja, en una obra que todavía no se puso al día: se enseña lo que se cuenta hoy
@@ -12154,8 +13636,8 @@
       }
       // las puntas SOLO tienen sentido en la polilínea abierta: un polígono
       // cerrado no tiene principio ni final
-      if (e.open) html += filasPuntas(e, 'prAreaCap');
-      html += '<div class="row"><label>Esquinas</label><select id="prRc">' +
+      if (e.open && !gabE) html += filasPuntas(e, 'prAreaCap');
+      if (!gabE) html += '<div class="row"><label>Esquinas</label><select id="prRc">' +
         [['0', '∟ Rectas'], ['2', 'Redondeadas r 2\"'], ['4', 'r 4\"'], ['6', 'r 6\"'], ['9', 'r 9\"'],
          ['12', 'r 12\" (1 ft)'], ['18', 'r 18\"'], ['24', 'r 24\" (2 ft)'], ['36', 'r 36\" (3 ft)']].map(function (rr9) {
           return '<option value="' + rr9[0] + '"' + ((+(e.rc || 0)) === parseFloat(rr9[0]) ? ' selected' : '') + '>' + rr9[1] + '</option>';
@@ -12163,8 +13645,9 @@
       if (e.bul && e.bul.some(function (v9) { return Math.abs(v9 || 0) > 0.01; })) {
         html += '<button id="prSinCurva" title="Todos los lados vuelven a ser rectos">' + ICO.svg('line') + ' Enderezar los lados curvos</button>';
       }
-      html += '<div class="row"><label style="flex:1">Mostrar medida</label><input id="prAreaLbl" type="checkbox"' + (e.showLabel ? ' checked' : '') + ' title="Escribe el sq ft (o la longitud) en el plano"></div>';
-      if (e.open) {
+      if (!gabE) html += '<div class="row"><label style="flex:1">Mostrar medida</label><input id="prAreaLbl" type="checkbox"' + (e.showLabel ? ' checked' : '') + ' title="Escribe el sq ft (o la longitud) en el plano"></div>';
+      if (gabE) { /* nada en que convertirlo: de gabinete a línea se pasa en «Line» */ }
+      else if (e.open) {
         // Edgar, 08/30: "hice un dibujo de un counter, que permita convertir
         // en poligono, para poner una isla o peninsula como un counter"
         html += '<button id="prToPoly">' + ICO.svg('area') + ' Convertir en polígono (isla / counter)</button>';
@@ -12174,7 +13657,7 @@
       }
       html += '<button class="danger" id="prDelete">' + ICO.svg('papelera') + ' Borrar</button>';
     }
-    if (sel && e) {
+    if (sel && e && !(sel.kind === 'area' && esTecho(e))) {      // (D15) un techo lleva su «Transparencia»
       // OPACIDAD: vale para todo lo que se puede seleccionar
       var opAct = (e.op == null ? 100 : e.op);
       html += '<div class="row"><label>Opacidad</label>' +
@@ -12189,7 +13672,7 @@
         '<button id="prRotSel45" style="flex:1" title="Girar 45">↻ 45°</button></div>' +
         '<button id="prEndSel" style="width:100%;margin-top:6px" title="Pone la pieza a escuadra (recta)">' + ICO.svg('ortho') + ' Enderezar</button>';
     }
-    if (sel.kind !== 'opening') html += botonesCad(sel.kind === 'area') + botonParecidos() + botonesFormato(false, 1);
+    if (sel.kind !== 'opening') html += botonesCad(sel.kind === 'area' && !esGab(e)) + botonParecidos() + botonesFormato(false, 1);
     html += '<button id="prCofre" style="width:100%;margin-top:2px" title="Guarda esta marca YA CONFIGURADA como herramienta tuya: después es un solo toque y sale otra igual. Se guarda en este aparato y sirve en todos tus proyectos.">' + ICO.svg('cofre') + ' Guardar como herramienta</button>';
     body.innerHTML = html;
     agrupaProps(body);
@@ -12198,12 +13681,14 @@
     if (sel.kind !== 'opening') enganchaFormato([sel]);
     var bCof = $('#prCofre');
     if (bCof) bCof.addEventListener('click', function () { guardaEnCofre(sel); });
+    if (sel.kind === 'area' && esTecho(e)) enganchaTecho();      // (D15)
 
     // cada control captura su propio nodo (n) para no leer el valor de otro
     function on(id, evt, fn) {
       var n = $('#' + id);
       if (n) n.addEventListener(evt, function () { fn(n); });
     }
+    if (sel.kind === 'area' && esGab(e)) enganchaGab(on);      // (D14)
     var prOpacUndo = false;
     on('prOpac', 'input', function (n) {
       var v = parseInt(n.value, 10);
@@ -12291,10 +13776,8 @@
     on('prFlipHinge', 'click', function () { pushUndo(); e.hinge = e.hinge ? 0 : 1; refresh(); });
     on('prSymRaya', 'change', function (n) {
       var et = findSel(); if (!et) return;
-      pushUndo(); et.raya = n.value || ''; refresh();
-      setHint(n.value === 'fut' ? 'Contorno discontinuo — futuro / N.I.C. (no entra en este contrato)'
-        : n.value === 'ex' ? 'Contorno punteado — equipo existente que se queda'
-        : 'Contorno continuo — va en este contrato');
+      pushUndo(); if (n.value) primeraFuera(); et.raya = n.value || ''; refresh();
+      if (n.value) fueraDice([et]); else setHint('Contorno continuo — va en este contrato');      // (F84)
     });
     on('prSymBg', 'change', function (n) {
       var et = findSel(); if (!et) return;
@@ -12430,7 +13913,9 @@
     });
     on('prAreaPat', 'change', function (n) {
       if (!AREA_PATTERNS[n.value]) return;
-      pushUndo(); e.pattern = n.value; siSeCobra(e); refresh(); showProps();
+      pushUndo(); e.pattern = n.value; siSeCobra(e);
+      if (esTecho(e)) { delete e.lineStyle; e.rot = giroDeTecho(e.pts, e.pattern); enciendeCapa('techos', 'Techos'); }      // (D15) una superficie que pasa a ser techo
+      refresh(); showProps();
     });
     on('prAreaRot', 'change', function (n) { pushUndo(); e.rot = parseFloat(n.value) || 0; refresh(); });
     on('prCoping', 'change', function (n) { pushUndo(); e.coping = parseFloat(n.value) || 0; refresh(); showProps(); });
@@ -12478,7 +13963,7 @@
       var corr = esCorridaORuta(e);
       if (corr && porPieDe(n.value)) { showProps(); return; }      // (F61) la lista no lo ofrece
       // (F61) la raya de una corrida no decide con cuál sale la próxima línea: midiendo cable de alarma, la siguiente ya no se cobraba
-      pushUndo(); e.lineStyle = n.value; if (!corr) curLineStyle = n.value; siSeCobra(e);
+      var era = e.lineStyle; pushUndo(); e.lineStyle = n.value; if (!corr && !esGab(e)) curLineStyle = n.value; siSeCobra(e); trasGab(e, era);      // (D14) hacer gabinete esta no hace gabinete la próxima
       refresh(); showProps();   // la fila Rótulo aparece o se va segun el estilo
     });
     $$('#prColorRow .sw').forEach(function (sw) {
@@ -13144,7 +14629,7 @@
   /* Todo lo de una hoja que va al takeoff y es de la zona `z`, para escogerlo en el plano: [{ kind, id }] */
   function cosasDeZona(d, cz, z) {
     var L = [], W = Object.create(null), en = function (kind, o, x, y) { if (zonaDePunto(cz.rects, cz.hoja, x, y) === z) L.push({ kind: kind, id: o.id }); };
-    (d.symbols || []).forEach(function (s) { if (s && SYMBOLS[s.key] && vaAlEstimador(SYMBOLS[s.key])) en('symbol', s, s.x, s.y); });
+    (d.symbols || []).forEach(function (s) { if (s && SYMBOLS[s.key] && vaAlEstimador(SYMBOLS[s.key]) && !noSeCobra(s)) en('symbol', s, s.x, s.y); });
     (d.counts || []).forEach(function (q) { var c = q && catCount(q.cat); if (c && !c.tablero) en('count', q, q.x, q.y); });
     (d.walls || []).forEach(function (w) { if (!w) return; W[w.id] = w; en('wall', w, (w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2); });
     (d.openings || []).forEach(function (o) { var w = o && W[o.wallId], p = w && ptAlong(w, wallGeom(w), o.pos); if (p) en('opening', o, p[0], p[1]); });
@@ -13183,7 +14668,7 @@
   function lineaVaAlTakeoff(r, e) {
     if (r.kind === 'wire') return true;
     if (r.kind !== 'area' || !Array.isArray(e.pts)) return false;
-    return !!((e.open && (e.circ || e.ruta)) || (LINE_STYLES[e.lineStyle] || {}).ft || (!e.open && e.pattern && e.pattern !== 'none' && AREA_PATTERNS[e.pattern]));
+    return !!((e.open && (e.circ || e.ruta)) || (LINE_STYLES[e.lineStyle] || {}).ft || (!e.open && e.pattern && e.pattern !== 'none' && AREA_PATTERNS[e.pattern] && !esTecho(e)));
   }
   function nomDeZona(id) { var z = zonaPorId(id); return z ? z.nom : 'Sin zona'; }
   /* Al acabar una línea, en qué zona quedó, como al contar una pieza. Si pasa por varias, por qué va ahí y dónde se cambia (con
@@ -14495,7 +15980,7 @@
     var suma = function (areas, aHoja, cz) {
       var T = {};
       comoSeCobra(areas).forEach(function (a) {
-        var est = a && LINE_STYLES[a.lineStyle]; if (!est || !est.ft || !Array.isArray(a.pts) || a.pts.length < 2) return;
+        var est = a && LINE_STYLES[a.lineStyle]; if (!est || !est.ft || !Array.isArray(a.pts) || a.pts.length < 2 || esTecho(a)) return;
         var L = polyPerim(a.pts, a.open), pz = est.pieza && L >= 1 ? piezasDeTramo(a, L, est.pieza, T) : 0; if (L < 1) return;
         if (cz && zonaDeLineaVista(cz, a) !== z) return;      // (N5) es de otra zona
         var r = m[a.lineStyle] || (m[a.lineStyle] = { k: a.lineStyle, nom: est.name.replace(/^[^A-Za-zÁ-ú0-9]+/, '').split(' — ')[0], item: est.ft, pieza: est.pieza || 0, codigo: est.codigo || '11-LIGHT', hojaFt: 0, setFt: 0, hojaPz: 0, setPz: 0, n: 0 });
@@ -14525,13 +16010,13 @@
      cada refresh. */
   var porPieDeHoja = typeof WeakMap === 'function' ? new WeakMap() : null;
   function lineasPorPie(i) {
-    var es = function (a) { return !!a && !!porPieDe(a.lineStyle) && Array.isArray(a.pts) && a.pts.length > 1; }, sh = (state.sheets || [])[i], g;
+    var es = function (a) { return !!a && !!porPieDe(a.lineStyle) && Array.isArray(a.pts) && a.pts.length > 1 && !esTecho(a); }, sh = (state.sheets || [])[i], g;
     if (i === state.curSheet) return { areas: state.areas.filter(es), zonaRects: state.zonaRects, counts: state.counts };
     if (!sh || typeof sh.data !== 'string') return { areas: [], counts: [], corridas: [] };
     g = porPieDeHoja && porPieDeHoja.get(sh);
     if (!g || g.txt !== sh.data) {
       g = { txt: sh.data, d: { areas: [], counts: [], corridas: [] } };
-      try { var o = JSON.parse(sh.data), aO = o && Array.isArray(o.areas) ? o.areas : []; if (o) g.d = { areas: aO.filter(es), zonaRects: o.zonaRects, counts: Array.isArray(o.counts) ? o.counts : [], corridas: aO.filter(function (a) { return !!a && !!a.open && !!a.circ; }), sueltas: aO.filter(esSinCable) }; } catch (e) {}      // una hoja dañada no entra en el total
+      try { var o = JSON.parse(sh.data), aO = o && Array.isArray(o.areas) ? o.areas : []; if (o) g.d = { areas: aO.filter(es), zonaRects: o.zonaRects, counts: Array.isArray(o.counts) ? o.counts : [], corridas: aO.filter(function (a) { return !!a && !!a.open && !!a.circ; }), sueltas: aO.filter(esSinCable), fuera: Array.isArray(o.symbols) ? o.symbols.filter(esFuera) : [] }; } catch (e) {}      // una hoja dañada no entra en el total
       if (porPieDeHoja) porPieDeHoja.set(sh, g);
     }
     return g.d;
@@ -14858,6 +16343,108 @@
     setHint('✔ ' + t + ' · ' + s + (sabe ? '' : ' · Ctrl+Z la devuelve mientras no cambies de hoja'));
     if (!drawing) ponAviso({ cls: antes ? 'ojo' : 'bien', largo: 1, t: t, s: s, b: antes || sabe ? null : ['deshaz', 'Deshacer'], dura: 9000 });
   }
+  /* (F84, 26/12/2026) LO EXISTENTE Y LO FUTURO NO SE COBRA. Un símbolo marcado en Propiedades → Contorno «existente, se queda» (raya 'ex') o «futuro, fuera
+     de este scope» ('fut') salía punteado, pero se contaba y se cobraba igual. Ahora no cuenta en Materiales, ni en el takeoff, ni en el CSV, ni en lo que va
+     al estimador: sale aparte, en «No se cobra». Se mira solo lo que marcó él (s.raya), no la raya de fábrica del símbolo: un tanque enterrado sigue contando.
+     LAS OBRAS GUARDADAS NO CAMBIAN SOLAS: la que se abre con piezas marcadas y no dice qué se decidió (fueraPend) las cuenta como siempre, y lo dicen
+     Materiales, arriba, y el cuadro de antes de mandar. La decisión es de la obra, project.fueraModo: 'no' = no se cobran · 'si' = se cobran, y no avisa más.
+     docs/F84-F86-DINERO.md · tools/prueba-existente.js */
+  var fueraPend = false;
+  function esFuera(s) { return !!s && (s.raya === 'ex' || s.raya === 'fut') && !!SYMBOLS[s.key]; }
+  function fueraDicha() { var m = state.project && state.project.fueraModo; return m === 'no' || m === 'si' ? m : ''; }
+  // 'no', 'si', o '' = pendiente de decidir (se cuentan, como hasta hoy)
+  function fueraModo() { return fueraDicha() || (fueraPend ? '' : 'no'); }
+  function noSeCobra(s) { return esFuera(s) && fueraModo() === 'no'; }
+  // las marcadas de la hoja `i`. De las cerradas, de lo ya leído (lineasPorPie): esto corre en cada refresh
+  function fueraDeHoja(i) { return i === state.curSheet ? (state.symbols || []).filter(esFuera) : lineasPorPie(i).fuera || []; }
+  function hayFuera() { return (state.symbols || []).some(esFuera) || (state.sheets || []).some(function (sh, i) { return i !== state.curSheet && fueraDeHoja(i).length > 0; }); }
+  function miraFuera() { fueraPend = !fueraDicha() && hayFuera(); }      // al abrir una obra
+  // se va a marcar una, o llega una marcada, y la obra no tenía ninguna ni dice nada: no se cobran. Va después de pushUndo, y Ctrl+Z quita las dos cosas
+  function primeraFuera() { if (state.project && !fueraDicha() && !hayFuera()) state.project.fueraModo = 'no'; }
+  function apuntaFuera() { if (state.project && !fueraDicha() && !fueraPend && hayFuera()) state.project.fueraModo = 'no'; }      // antes de guardar
+  /* lo que se dice al marcar las piezas `L`. Si se siguen cobrando, eso va delante: el iPad de pie enseña unas 30 letras de la barra, y lo que se leía («No
+     entra en este contrato») era lo mismo que cuando ya no se cuenta. De un mueble no se dice que se cobre, sino que se cuenta */
+  function fueraDicho(L) {
+    var m = fueraModo(), n = L.length, V = L.filter(function (s) { return vaAlEstimador(SYMBOLS[s.key]); }).length;
+    if (m === 'no') return n === 1 ? 'No entra en este contrato: ya no se cuenta' : 'Las ' + n + ' no entran en este contrato: ya no se cuentan';
+    return '⚠ ' + ((V || n) === 1 ? 'Se sigue ' : 'Se siguen ') + (V ? 'cobrando' : 'contando') + ': ' + (m ? 'esta obra ' + (V ? 'cobra' : 'cuenta') + ' las existentes y futuras · se cambia al final de Materiales' : 'falta decidirlo arriba, en Materiales');
+  }
+  // eso, en la barra (`mas`: lo que sigue detrás); y si se siguen cobrando, también en el cartel, hasta que cambie otra cosa (pushUndo)
+  function fueraDice(L, mas) {
+    var t = fueraDicho(L), m = /^⚠ (.+?): (.+)$/.exec(t); setHint(t + (mas || ''));
+    if (m && !drawing) ponAviso({ cls: 'ojo', largo: 1, fuera: 1, t: m[1], s: m[2], dura: 9000 });
+  }
+  // lo que se dice al pegar `n` marcadas, de `todas`, si aquí no se cuentan
+  function fueraPegadas(n, todas) {
+    return (n < todas ? n + ' de las pegadas' : n === 1 ? 'La pegada' : 'Las ' + n + ' pegadas') + (n === 1 ? ' es existente o futura: aquí no se cuenta' : ' son existentes o futuras: aquí no se cuentan');
+  }
+  // [{ hoja, id, va: ¿es de lo que va al estimador? }…] en el orden del set. `soloHoja` y `z`, como en el takeoff
+  function fueraDeObra(soloHoja, z) {
+    var R = [];
+    (state.sheets || []).forEach(function (sh, i) {
+      if (soloHoja && i !== state.curSheet) return;
+      var L = fueraDeHoja(i), cz = z && L.length ? zonasDeFuente(lineasPorPie(i), sh && sh.zona) : null;
+      L.forEach(function (s) { if (!cz || zonaDePunto(cz.rects, cz.hoja, s.x, s.y) === z) R.push({ hoja: i, id: s.id, va: vaAlEstimador(SYMBOLS[s.key]) }); });
+    });
+    return R;
+  }
+  /* De cuáles se habla: de las que van al estimador. Si no hay ninguna de esas (solo muebles o plomería), de todas, y entonces no se dice que se cobran,
+     sino que se cuentan. { L, n, plata }, o null si no hay */
+  function fueraCuales(soloHoja, z) { var T = fueraDeObra(soloHoja, z), L = T.filter(function (q) { return q.va; }), si = L.length > 0; if (!si) L = T; return L.length ? { L: L, n: L.length, plata: si } : null; }
+  function fueraTxt(F) { return F.n + (F.n === 1 ? ' pieza marcada existente o futura se está ' : ' piezas marcadas existentes o futuras se están ') + (F.plata ? 'cobrando' : 'contando'); }
+  function fueraBotones(F) { return ['No ' + (F.plata ? 'cobrar' : 'contar') + (F.n === 1 ? 'la' : 'las'), 'Así está bien', F.n === 1 ? 'Verla' : 'Verlas']; }
+  // arriba de Materiales: la obra que falta decidir
+  function fueraHtml() {
+    var F = fueraModo() ? null : fueraCuales(), b; if (!F) return ''; b = fueraBotones(F);
+    return '<tr class="dobleAviso fuera"><td colspan="2"><b>⚠ ' + fueraTxt(F) + '</b>' + (state.sheets.length > 1 ? ' <span class="muted small">' + esc(sinCableDonde(F.L).trim()) + '</span>' : '') +
+      '<div><button type="button" id="fueraNo" title="Salen de la cuenta, en todas las hojas, y quedan aparte al final de Materiales, en «No se cobra». Ctrl+Z lo deshace">' + b[0] + '</button>' +
+      '<button type="button" id="fueraBien" title="Se siguen contando, como hasta hoy, y este aviso se calla. Ctrl+Z lo deshace">' + b[1] + '</button>' +
+      '<button type="button" id="fueraVer" title="Las escoge en el plano. Tócalo otra vez para las de la hoja siguiente">' + b[2] + '</button></div></td></tr>';
+  }
+  // los renglones de lo que no se cobra, de los símbolos `S`: [{ nom: 'Duplex 120V · existente', n }…]
+  function renglonesFuera(S) {
+    var M = {};
+    S.forEach(function (s) { if (!esFuera(s)) return; var k = s.key + '\u0001' + s.raya; (M[k] = M[k] || { nom: SYMBOLS[s.key].name + ' · ' + (s.raya === 'ex' ? 'existente' : 'futuro'), n: 0 }).n++; });
+    return Object.keys(M).map(function (k) { return M[k]; });
+  }
+  // al final de Materiales: lo que no se cobra, de los símbolos que se están enseñando (la hoja, o una zona); o, si se dijo que sí, que se cobran
+  function fueraAbajoHtml(S) {
+    var m = fueraModo(), F = m === 'si' ? fueraCuales() : null, L = m === 'no' ? renglonesFuera(S) : [], b = function (tip) { return '<button type="button" class="small" id="fueraCambia" title="' + tip + '. Ctrl+Z lo deshace">Cambiar</button>'; };
+    if (F) return '<tr class="fueraSi"><td colspan="2" class="muted small">' + F.n + (F.n === 1 ? ' existente o futura: se ' : ' existentes o futuras: se ') + (F.plata ? 'cobra' : 'cuenta') + (F.n === 1 ? '' : 'n') + ' · ' + b('Que no se cobren, en todas las hojas') + '</td></tr>';
+    return !L.length ? '' : '<tr class="cat fueraNo"><td colspan="2">No se cobra ' + b('Que se cobren como las demás, en todas las hojas') + '</td></tr>' +
+      L.map(function (q) { return '<tr class="fueraNo"><td>' + esc(q.nom) + '</td><td class="n">' + q.n + '</td></tr>'; }).join('');
+  }
+  // lo que decide él. Toda la obra, y UN paso de Ctrl+Z. `antes`: viene del cuadro de antes de mandar
+  function fueraPon(m, antes) {
+    var F = fueraCuales(), una, t, s, paso, cambia; if (!F || fueraModo() === m) return; una = F.n === 1;
+    pushUndo(); paso = undoStack.length > 0; state.project.fueraModo = m; ultimoPushT = 0; refreshCounts(); scheduleAutosave();      // (no es algo dibujado: el Supr de «quita lo último» no lo deshace)
+    // el paso de una hoja que pesa demasiado no se guarda (recortaPasos): entonces no se ofrece deshacerlo, y se dice dónde se cambia
+    cambia = 'Se cambia al final de Materiales' + (m === 'no' ? fueraDonde(F) : '');
+    t = F.n + (una ? ' pieza existente o futura ' : ' piezas existentes o futuras ') + (m === 'no' ? 'ya no se ' : 'se ') + (F.plata ? 'cobra' : 'cuenta') + (una ? '' : 'n');
+    s = antes ? 'el takeoff NO se envió: vuelve a tocar «Al estimador»' + (paso ? '' : '. ' + cambia) : m !== 'no' ? 'como las demás. ' + cambia : (una ? 'queda' : 'quedan') + ' aparte' + (paso ? ' al final de Materiales' + (fueraDonde(F) || ', en «No se cobra»') : '. ' + cambia);
+    setHint('✔ ' + t + ' · ' + s + (paso ? ' · Ctrl+Z lo deshace' : ''));
+    if (!drawing) ponAviso({ cls: antes ? 'ojo' : 'bien', largo: 1, t: t, s: s, b: antes || !paso ? null : ['deshaz', 'Deshacer'], dura: 9000 });
+  }
+  // «No se cobra» sale con las de la hoja abierta: si en esa no hay ninguna, ', en E-1 y E-3'
+  function fueraDonde(F) { return F.L.some(function (q) { return q.hoja === state.curSheet; }) ? '' : ',' + sinCableDonde(F.L); }
+  // «Verlas»: las de esta hoja, juntas; si ya están escogidas, las de la siguiente (como sinCatVer)
+  function fueraVer(soloHoja, z) {
+    var F = fueraCuales(soloHoja, z), S = selRefs(), i = state.curSheet, H, L, bb, t, de = function (h) { return F.L.filter(function (q) { return q.hoja === h; }); }; if (!F) return;
+    H = sinRepetir(F.L.map(function (q) { return q.hoja; })); L = de(i);
+    if (!L.length || S.length === L.length && S.every(function (r) { return r.kind === 'symbol' && L.some(function (q) { return q.id === r.id; }); })) i = H.filter(function (h) { return h > state.curSheet; }).concat(H)[0];
+    if (!vaAVer(i)) return;
+    L = de(i).map(function (q) { return { kind: 'symbol', id: q.id }; });
+    L.forEach(function (r) { var e = entityOf(r), d = e && SYMBOLS[e.key]; if (d) enciendeCapa(d.layer === 'furniture' ? 'furniture' : 'electrical', d.layer === 'furniture' ? 'Muebles y plomería' : 'Eléctrico'); });
+    bb = refsBBox(L); escogeDesdePanel(); apartaGaveta(); if (bb) centraEn(bb.cx, bb.cy); ponSel(L);
+    t = L.length === 1 ? 'Esta está marcada existente o futura' : 'Estas ' + L.length + ' están marcadas existentes o futuras'; S = 'Si ' + (L.length === 1 ? 'va' : 'van') + ' en este contrato: ' + (isTouch ? '⚙' : 'Propiedades') + ' → Contorno → Continuo';
+    setHint('⚠ ' + t + (H.length > 1 ? ' en ' + notasHojaNom(i) : '') + ', y se ' + (F.plata ? 'cobra' : 'cuenta') + (L.length === 1 ? '' : 'n') + '. ' + S);
+    if (!drawing) ponAviso({ cls: 'ojo', largo: 1, t: t + (H.length > 1 ? ' en ' + notasHojaNom(i) : ''), s: S, dura: 9000 });
+  }
+  // no hay nada que mandar porque lo que hay no se cobra: antes de decir «el plano no tiene nada»
+  function fueraSolas(soloHoja) { var F = fueraModo() === 'no' ? fueraCuales(soloHoja) : null; return F && F.plata ? '\n\nHay ' + F.n + (F.n === 1 ? ' pieza marcada existente o futura: no se cobra' : ' piezas marcadas existentes o futuras: no se cobran') + ' (al final de Materiales' + fueraDonde(F) + ').' : ''; }
+  // una zona en la que todo lo que se cobraría es existente o futuro, al lado de sus marcas en gris (grisesDeZona): '2 existentes o futuras: no se cobran', o ''
+  function fuerasDeZona(id) { var F = fueraModo() === 'no' ? fueraCuales(false, id) : null; return F && F.plata ? F.n + (F.n === 1 ? ' existente o futura: no se cobra' : ' existentes o futuras: no se cobran') : ''; }
+  window.__fueraDbg = { modo: fueraModo, pend: function () { return fueraPend; }, obra: fueraDeObra, pon: fueraPon, ver: fueraVer };
   function linDemo() { return linMano().filter(esLinDemo); }
   function iaBloqueHtml() {
     var F = iaContraReal(); if (!F || !F.length) return '';
@@ -18622,7 +20209,7 @@
     leader:  ['size', 'font', 'color', 'align', 'bold', 'italic', 'op'],
     dim:     ['color', 'lw', 'font', 'size', 'bold', 'italic', 'op'],
     wire:    ['style', 'lw', 'capS', 'capE', 'op'],
-    area:    ['pattern', 'lineStyle', 'lw', 'color', 'relleno', 'rellenoOp', 'arco', 'op', 'numC', 'numT', 'numCaja', 'capS', 'capE'],
+    area:    ['pattern', 'lineStyle', 'lw', 'color', 'relleno', 'rellenoOp', 'arco', 'op', 'numC', 'numT', 'numCaja', 'capS', 'capE', 'gabF', 'gabD', 'gabN', 'gabT'],
     ink:     ['modo', 'color', 'lw', 'op'],
     count:   ['cat', 'op']
   };
@@ -18655,7 +20242,7 @@
        lo manda su tipo, siempre. */
     area: function (e, k) {
       if (k === 'color' && e.numCaja) e.numC = colorSeguro(e.color);      // (D10) la raya y su número, del mismo color
-      if (k === 'pattern' || k === 'lineStyle') siSeCobra(e);
+      if (k === 'pattern' || k === 'lineStyle') { siSeCobra(e); if (esTecho(e)) delete e.lineStyle; }      // (D15) un techo no lleva tipo de línea: una tira LED ahí no se vería, y se cobraba
       if (!e.ruta || !e.ruta.tipo) return;
       if (k !== 'color' && k !== 'lineStyle') return;
       var t = rutaTipo(e.ruta.tipo);
@@ -18682,9 +20269,12 @@
   function aplicaFormato(ref, fmt, kindOrigen, deMedida, deLinea) {      // deLinea: el origen es una línea abierta (y no un contorno cerrado)
     var e = entityOf(ref); if (!e || !fmt) return 0;
     var campos = FORMATO_CAMPOS[ref.kind]; if (!campos) return 0;
-    var mismo = (ref.kind === kindOrigen), n = 0, area = mismo && ref.kind === 'area', cruza = area && !!deMedida !== esAreaMedida(e), otraForma = area && !!deLinea !== !!e.open;
+    var mismo = (ref.kind === kindOrigen), n = 0, area = mismo && ref.kind === 'area', cruza = area && !!deMedida !== esAreaMedida(e), otraForma = area && !!deLinea !== !!e.open, deGab = !!(LINE_STYLES[fmt.lineStyle] || {}).gab;
+    var deTecho = area && (!deLinea && esPatronTecho(fmt.pattern)) !== esTecho(e);      // (D15) entre un techo y lo que no lo es, como entre una medida y lo que no lo es: un piso se volvía techo y salía del takeoff, y al revés
     campos.forEach(function (k) {
-      if (!(k in fmt)) return;
+      if (!(k in fmt) || deTecho && FORMATO_COBRA[k]) return;
+      // (D14) de una línea no se hace un gabinete con el pincel, ni al revés; y lo del gabinete (fondo, divisiones, granito) solo pasa de uno a otro
+      if (area && (/^gab/.test(k) && !(esGab(e) && deGab) || k === 'lineStyle' && esGab(e) !== deGab || (k === 'capS' || k === 'capE') && esGab(e))) return;      // (ni puntas de flecha: en un gabinete no se ven)
       if (area && k === 'lineStyle' && !e.ruta && corridaDeAdorno(fmt[k], e)) { lineaNoPaso++; lineaNoTxt = '⚠ La raya de corrida no: sin su circuito no se cobra'; return; }      // (F82)
       if (area && k === 'lineStyle' && porPieDe(fmt[k]) !== porPieDe(e[k])) { lineaNoPaso++; lineaNoTxt = LINEA_NO; return; }      // (F61)
       if (k === 'cat' && !catCount(fmt[k])) return;      // (24/12/2026) su categoría ya no está (se deshizo, o es de otra obra): la marca se quedaba sin ninguna y salía del total
@@ -18699,6 +20289,7 @@
       if (!mismo && v === null && k !== 'op' && (ref.kind === 'dim' || kindOrigen === 'dim')) return;
       var antes = (e[k] === undefined) ? null : e[k];
       if (antes === v) return;
+      if (k === 'raya' && (v === 'ex' || v === 'fut')) { primeraFuera(); pasoFuera.push(e); }      // (F84)
       if (v === null || v === undefined) delete e[k]; else e[k] = v;
       n++;
     });
@@ -18714,6 +20305,7 @@
     if (ref.kind === 'dim') return e.meas ? 'medida' : 'cota';
     if (ref.kind === 'wire') return WIRE_STYLE_NAMES[e.style || 'dashed'] || 'cable';
     if (ref.kind === 'area' && esAreaMedida(e)) return e.open ? 'recorrido' : 'área medida';
+    if (ref.kind === 'area' && esGab(e)) return LINE_STYLES[e.lineStyle].gab === 12 ? 'gabinete de pared' : 'gabinete corrido';      // (D14)
     if (ref.kind === 'area') return e.open ? 'línea' : ((AREA_PATTERNS[e.pattern] || {}).name || 'superficie');
     if (ref.kind === 'ink') return e.modo === 'hi' ? 'resaltado' : 'trazo a mano';
     if (ref.kind === 'count') { var c = catCount(e.cat); return c ? c.nom : 'conteo'; }
@@ -18738,7 +20330,7 @@
     // el paso de deshacer es de ANTES de tocar nada, pero solo se mete si al final cambió algo: un Ctrl+Z que no deshace nada es un
     // Ctrl+Z roto. (24/12/2026) Antes se metía siempre y se retiraba: se iba el paso más viejo de un historial lleno, y el «Rehacer»
     var antes = snapshot(), que = FORMATO_QUE_COBRA[formatoClip.kind], cobra = que && refs.some(function (r) { return r.kind === formatoClip.kind; }) ? renglonesDeHoja() : null;
-    lineaNoPaso = 0; pasoCobro = '';
+    lineaNoPaso = 0; pasoCobro = ''; pasoFuera = [];
     refs.forEach(function (r) {
       tocadas++;
       if (aplicaFormato(r, formatoClip.props, formatoClip.kind, formatoClip.medida, formatoClip.linea)) cambiadas++;
@@ -18765,8 +20357,9 @@
   /* (24/12/2026) EL PINCEL DICE LO QUE CAMBIA EN EL TAKEOFF. Entre dos superficies pasa el patrón, entre dos cables el material, entre dos
      paredes su tipo y entre dos marcas la categoría: es lo que se quiere, pero los pies cuadrados, los pies o las piezas cambiaban sin
      decirlo. Se mira el takeoff de la hoja antes y después, y el aviso dice la diferencia con sus números. */
-  var FORMATO_QUE_COBRA = { area: 'el material', wire: 'el material', wall: 'el tipo de pared', opening: 'el tipo', count: 'la categoría' };
+  var FORMATO_QUE_COBRA = { area: 'el material', wire: 'el material', wall: 'el tipo de pared', opening: 'el tipo', count: 'la categoría', symbol: 'el contorno' };      // (F84) el de un símbolo dice si es existente o futuro
   var pasoCobro = '';         // lo que hay que decir de la última pasada del pincel ('' = el takeoff no cambió)
+  var pasoFuera = [];         // (F84) las que esa pasada dejó marcadas existentes o futuras: si se siguen cobrando el takeoff no cambia, y también hay que decirlo
   function renglonesDeHoja() {
     var m = {};
     buildTakeoffEntries(true, { fuentes: fuentesTakeoff(true) }).forEach(function (e) { var k = e.unit + '\u0001' + String(e.name).replace(/\s+/g, ' ').trim(); m[k] = (m[k] || 0) + e.qty; });
@@ -18781,10 +20374,13 @@
   /* Paso 2 del pincel: cada toque en el plano deja igual a la de origen. */
   function matchDown(p, ev) {
     var h = hitTest(p);
-    if (!h) {
+    /* (D15) UN TECHO TOCADO POR DENTRO es un cuarto vacío para el pincel: no da su formato, y solo recibe el de otro techo. Para copiar el suyo se toca
+       su orilla o su rótulo */
+    var vacio = !!h && h.techo === 'dentro' && (!formatoClip || esSumar(ev) || pincelCogeOrigen || !(formatoClip.kind === 'area' && !formatoClip.linea && esPatronTecho(formatoClip.props.pattern)));
+    if (!h || vacio) {
       setHint(formatoClip
         ? 'Ahí no hay nada — toca la marca que quieres dejar igual que ' + formatoClip.nom + ' · Esc para salir'
-        : 'Toca la marca cuyo formato quieres copiar');
+        : 'Toca la marca cuyo formato quieres copiar' + (vacio ? ' · un techo, por su orilla o su rótulo' : ''));
       return;
     }
     if (!formatoClip) {
@@ -18808,7 +20404,7 @@
   }
   // (F61) lo que no pasó, y lo que cambió en el takeoff, van delante: en el iPad la barra de abajo corta los avisos largos
   function conLineaNo(s) {
-    var ojo = [pasoCobro, lineaNoPaso ? lineaNoTxt.slice(2) + '. Lo demás sí' : ''].filter(Boolean).join('. ');
+    var ojo = [pasoFuera.length && fueraModo() !== 'no' ? fueraDicho(pasoFuera).slice(2) : '', pasoCobro, lineaNoPaso ? lineaNoTxt.slice(2) + '. Lo demás sí' : ''].filter(Boolean).join('. ');
     return ojo ? '⚠ ' + ojo + ' · ' + s.replace(/^✔ /, '') : s;
   }
 
@@ -18829,12 +20425,13 @@
     { k: 'style', nom: 'Material', tipo: 'ops', def: 'dashed', kinds: ['wire'], ops: function () { return WIRE_OPTS.slice(); } },
     { k: 'lw', nom: 'Grosor', tipo: 'num', min: 0.1, step: 0.1, kinds: ['wire', 'area', 'ink', 'dim'] },
     { k: 'pattern', nom: 'Patrón', tipo: 'ops', kinds: ['area'],
-      ops: function () { return Object.keys(AREA_PATTERNS).map(function (k) { return [k, AREA_PATTERNS[k].name]; }); } },
+      // (D15) a los techos, techos, y a los pisos, pisos: cruzarlos cambiaba el takeoff sin decirlo. Con los dos juntos no sale (camposDe)
+      ops: function (refs) { var deT = (refs || []).some(function (r) { return esTecho(entityOf(r)); }); return Object.keys(AREA_PATTERNS).filter(function (k) { return esPatronTecho(k) === deT; }).map(function (k) { return [k, AREA_PATTERNS[k].name]; }); } },
     { k: 'lineStyle', nom: 'Tipo de línea', tipo: 'ops', def: 'solid', kinds: ['area'],
       // (F61) con una corrida o una ruta entre las escogidas, lo que se cobra por pie no se ofrece (si ya lo llevan todas, se ve, pero apagado)
       ops: function (refs) {
         var L = (refs || []).map(entityOf), corr = L.some(esCorridaORuta);
-        return Object.keys(LINE_STYLES).filter(function (k) { return (!corr || !porPieDe(k) || L.every(function (e) { return e && e.lineStyle === k; })) && !L.some(function (e) { return e && corridaDeAdorno(k, e); }); }).map(function (k) { return [k, LINE_STYLES[k].name.replace(/^[^A-Za-zÁ-ú0-9]+/, ''), corr && !!porPieDe(k)]; });
+        return Object.keys(LINE_STYLES).filter(function (k) { return (!LINE_STYLES[k].gab || L.every(esGab)) && (!corr || !porPieDe(k) || L.every(function (e) { return e && e.lineStyle === k; })) && !L.some(function (e) { return e && corridaDeAdorno(k, e); }); }).map(function (k) { return [k, LINE_STYLES[k].name.replace(/^[^A-Za-zÁ-ú0-9]+/, ''), corr && !!porPieDe(k)]; });
       } },
     { k: 'size', nom: 'Tamaño', tipo: 'num', min: 3, step: 0.5, def: 9, kinds: ['text', 'leader', 'dim'] },
     { k: 'font', nom: 'Fuente', tipo: 'ops', def: 'arch', kinds: ['text', 'leader', 'dim'],
@@ -18883,8 +20480,9 @@
   }
   function camposDe(refs) {
     if (!refs.length) return [];
+    var nT = refs.filter(function (r) { return r.kind === 'area' && esTecho(entityOf(r)); }).length;      // (D15)
     return CAMPOS_MASIVOS.filter(function (c) {
-      return refs.every(function (r) { return c.kinds.indexOf(r.kind) >= 0; });
+      return !(c.k === 'pattern' && nT && nT < refs.length) && refs.every(function (r) { return c.kinds.indexOf(r.kind) >= 0; });
     });
   }
   function bloqueMasivo(refs) {
@@ -18939,14 +20537,16 @@
     return h;
   }
   function aplicaMasivo(refs, campo, v) {
-    pushUndo();
+    pushUndo(); if (campo.k === 'raya' && v) primeraFuera();      // (F84)
     refs.forEach(function (r) {
       var e = entityOf(r); if (!e || campo.k === 'lineStyle' && porPieDe(v) && esCorridaORuta(e)) return;      // (F61)
-      escribeCampo(e, campo.k, v);
+      var era = e.lineStyle; escribeCampo(e, campo.k, v);
       if (FORMATO_TRAS[r.kind]) FORMATO_TRAS[r.kind](e, campo.k);
+      if (campo.k === 'lineStyle' && r.kind === 'area') trasGab(e, era);      // (D14) igual que con «Line»: al que deja de ser gabinete se le quita lo suyo
     });
     refresh(); renderSel(); refreshCounts(); scheduleAutosave();
-    setHint('✔ ' + campo.nom + ' cambiado en las ' + refs.length + ' — Ctrl+Z lo devuelve');
+    if (campo.k === 'raya' && v) fueraDice(refs.map(entityOf).filter(Boolean), ' — Ctrl+Z lo devuelve');      // (F84)
+    else setHint('✔ ' + campo.nom + ' cambiado en las ' + refs.length + ' — Ctrl+Z lo devuelve');
   }
   function enganchaMasivo(refs) {
     var bQ = $('#prMasQuitaFmt');
@@ -19072,7 +20672,7 @@
       if (e.ruta) return 'ruta';
       if (e.arco) return 'cloud';
       if (esAreaMedida(e)) return e.open ? 'pline' : 'area';
-      if (e.open) return (e.pts && e.pts.length === 2) ? 'line' : 'pline';
+      if (e.open) return (e.pts && e.pts.length === 2 && !esGab(e)) ? 'line' : 'pline';
       return 'area';
     }
     return null;
@@ -19101,6 +20701,7 @@
     Object.keys(fmt).forEach(function (k) { if (fmt[k] !== null && fmt[k] !== undefined && !(ref.kind === 'area' && (k === 'capS' || k === 'capE'))) cfg.props[k] = fmt[k]; });      // (las puntas de una línea, abajo: cfg.capE)
     if (ref.kind === 'symbol') {
       cfg.key = e.key; cfg.rot = e.rot || 0;
+      if (e.esp) cfg.props.esp = 1;      // (D13-V4) un mueble volteado con el Espejo sale volteado
       if (e.attrs) cfg.props.attrs = JSON.parse(JSON.stringify(e.attrs));
     } else if (ref.kind === 'wall') { cfg.type = e.type; }
     else if (ref.kind === 'opening') { cfg.type = e.type; cfg.w = e.w; }
@@ -19121,6 +20722,7 @@
       }
       if (e.circ) { cfg.circ = materialDeCorrida(e.circ); if (e.circ.spare) cfg.existente = 1; }      // («Breaker existente» no se copia: solo para decirlo, cktDeCofre)
       if (esAreaMedida(e)) cfg.med = e.open ? 'rec' : 'area';      // (D10) para que salga otra medida, y no una línea
+      if (esTecho(e)) ['tAlt', 'tOp', 'tRot'].forEach(function (k) { if (e[k] != null) cfg.props[k] = e[k]; });      // (D15) su altura, su transparencia, y si va sin rótulo
     }
     return cfg;
   }
@@ -19157,9 +20759,11 @@
     else if (t === 'wall') { var wt = $('#wallType'); if (wt && WALL_TYPES[c.type]) { wt.value = c.type; paredCambiada(); } }
     else if (t === 'door') { curDoorType = c.type || 'door'; curDoorW = c.w || 0; var ds = $('#doorSize'); if (ds) ds.value = (c.type === 'door') ? String(curDoorW || 0) : '0'; }
     else if (t === 'window') { curWinType = c.type || 'window'; }
+    else if (t === 'area' && esPatronTecho(c.pattern)) { /* (D15) un techo: se enciende abajo, después de setTool, y no toca el patrón de Superficie */ }
     else if (t === 'area') { curAreaPattern = c.pattern || 'none'; }      // (su contorno va en props. Aquí se ponía en Línea ▾, callado: la línea siguiente salía LED y se cobraba)
     else if (t === 'cloud') { if (c.arco && CLOUD_ARCS[c.arco]) curCloudArc = c.arco; }
     // (24/12/2026) una línea sale como se guardó: la lisa no lleva `lineStyle`, y salía con lo último que se hubiera usado (LED, y se cobraba por pie)
+    else if (t === 'pline' && (LINE_STYLES[c.lineStyle] || {}).gab) { /* (D14) un gabinete: no toca Línea (abajo, gabTraza) */ }
     else if (t === 'line' || t === 'pline') { curLineStyle = LINE_STYLES[c.lineStyle] ? c.lineStyle : 'solid'; curLineCap = c.capE || 'none'; }
     /* y una ruta, con su tubo y su drop, y una corrida, con su cable, su breaker y su drop: quedan puestos en su ▾, como si se hubieran escogido
        ahí, y el aviso lo dice (abajo). Las guardadas antes no lo traen: salen con lo que esté puesto, y el aviso dice con qué */
@@ -19183,7 +20787,8 @@
       catActiva = cg.id;
     }
     cofreEncendiendo = true;
-    try { setTool(t, med ? { med: med, num: numCual(c.props || {}) } : null); } finally { cofreEncendiendo = false; }
+    try { if (t === 'area' && !med && esPatronTecho(c.pattern)) usaTecho(c.pattern); else setTool(t, med ? { med: med, num: numCual(c.props || {}) } : null); } finally { cofreEncendiendo = false; }
+    if (t === 'pline' && (LINE_STYLES[c.lineStyle] || {}).gab) { empiezaGab(c.lineStyle); con = 'gabinete corrido'; }      // (D14)
     cofrePend = { kind: it.kind, props: c.props || {}, texto: c.texto, nom: it.nom, hilos: t === 'ruta' && rutaTipo(c.tubo) ? c.hilos : null };
     $$('.dock .cofreBtn').forEach(function (b) { b.classList.toggle('active', b.dataset.cofre === id); });
     // con qué se va a cobrar, donde se ve: en el iPad la barra de abajo se corta, y el nombre del botón lo pone él
@@ -19910,8 +21515,9 @@
   function pintaTrazo() {
     var d = drawing; if (!d || d.mode === 'parte') return;
     if (d.mode === 'zona') { pintaZonaPrevia(); return; }      // (N5) el recuadro de una zona se pinta con su color
+    alineaTrazo();      // (D14)
     var P = d.pts || (d.a ? [d.a] : d.last ? [d.last] : d.base ? [d.base] : []), z = view.z || 1; if (!P.length) return;
-    G.prev.innerHTML = '<g class="preview">' + (P.length > 1 ? '<path d="M' + P.map(function (q) { return q[0] + ',' + q[1]; }).join(' L') + '" fill="none" stroke="#0b84ff" stroke-width="1.2" stroke-dasharray="5 4"/>' : '') +
+    G.prev.innerHTML = '<g class="preview">' + (gabTraza && P.length > 1 ? gabPrevia(P) : '') + (P.length > 1 ? '<path d="M' + P.map(function (q) { return q[0] + ',' + q[1]; }).join(' L') + '" fill="none" stroke="#0b84ff" stroke-width="1.2" stroke-dasharray="5 4"/>' : '') +
       P.map(function (q) { return '<circle class="trazoPt" cx="' + q[0] + '" cy="' + q[1] + '" r="' + 4 / z + '" fill="#fff" stroke="#0a8f3c" stroke-width="' + 1.8 / z + '"/>'; }).join('') + '</g>';
   }
   // «Quitar último»; y midiendo, la flecha de Deshacer y Ctrl+Z. Con un solo punto, ese también se va
@@ -19931,7 +21537,7 @@
       b: ['revive', 'Deshacer'], vuelta: guardaTrazo() };
   }
   // el trazo a medias tal como va, y el plano en que se tocaron sus puntos (el mismo, y en el mismo sitio)
-  function guardaTrazo() { return drawing ? { d: drawing, tool: tool, med: queMide(), pend: cofrePend, bg: state.bg, sitio: cajaDelPlano() } : null; }
+  function guardaTrazo() { return drawing ? { d: drawing, tool: tool, gab: gabTraza, med: queMide(), pend: cofrePend, bg: state.bg, sitio: cajaDelPlano() } : null; }
   function cajaDelPlano() { var b = state.bg; return b ? [b.x, b.y, b.w, b.h].join() : ''; }
   function cancelaTrazo() {
     if (!drawing) return;
@@ -19948,6 +21554,7 @@
     if (!v || drawing || v.bg !== state.bg || v.sitio !== cajaDelPlano()) return false;
     if (v.med) { if (!q || q.tipo !== v.med.tipo || q.num !== v.med.num) ponMedir(v.med.tipo, v.med.num); }
     else if (tool !== v.tool) setTool(v.tool);
+    if (v.gab) { gabTraza = v.gab; pintaOpciones(tool); }      // (D14) era un gabinete, y sigue siéndolo
     drawing = v.d; cofrePend = v.pend;
     drawing.cursor = drawing.mode === 'wallchain' ? drawing.last : null; drawing.ahora = drawing.pid = drawing.clic = null;
     if (drawing.mode === 'zona') { drawing.abajo = false; drawing.b = null; drawing.puesta = true; zonaDi = 'Ahora toca la esquina de enfrente'; if (zonasAbierto()) pintaZonas(); }      // (N5)
@@ -19994,7 +21601,7 @@
       var noConto = trazoOjo === d ? 'ese toque no contó' : '';      // (F81)
       if (tool === 'area' && seCruza(P)) return { cls: 'ojo', s: hueco + txt('El contorno se cruza', noConto || 'así no da los pies cuadrados') + finales() };
       if (tool === 'area') return { cls: noConto || q && sin ? 'ojo' : '', s: (P.length > 2 ? num((polyArea(P) / 144).toFixed(1) + ' sq ft') : hueco) + txt(n < 3 ? 'Toca la próxima esquina' : n + ' esquinas', noConto || (P.length > 2 ? 'la vuelta: ' + fmtFtIn(polyPerim(P, false)) : 'hacen falta tres o más')) + finales() };
-      return { cls: noConto || q && sin ? 'ojo' : '', s: (P.length > 1 ? num(fmtFtIn(polyPerim(P, true))) : hueco) + txt(n < 2 ? 'Toca el próximo punto' : q ? (n === 2 ? 'Va ' : 'Van ') + tramos : nomTool(defDe(tool)) + ' · ' + tramos, noConto || (q && sin ? 'la hoja no tiene escala: los pies no valen' : 'toca cada quiebre')) + finales() };
+      return { cls: noConto || q && sin ? 'ojo' : '', s: (P.length > 1 ? num(fmtFtIn(polyPerim(P, true))) : hueco) + txt(n < 2 ? 'Toca el próximo punto' : q ? (n === 2 ? 'Va ' : 'Van ') + tramos : (gabTraza ? 'Gabinete' : nomTool(defDe(tool))) + ' · ' + tramos, noConto || (q && sin ? 'la hoja no tiene escala: los pies no valen' : 'toca cada quiebre')) + finales() };
     }
     if (d && d.mode === 'wallchain') return { s: (d.cursor && !punteroDedo && Math.hypot(d.cursor[0] - d.last[0], d.cursor[1] - d.last[1]) > 1 ? num(fmtFtIn(Math.hypot(d.cursor[0] - d.last[0], d.cursor[1] - d.last[1]))) : punto) + txt('Pared: toca la próxima esquina', 'las que ya pusiste se quedan') + bts(bt('fin', 'Terminar', 'pri')) };
     // las demás (cable, nota, línea, rectángulo, marcos): lo que hacía el botón rojo, y solo con el dedo, como él
@@ -20009,6 +21616,7 @@
       }).join('') + RAYA + bt('tam-', 'A−', '', 'Número más chico') + bt('tam+', 'A+', '', 'Número más grande') + bt('fmt', ICO.svg('pincel'), '', 'Copiar formato') +
         bt('masmenu', 'Más ▾', '', 'Color, raya, letra, girar, duplicar, los parecidos') + RAYA + bt('borra', 'Borrar', 'mal')) };
     }
+    if (techoAct && tool === 'area' && !d) return { s: punto + txt('Techo ' + AREA_PATTERNS[techoAct].cod + ': toca dentro del cuarto', 'se llena solo · si no hay cuarto cerrado, toca sus esquinas') };      // (D15)
     if (!q) return { s: '' };
     if (sin) return { cls: 'ojo', s: punto + txt('Esta hoja no tiene escala', 'los pies no valen hasta que la pongas') + bts(bt('escala', 'Poner escala', 'pri')) };
     return { s: punto + txt({ dist: 'Toca el primer punto', rec: 'Toca donde empieza', area: 'Toca la primera esquina' }[q.tipo],
@@ -20210,6 +21818,7 @@
     var byCat = {}, desconocidos = 0;
     V.symbols.forEach(function (s) {
       var d = SYMBOLS[s.key]; if (!d) { desconocidos++; return; }
+      if (noSeCobra(s)) return;      // (F84) va al final, en «No se cobra»
       byCat[d.cat] = byCat[d.cat] || {};
       byCat[d.cat][s.key] = (byCat[d.cat][s.key] || 0) + 1;
     });
@@ -20219,7 +21828,7 @@
     // ANTES que las pestañas y decía el nombre de la hoja de antes.
     var shAct = state.sheets && state.sheets[state.curSheet];
     var CC = cosasDeCats();
-    rows += viejasHtml() + doblesHtml() + sinCableHtml() + sinCatHtml() + cosasDeCatsHtml(CC);      // lo primero: la obra que falta poner al día (F67), y si hay algo que se cobra dos veces (F61), que no se cobra (F82), que no se cuenta (F71) o que va con la partida o el precio de otra cosa, en cualquier hoja
+    rows += viejasHtml() + fueraHtml() + doblesHtml() + sinCableHtml() + sinCatHtml() + cosasDeCatsHtml(CC);      // lo primero: la obra que falta poner al día (F67), y si hay algo que se cobra dos veces (F61), que no se cobra (F82), que no se cuenta (F71) o que va con la partida o el precio de otra cosa, en cualquier hoja
     if (zV) rows += '<tr class="hojaAviso"><td colspan="2">Solo ' + (zV === ZONA_SIN ? 'lo que <b>no es de ninguna zona</b>' : '<b>' + esc(nomDeZona(zV)) + '</b>') + (state.sheets.length > 1 ? ' · hoja <b>' + esc((shAct && shAct.no) || ('H' + (state.curSheet + 1))) + '</b>' : '') + '</td></tr>';
     else if (shAct && state.sheets.length > 1) rows += '<tr class="hojaAviso"><td colspan="2">Conteo de la hoja <b>' + esc(shAct.no || ('H' + (state.curSheet + 1))) + '</b> · solo esta hoja</td></tr>';
     if (desconocidos) rows += '<tr><td colspan="2" style="color:#a33">⚠ ' + desconocidos + ' símbolo(s) de una versión anterior no reconocidos: no se dibujan ni se cuentan</td></tr>';
@@ -20245,7 +21854,7 @@
     // (Y un patron desconocido — proyecto viejo, linea sin patron — no puede
     // tumbar el conteo entero: se ensena por su clave.)
     V.areas.forEach(function (a) {
-      if (a.open) return;
+      if (a.open || esTecho(a)) return;      // (D15) un techo no cuenta: sus pies cuadrados están en Propiedades
       var pk = a.pattern || 'none';
       if (pk === 'none') return;   // un contorno de referencia no suma sq ft (el estimador tampoco lo toma)
       areaSum[pk] = (areaSum[pk] || 0) + areaDe(a);   // con los lados curvos (eso se cotiza)
@@ -20363,10 +21972,13 @@
     // ingeniero, no de lo que dibujamos nosotros
     if (catsCount().length || state.counts.length || linDemo().length || medidoEnPies().length) rows += conteoBloqueHtml(zV);
     rows += rutasBloqueHtml(zV);
+    rows += fueraAbajoHtml(V.symbols);      // (F84)
     body.innerHTML = rows ? '<table>' + rows + '</table>' : '<span class="muted">Sin elementos aún</span>';
     enganchaConteoPanel();
     enganchaRutasPanel();
     if ($('#viejaVer')) { $('#viejaVer').addEventListener('click', function () { viejaVer(); }); $('#viejaPon').addEventListener('click', function () { viejaPon(); }); }
+    if ($('#fueraNo')) { $('#fueraNo').addEventListener('click', function () { fueraPon('no'); }); $('#fueraBien').addEventListener('click', function () { fueraPon('si'); }); $('#fueraVer').addEventListener('click', function () { fueraVer(); }); }      // (F84)
+    if ($('#fueraCambia')) $('#fueraCambia').addEventListener('click', function () { fueraPon(fueraModo() === 'no' ? 'si' : 'no'); });
     if ($('#dobleVer')) { $('#dobleVer').addEventListener('click', function () { dobleVer(); }); $('#dobleSolo').addEventListener('click', cobraSoloCorrida); }
     if ($('#sinCableVer')) { $('#sinCableVer').addEventListener('click', function () { sinCableVer(); }); $('#sinCableBien').addEventListener('click', sinCableBien); }
     if ($('#sinCatVer')) $('#sinCatVer').addEventListener('click', function () { sinCatVer(); });
@@ -20481,7 +22093,7 @@
         out.push({ kind: 'area', tipo: 'line', id: a.id, nombre: est.name.replace(/^[^A-Za-zÁ-ú0-9]+/, ''), det: a.pts.length === 2 ? 'línea' : 'polilínea ' + a.pts.length + ' pts', medida: fmtFtIn(L2), num: L2 });
       } else {
         var pd = AREA_PATTERNS[a.pattern], sq = areaDe(a) / 144;
-        out.push({ kind: 'area', tipo: 'area', id: a.id, nombre: pd ? pd.name : (a.pattern || 'Polígono'), det: a.lineStyle && a.lineStyle !== 'solid' ? est.name.replace(/^[^A-Za-zÁ-ú0-9]+/, '') : '', medida: sq.toFixed(1) + ' sq ft · ' + fmtFtIn(perimDe(a)), num: sq });
+        out.push({ kind: 'area', tipo: 'area', id: a.id, nombre: pd ? pd.name : (a.pattern || 'Polígono'), det: esTecho(a) ? ['techo'].concat(txtTecho(a).slice(1)).join(' · ') : a.lineStyle && a.lineStyle !== 'solid' ? est.name.replace(/^[^A-Za-zÁ-ú0-9]+/, '') : '', medida: sq.toFixed(1) + ' sq ft · ' + fmtFtIn(perimDe(a)), num: sq });
       }
     });
     state.wires.forEach(function (w) {
@@ -20519,7 +22131,7 @@
     }
     else if (kind === 'leader') { var cjD = leaderCaja(e); xs.push(e.tx, cjD.x, cjD.x + cjD.w); ys.push(e.ty, cjD.y, cjD.y + cjD.h); }
     else if (kind === 'dim' || kind === 'wire') { xs.push(e.x1, e.x2); ys.push(e.y1, e.y2); }
-    else if (kind === 'area') { e.pts.forEach(function (q) { xs.push(q[0]); ys.push(q[1]); }); }
+    else if (kind === 'area') { puntosVista(e).forEach(function (q) { xs.push(q[0]); ys.push(q[1]); }); }
     if (!xs.length) return null;
     var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
     return { x: x0, y: y0, w: Math.max(12, x1 - x0), h: Math.max(12, y1 - y0) };
@@ -20575,7 +22187,7 @@
       return !!LV[(d && d.layer === 'furniture') ? 'furniture' : 'electrical'];
     }
     if (kind === 'wire') return !!LV.electrical;
-    if (kind === 'area') return !!LV.areas;
+    if (kind === 'area') return !!(esTecho(entityOf({ kind: kind, id: id })) ? LV.techos : LV.areas);      // (D15)
     if (kind === 'count') return !!LV.count;
     if (kind === 'text' || kind === 'dim' || kind === 'leader' || kind === 'ink') return !!LV.annotation;
     return true;
@@ -20670,7 +22282,7 @@
     var rows = [['Category', 'Item', 'Label', 'Qty', 'Length (ft)', 'Length (ft-in)', 'Area (sq ft)']];
     var byCat = {};
     state.symbols.forEach(function (s) {
-      var d = SYMBOLS[s.key]; if (!d) return;
+      var d = SYMBOLS[s.key]; if (!d || noSeCobra(s)) return;      // (F84) esos, al final
       byCat[s.key] = (byCat[s.key] || 0) + 1;
     });
     Object.keys(byCat).forEach(function (k) {
@@ -20705,9 +22317,10 @@
       rows.push(['Walls', WALL_TYPES[k] ? WALL_TYPES[k].name : k, '', '', (wallLen[k] / 12).toFixed(2), fmtFtIn(wallLen[k]), '']);
     });
     state.areas.forEach(function (a) {
-      if (a.open || (a.pattern || 'none') === 'none') return;   // polilíneas y contornos sin relleno no son superficies
+      if (a.open || (a.pattern || 'none') === 'none' || esTecho(a)) return;   // polilíneas y contornos sin relleno no son superficies, y un techo no cuenta (D15)
       rows.push(['Surfaces', AREA_PATTERNS[a.pattern] ? AREA_PATTERNS[a.pattern].name : (a.pattern || 'Polígono'), '', 1, '', '', (areaDe(a) / 144).toFixed(1)]);
     });
+    if (fueraModo() === 'no') renglonesFuera(state.symbols).forEach(function (q) { rows.push(['No se cobra', q.nom, '', q.n, '', '', '']); });      // (F84)
     var csv = '﻿' + rows.map(function (r) {
       return r.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(',');
     }).join('\r\n');
@@ -21214,12 +22827,12 @@
       var ph = { i: soloHoja ? state.curSheet : iF, tubo: 0, cable: 0 };
       if (opt) ph.demo = 0;      // (N5) por zonas, la demolición va aparte y cada ruta con lo suyo (pieDe); el de siempre no se toca
       porHoja.push(ph); deHoja = iF;
-      var tramP = {}, lineas = comoSeCobra(d.areas);      // (F82) con lo de una vez, una vez. tramP: los LED lineales partidos de esta hoja (piezasDeTramo)
+      var tramP = {}, lineas = comoSeCobra(d.areas).filter(function (a) { return !esTecho(a); });      // (F82) con lo de una vez, una vez. tramP: los LED lineales partidos de esta hoja (piezasDeTramo) · (D15) los techos no van ni al takeoff ni al estimador
       // (N5) con filtro: ¿este punto, o esta línea, es de otra zona? Sin filtro, nunca
       var cz = czs && czs[iF];
       var ajeno = function (x, y) { return !!cz && zonaDePunto(cz.rects, cz.hoja, x, y) !== filtro; }, lineaAjena = function (o) { return !!cz && zonaDeLineaVista(cz, o) !== filtro; };
       var suma = function (item, ft) { if (ft > 0) ph[opt ? pieDe(item) : ES_TUBO_TXT(item) ? 'tubo' : 'cable'] += ft; };
-      (d.symbols || []).forEach(function (s) { if (ajeno(s.x, s.y)) return; if (SYMBOLS[s.key] && vaAlEstimador(SYMBOLS[s.key])) byKey[s.key] = (byKey[s.key] || 0) + 1; });
+      (d.symbols || []).forEach(function (s) { if (ajeno(s.x, s.y) || noSeCobra(s)) return; if (SYMBOLS[s.key] && vaAlEstimador(SYMBOLS[s.key])) byKey[s.key] = (byKey[s.key] || 0) + 1; });
       // aberturas huérfanas (pared borrada) no se cotizan — igual que en Materiales
       var wids = {}; (d.walls || []).forEach(function (w) { wids[w.id] = w; });
       (d.openings || []).forEach(function (o) {
@@ -21638,9 +23251,11 @@
      una por renglón y cada una con su botón. Con una sola (o solo las del cerebro), su cuadro de siempre. Ninguna bloquea ni cambia lo que se manda */
   function avisaAntes(soloHoja, sigue, z) {
     var D = corridasDobles(soloHoja, z), H = hojasSinCat(soloHoja, z), C = cosasDeCats(soloHoja, z), vuela = pasadasEnVuelo(soloHoja), P = pendientesCerebro(soloHoja, z), ia = vuela.length || P.marcas || P.rutas, L = [], n = cuentaCorridas(D.L), m = H.reduce(function (a, q) { return a + q.n; }, 0), V = viejasAviso(soloHoja, z), K = sinCableDeObra(soloHoja, z);
-    if (!n && !m && !C.length && !V && !K.length) { avisaCerebroAntes(soloHoja, sigue, z); return; }
+    var U = fueraModo() ? null : fueraCuales(soloHoja, z); if (U && !U.plata) U = null;      // (F84) solo si falta decidir, y con algo que se cobre en lo que se manda
+    if (!n && !m && !C.length && !V && !K.length && !U) { avisaCerebroAntes(soloHoja, sigue, z); return; }
     if (V) L.push({ t: V.t + V.donde + '. ' + V.s + '; si la mandas así, va como estaba guardada.', b: 'Ver qué cambia', va: function () { viejaVer(true); } });      // (F67)
-    if (!C.length && !ia && !(n && m) && !V && !K.length) { if (n) avisaDoblesAntes(D, sigue, z); else avisaSinCatAntes(H, m, sigue, soloHoja, z); return; }
+    if (U) L.push({ t: fueraTxt(U) + sinCableDonde(U.L) + '.', b: fueraBotones(U), va: function (j) { if (j === 2) fueraVer(soloHoja, z); else fueraPon(j ? 'si' : 'no', true); } });      // (F84)
+    if (!C.length && !ia && !(n && m) && !V && !K.length && !U) { if (n) avisaDoblesAntes(D, sigue, z); else avisaSinCatAntes(H, m, sigue, soloHoja, z); return; }
     if (n) L.push({ t: doblesTxt(D) + (state.sheets.length > 1 ? ' en ' + listaY(D.hojas.map(notasHojaNom)) : '') + '.', b: n === 1 ? 'Verla' : 'Verlas', va: function () { dobleVer(D); } });
     if (K.length) L.push({ t: sinCableTxt(K.length) + sinCableDonde(K) + '.', b: K.length === 1 ? 'Verlo' : 'Verlos', va: function () { sinCableVer(soloHoja, z); } });      // (F82)
     if (m) L.push({ t: sinCatTxt(m) + sinCatDonde(H) + '.', b: m === 1 ? 'Verla' : 'Verlas', va: function () { sinCatVer(soloHoja, z); } });
@@ -21652,9 +23267,9 @@
   function cosasEnLineas(C) { return C.map(function (q) { return { t: q.h + q.r, b: q.b, va: function () { q.va(true); } }; }); }
   function cuadroAntes(L, sigue, z) {
     uiDialog('Antes de mandar' + (z ? ' «' + nomDeZona(z) + '»' : ''), { lineas: L, sinOk: true, tercero: 'Mandar igual', cancelTxt: 'Cancelar' }, function (r) {
-      var q = /^linea\d+$/.test(r) && L[+r.slice(5)];
+      var k = /^linea(\d+)(?:_(\d+))?$/.exec(r), q = k && L[+k[1]];
       if (r === 'tercero') { sigue(); return; }
-      if (q) q.va(); else setHint('Takeoff NO enviado.');
+      if (q) q.va(+k[2] || 0); else setHint('Takeoff NO enviado.');      // (F84) cuál de sus botones, si lleva varios
     });
   }
   /* (F61, 23/12/2026) Antes de mandar, lo que va dos veces en lo que se manda (esta hoja, todo el set o una zona). Solo lo dice, no bloquea:
@@ -21743,11 +23358,12 @@
   function zonaEnvioPregunta(cb) {
     var T = takeoffPorZona(false), m = $('#zonaEnvioModal'), L = $('#zonaEnvioLista'), varias = state.sheets.length > 1, sh = state.sheets[state.curSheet] || {}, sinZ = T.zonas[T.zonas.length - 1];
     var b = function (id, nom, col, nota, cuanto, vacia) { return '<button type="button" data-z="' + esc(id) + '"' + (vacia ? ' disabled' : '') + '><span class="cntChip" style="background:' + col + '"></span><span class="znNom"><b>' + esc(nom) + '</b>' + (nota ? '<small>' + esc(nota) + '</small>' : '') + '</span><span class="znCuanto">' + cuanto + '</span></button>'; };
-    var man = T.zonas.map(function (z) { return z.entries.length ? zonaMandada(z) : null; }), hubo = man.some(Boolean), sueltas = T.zonas.filter(function (z, i) { return man[i]; }).map(function (z) { return z.nom; });
+    // (F84) también la que se quedó sin nada: su borrador, con lo de antes, sigue en el estimador
+    var man = T.zonas.map(function (z) { return zonaMandada(z); }), hubo = man.some(Boolean), sueltas = T.zonas.filter(function (z, i) { return man[i]; }).map(function (z) { return z.nom; });
     var fila = function (z) {
       var q = man[T.zonas.indexOf(z)], brk = (z.entries.length ? breakersEnOtraZona(T, z.id).map(function (o) { return o.n + (o.n === 1 ? ' breaker va' : ' breakers van') + ' en «' + o.nom + '»'; }) : []).concat(dropsFueraTxt(T, z.id));
       return b(z.id, z.nom, z.color || '#fff', [z.id === ZONA_SIN ? 'lo que quedó fuera y lo puesto a mano' : hubo ? '' : 'solo esta zona']
-        .concat(q ? 'ya mandada: ' + q.est + (q.cuando ? ' (' + q.cuando + ')' : '') + (q.cambio ? ' · ⚠ cambió después' + (q.antes ? ': mandaste ' + q.antes : '') : '') : hubo && z.entries.length ? 'todavía sin mandar' : '', brk, z.entries.length ? '' : grisesDeZona(z.id)).filter(Boolean).join(' · '),
+        .concat(q ? 'ya mandada: ' + q.est + (q.cuando ? ' (' + q.cuando + ')' : '') + (q.cambio ? ' · ⚠ cambió después' + (q.antes ? ': mandaste ' + q.antes : '') : '') : hubo && z.entries.length ? 'todavía sin mandar' : '', brk, z.entries.length ? [] : [grisesDeZona(z.id), fuerasDeZona(z.id)]).filter(Boolean).join(' · '),
         zonaResumenHtml(zonaResumen(z.entries), z.id === ZONA_SIN ? zonasAMano() : 0), !z.entries.length);
     };
     L.innerHTML = b('__todo', 'Todo junto', '#14161a', 'la obra entera en un borrador' + (varias ? ' (' + state.sheets.length + ' hojas)' : '') + ultimoEnvioTxt() + (sueltas.length ? ' · ⚠ ya mandaste sueltas: ' + sueltas.slice(0, 4).join(', ') + (sueltas.length > 4 ? '…' : '') + '. Irían otra vez' : ''), zonaResumenHtml(zonaResumen(T.total)), !T.total.length);
@@ -21819,7 +23435,7 @@
     else deSiempre();
     function deUna(soloHoja) {
       entries = buildTakeoffEntries(!!soloHoja); corridas = entries.corridas || null;
-      if (!entries.length) { uiAlert('No hay nada que contar en ' + (soloHoja ? 'esta hoja' : 'el set') + '.' + sinCatSolas(!!soloHoja)); return; }
+      if (!entries.length) { uiAlert('No hay nada que contar en ' + (soloHoja ? 'esta hoja' : 'el set') + '.' + sinCatSolas(!!soloHoja) + fueraSolas(!!soloHoja)); return; }
       deHoja = !!soloHoja;
       avisaAntes(!!soloHoja, go);   // (F61) lo que va dos veces; (P1, 17/12) y las marcas dudosas y rutas propuestas de lo que se manda
     }
@@ -21829,7 +23445,7 @@
         return;
       }
       entries = buildTakeoffEntries(true); corridas = entries.corridas || null;
-      if (!entries.length) { uiAlert('El plano no tiene nada que contar todavía — coloca símbolos, paredes o cableado primero.' + sinCatSolas(true)); return; }
+      if (!entries.length) { uiAlert('El plano no tiene nada que contar todavía — coloca símbolos, paredes o cableado primero.' + sinCatSolas(true) + fueraSolas(true)); return; }
       // (P1, 17/12) antes de nada, el aviso de lo del cerebro sin revisar (si no hay, sigue igual que siempre)
       deHoja = true;
       avisaAntes(true, function () { if (!sbAuth()) askLogin(go); else go(); });
@@ -22908,7 +24524,7 @@
     filas: function () { return docC && docC.filas ? JSON.parse(JSON.stringify(docC.filas)) : null; }, crea: docCrea };
 
   /* ---------------- capas ---------------- */
-  var LAYER_GROUPS = { background: ['gBackground', 'gLinks'], architecture: ['gWalls'], areas: ['gAreas'], furniture: ['gFurniture'], electrical: ['gElectrical'], annotation: ['gAnnot'], count: ['gCount'], grid: ['gGridBase'], escaneo: ['gEscaneo'] };
+  var LAYER_GROUPS = { techos: ['gTechos'], background: ['gBackground', 'gLinks'], architecture: ['gWalls'], areas: ['gAreas', 'gAreasT'],furniture: ['gFurniture'], electrical: ['gElectrical'], annotation: ['gAnnot'], count: ['gCount'], grid: ['gGridBase'], escaneo: ['gEscaneo'] };
   /* NOMBRES DEL EQUIPO DEL RISER (Edgar, 31/08). Es una casilla, no una
      decisión mía: el que arma el riser decide si quiere el nombre impreso
      dentro de cada caja o la caja limpia. Se guarda con el proyecto. */
@@ -22921,6 +24537,7 @@
       (LAYER_GROUPS[cb.dataset.layer] || []).forEach(function (gid) {
         document.getElementById(gid).style.display = cb.checked ? '' : 'none';
       });
+      if (cb.dataset.layer === 'techos') renderAreas();      // (D15) apagada, las corridas vuelven a su sitio de siempre
       pintaPanelDer();
     });
   });
@@ -23024,7 +24641,7 @@
      Corre en cada renderBg: solo toca .hidden, .value y textos, y no pelea con
      un deslizador que se está arrastrando. */
   function pintaPanelDer() {
-    var CAPA_NOM = { count: 'Count', electrical: 'Eléctrico', background: 'Fondo', architecture: 'Paredes', annotation: 'Cotas', areas: 'Áreas', furniture: 'Muebles', grid: 'Cuadrícula', escaneo: 'Escaneo' };
+    var CAPA_NOM = { count: 'Count', electrical: 'Eléctrico', background: 'Fondo', architecture: 'Paredes', annotation: 'Cotas', areas: 'Áreas', furniture: 'Muebles', grid: 'Cuadrícula', escaneo: 'Escaneo', techos: 'Techos' };
     try {
       var g = function (id) { return document.getElementById(id); };
       var bg = state && state.bg, pc = function (o) { return Math.round((o == null ? 0.7 : o) * 100); };
@@ -23762,7 +25379,7 @@
         'necesitas saber cuál de las dos es, míralo por las paredes de alrededor ' +
         'o pregúntaselo a Edgar.');
     }
-    var amano = (state.areas || []).filter(function (a) { return !esAreaMedida(a); });      // (D10) lo medido no es una superficie marcada
+    var amano = (state.areas || []).filter(function (a) { return !esAreaMedida(a) && !esTecho(a) && !esGab(a); });      // (D10) lo medido no es una superficie marcada; un techo (D15) y un gabinete (D14) tampoco
     if (amano.length) {
       L.push('ÁREAS MARCADAS A MANO:');
       amano.forEach(function (a) {
@@ -26223,6 +27840,8 @@
     (state.leaders || []).forEach(function (o) { nums(o, ['x', 'y', 'tx', 'ty', 'size', 'op', 'bold', 'italic']); col(o); if (o.text != null) o.text = String(o.text); if (o.font != null && !TEXT_FONTS[o.font]) delete o.font; if (o.align != null && !TEXT_ANCHOR[o.align]) delete o.align; });
     (state.inks || []).forEach(function (o) { if (o.pts) o.pts = pts(o.pts); nums(o, ['lw', 'op', 'k']); col(o); });
     (state.areas || []).concat(state.wires || []).forEach(function (o) { ['tirada', 'pedazo'].forEach(function (k) { if (o[k] !== undefined && !(typeof o[k] === 'string' && o[k] && o[k].length <= 40)) delete o[k]; }); });      // (F82)
+    (state.areas || []).forEach(saneaTecho);          // (D15)
+    (state.areas || []).forEach(function (o) { if (o) ['gabF', 'gabL', 'gabD', 'gabN', 'gabT'].forEach(function (k) { if (o[k] !== undefined && !(typeof o[k] === 'number' && isFinite(o[k]))) delete o[k]; }); });      // (D14)
     state.escaneos = saneaEscaneos(state.escaneos);   // (F36) la capa 📷: lo que no se pueda dibujar, fuera
     state.counts = (state.counts || []).filter(function (o) { return o && typeof o === 'object'; });
     state.counts.forEach(function (o) { nums(o, ['x', 'y']); if (o.cat != null) o.cat = String(o.cat).slice(0, 40); if (o.ia != null) { o.ia = +o.ia; if (!(o.ia >= 0 && o.ia <= 100)) delete o.ia; } if (o.iaNota != null) { o.iaNota = String(o.iaNota).slice(0, 120); if (!o.iaNota) delete o.iaNota; } if (o.ckt != null) { o.ckt = String(o.ckt).toUpperCase().replace(/\s+/g, '').slice(0, 16); if (!o.ckt) delete o.ckt; } });
@@ -26252,6 +27871,7 @@
       }).filter(function (o) { return o.ft > 0; });
       if (lmS.length) state.project.linMano = lmS; else delete state.project.linMano;
       var scB = state.project.sinCableBien; if (scB !== undefined) { scB = Array.isArray(scB) ? sinRepetir(scB.map(function (x) { return String(x).slice(0, 40); })).slice(-2000) : []; if (scB.length) state.project.sinCableBien = scB; else delete state.project.sinCableBien; }      // (F82)
+      if (state.project.fueraModo !== undefined && !fueraDicha()) delete state.project.fueraModo;      // (F84)
     }
     // (v35.L) IA contra real: las pasadas del cerebro (qué marcas puso y dónde) y la última lección guardada
     if (state.project) {
@@ -29186,6 +30806,8 @@
     });
     // (F38) en este recorrido cada cara cerrada sale con área > 0 y la de afuera de cada pedazo, con área < 0
     if (opts && opts.caras) return faces.filter(function (f) { return f.area > 1e-6; });
+    // (D15, 26/12/2026) `adentro`: cada cuarto cerrado por su lado, también uno chico: los de área < 0. Con > 0, la vuelta por fuera de cada pedazo que no toca a los demás
+    if (opts && opts.adentro) return faces.filter(function (f) { return Math.abs(f.area) > 1; });
     if (!faces.length) return [];
     // la cara exterior es la de mayor área absoluta: se descarta
     var outer = faces.reduce(function (m, f) { return Math.abs(f.area) > Math.abs(m.area) ? f : m; }, faces[0]);
@@ -32929,6 +34551,7 @@
     zonaListaAlAbrir(dP, dV, (state.sheets || [])[state.curSheet]);
     separaCopiasDeObra();     // (F82) y esto, antes de contar
     miraObraVieja();          // (F67) antes de que se arregle nada
+    miraFuera();              // (F84) ¿trae piezas existentes o futuras, y no dice si se cobran?
     saneaState();
     state.panels = o.state.panels || [];
     state.guia = o.state.guia || [];
@@ -33072,7 +34695,7 @@
     state.inks.forEach(function (k) { k.pts.forEach(function (q) { xs.push(q[0]); ys.push(q[1]); }); });
     state.counts.forEach(function (c) { var rC = countR() + 2; xs.push(c.x - rC, c.x + rC); ys.push(c.y - rC, c.y + rC); });
     state.areas.forEach(function (a) {
-      a.pts.forEach(function (q) { xs.push(q[0]); ys.push(q[1]); });
+      puntosVista(a).forEach(function (q) { xs.push(q[0]); ys.push(q[1]); });      // (D14) de un gabinete, entero: si no, el papel le cortaba el frente
       // el ápice de cada lado curvo sobresale de los vértices (se recortaba en el PDF)
       if (a.bul) for (var kb = 0; kb < nLados(a); kb++) if (Math.abs(a.bul[kb] || 0) > 0.01) { var ap = medioLado(a, kb); xs.push(ap[0]); ys.push(ap[1]); }
       var cM = a.numCaja ? cajaNumArea(a) : null;      // (D10) el número de una medida, como el de las cotas
@@ -33101,7 +34724,7 @@
       });
       state.inks.forEach(function (k) { var g = inkLw(k) / 2; k.pts.forEach(function (q) { gordo(q[0], q[1], g); }); });
       state.walls.forEach(function (w) { var g = (w.t || 0) / 2; gordo(w.x1, w.y1, g); gordo(w.x2, w.y2, g); });
-      state.areas.forEach(function (a) { var g = (a.lw || ((LINE_STYLES[a.lineStyle] || {}).lw) || 0.9) / 2 + 1; a.pts.forEach(function (q) { gordo(q[0], q[1], g); }); });
+      state.areas.forEach(function (a) { var g = (a.lw || ((LINE_STYLES[a.lineStyle] || {}).lw) || 0.9) / 2 + 1; puntosVista(a).forEach(function (q) { gordo(q[0], q[1], g); }); });
     }
     if (!xs.length) return soloMarcas ? null : { x: -60, y: -60, w: 720, h: 480 };
     var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
@@ -33414,8 +35037,9 @@
     var pat = {}, lin = {};
     state.areas.forEach(function (a) {
       if (q && !ve(lados(a), !a.open)) return;
+      if (esTecho(a) && (arq || !layerVisible.techos)) return;      // (D15) en la del arquitecto, solo lo eléctrico; y con la capa apagada no está en la hoja
       if (arq) { rayaLeyArq(rayasA, a, null); return; }
-      if (a.open) { if (a.lineStyle && LINE_STYLES[a.lineStyle]) lin[a.lineStyle] = 1; }
+      if (a.open) { if (a.lineStyle && LINE_STYLES[a.lineStyle] && !LINE_STYLES[a.lineStyle].gab) lin[a.lineStyle] = 1; }      // (D14) un gabinete se entiende solo: no va en la leyenda
       else if (a.pattern && a.pattern !== 'none' && AREA_PATTERNS[a.pattern]) pat[a.pattern] = 1;
     });
     state.wires.forEach(function (w) {
@@ -34136,7 +35760,7 @@
     var va = function (e) { tramosDeLinea(e).forEach(function (t) { pon(t[0], t[1], t[2], t[3], e); }); };
     state.walls.forEach(function (w) { if (!(excl && excl.kind === 'wall' && excl.id === w.id)) pon(w.x1, w.y1, w.x2, w.y2, w); });
     state.wires.forEach(function (w) { if (!(excl && excl.kind === 'wire' && excl.id === w.id)) va(w); });
-    state.areas.forEach(function (a) { if (!(excl && excl.kind === 'area' && excl.id === a.id) && Array.isArray(a.pts)) va(a); });
+    state.areas.forEach(function (a) { if (!(excl && excl.kind === 'area' && excl.id === a.id) && Array.isArray(a.pts) && !esTecho(a)) va(a); });      // (D15) un techo no corta
     return out;
   }
   /* (F58, 23/12/2026) Algo que ya traía sus pies se recortó o se alargó hasta una línea de este plano, que ya tiene escala: esa punta sale de
@@ -34372,7 +35996,19 @@
       else { A = [e.x1, e.y1]; B = [e.x2, e.y2]; ponPunta = function (q) { e.x2 = q[0]; e.y2 = q[1]; }; }
     }
     // rayo desde B alejándose de A: el primer borde que toque manda
-    var mejor = null;
+    var mejor = null, deGab = ref.kind === 'area' && esGab(e), topa = false;
+    if (deGab) {      // (D14) un gabinete llega a la CARA de la pared, no a su eje: entraba en ella 2 1/4"
+      segs = segs.filter(function (c) { return state.walls.indexOf(c.e) < 0; });
+      var lG = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1;
+      state.walls.forEach(function (w) {
+        var c = carasGab(w), g = c.g, K; if (Math.abs((B[0] - A[0]) * g.uy - (B[1] - A[1]) * g.ux) / lG < 0.1) return;
+        K = c.off.map(function (o) { return cruceRectas(A[0], A[1], B[0], B[1], w.x1 + g.nx * o, w.y1 + g.ny * o, w.x2 + g.nx * o, w.y2 + g.ny * o); }).filter(function (r) { return r && r.u > -1e-6 && r.u < 1 + 1e-6; }).sort(function (p, q) { return p.t - q.t; });
+        if (!K.length || K[K.length - 1].t <= 1 + 0.02 / lG) return;      // queda detrás
+        if (K[0].t <= 1 + 0.02 / lG) topa = true;      // ya está contra ella
+        else if (!mejor || K[0].t < mejor.t) mejor = K[0];
+      });
+      if (topa) return { ok: false, msg: 'Ese gabinete ya llega a la pared' };
+    }
     segs.forEach(function (c) {
       var r = cruceRectas(A[0], A[1], B[0], B[1], c.x1, c.y1, c.x2, c.y2);
       if (!r) return;
@@ -34382,7 +36018,7 @@
     });
     if (!mejor) return { ok: false, msg: 'Por ese lado no hay nada que la pare: alargarla sería inventar hasta dónde' };
     pushUndo();
-    ponPunta([Math.round(mejor.x), Math.round(mejor.y)]);
+    ponPunta([mejor.x, mejor.y].map(function (v) { return deGab ? Math.round(v * 64) / 64 : Math.round(v); }));      // (a la pulgada, la espalda de un gabinete se torcía 1/4")
     var cuanto = Math.hypot(mejor.x - B[0], mejor.y - B[1]);
     return { ok: true, msg: 'Alargada ' + fmtFtIn(cuanto) + ' hasta la línea que la para' };
   }
@@ -34472,34 +36108,40 @@
   var DXF_CAPAS = {
     gWalls: ['A-WALL', 7], gAreas: ['A-AREA', 3], gFurniture: ['A-FURN', 4],
     gElectrical: ['E-POWR', 1], gAnnot: ['A-ANNO', 2], gCount: ['M-COUNT', 6],
-    gBackground: ['X-BACKGROUND', 8]
+    gBackground: ['X-BACKGROUND', 8], gTechos: ['A-CLNG', 9], gAreasT: ['A-AREA', 3]      // (D15) los techos, en la suya; las corridas que pasan por uno, en la de siempre
   };
   var DXF_MAX_SEG = 120000;      // tope de trazos: pasado eso el archivo no lo abre nadie con gusto
 
   function dxfNum(v) { return (Math.round(v * 1000) / 1000).toFixed(3); }
   function dxfPar(cod, val) { return cod + '\n' + val + '\n'; }
-  function dxfLinea(capa, x1, y1, x2, y2) {
-    return '0\nLINE\n' + dxfPar(8, capa) +
+  // (D13-V8, 26/12/2026) raya: el tipo de línea DASHED, 4" de raya y 2 1/2" de hueco (está en la tabla LTYPE); sin ella, la de su capa
+  function dxfLinea(capa, x1, y1, x2, y2, raya) {
+    return '0\nLINE\n' + dxfPar(8, capa) + (raya ? dxfPar(6, 'DASHED') : '') +
       dxfPar(10, dxfNum(x1)) + dxfPar(20, dxfNum(-y1)) + dxfPar(30, '0.0') +
       dxfPar(11, dxfNum(x2)) + dxfPar(21, dxfNum(-y2)) + dxfPar(31, '0.0');
   }
-  function dxfCirculo(capa, cx, cy, r) {
-    return '0\nCIRCLE\n' + dxfPar(8, capa) +
+  function dxfCirculo(capa, cx, cy, r, raya) {
+    return '0\nCIRCLE\n' + dxfPar(8, capa) + (raya ? dxfPar(6, 'DASHED') : '') +
       dxfPar(10, dxfNum(cx)) + dxfPar(20, dxfNum(-cy)) + dxfPar(30, '0.0') + dxfPar(40, dxfNum(r));
   }
-  function dxfTexto(capa, x, y, alto, txt, rot) {
+  /* (D13-V8) anc y ancho: una letra centrada (middle) o a la derecha (end) empezaba en su punto y se salía del mueble. Va con su anclaje (72 y 11/21), y el
+     10/20 es donde empieza de verdad, para el programa que no mira el anclaje */
+  function dxfTexto(capa, x, y, alto, txt, rot, anc, ancho) {
     // el DXF R12 no lleva acentos fuera de ASCII con garantías: se pasan a su
     // letra sin tilde antes que salga un símbolo raro en AutoCAD
-    var t = String(txt).replace(/\r?\n/g, ' ').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, '');
+    var t = String(txt).replace(/\r?\n/g, ' ').replace(/×/g, 'x').replace(/[·•]/g, '-').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, '');
     if (!t) return '';
+    var j = anc === 'middle' ? 1 : anc === 'end' ? 2 : 0, atras = j * (ancho || 0) / 2, g = (rot || 0) * Math.PI / 180;
     return '0\nTEXT\n' + dxfPar(8, capa) +
-      dxfPar(10, dxfNum(x)) + dxfPar(20, dxfNum(-y)) + dxfPar(30, '0.0') +
-      dxfPar(40, dxfNum(alto)) + dxfPar(1, t) + (rot ? dxfPar(50, dxfNum(-rot)) : '');
+      dxfPar(10, dxfNum(x - atras * Math.cos(g))) + dxfPar(20, dxfNum(-(y - atras * Math.sin(g)))) + dxfPar(30, '0.0') +
+      dxfPar(40, dxfNum(alto)) + dxfPar(1, t) + (rot ? dxfPar(50, dxfNum(-rot)) : '') +
+      (j ? dxfPar(72, j) + dxfPar(11, dxfNum(x)) + dxfPar(21, dxfNum(-y)) + dxfPar(31, '0.0') : '');
   }
   /* La capa DXF de un nodo: el <g> de más arriba que la app conoce. */
   function dxfCapaDe(el, raiz) {
     var n = el;
     while (n && n !== raiz) {
+      if (n.getAttribute && n.getAttribute('data-capa')) return n.getAttribute('data-capa');      // (D14) un gabinete vive con las superficies, pero es un mueble
       if (n.id && DXF_CAPAS[n.id]) return DXF_CAPAS[n.id][0];
       n = n.parentNode;
     }
@@ -34628,6 +36270,7 @@
       var op = parseFloat(cs.opacity);
       var e = { trazo: trazo, relleno: relleno, lw: lw, op: isFinite(op) ? op : 1, patron: (cs.fill || '').indexOf('url(') === 0 };
       if (e.patron) e.rellenoUrl = cs.fill;
+      if (op0.dxf) e.raya = !!trazo && /[1-9]/.test(cs.strokeDasharray || '');      // (D13-V8) si va discontinuo
       if (opFiel) {
         var rayas = String(cs.strokeDasharray || 'none');
         e.rayas = rayas === 'none' ? null : rayas.split(/[\s,]+/).map(parseFloat).filter(function (v) { return isFinite(v) && v >= 0; });
@@ -34642,11 +36285,12 @@
       }
       return e;
     }
-    var opFiel = !!op.fiel;
+    var opFiel = !!op.fiel, op0 = op;      // (estiloDe tiene su propia `op`: la opacidad)
     var todos = world.querySelectorAll('line, polyline, polygon, rect, circle, ellipse, path, text');
     for (var i = 0; i < todos.length; i++) {
       var el = todos[i];
-      if (el === tmpPath) continue;
+      if (el === tmpPath || !opFiel && el.getAttribute('data-adorno')) continue;      // (D14) el relleno de granito de un gabinete no es una raya: en el DXF salía su contorno tres veces
+      if (op.dxf && el.hasAttribute('data-fondo')) continue;      // (D13-V1) el papel que tapa el piso debajo de un símbolo no es una línea (fondoSym)
       var salta = false, n2 = el, opAcum = 1;
       while (n2 && n2 !== world) {
         if (n2.id && DIBUJO_FUERA[n2.id]) { salta = true; break; }
@@ -34723,6 +36367,11 @@
         if (tr.length) { cb({ tipo: 'trayecto', capa: capa, est: est, subs: tr }); n++; }
       } else if (tag === 'path') {
         var d = el.getAttribute('d'); if (!d) continue;
+        // (D15) un trazo que es solo rectas va de punta a punta: con el muestreo de abajo, cada raya de una rejilla salía en 96 pedacitos
+        if (el.getAttribute('data-recto')) {
+          trayectoSvg(d, function (x, y) { return aMundo(m, x, y); }).forEach(function (s) { cb({ tipo: 'poli', capa: capa, est: est, cerrado: s[s.length - 1][0] === 'Z', pts: s.filter(function (q) { return q.length > 2; }).map(function (q) { return [q[1], q[2]]; }) }); n++; });
+          continue;
+        }
         dxfSubtrazos(d).forEach(function (sd) {
           tmpPath.setAttribute('d', sd);
           var L = 0;
@@ -34770,25 +36419,46 @@
   }
   function dxfDelPlano() {
     var ent = '', nSeg = 0, cortado = false;
-    function pon(capa, a, b) {
+    function pon(capa, a, b, raya) {
       if (nSeg >= DXF_MAX_SEG) { cortado = true; return; }
       if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.01) return;
-      ent += dxfLinea(capa, a[0], a[1], b[0], b[1]);
+      ent += dxfLinea(capa, a[0], a[1], b[0], b[1], raya);
       nSeg++;
     }
+    /* (D13-V8) Lo discontinuo. Un <path> llega aquí en pedacitos de 1.2", y en cada uno no cabe ni una raya: los que siguen derecho se juntan en una sola
+       línea DASHED, y en las curvas se ponen y se saltan los pedacitos a mano */
+    function ponRayas(capa, P) {
+      var R = [P[0]], largo = 0;
+      for (var i = 1; i < P.length; i++) {
+        var a = R[R.length - 2], b = R[R.length - 1], c = P[i];
+        if (a && Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) < 0.01 * Math.hypot(c[0] - a[0], c[1] - a[1]) && (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) >= 0) R[R.length - 1] = c; else R.push(c);
+      }
+      for (i = 0; i + 1 < R.length; i++) {
+        var l = Math.hypot(R[i + 1][0] - R[i][0], R[i + 1][1] - R[i][1]);
+        if (l > 6.5) { pon(capa, R[i], R[i + 1], 1); largo = 0; continue; }
+        if (R.length < 6 || (largo + l / 2) % 6.5 < 4) pon(capa, R[i], R[i + 1]);
+        largo += l;
+      }
+    }
     recorreDibujo(function (o) {
-      if (o.tipo === 'poli') {
+      if (o.tipo === 'poli' && o.est.raya) ponRayas(o.capa, o.cerrado && o.pts.length > 2 ? o.pts.concat([o.pts[0]]) : o.pts);
+      else if (o.tipo === 'poli') {
         for (var i = 0; i + 1 < o.pts.length; i++) pon(o.capa, o.pts[i], o.pts[i + 1]);
         if (o.cerrado && o.pts.length > 2) pon(o.capa, o.pts[o.pts.length - 1], o.pts[0]);
       } else if (o.tipo === 'circ') {
-        if (nSeg < DXF_MAX_SEG) { ent += dxfCirculo(o.capa, o.c[0], o.c[1], o.r); nSeg++; }
+        if (nSeg < DXF_MAX_SEG) { ent += dxfCirculo(o.capa, o.c[0], o.c[1], o.r, o.est.raya); nSeg++; }
       } else if (o.tipo === 'texto') {
-        if (nSeg < DXF_MAX_SEG) { var t = dxfTexto(o.capa, o.p[0], o.p[1], o.alto, o.txt, o.rot); if (t) { ent += t; nSeg++; } }
+        // en un CAD la altura es la de la mayúscula, 0.72 de la nuestra: las letras de un mueble van con esa, o VACCINE no cabe en la nevera. Las demás, como siempre
+        if (nSeg < DXF_MAX_SEG) { var t = dxfTexto(o.capa, o.p[0], o.p[1], o.capa === 'A-FURN' ? o.alto * 0.72 : o.alto, o.txt, o.rot, o.anchor, o.anchoM); if (t) { ent += t; nSeg++; } }
       }
-    });
+    }, null, { dxf: 1 });
 
-    var capas = Object.keys(DXF_CAPAS).map(function (k) { return DXF_CAPAS[k]; }).concat([['0', 7]]);
-    var tabla = '0\nTABLE\n' + dxfPar(2, 'LAYER') + dxfPar(70, capas.length);
+    var capas = Object.keys(DXF_CAPAS).map(function (k) { return DXF_CAPAS[k]; }).concat([['0', 7]]).filter(function (c, i, L) { return L.findIndex(function (q) { return q[0] === c[0]; }) === i; });      // (D15) A-AREA la llevan dos grupos: una sola vez en la lista
+    // (D13-V8) los tipos de línea: la continua y la discontinua. Van antes que las capas, que los nombran
+    var tabla = '0\nTABLE\n' + dxfPar(2, 'LTYPE') + dxfPar(70, 2) +
+      '0\nLTYPE\n' + dxfPar(2, 'CONTINUOUS') + dxfPar(70, 0) + dxfPar(3, 'Solid line') + dxfPar(72, 65) + dxfPar(73, 0) + dxfPar(40, '0.0') +
+      '0\nLTYPE\n' + dxfPar(2, 'DASHED') + dxfPar(70, 0) + dxfPar(3, '__ __ __') + dxfPar(72, 65) + dxfPar(73, 2) + dxfPar(40, '6.5') + dxfPar(49, '4.0') + dxfPar(49, '-2.5') + '0\nENDTAB\n' +
+      '0\nTABLE\n' + dxfPar(2, 'LAYER') + dxfPar(70, capas.length);
     capas.forEach(function (c) {
       tabla += '0\nLAYER\n' + dxfPar(2, c[0]) + dxfPar(70, 0) + dxfPar(62, c[1]) + dxfPar(6, 'CONTINUOUS');
     });
@@ -36135,6 +37805,7 @@
   function claseArq(a) {
     if (a.ruta || a.numCaja || a.med || a.relleno || !(a.color == null || ARQ_NEGRO_FAB.test(colorSeguro(a.color)))) return 'marca';
     var est = LINE_STYLES[a.lineStyle] || {}, servicio = /^(ohe|uge|ugt|catv|fo)$/.test(a.lineStyle);
+    if (esGab(a)) return 'casa';      // (D14)
     if (a.open) return est.site && !servicio ? 'casa' : 'elec';
     if (est.ft || servicio || a.lineStyle === 'cloud') return 'elec';
     if (gruesoSuyo(a)) return 'marca';
@@ -36147,7 +37818,7 @@
      encima, con su rótulo: es lo que el electricista viene a leer, y la pared es un gris claro. Lo que tiene fondo (un piso, un
      mostrador, un relleno de color) y lo del lote se quedan donde estaban, o taparían la pared a ella. Los cables y los símbolos ya
      iban encima. */
-  function sobreMuros(a) { var c = claseArq(a); return a.open ? c !== 'casa' : c === 'elec' && !a.relleno && (!AREA_PATTERNS[a.pattern] || a.pattern === 'none'); }
+  function sobreMuros(a) { var c = claseArq(a); if (esGab(a)) return false; return a.open ? c !== 'casa' : c === 'elec' && !a.relleno && (!AREA_PATTERNS[a.pattern] || a.pattern === 'none'); }
   // ¿el grueso se lo puso él? Cuenta la línea «Gruesa (contorno destacado)» y el que escogió a mano. El que trae de fábrica su tipo de
   // línea (0.9, «Normal», en una continua) y el 1.1 con que nace un homerun no: escoger «Normal» la devuelve a lo de siempre
   function gruesoSuyo(a) { var g = numSeguro(a.lw, 0); return a.lineStyle === 'gruesa' || (g > 0 && g !== ((LINE_STYLES[a.lineStyle] || {}).lw || 0.9) && !(a.circ && g === 1.1)); }
@@ -36296,7 +37967,7 @@
       // la hoja de una puerta y su giro: se dejan pisar como un mueble
       else if (/door-(arc|leaf)/.test(el.getAttribute('class') || '') && el.getTotalLength) { var tl = el.getTotalLength(), ps = [], i; for (i = 0; i <= 5; i++) { var e = el.getPointAtLength(tl * i / 5).matrixTransform(m); ps.push([e.x, e.y]); } traza(ps, 0.3, PISA_MUEBLE); }
       // las marquitas que lleva una línea (los conductores de un feeder, la punta de un homerun)
-      else if (!el.getAttribute('data-id') && Math.max(bb.width, bb.height) < 24 && el.closest('[id$="_gAreas"]')) est.push(estorboArq(pts, PISA_CABLE));
+      else if (!el.getAttribute('data-id') && Math.max(bb.width, bb.height) < 24 && el.closest('[id$="_gAreas"], [id$="_gAreasT"]')) est.push(estorboArq(pts, PISA_CABLE));
     });
     state.symbols.forEach(function (s) { var d = SYMBOLS[s.key], q = d && symCorners(s); if (q && layerVisible[d.layer === 'electrical' ? 'electrical' : 'furniture']) est.push(estorboArq(q, d.layer === 'electrical' ? 8 : PISA_MUEBLE)); });
     if (layerVisible.electrical) state.wires.forEach(function (w) {
@@ -36308,7 +37979,8 @@
     // los homeruns, las tiras LED, las rutas, los feeder y las líneas de la calle (OHE, UGE) viven con las superficies: pesan lo que un
     // cable. El filo de un piso o de un mostrador, y una línea del lote, van en gris: como un mueble
     if (layerVisible.areas) state.areas.forEach(function (a) {
-      if (!a.pts || a.pts.length < 2) return;
+      if (!a.pts || a.pts.length < 2 || esTecho(a)) return;
+      var gG = esGab(a) ? gabGeom(a) : null; if (gG) { gG.lazos.forEach(function (p) { traza(p.concat([p[0]]), 0.4, PISA_MUEBLE); }); return; }      // (D14)
       traza(a.open ? a.pts : a.pts.concat([a.pts[0]]), Math.max(0.3, (LINE_STYLES[a.lineStyle] || {}).glifo ? 1.6 : 0.4), claseArq(a) === 'casa' ? PISA_MUEBLE : PISA_CABLE);
     });
     if (layerVisible.annotation) {
@@ -37013,8 +38685,12 @@
       });
       [gE, gF, gA].forEach(function (g) { tinta(g, PAPEL, '#ffffff'); tinta(g, '#e9e7e1', ARQ.bloque); });
     } else if (gA && state.areas.some(sobreMuros)) ponAreas(areasArq(0));
+    /* (D15, 26/12/2026) los techos: son casa, así que van en gris de verdad y con la línea más fina de la hoja, por debajo de lo eléctrico. Con el plano
+       del ingeniero a la vista, como en la pantalla */
+    var gT = gr('gTechos'); if (gT && !marcas && capaTechos()) gT.innerHTML = techosHtml({ lw: u(Math.max(0.07, fina * 0.8)), tope: ARQ.borde, letra: ARQ.letra });
     // (F78) `r`: [lo de la casa, lo eléctrico]. Lo primero se queda donde estaba; lo segundo, en su grupo, encima de las paredes
     function ponAreas(r) {
+      var gTT = gr('gAreasT'); if (gTT) gTT.innerHTML = '';      // (D15) las que pasan por un techo ya vienen en `r`
       r = r.map(function (h) { return h.replace(/url\(#/g, 'url(#' + pfx); }); gA.innerHTML = r[0]; if (!r[1]) return;
       var g = gA.cloneNode(false); g.id = pfx + 'gAreasE'; g.innerHTML = r[1]; gE.parentNode.insertBefore(g, gE); if (!marcas) { tinta(g, PAPEL, '#ffffff'); tinta(g, '#e9e7e1', ARQ.bloque); }
     }
@@ -37028,7 +38704,7 @@
     var reales = state.areas, gReal = G.areas, g = document.createElementNS('http://www.w3.org/2000/svg', 'g'), out = ['', ''];
     try {
       G.areas = g;
-      comoSeCobra(reales).forEach(function (a) {
+      enOrdenGab(comoSeCobra(reales)).forEach(function (a) {
         var cual = sobreMuros(a) ? 1 : 0;
         if (!k) { state.areas = [a]; renderAreas(); out[cual] += g.innerHTML; return; }
         var c = claseArq(a), suyo = gruesoSuyo(a), o = Object.assign({}, a), est = LINE_STYLES[a.lineStyle] || {}, raya = 0;
@@ -37551,7 +39227,7 @@
   }
   // las cajas de las marcas de Edgar que se ven, en unidades del dibujo: f(x0, y0, x1, y1); con true se para y devuelve true
   function cadaMarca(f, conEscaneo) {
-    return ['gAreas', 'gFurniture', 'gWalls', 'gElectrical', 'gAnnot', 'gCount'].concat(conEscaneo ? ['gEscaneo'] : []).some(function (id) {
+    return ['gAreas', 'gFurniture', 'gWalls', 'gTechos', 'gAreasT', 'gElectrical', 'gAnnot', 'gCount'].concat(conEscaneo ? ['gEscaneo'] : []).some(function (id) {
       return $$(['line', 'path', 'rect', 'circle', 'polyline', 'polygon', 'ellipse', 'text'].map(function (t) { return '#' + id + ' ' + t; }).join()).some(function (e) {
         var c = e.getBoundingClientRect(); if (!c.width && !c.height) return false;
         var a = screenToWorld(c.left, c.top), b = screenToWorld(c.right, c.bottom);
@@ -38265,10 +39941,11 @@
      si todo lo medido trae sus propios pies (un escaneo, lo dibujado antes de poner el plano): esos sí valen. `h`: el state, o los datos de otra hoja. */
   function hojaSinEscala(h) {
     // de lo dibujado con líneas, lo que lleva pies: una nube de revisión, una raya o un recuadro sin material no miden nada
-    var mide = function (e) { return !!e && (esCorridaORuta(e) || !!porPieDe(e.lineStyle) || !!e.med || !!e.showLabel || !e.open && e.pattern !== 'none' && !!AREA_PATTERNS[e.pattern]); };
+    var mide = function (e) { return !!e && !esGab(e) && !esTecho(e) && (esCorridaORuta(e) || !!porPieDe(e.lineStyle) || !!e.med || !!e.showLabel || !e.open && e.pattern !== 'none' && !!AREA_PATTERNS[e.pattern]); };      // un gabinete (D14) y un techo (D15) no son medidas
     var L = ['dims', 'areas', 'walls', 'wires'].reduce(function (a, k) { var q = Array.isArray(h[k]) ? h[k] : []; return a.concat(k === 'areas' ? q.filter(mide) : q); }, []);
     return !!h.bg && !aEscala(h.bg) && L.some(function (e) { return !(e && e.plano > 0); });
   }
+  window.__sinEscalaDbg = hojaSinEscala;      // gancho de pruebas (D14)
   function pintaSinEscala() {
     var el = $('#salSinEscala'), hs = hojasQueSalen(), L; if (!el) return;
     L = hs.filter(function (i) { return cortosDeHoja(i).sinEscala; });
@@ -40418,7 +42095,7 @@
      NEC 220.14(I); 100 VA por luminaria como criterio de la casa — Edgar lo
      corrige en la tabla). La descripción escrita a mano no se pisa. */
   function traerDelPlano() {
-    var p = curPanel(), grupos = {}, sinCkt = 0;
+    var p = curPanel(), grupos = {}, sinCkt = 0, futuros = 0, deFut = {};      // (F84) lo existente se trae (su carga está en el panel); lo futuro, no
     var pref = (p.name || '').trim().toUpperCase();
     state.symbols.forEach(function (sy) {
       var d = SYMBOLS[sy.key]; if (!d || !sy.attrs || !sy.attrs.ckt) return;
@@ -40426,6 +42103,7 @@
       if (!m) { sinCkt++; return; }
       if (m[1] && pref && m[1] !== pref) return;   // es de otro panel
       var n = +m[2]; if (!n) return;
+      if (sy.raya === 'fut') { futuros++; deFut[n] = 1; return; }
       var g = grupos[n] = grupos[n] || { rec: 0, luz: 0, otro: 0, va: 0 };
       var k = sy.key, nm = d.name.toLowerCase();
       if (d.cat === 'lighting' || /light|lamp|pendant|chandelier|sconce|troffer|fan/.test(nm)) { g.luz++; g.va += 100; }
@@ -40444,8 +42122,33 @@
       if (+n > (p.spaces || 30)) p.spaces = Math.ceil(+n / 2) * 2;
       escritos++;
     });
+    var fut = futurosDelPanel(p, pref, Object.keys(deFut).filter(function (n) { return !grupos[n]; }));      // (F84)
     buildPanelModal();
-    setHint(escritos ? ('🔌 ' + escritos + ' circuito(s) leídos del plano' + (sinCkt ? ' · ' + sinCkt + ' símbolo(s) con circuito que no entendí (usa A-12 o 12)' : '')) : 'Ningún símbolo tiene el atributo Circuito todavía (Propiedades del símbolo → Circuito)');
+    setHint(fut.ojo + (escritos ? ((fut.ojo ? '' : '🔌 ') + escritos + ' circuito(s) leídos del plano' + (sinCkt ? ' · ' + sinCkt + ' símbolo(s) con circuito que no entendí (usa A-12 o 12)' : '') + (futuros ? ' · ' + futuros + (futuros === 1 ? ' futuro no se trae' : ' futuros no se traen') : '')) : futuros ? 'Los símbolos con Circuito de este panel están marcados futuros: no se traen' : 'Ningún símbolo tiene el atributo Circuito todavía (Propiedades del símbolo → Circuito)') + fut.fuera);
+  }
+  /* (F84, 26/12/2026) EL CIRCUITO QUE YA SE HABÍA TRAÍDO, Y AHORA TODO LO SUYO ES FUTURO (`N`: sus números). Se quedaba en el panel con su descripción y su
+     carga. Si la descripción es de las que pone la app («2 RECEP · 1 LTS»), se le quitan las dos, y su breaker se queda. Si la escribió él, no se toca y se
+     dice (`ojo`, delante). Y si en otra hoja ese circuito tiene algo que sí va, tampoco se toca. Devuelve lo que dice la barra: { ojo, fuera } */
+  function futurosDelPanel(p, pref, N) {
+    var quedan = [], salen = [], otras = {};
+    N = N.filter(function (n) { var c = p.circuits[n]; return !!c && !c.ocupadoPor && (!!c.desc || parseFloat(c.va) > 0); });
+    if (N.length) state.sheets.forEach(function (sh, i) {
+      if (i === state.curSheet || !sh || typeof sh.data !== 'string') return;
+      try {
+        (JSON.parse(sh.data).symbols || []).forEach(function (s) {
+          var m = s && s.raya !== 'fut' && SYMBOLS[s.key] && s.attrs && /^(?:([A-Z][A-Z0-9]*)\s*[-–:]\s*)?(\d{1,3})$/.exec(String(s.attrs.ckt || '').toUpperCase());
+          if (m && !(m[1] && pref && m[1] !== pref)) otras[+m[2]] = 1;
+        });
+      } catch (e) {}
+    });
+    N.forEach(function (n) {
+      var c = p.circuits[n]; if (otras[n]) return;
+      if (!/^\d+ (RECEP|LTS|DEV)( · \d+ (RECEP|LTS|DEV))*$/.test(c.desc || '')) { quedan.push(n); return; }
+      delete c.desc; delete c.va; salen.push(n);
+      if (!Object.keys(c).some(function (k) { return !!c[k]; })) delete p.circuits[n];
+    });
+    return { ojo: !quedan.length ? '' : '⚠ ' + (quedan.length === 1 ? 'El ckt ' + quedan[0] + ' ya estaba en el panel y es todo futuro: bórralo' : 'Los ckts ' + cortaLista(quedan) + ' ya estaban en el panel y son todo futuro: bórralos') + ' · ',
+      fuera: !salen.length ? '' : ' · ' + (salen.length === 1 ? 'el ckt ' + salen[0] + ' ya es todo futuro: salió del panel' : 'los ckts ' + cortaLista(salen) + ' ya son todo futuro: salieron del panel') };
   }
   if ($('#psFromPlan')) $('#psFromPlan').addEventListener('click', function () { pushUndo(); traerDelPlano(); });
   $('#psSpaces').addEventListener('change', function () {
@@ -40730,8 +42433,11 @@
       var ang = parseFloat(m[2]) * Math.PI / 180;          // CAD: 0 = derecha, 90 = arriba
       ux = Math.cos(ang); uy = -Math.sin(ang);
     } else {
-      var dx = lastMouseWorld[0] - A[0], dy = lastMouseWorld[1] - A[1], d = Math.hypot(dx, dy);
+      // (D14) un gabinete sigue por donde se está viendo, pegado a la pared, y no hacia el ratón suelto: con la mano a 3" de la pared quedaba torcido
+      var gV = gabTraza && drawing.mode === 'areachain' && drawing.cursor && Math.hypot(drawing.cursor[0] - A[0], drawing.cursor[1] - A[1]) > 1 ? drawing.cursor : null, haciaD = gV || lastMouseWorld;
+      var dx = haciaD[0] - A[0], dy = haciaD[1] - A[1], d = Math.hypot(dx, dy);
       if (d < 1e-6) { ux = 1; uy = 0; }
+      else if (gV) { ux = dx / d; uy = dy / d; }
       else if (orthoOn || (drawing.mode === 'wallchain' && !drawing.libre)) {
         // la pared y el ortho van a escuadra: la dirección se redondea al eje
         if (Math.abs(dx) >= Math.abs(dy)) { ux = dx > 0 ? 1 : -1; uy = 0; } else { ux = 0; uy = dy > 0 ? 1 : -1; }
@@ -40924,8 +42630,10 @@
       case 'p': case 'P': setTool('pen'); break;   // (H es la mano/pan: el resaltador va por el botón)
       case 'k': case 'K': setTool('calibrate'); break;
       case 'Enter':
-        if (drawing && drawing.mode === 'wallchain') finishWallChain();
-        else if (drawing && drawing.mode === 'areachain') finishAreaChain();
+        // (D14, D15, 26/12/2026) el Enter que termina el trazo es solo para eso: el foco se queda en la tarjeta o en el botón que se tocó, y también lo apretaba. Terminado
+        // un piso, la herramienta volvía callada a Techo, y el piso siguiente salía techo y no contaba; con un símbolo, volvía a «colocar»
+        if (drawing && drawing.mode === 'wallchain') { ev.preventDefault(); finishWallChain(); }
+        else if (drawing && drawing.mode === 'areachain') { ev.preventDefault(); finishAreaChain(); }
         break;
       case 'a': case 'A': setTool('area'); break;
       case 'x': case 'X': setTool('wire'); break;
@@ -41570,8 +43278,8 @@
       cH.num = nH;
       return 'Ckt ' + rotuloNums(cH);
     }
-    if (t === 'area') return pendingAreaLabel ? '' : opcCorto((AREA_PATTERNS[curAreaPattern] || {}).name || curAreaPattern);
-    if (t === 'pline') return pendingAreaLabel ? '' : opcCorto((LINE_STYLES[curLineStyle] || {}).name || curLineStyle);
+    if (t === 'area') return pendingAreaLabel ? '' : techoAct ? 'Techo ' + AREA_PATTERNS[techoAct].cod : opcCorto((AREA_PATTERNS[curAreaPattern] || {}).name || curAreaPattern);
+    if (t === 'pline') return pendingAreaLabel ? '' : opcCorto((LINE_STYLES[gabTraza || curLineStyle] || {}).name || curLineStyle);
     if (t === 'line') return opcCorto((LINE_STYLES[curLineStyle] || {}).name || curLineStyle) + (OPC_PUNTA[curLineCap] ? ' · ' + OPC_PUNTA[curLineCap] : '');
     if (t === 'measure') return '';                    // (D10) sus tres maneras salen a la vista: #segMedir
     if (t === 'door') return curDoorType === 'door' ? 'Puerta sencilla' : (OPEN_NAMES[curDoorType] || curDoorType) + (curDoorW ? ' ' + fmtFtIn(curDoorW) : '');
@@ -42194,6 +43902,7 @@
       return '<svg width="36" height="20"><rect x="1" y="1" width="34" height="18" fill="' + p.solid +
         '" stroke="#14161a" stroke-width="0.9"' + (p.dash ? ' stroke-dasharray="4 2.5"' : '') + '/></svg>';
     }
+    if (p && p.techo) { var anT = p.mu * 0.9, alT = anT * 20 / 36; return '<svg width="36" height="20" viewBox="' + [-anT / 2 - 1, -alT / 2 - 1, anT + 2, alT + 2].join(' ') + '">' + muestraTecho(k, anT, alT, anT / 48) + '</svg>'; }      // (D15)
     if (!p || !p.content) return '<svg width="36" height="20"><rect x="1" y="1" width="34" height="18" fill="none" stroke="#999" stroke-dasharray="3 2"/></svg>';
     var pid = 'tmpat_' + k;
     return '<svg width="36" height="20"><defs><pattern id="' + pid + '" width="' + p.w + '" height="' + p.h + '" patternUnits="userSpaceOnUse" patternTransform="scale(0.55)' + (p.rot ? ' rotate(' + p.rot + ')' : '') + '">' + p.content + '</pattern></defs>' +
@@ -42491,8 +44200,10 @@
       });
     } else if (kind === 'area') {
       html += '<div class="tmHead">Superficie / patrón</div>';
+      var cabT = false;
       Object.keys(AREA_PATTERNS).forEach(function (k) {
-        html += '<div class="tmItem' + (k === curAreaPattern ? ' cur' : '') + '" data-k="' + k + '">' + patternSwatch(k) + '<span>' + esc(AREA_PATTERNS[k].name) + '</span></div>';
+        if (AREA_PATTERNS[k].techo && !cabT) { cabT = true; html += '<div class="tmHead">Techos: toca dentro del cuarto y se llena</div>'; }      // (D15)
+        html += '<div class="tmItem' + (k === (techoAct || curAreaPattern) ? ' cur' : '') + '" data-k="' + k + '">' + patternSwatch(k) + '<span>' + esc(AREA_PATTERNS[k].name) + '</span></div>';
       });
     } else if (kind === 'door') {
       html += '<div class="tmHead">Puerta sencilla (swing)</div>';
@@ -42543,7 +44254,7 @@
       html += '<div class="tmHead">Tipo de línea</div>';
       Object.keys(LINE_STYLES).forEach(function (k6) {
         if (k6 === 'cloud' || LINE_STYLES[k6].site || LINE_STYLES[k6].homerun || LINE_STYLES[k6].lib) return;   // nube y homerun tienen su herramienta; los cables, la biblioteca
-        html += '<div class="tmItem' + (k6 === curLineStyle ? ' cur' : '') + '" data-k="' + k6 + '"><span>' +
+        html += '<div class="tmItem' + (k6 === (gabTraza || curLineStyle) ? ' cur' : '') + '" data-k="' + k6 + '"><span>' +
           esc(LINE_STYLES[k6].name) + '</span></div>';
       });
       html += '<div class="tmHead">🗺 SITE PLAN — lindero, utilidades y cercas</div>';
@@ -42791,6 +44502,8 @@
           setTool('wall');
           paredCambiada();   // (D4-1) poner .value a mano no dispara «change»
           setHint('Pared: ' + WALL_TYPES[k].name + ' — haz clic para empezar a dibujar');
+        } else if (kind === 'area' && esPatronTecho(k)) {
+          usaTecho(k);      // (D15) y Superficie se queda con el patrón que tenía
         } else if (kind === 'area') {
           curAreaPattern = k;
           if (AREA_PATTERNS[k].dash) curLineStyle = AREA_PATTERNS[k].dash;
@@ -42835,6 +44548,7 @@
             curLineCap = k.slice(4);
             setTool('line');
             setHint('Línea con punta ' + (curLineCap === 'none' ? 'ninguna' : curLineCap) + ' — clic en el inicio y clic en el final');
+          } else if (LINE_STYLES[k].gab) { empiezaGab(k);      // (D14) lo mismo que la tarjeta: uno, y Línea sigue con lo que tenía
           } else {
             curLineStyle = k;
             setTool(kind);
