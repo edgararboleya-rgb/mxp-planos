@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v36.Q';
+  var APP_VERSION = 'v36.R';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -96,6 +96,7 @@
     // (24/12/2026) `lineas`, [{ t, b }…]: varias cosas en un solo cuadro, una por renglón, con su botón si lo lleva (contesta 'linea0', 'linea1'…)
     (opts.lineas || []).forEach(function (q, i) {
       var d = document.createElement('div'), s = document.createElement('span'), b; d.className = 'askLinea'; s.textContent = '\n⚠ ' + q.t; d.appendChild(s);
+      (q.L || []).forEach(function (t) { var e = document.createElement('div'); e.textContent = '· ' + t; s.appendChild(e); });      // (F86) y debajo de su texto, una lista corta
       // (F84) `b` puede traer varios botones: el primero contesta igual, 'linea0', y los demás 'linea0_1', 'linea0_2'…
       if (Array.isArray(q.b)) d.classList.add('varios');
       if (q.b) [].concat(q.b).forEach(function (t, j) { b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.addEventListener('click', function () { askClose('linea' + i + (j ? '_' + j : '')); }); d.appendChild(b); });
@@ -244,6 +245,8 @@
 
   // patrones de superficie/techo (unidades: pulgadas reales)
   var PAT_STROKE = ' stroke="#8a8578" stroke-width="0.7" fill="none"';
+  // (D24) los puntos de un patrón: «x y,x y,…»
+  function motas(L, r) { return L.split(',').map(function (p) { var q = p.split(' '); return '<circle cx="' + q[0] + '" cy="' + q[1] + '" r="' + r + '" fill="#8a8578" stroke="none"/>'; }).join(''); }
   var AREA_PATTERNS = {
     none: { name: 'Outline only (no fill)', w: 4, h: 4, content: '' },
     // GABINETE ELEVADO (Edgar, 08/30: "un poligono en lineas discontinuas
@@ -288,7 +291,21 @@
         '<circle cx="6.5" cy="9" r="1.4"' + PAT_STROKE + '/><circle cx="11.5" cy="11" r="1"' + PAT_STROKE + '/><circle cx="2" cy="12" r="0.8"' + PAT_STROKE + '/>' },
     concrete: { name: 'Concrete', w: 20, h: 20,
       content: '<circle cx="4" cy="5" r="0.5" fill="#8a8578" stroke="none"/><circle cx="14" cy="3" r="0.5" fill="#8a8578" stroke="none"/>' +
-        '<circle cx="9" cy="12" r="0.5" fill="#8a8578" stroke="none"/><circle cx="17" cy="16" r="0.5" fill="#8a8578" stroke="none"/><circle cx="3" cy="17" r="0.5" fill="#8a8578" stroke="none"/>' }
+        '<circle cx="9" cy="12" r="0.5" fill="#8a8578" stroke="none"/><circle cx="17" cy="16" r="0.5" fill="#8a8578" stroke="none"/><circle cx="3" cy="17" r="0.5" fill="#8a8578" stroke="none"/>' },
+    /* (D24, 26/12/2026) LO DEL LOTE: césped, mulch y asfalto. Son para que se entienda el site plan, no trabajo eléctrico: `nocobra` los deja fuera del
+       estimador (buildTakeoffEntries). En Materiales sí salen sus pies, como los muebles. */
+    grass: { name: 'Grass / Sod', w: 48, h: 48, nocobra: 1,
+      content: '<path d="M12.3,8.1 l-1.1,-2.5 M13.4,8.3 v-3.2 M14.5,8.1 l1.5,-2.5 M39.6,36 l-1.1,-2.5 M40.7,36.2 v-3.2 M41.8,36 l1.5,-2.5 M33.5,12.9 l-1.5,-2.5 M34.6,13.1 v-3.2 M35.7,12.9 l1.1,-2.5 ' +
+        'M11.5,41.1 l-1.5,-2.5 M12.6,41.3 v-3.2 M13.7,41.1 l1.1,-2.5 M14.1,25.4 l-1.2,-2.5 M15.2,25.6 v-3.2 M16.3,25.4 l1.4,-2.5 M26.1,42.8 l-1.2,-2.5 M27.2,43 v-3.2 M28.3,42.8 l1.4,-2.5 ' +
+        'M28.6,27.6 l-1.2,-2.5 M29.7,27.8 v-3.2 M30.8,27.6 l1.4,-2.5 M42.2,23.2 l-1.4,-2.5 M43.3,23.4 v-3.2 M44.4,23.2 l1.2,-2.5 M42.8,4.4 l-1.3,-2.5 M43.9,4.6 v-3.2 M45,4.4 l1.3,-2.5"' + PAT_STROKE + '/>' +
+        motas('7.2 33.2,5.3 12.6,22.8 8.5,21.3 34.1,20 17.8,36.6 46.2', 0.45) },
+    mulch: { name: 'Mulch', w: 48, h: 48, nocobra: 1,
+      content: '<path d="M22.4,25.2 l-1,2.8 M42.9,21.1 l-0.8,2.9 M9,23.8 l2.6,1.4 M29.4,35.3 l0.6,2.9 M5.7,36.1 l1,2.8 M33.4,2.9 l-1.9,2.3 M46.5,44.3 h-3 M10.6,2.6 l-3,0.5 M22.3,12.8 l-0.4,3 M2,9.8 l0.5,3 ' +
+        'M35.1,12.9 l2,2.2 M16.5,40.9 l3,0.3 M41.4,33.6 l3,0.3 M32.4,24.5 l0.3,3"' + PAT_STROKE + '/>' },
+    asphalt: { name: 'Asphalt', w: 48, h: 48, nocobra: 1,
+      content: motas('32.8 30.3,23 10.8,37.6 38.3,24.6 24.2,11.8 0.9,18 28,4 37.6,11.6 11.6,2.8 47.1,35.1 41.4,29.4 6.6,43.9 21.8,26.4 16.7,23.3 45.8,42.3 35.8,36.2 27.7,34.7 6.5,22.9 19.8,17.7 2,5.1 34.1', 0.6) +
+        motas('46.9 26.6,29.7 9.2,8.7 17,43.8 16.9,28.5 3.8,38.6 36.9,18.2 32.5,32.2 18.2,12.3 41.5,8.3 39.6,3.2 12.8,14.3 42.5,46.4 2.1,10.6 1.9,28.3 30.7,40.3 18.3,33.7 42.6,14.5 24.8,18.9 42.1,37 32.4', 0.5) +
+        motas('12.9 44.4,22.5 5.2,15.1 21.9,42.3 18,7.1 38.2,42.9 19.1,1 22.8,36.6 11.8,20.8 22.9,4.7 34.2,6.9 26.4,46.9 16.7,38.6 10.6,28.2 1.5,46.1 11.9,45 31.2,17.8 34,27.1 38.6', 0.4) }
   };
   /* (D15, 26/12/2026: «poder dibujar tipos de techos, aunque sean más transparentes, pero que asemejen a techos distintos… ceiling tile entre otros»)
      LOS TECHOS. Son superficies de siempre con uno de estos patrones (techo: 1): así guardan, copian, estiran y deshacen sin más, y una versión de
@@ -1355,7 +1372,7 @@
     return { app: 'mxp-planos', version: 1, view: { tx: 120, ty: 90, z: 1 }, state: {
       walls: [], openings: [], symbols: [], texts: [], dims: [], areas: [], wires: [], leaders: [], panels: [], guia: [], huecos: [], inks: [], counts: [], countCats: [],
       bg: null, bg2: null, precision: 4, symEsc: 0.5, lwEsc: 0.5, cntEsc: 0.45, printScale: 'fit', printSello: '', printPapel: 'carta', sheets: [{ no: '', title: '', data: null }], curSheet: 0,
-      project: { name: '', client: '', address: '', job: '', sheetNo: '', sheetTitle: '', drawn: '', id: nuevoIdProyecto(), rev: 0, creado: new Date().toISOString() }
+      project: { name: '', client: '', address: '', job: '', sheetNo: '', sheetTitle: '', drawn: '', id: nuevoIdProyecto(), rev: 0, creado: new Date().toISOString(), riserVisto: 1 }      // riserVisto (F86): la obra nueva no tiene un «antes» que contar
     } };
   }
   /* (G) Lo pendiente se guarda ANTES de cambiar de proyecto, y se espera a
@@ -2579,6 +2596,11 @@
       if (!sd || (sd.cat !== 'riser' && sd.cat !== 'oneline')) return;
       var cs = symCorners(s);
       if (!cs) return;
+      // (D24) el que dice sus bornes (`nodos`): el tubo se pega ahí, y no en el medio de la caja, donde un ATS no tiene nada
+      if (sd.nodos) {
+        sd.nodos.forEach(function (q) { var u = (q[0] - (sd.bx || 0)) / sd.w + 0.5, v = (q[1] - (sd.by || 0)) / sd.h + 0.5; cand(cs[0][0] + (cs[1][0] - cs[0][0]) * u + (cs[3][0] - cs[0][0]) * v, cs[0][1] + (cs[1][1] - cs[0][1]) * u + (cs[3][1] - cs[0][1]) * v, 'mid'); });
+        return;
+      }
       for (var ei = 0; ei < 4; ei++) {
         var a = cs[ei], b = cs[(ei + 1) % 4];
         cand((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 'mid');
@@ -2939,8 +2961,8 @@
     });
     state.symbols.forEach(function (sy) {
       var d = SYMBOLS[sy.key]; if (!d) return;
-      var kk = symK(d), ex = d.w / 2 * (sy.scale || 1) * (sy.sx || 1) * kk;
-      var ey = d.h / 2 * (sy.scale || 1) * (sy.sy || 1) * kk;
+      var kk = symK(d, sy), cj = cajaSym(d, sy), ex = cj.w / 2 * (sy.scale || 1) * (sy.sx || 1) * kk;
+      var ey = cj.h / 2 * (sy.scale || 1) * (sy.sy || 1) * kk;
       // las cuatro caras del objeto: el borde del refrigerador es justo esto
       ps.push([sy.x - ex, sy.y - ey, sy]); ps.push([sy.x + ex, sy.y - ey, sy]);
       ps.push([sy.x - ex, sy.y + ey, sy]); ps.push([sy.x + ex, sy.y + ey, sy]);
@@ -3850,15 +3872,15 @@
   }
   /* ¿Alguna punta de esos pedazos llega a un panel, o a un equipo? { panel, equipo }. Los símbolos del plano y las marcas del Count: la punta dentro, o a 1 ft.
      Una toma, una luz o una caja no cuentan: ahí el drop se pone a mano */
-  var RE_SIM_PANEL = /^(sub)?panel$|^riser_(sub)?panel|^riser_meter|^ol_(panelboard|loadcenter|brk)|^lut_panel$/;
-  var RE_SIM_EQUIPO = /^(disconnect|motor|ac_unit|fan_exhaust|water_heater|range|fridge|dishwasher|washer|dryer|washer_dryer_torre|site_ac|site_evped|site_gate)$|^riser_(disc|ats|gen|bat|pv|ev|xfmr)|^ol_(disc|motor|xfmr|vfd|starter|contactor|cpt)/;
+  var RE_SIM_PANEL = /^(sub)?panel$|^riser_(sub)?panel|^riser_(meter|interlock|smart)|^ol_(panelboard|loadcenter|brk|meter)|^lut_panel$/;
+  var RE_SIM_EQUIPO = /^(disconnect|motor|ac_unit|ahu|ms_cond|rtu|rtu88|twh|ir_heater|ev_wall|gen_inlet|pool_pump|pool_hp|spa_disc|fan_exhaust|water_heater|range|fridge|dishwasher|washer|dryer|washer_dryer_torre|site_ac|site_evped|site_gate)$|^riser_(disc|ats|gen|bat|pv|ev|xfmr)|^ol_(disc|motor|xfmr|vfd|starter|contactor|cpt|ats|gen)/;
   var RE_CAT_PANEL = /\bPANEL(BOARD)?S?\b|LOAD\s*CENTER|SWITCHBOARD|TABLERO/i;
   var RE_CAT_EQUIPO = /DISCONNECT|DESCONECT|\bMOTORS?\b|\bA\/?C\b|CONDENS|\bRTU|\bAHU|\bFCU|CHILLER|\bPUMP|BOMBA|HEATER|CALENTADOR|TRANSFORM|XFMR|GENERA[DT]OR|\bATS\b|\bVFD\b|STARTER|CHARGER|EQUIP/i;
   function loQueTocan(L) {
     var R = { panel: false, equipo: false }, Q = []; L.forEach(function (e) { Q.push(e.pts[0], e.pts[e.pts.length - 1]); });
     var mira = function (k, x0, y0, x1, y1) { if (k && Q.some(function (p) { return p[0] >= x0 - 12 && p[0] <= x1 + 12 && p[1] >= y0 - 12 && p[1] <= y1 + 12; })) R[k] = true; };
     state.symbols.forEach(function (s) {
-      var k = RE_SIM_PANEL.test(s.key) ? 'panel' : RE_SIM_EQUIPO.test(s.key) ? 'equipo' : '', C = k && symCorners(s); if (!C) return;
+      var k = RE_SIM_PANEL.test(s.key) ? 'panel' : RE_SIM_EQUIPO.test(s.key) || (SYMBOLS[s.key] || {}).equipo ? 'equipo' : '', C = k && symCorners(s); if (!C) return;      // (D24) equipo: lo dice el símbolo
       var X = C.map(function (q) { return q[0]; }), Y = C.map(function (q) { return q[1]; }); mira(k, Math.min.apply(null, X), Math.min.apply(null, Y), Math.max.apply(null, X), Math.max.apply(null, Y));
     });
     state.counts.forEach(function (q) {
@@ -6007,7 +6029,7 @@
     if (+a.gabD !== 0 || a.gabD == null) {
       G.divisiones.forEach(function (q) { out += '<line' + id + ' x1="' + n2(q[0][0]) + '" y1="' + n2(q[0][1]) + '" x2="' + n2(q[1][0]) + '" y2="' + n2(q[1][1]) + '"' + fino + '/>'; });
       if (+a.gabN === 1 && !op.prev) G.cuerpos.forEach(function (c) {
-        var g = c.ang > 90.01 ? c.ang - 180 : c.ang < -89.99 ? c.ang + 180 : c.ang;
+        var g = deCabeza(c.ang) ? c.ang + (c.ang > 0 ? -180 : 180) : c.ang;      // (D24) en una pared de lado, de abajo hacia arriba, como los símbolos y los muebles
         out += '<text x="0" y="0" transform="translate(' + n2(c.x) + ' ' + n2(c.y) + ') rotate(' + n2(g) + ')" font-size="' + n2(Math.min(6, G.F * 0.45)) + '" text-anchor="middle" dominant-baseline="central" fill="' + op.col + '" stroke="none" style="pointer-events:none" font-family="Arial, sans-serif">' + (alto ? 'W' : 'B') + c.w + '</text>';
       });
     }
@@ -6780,7 +6802,8 @@
   }
   window.__grosorDbg = function () { return (document.getElementById('mxpStyle') || {}).textContent; };
   window.__restoreDbg = function (o) { try { restoreProject(o); return 'ok'; } catch (e) { return 'EXC ' + e.message; } };
-  function symK(def) {
+  function symK(def, s) {
+    if (esReal(def, s)) return 1;      // (D24)
     // capa 'furniture' = objetos a TAMAÑO REAL (camas, toilet, tub, nevera
     // — vengan del escaneo o de la paleta); site (árboles) igual.
     // 'riser' también, desde el 30/08: sus medidas son las PULGADAS REALES
@@ -6790,6 +6813,82 @@
     // medida convencional, no cajas a escala.
     return (def && (def.layer === 'furniture' || def.cat === 'site' || def.cat === 'siteplan' || def.cat === 'riser' || def.cat === 'oneline' || def.cat === 'notas')) ? 1 : escSym();
   }
+  /* ==================================================================
+     (D24, 26/12/2026) A SU TAMAÑO Y CON LAS LETRAS DERECHAS
+     Un troffer 2×4 salía de 1×2: los símbolos eléctricos van al 50 % («Símbolos», en Proyecto), y las luces y los aparatos que tienen medida de
+     verdad iban con ellos. Desde ahora salen a su tamaño SOLO los que se ponen: la pieza guarda `real: 1`. Los que ya estaban no la llevan y se
+     quedan como estaban. `ras`, en symbols.js: [ancho, fondo, centro x, centro y] de lo que dibuja, sin aire. Un símbolo nuevo con medida de verdad
+     lleva `real: 1` él mismo.
+     En todos los sitios se pasa el símbolo Y la pieza: si uno la olvida, el dibujo sale de un tamaño y el marco de otro.
+     ================================================================== */
+  function esReal(def, s) { return !!(def && (def.real || (def.ras && s && s.real))); }
+  // la caja de la pieza, en las unidades del dibujo: { w, h, bx, by }
+  function cajaSym(def, s) {
+    var c = { w: def.w, h: def.h, bx: def.bx || 0, by: def.by || 0 }, r = def.ras;
+    if (r && s && s.real) c = { w: r[0], h: r[1], bx: r[2] || 0, by: r[3] || 0 };
+    // un switch de cabeza: la S se endereza y su letra queda arriba, así que la caja también
+    if (s && deCabeza(s.rot) && letrasDerechas(def) && soloLetras(def.svg)) { c.bx = -c.bx; c.by = -c.by; }
+    return c;
+  }
+  /* LA LÍNEA, igual de fina que la de los demás eléctricos: a escala 1 saldría el doble de gruesa. `kLinea`: lo que se le quita. También a los gruesos
+     escritos adentro del dibujo (guardado: una vez por símbolo y por ajuste). Los muebles no: llevan su propio grueso. Las luces tampoco: caen justo sobre
+     la rejilla del techo, y con la línea fina no se sabía qué cuadro llevaba luz */
+  function kLinea(def, s) { return esReal(def, s) && def.layer === 'electrical' && def.cat !== 'lighting' ? escSym() : 1; }
+  function grosorSym(def, s) { var k = kLinea(def, s); return k !== 1 ? +((def.lw || 1) * escLw() * k).toFixed(4) : def.lw || 0; }
+  var svgFinos = {};
+  function svgFino(svg, k) {
+    if (k === 1) return svg;
+    var c = k + '|' + svg; if (svgFinos[c] == null) svgFinos[c] = svg.replace(/ stroke-width="([\d.]+)"/g, function (m, w) { return ' stroke-width="' + +(w * k).toFixed(3) + '"'; });
+    return svgFinos[c];
+  }
+  /* LAS LETRAS, DERECHAS. En la pared de abajo «GFCI» salía de cabeza, y en la de la derecha se leía al revés de lo normal. El símbolo no se mueve: cada
+     letrero gira sobre su propio centro. En las paredes de lado se lee de abajo hacia arriba, como las cotas. Los renglones apilados giran juntos, para
+     que sigan en su orden, y el símbolo que es solo letras (la S con su número), entero sobre el centro de la S: el número queda siempre arriba.
+     PURAS: solo miran lo que reciben (las va a usar también el imán de la pared, D16). El riser, el one-line, los alzados y el site plan se quedan como
+     estaban, menos el que lleve `derecha: 1`. */
+  var LETRA_DERECHA = { electrical: 1, lighting: 1, lutron: 1, plumbing: 1, furniture: 1, outdoor: 1 };
+  function letrasDerechas(def) { return !!(def && (LETRA_DERECHA[def.cat] || def.derecha)); }
+  function deCabeza(rot) { var a = (((+rot || 0) % 360) + 360) % 360; return a >= 89.5 && a < 269.5; }
+  function soloLetras(svg) { return /<text/.test(svg) && !svg.replace(/<text\b[^>]*>[^<]*<\/text>/g, '').trim(); }
+  function svgDerecho(svg, rot) {
+    if (!deCabeza(rot) || svg.indexOf('<text') < 0) return svg;
+    var re = /<text\b([^>]*)>([^<]*)<\/text>/g, T = [], G = [], out = svg, m;
+    while ((m = re.exec(svg))) {
+      var a = ' ' + m[1], n = function (k) { var r = new RegExp('\\s' + k + '="([^"]*)"').exec(a); return r ? r[1] : ''; };
+      var fs = parseFloat(n('font-size')) || 6, an = n('text-anchor') || 'start', w = m[2].length * fs * 0.62, x = parseFloat(n('x')) || 0, y = parseFloat(n('y')) || 0;
+      T.push({ i: m.index, f: m.index + m[0].length, x: an === 'middle' ? x : an === 'end' ? x - w / 2 : x + w / 2, y: y - fs * 0.36, fs: fs, ax: x });
+    }
+    if (soloLetras(svg)) G = [T];
+    else T.forEach(function (t) {
+      var g = G[G.length - 1], u = g && g[g.length - 1];
+      if (u && Math.abs(u.ax - t.ax) < 0.01 && Math.abs(t.y - u.y) <= 1.7 * Math.max(t.fs, u.fs) && u.f === t.i) g.push(t); else G.push([t]);
+    });
+    G.reverse().forEach(function (g) {
+      var L = g[g.length - 1], c = g.slice().sort(function (p, q) { return q.fs - p.fs; })[0], cx, cy;
+      if (soloLetras(svg)) { cx = c.x; cy = c.y; } else { cx = g.reduce(function (s, t) { return s + t.x; }, 0) / g.length; cy = (g[0].y + L.y) / 2; }
+      out = out.slice(0, g[0].i) + '<g transform="rotate(180 ' + +cx.toFixed(3) + ' ' + +cy.toFixed(3) + ')">' + out.slice(g[0].i, L.f) + '</g>' + out.slice(L.f);
+    });
+    return out;
+  }
+  /* LO QUE VA ADENTRO de una burbuja (el tag, la luminaria, la nota, el feeder, la revisión): el Tag de Propiedades se dibuja en su sitio, y ya no se
+     repite al lado en azul. Si es largo, la letra baja hasta que quepa. `def.dentro`, en symbols.js. `ej`: con el de muestra (la paleta, la leyenda) */
+  function dentroSym(def, s, ej) {
+    var a = (s && s.attrs) || {};
+    return (def.dentro || []).map(function (q) {
+      var t = String(ej ? q.ej || '' : a[q.campo] || '').trim(), fs;
+      if (q.pre && !(q.pre === 'F-' && /^F[\s-]*\d|^F-/i.test(t))) t = q.pre + t;
+      if (!t) return '';
+      fs = Math.min(q.alto, q.cabe / Math.max(0.1, anchoHelv(t, !!q.bold) / 1000));
+      return '<text x="' + q.x + '" y="' + +(q.y - (q.alto - fs) * 0.36).toFixed(2) + '" font-size="' + +fs.toFixed(2) + '" text-anchor="middle"' + (q.bold ? ' font-weight="bold"' : '') + '>' + esc(t) + '</text>';
+    }).join('');
+  }
+  // el dibujo de la pieza tal como va en el plano, sin su fondo
+  function dibujoSym(def, s) {
+    var d = svgFino(def.svg, kLinea(def, s)) + (def.dentro ? dentroSym(def, s) : '');
+    if (def.layer === 'furniture' && s) return svgSym(s, def, d);      // (D13) los muebles, con lo suyo: también saben del Espejo
+    return s && letrasDerechas(def) ? svgDerecho(d, s.rot) : d;
+  }
+  window.__simDbg = { derecho: svgDerecho, deCabeza: deCabeza, k: function (key, s) { return symK(SYMBOLS[key], s); }, caja: function (key, s) { return cajaSym(SYMBOLS[key], s); }, dibujo: function (s) { return dibujoSym(SYMBOLS[s.key], s); }, esquinas: function (s) { return symCorners(s); }, sanas: letrasDerechas };
   /* FONDO OPACO DEL EQUIPO (Edgar, 08/30: "cuando yo haga un area, por ejemplo
    * un counter, los equipos que ponga encima —un sink, un dishwasher— que no
    * tengan el mismo fondo de granito, que se vean con fondo blanco"). Es lo
@@ -6829,8 +6928,8 @@
   function fondoSym(s, def) {
     var quiere = (s.bg == null) ? (def.layer === 'furniture' && def.bg !== 'none') : !!s.bg;
     if (!quiere || def.bg === 'none') return '';
-    var w = def.w, h = def.h, bx = def.bx || 0, by = def.by || 0;
-    var fin = '" fill="' + PAPEL + '" stroke="none" data-fondo="1"/>';      // (D13-V1) data-fondo: es papel, no es dibujo. El DXF no lo saca
+    var cF = esReal(def, s) ? cajaSym(def, s) : def, w = cF.w, h = cF.h, bx = cF.bx || 0, by = cF.by || 0;      // (D24) a su tamaño, el parche es el del dibujo: con la caja de antes tapaba 2" de más por cada lado
+    var fin ='" fill="' + PAPEL + '" stroke="none" data-fondo="1"/>';      // (D13-V1) data-fondo: es papel, no es dibujo. El DXF no lo saca
     if (def.fondo) return '<path d="' + def.fondo + fin;      // (D13) el que no es un rectángulo ni un óvalo (un escritorio en L) dice su forma
     if (def.bg === 'ellipse') {
       return '<ellipse cx="' + bx + '" cy="' + by + '" rx="' + (w / 2) + '" ry="' + (h / 2) + fin;
@@ -6843,8 +6942,8 @@
   /* (D13-V4 y V9, 26/12/2026) LAS LETRAS DE UN MUEBLE SIEMPRE SE LEEN. El que se volteó con el Espejo lleva `esp` (symTransform lo dibuja al revés) y sus
      letras se voltean otra vez, cada una en su sitio. Y si el mueble queda de cabeza (más de 90° de giro), se enderezan, todas alrededor del mismo centro:
      dos renglones siguen en su orden. Solo la capa de muebles, y ahí todas las letras van centradas en su x. */
-  function svgSym(s, def) {
-    var S = def.svg, r = ((numSeguro(s.rot, 0) % 360) + 360) % 360, cabeza = r > 90.5 && r < 269.5;
+  function svgSym(s, def, dib) {
+    var S = dib || def.svg, cabeza = deCabeza(numSeguro(s.rot, 0));      // (D24) la misma regla que lo eléctrico: en una pared de lado se lee de abajo hacia arriba
     if (def.layer !== 'furniture' || !(s.esp || cabeza) || S.indexOf('<text') < 0) return S;
     var y0 = 1e9, y1 = -1e9, re = /<text x="[-\d.]+" y="([-\d.]+)" font-size="([\d.]+)"/g, m;
     while ((m = re.exec(S))) { y0 = Math.min(y0, m[1] - 0.72 * m[2]); y1 = Math.max(y1, +m[1]); }
@@ -6928,7 +7027,7 @@
     return !!def;
   }
   function symTransform(s) {
-    var k = symK(SYMBOLS[s.key]);
+    var k = symK(SYMBOLS[s.key], s);
     var sx = (s.scale || 1) * (s.sx || 1) * k * (s.esp ? -1 : 1);      // (D13-V4) `esp`: volteado con el Espejo. Aparte de sx, que es lo que mide
     var sy = (s.scale || 1) * (s.sy || 1) * k;
     return 'translate(' + numSeguro(s.x, 0) + ' ' + numSeguro(s.y, 0) + ') rotate(' + numSeguro(s.rot, 0) + ') scale(' + numSeguro(sx, 1) + ' ' + numSeguro(sy, 1) + ')';
@@ -6937,12 +7036,12 @@
   function symCorners(e) {
     var def = SYMBOLS[e.key];
     if (!def) return null;
-    var k = symK(def);
-    var hx = def.w / 2 * (e.scale || 1) * (e.sx || 1) * k;
-    var hy = def.h / 2 * (e.scale || 1) * (e.sy || 1) * k;
+    var k = symK(def, e), cj = cajaSym(def, e);
+    var hx = cj.w / 2 * (e.scale || 1) * (e.sx || 1) * k;
+    var hy = cj.h / 2 * (e.scale || 1) * (e.sy || 1) * k;
     var r = (e.rot || 0) * Math.PI / 180, cr = Math.cos(r), sr = Math.sin(r);
     // centro de la caja (puede ir desplazado del origen: def.bx/by)
-    var ox = (def.bx || 0) * (e.scale || 1) * (e.sx || 1) * k * (e.esp ? -1 : 1), oy = (def.by || 0) * (e.scale || 1) * (e.sy || 1) * k;
+    var ox = cj.bx * (e.scale || 1) * (e.sx || 1) * k * (e.esp ? -1 : 1), oy = cj.by * (e.scale || 1) * (e.sy || 1) * k;
     function P(lx, ly) { lx += ox; ly += oy; return [e.x + lx * cr - ly * sr, e.y + lx * sr + ly * cr]; }
     return [P(-hx, -hy), P(hx, -hy), P(hx, hy), P(-hx, hy)];
   }
@@ -7270,12 +7369,27 @@
     if (a.desc) out.push(String(a.desc));
     return out;
   }
+  // (D24) la pieza sin lo que ya se dibuja adentro de ella (dentroSym): solo eso no se escribe al lado. En la Lista de marcas sale todo
+  function alLado(s, def) {
+    if (!def.dentro || !s.attrs) return s;
+    var a = Object.assign({}, s.attrs); def.dentro.forEach(function (q) { delete a[q.campo]; });
+    return { attrs: a };
+  }
+  // (D24) en una pieza a su tamaño, lo escrito va justo encima de ella: en la esquina de siempre caía adentro de la caja, o lejos de una tira larga
+  function arribaDe(s, def, n) {
+    var C = esReal(def, s) && symCorners(s); if (!C) return null;
+    var X = C.map(function (q) { return q[0]; }), x1 = Math.max.apply(null, X);
+    return [(Math.min.apply(null, X) + 3 * x1) / 4 - 2, Math.min.apply(null, C.map(function (q) { return q[1]; })) - 1.6 - (n - 1) * 5.75];
+  }
+  // (D24, 26/12/2026) la caja con que se pone lo escrito. A los que se dibujaron otra vez y crecieron, la de antes (`cajaAntes`, en symbols.js): en las obras guardadas no se corre
+  function cajaDeLoEscrito(def, s) { var a = def.cajaAntes; return a ? { w: a[0], h: a[1] } : cajaSym(def, s); }
   function attrsSym(s, def) {
-    var lineas = attrsTexto(s);
+    var lineas = attrsTexto(alLado(s, def));
     if (!lineas.length) return '';
-    var k = symK(def) * (s.scale || 1), an = def.w * k * (s.sx || 1), al = def.h * k * (s.sy || 1);
+    var cj = cajaDeLoEscrito(def, s), k = symK(def, s) * (s.scale || 1), an = cj.w * k * (s.sx || 1), al = cj.h * k * (s.sy || 1);
     var r = Math.max(an, al) / 2;
-    var x = s.x + r * 0.72 + 1.5, y = s.y - r * 0.72 - 1;
+    var x = s.x + r * 0.72 + 1.5, y = s.y - r * 0.72 - 1, arr = arribaDe(s, def, lineas.length);
+    if (arr) { x = arr[0]; y = arr[1]; }
     var fs = 4.6, out = '<g class="symAttrs" data-id="' + s.id + '" style="pointer-events:none">';
     lineas.forEach(function (t, i) {
       out += '<text x="' + x.toFixed(2) + '" y="' + (y + i * fs * 1.25).toFixed(2) + '" font-size="' + fs + '"' + (i === 0 ? ' font-weight="bold"' : '') +
@@ -7292,9 +7406,9 @@
     });
     state.symbols.forEach(function (s) {
       var def = SYMBOLS[s.key]; if (!def) return;
-      var sw = def.lw ? ' style="stroke-width:' + def.lw + '"' : '';
+      var lwS = grosorSym(def, s), sw = lwS ? ' style="stroke-width:' + lwS + '"' : '';
       var frag = '<g class="sym" data-id="' + s.id + '" transform="' + symTransform(s) + '"' + sw + rayaSym(s) + opAttr(s) + '>' +
-        fondoSym(s, def) + svgSym(s, def) + '</g>' + attrsSym(s, def);
+        fondoSym(s, def) + dibujoSym(def, s) + '</g>' + attrsSym(s, def);
       if (def.layer === 'electrical') elec += frag; else furn += frag;
     });
     G.elec.innerHTML = elec;
@@ -8373,6 +8487,11 @@
   }
 
   /* ---------------- render: selección ---------------- */
+  // (D24) el marco de un símbolo cae sobre su dibujo: en los que llevan la letra debajo, o la caja corrida de su punto (bx, by), salía corrido
+  function marcoSym(def, e) {
+    var c = cajaSym(def, e);
+    return '<g transform="' + symTransform(e) + '"><rect class="sel" x="' + (c.bx - c.w / 2 - 3) + '" y="' + (c.by - c.h / 2 - 3) + '" width="' + (c.w + 6) + '" height="' + (c.h + 6) + '"/></g>';
+  }
   function selShapeMarkup(kind, e) {
     if (kind === 'wall') {
       var g = wallGeom(e), t = e.t / 2 + 2;
@@ -8386,8 +8505,7 @@
       // retirado) reventaba renderSel y con él TODA la selección
       var def = SYMBOLS[e.key];
       if (!def) return '<circle class="sel" cx="' + e.x + '" cy="' + e.y + '" r="10"/>';
-      return '<g transform="' + symTransform(e) + '"><rect class="sel" x="' + (-def.w / 2 - 3) + '" y="' + (-def.h / 2 - 3) +
-        '" width="' + (def.w + 6) + '" height="' + (def.h + 6) + '"/></g>';
+      return marcoSym(def, e);
     }
     if (kind === 'text') {
       // (auditoria 31/08) salia corrido: ignoraba alineacion, renglones, giro
@@ -8450,8 +8568,7 @@
           var def = SYMBOLS[e.key];
           if (!def) { s += selShapeMarkup('symbol', e); }
           else {
-          s += '<g transform="' + symTransform(e) + '"><rect class="sel" x="' + (-def.w / 2 - 3) + '" y="' + (-def.h / 2 - 3) +
-            '" width="' + (def.w + 6) + '" height="' + (def.h + 6) + '"/></g>';
+          s += marcoSym(def, e);
           if (estirable(def)) {
             // asas de ESQUINA: jala una y el objeto se estira a la medida
             var scs = symCorners(e), shr = 5 / view.z + 2;
@@ -8598,7 +8715,7 @@
     for (i = 0; i < state.symbols.length; i++) {
       e = state.symbols[i]; def = SYMBOLS[e.key];
       if (!def || !layerVisible[def.layer]) continue;
-      var rot = -(e.rot || 0) * Math.PI / 180, kk = symK(def);
+      var rot = -(e.rot || 0) * Math.PI / 180, kk = symK(def, e), cj = cajaSym(def, e);
       var scx = (e.scale || 1) * (e.sx || 1) * kk;
       var scy = (e.scale || 1) * (e.sy || 1) * kk;
       var dxs = p[0] - e.x, dys = p[1] - e.y;
@@ -8607,11 +8724,19 @@
       // distancia REAL al borde de su caja (0 si el punto cae dentro). La caja
       // puede estar DESPLAZADA del origen (def.bx/by): el origen es el
       // dispositivo — donde se hace clic al colocar — y el rotulo cuelga abajo
-      var fx = Math.max(0, Math.abs(lx - (def.bx || 0)) - def.w / 2) * scx;
-      var fy = Math.max(0, Math.abs(ly - (def.by || 0)) - def.h / 2) * scy;
+      var fx = Math.max(0, Math.abs(lx - cj.bx) - cj.w / 2) * scx;
+      var fy = Math.max(0, Math.abs(ly - cj.by) - cj.h / 2) * scy;
       var ds = Math.hypot(fx, fy);
       if (ds > PX(4)) continue;
-      if (def.layer === 'electrical') { pon('symbol', e.id, ds, 9); continue; }
+      /* (v36.R, cruces) LO ELÉCTRICO, ENCIMADO: a su tamaño un troffer tapa 48×24, y el detector o la toma que lleva dentro no se podía tocar. `chico`: lo que
+         ocupa su caja; a igual distancia gana la más chica (al final). El que no la llena y dice su `fondo` (el abanico) cuenta por su forma, y entre sus aspas,
+         `floja`, como los muebles que no tapan */
+      if (def.layer === 'electrical') {
+        var aE = Math.abs(cj.w * scx * cj.h * scy), dE = def.fondo ? lejosDeForma(def, lx, ly, scx, scy) : ds;
+        if (dE <= PX(4)) { pon('symbol', e.id, dE, 9); cand[cand.length - 1].chico = aE; }
+        else if (!ds) { pon('symbol', e.id, 0, 9); cand[cand.length - 1].floja = aE; }
+        continue;
+      }
       /* (D13-V2, 26/12/2026) UN MUEBLE CUENTA POR SU FORMA, no por su caja: la silla en el hueco de la L, la cama dentro del riel de la cortina o el homerun
          bajo el proyector no se podían tocar. `mue`: su orden en el dibujo (entre dos muebles gana el de arriba, al final de esta función); `raya`: tocó la
          línea de uno que no tapa nada; `floja`: cayó dentro de uno de esos, en lo vacío, y solo cuenta si no hay nada más. */
@@ -8810,6 +8935,8 @@
     if (flojas.length) cand = cand.filter(function (c) { return !c.floja; });
     cand.forEach(function (c) { if (c.d < dMin) dMin = c.d; });
     cand.forEach(function (c) { if (c.d - dMin <= eps && (!gana || c.prio > gana.prio)) gana = c; });
+    // (v36.R, cruces) entre dos eléctricos encimados, el de caja más chica, se haya puesto antes o después; si son iguales, el de arriba
+    if (gana && gana.chico) cand.forEach(function (c) { if (c.chico <= gana.chico && c.d - dMin <= eps) gana = c; });
     // (D13-V2) entre muebles, el de arriba en el dibujo: el que se ve. La línea de uno que no tapa (la repisa sobre el gabinete) vale en todo su margen
     if (gana && gana.mue) cand.forEach(function (c) { if (c.mue > gana.mue && (c.raya || c.d - dMin <= eps)) gana = c; });
     // (D13 × D15) y sobre un mueble, en su misma raya, la corrida que con un techo se pinta por encima de él: es la que se ve
@@ -9850,10 +9977,11 @@
     } else if (tool === 'place' && placingKey) {
       var def = SYMBOLS[placingKey];
       // (auditoria 31/08) el fantasma salia 1.43x mas grande que la pieza real
-      // (sin symK) y con otro trazo: ahora es exactamente lo que se va a poner
-      var kG = symK(def), eG = cofrePend && cofrePend.kind === 'symbol' && (cofrePend.props || {}).esp;      // (D13-V4) uno guardado ya volteado
-      G.prev.innerHTML = '<g class="preview"><g class="sym" transform="translate(' + p[0] + ' ' + p[1] + ') rotate(' + placingRot + ') scale(' + (eG ? -kG : kG) + ' ' + kG + ')"' +
-        (def.lw ? ' style="stroke-width:' + def.lw + '"' : '') + '>' + svgSym({ rot: placingRot, esp: eG }, def) + '</g></g>';
+      // (sin symK) y con otro trazo: ahora es exactamente lo que se va a poner. (D13-V4, D24) La misma pieza que en placeDown: volteada, estirada, a su
+      // tamaño y con las letras derechas, como va a quedar
+      var pG = { key: placingKey, x: p[0], y: p[1], rot: placingRot, scale: 1 }, lwG; estampaCofre('symbol', pG); ponReal(pG); lwG = grosorSym(def, pG);
+      G.prev.innerHTML = '<g class="preview"><g class="sym" transform="' + symTransform(pG) + '"' +
+        (lwG ? ' style="stroke-width:' + lwG + '"' : '') + '>' + dibujoSym(def, pG) + '</g></g>';
     } else {
       hadPreview = false;
     }
@@ -9984,16 +10112,15 @@
       // acercate.
       var chica = false;
       if (se && sdef) {
-        var kQ = symK(sdef), escQ = (se.scale || 1) * kQ;
-        chica = Math.min(sdef.w * escQ * (se.sx || 1), sdef.h * escQ * (se.sy || 1)) * view.z < 44;
+        var kQ = symK(sdef, se), cjQ = cajaSym(sdef, se), escQ = (se.scale || 1) * kQ;
+        chica = Math.min(cjQ.w * escQ * (se.sx || 1), cjQ.h * escQ * (se.sy || 1)) * view.z < 44;
       }
       if (se && sdef && estirable(sdef) && !chica) {
         var cs = symCorners(se);
         var cr3 = (document.body.classList.contains('touch') ? 14 : 9) / view.z + 3;
         for (var ci = 0; ci < 4; ci++) {
           if (Math.hypot(p[0] - cs[ci][0], p[1] - cs[ci][1]) < cr3) {
-            var kP = symK(sdef), esc0 = (se.scale || 1) * kP;
-            var W0 = sdef.w * esc0 * (se.sx || 1), H0 = sdef.h * esc0 * (se.sy || 1);
+            var W0 = cjQ.w * escQ * (se.sx || 1), H0 = cjQ.h * escQ * (se.sy || 1);
             drag = { mode: 'symResize', e: se, opp: cs[(ci + 2) % 4], en: cs[ci], snap: snapshot(), moved: false,
                      prop: (H0 > 0 ? W0 / H0 : 1) };   // para el SHIFT: conservar la forma
             return;
@@ -10576,7 +10703,7 @@
       renderAreas(); renderSel(); return;
     }
     if (drag.mode === 'symResize') {
-      var e4 = drag.e, d4 = SYMBOLS[e4.key], k4 = symK(d4);
+      var e4 = drag.e, d4 = cajaSym(SYMBOLS[e4.key], e4), k4 = symK(SYMBOLS[e4.key], e4);
       var r4 = (e4.rot || 0) * Math.PI / 180, c4 = Math.cos(r4), s4 = Math.sin(r4);
       var vx = p[0] - drag.opp[0], vy = p[1] - drag.opp[1];
       // la diagonal, vista en el marco local del objeto (rotación incluida)
@@ -10606,8 +10733,10 @@
       }
       e4.sx = W4 / (d4.w * (e4.scale || 1) * k4);
       e4.sy = H4 / (d4.h * (e4.scale || 1) * k4);
-      e4.x = drag.opp[0] + vx / 2;
-      e4.y = drag.opp[1] + vy / 2;
+      // (D24) el medio de la diagonal es el centro de su CAJA: en los que llevan la letra debajo no es su punto, y al estirarlos se corrían
+      var ox4 = d4.bx * (e4.scale || 1) * e4.sx * k4 * (e4.esp ? -1 : 1), oy4 = d4.by * (e4.scale || 1) * e4.sy * k4;
+      e4.x = drag.opp[0] + vx / 2 - (ox4 * c4 - oy4 * s4);
+      e4.y = drag.opp[1] + vy / 2 - (ox4 * s4 + oy4 * c4);
       drag.moved = true;
       setHint('↔ ' + fmtFtIn(W4) + ' × ' + fmtFtIn(H4) +
         (propOn ? ' — 🔒 Shift: conserva la forma' : ' — Shift para no deformarlo'));
@@ -11429,12 +11558,19 @@
     ultimaColoc = { clave: clave, x: x, y: y, t: t };
     return false;
   }
+  /* (D24) Lo que se pone de ahora en adelante, a su tamaño. Menos una herramienta de Mi cofre guardada de una luz de antes que él ya había estirado:
+     esa medida se escribió sobre el 50 %, y a su tamaño saldría el doble. Sale como la guardó */
+  function ponReal(e) {
+    var suya = (e.scale || 1) !== 1 || (e.sx || 1) !== 1 || (e.sy || 1) !== 1;
+    if (!(SYMBOLS[e.key] || {}).ras || (suya && cofrePend && cofrePend.kind === 'symbol' && !(cofrePend.props || {}).real)) delete e.real; else e.real = 1;
+  }
   function placeDown(p) {
     if (!placingKey) return;
     if (esEcoDeDobleClic('sym:' + placingKey, p[0], p[1])) return;
     pushUndo();
     var e = { id: uid(), key: placingKey, x: Math.round(p[0]), y: Math.round(p[1]), rot: placingRot, scale: 1 };
     estampaCofre('symbol', e);
+    ponReal(e);
     if (esFuera(e)) primeraFuera();      // (F84) una herramienta de Mi cofre puede salir ya marcada existente o futura
     state.symbols.push(e);
     renderSymbols(); refreshCounts();
@@ -11451,11 +11587,15 @@
     // se sube a lo que haga falta para verse (~1 px), sin tocar el plano
     var lwMin = Math.max(def.w, def.h) / 42, lwP = Math.max(def.lw || 1, lwMin);
     return '<svg class="mxp" style="background:transparent" viewBox="' + vb + '"' + (wpx ? ' width="' + wpx + '" height="' + hpx + '"' : '') + '>' +
-      '<g class="sym" style="stroke-width:' + lwP.toFixed(2) + '">' + def.svg + '</g></svg>';
+      '<g class="sym" style="stroke-width:' + lwP.toFixed(2) + '">' + def.svg + (def.dentro ? dentroSym(def, null, true) : '') + '</g></svg>';
   }
   function loadFavs() {
-    try { var a = JSON.parse(localStorage.getItem('mxp_favs') || '[]'); return Array.isArray(a) ? a : []; }
+    try { var a = JSON.parse(localStorage.getItem('mxp_favs') || '[]'); return Array.isArray(a) ? favsAlDia(a) : []; }
     catch (e) { return []; }
+  }
+  // (D24) un favorito que se retiró de la paleta (`viejo`) deja su sitio al que lo reemplaza (`ahora`): su estrella no se pierde
+  function favsAlDia(a) {
+    return a.map(function (k) { var d = SYMBOLS[k]; return d && d.viejo && SYMBOLS[d.ahora] ? d.ahora : k; }).filter(function (k, i, L) { return L.indexOf(k) === i; });
   }
   function saveFavs(a) { try { localStorage.setItem('mxp_favs', JSON.stringify(a)); } catch (e) {} }
   /* (D13, 26/12/2026, Edgar: «que aquí me agregaras muebles de oficina… médicos… escolares… shelves») LOS MUEBLES, POR CLASE. Todos siguen en la pestaña
@@ -11489,7 +11629,7 @@
   /* (D13-V3, 26/12/2026) CÓMO SE BUSCA. Cada palabra casa desde el principio de una palabra: «ada» no es «encajonada», «cuna» no es «vacuna» y «2x2» no es
      72×20. La x de una medida separa: «36» encuentra 24×36, y 30x72 es también 72×30. El plural vale como el singular («camillas», «mostradores», «shelves»)
      y las palabritas (de, con…) no cuentan. Primero sale lo que se llama así, luego lo que lo lleva en el nombre y al final lo demás. */
-  var BUSCA_SOBRA = / (de|del|la|el|los|las|un|una|con|para|y|en|a|of|with|the|and|for) /;
+  var BUSCA_SOBRA = / (de|del|la|el|los|las|un|una|con|para|que|y|en|a|of|with|the|and|for) /;
   function palabrasDe(t) { return t.split(/\s+/).map(function (w) { return w.replace(/^[^a-z0-9]+|[^a-z0-9"']+$/g, ''); }).filter(function (w) { return w && !BUSCA_SOBRA.test(' ' + w + ' '); }); }
   // una palabra de las que se escriben, en sus formas: [texto, 1 si tiene que ser la palabra entera]
   function formasDe(w, sola) {
@@ -11540,23 +11680,29 @@
   })();
   function buildPalette() {
     var q = paraBuscar($('#symSearch').value).trim(), palabras = palabrasDe(q);
-    var favs = loadFavs(), enSu = function (d) { return d.cat === activeCat && (!SUBS[activeCat] || enSub(d, subDe(activeCat))); };
+    // (D24) `tambien`: el mismo símbolo sale además en otra pestaña. `viejo`: ya no se ofrece, ni aquí ni al buscar; donde está puesto se dibuja y cuenta igual
+    var favs = loadFavs(), enSu = function (d) { return d.cat === activeCat && (!SUBS[activeCat] || enSub(d, subDe(activeCat))) || (' ' + (d.tambien || '') + ' ').indexOf(' ' + activeCat + ' ') >= 0; };
     // todas las palabras, en cualquier orden: «escritorio 60», «silla dental». (D13-V3) `nota`: qué tan suyo es, y con eso se ordena
     if (q && !palabras.length) palabras = q.split(/\s+/);
     var formas = palabras.map(function (w) { return formasDe(w, palabras.length === 1); }), nota = {};
     var sale = function (d, k) { return (nota[k] = casaBusca(d, k, formas)) >= 0; };
     // si desde el principio de las palabras no sale nada, se busca también en medio, como antes
-    if (q && !Object.keys(SYMBOLS).some(function (k) { return sale(SYMBOLS[k], k); }) && !TARJETAS.some(function (d) { return sale(d, d.k); }))
+    if (q && !Object.keys(SYMBOLS).some(function (k) { return !SYMBOLS[k].viejo && sale(SYMBOLS[k], k); }) && !TARJETAS.some(function (d) { return sale(d, d.k); }))
       sale = function (d, k) { var h = pajarDe(d, k); return palabras.every(function (w) { return h.indexOf(w) >= 0; }); };
     pintaSubs(q);
     // AL BUSCAR se mira TODA la biblioteca, no solo la pestaña abierta (ni
     // solo los favoritos): escribir "torre" estando en Electrical no
     // encontraba nada, y el usuario no tiene por qué saber en qué pestaña
     // vive cada símbolo
-    var keys = q ? Object.keys(SYMBOLS).filter(function (k) { return sale(SYMBOLS[k], k); }).map(function (k, i) { return [nota[k], i, k]; })
+    // (D24) el que reemplaza a uno retirado sale en el puesto de aquel, y no al final: así ningún botón de siempre se corre (favsAlDia)
+    var deAqui = function (k) { return enSu(SYMBOLS[k]); };
+    var keys = q ? favsAlDia(Object.keys(SYMBOLS)).filter(function (k) { return sale(SYMBOLS[k], k); }).map(function (k, i) { return [nota[k], i, k]; })
         .sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }).map(function (x) { return x[2]; })
       : activeCat === 'fav' ? favs.filter(function (k) { return SYMBOLS[k]; })
-      : Object.keys(SYMBOLS).filter(function (k) { return enSu(SYMBOLS[k]); });
+      : favsAlDia(Object.keys(SYMBOLS).filter(deAqui)).filter(deAqui);
+    // (D24) los que vienen de otra pestaña, o de otra pastilla después de la v36.Q (`tambien` con su nombre), al final: los de aquí no cambian de sitio
+    var deOtra = function (k) { var d = SYMBOLS[k]; return d.cat !== activeCat || d.tambien === (subDe(activeCat) || 1); };
+    if (!q && activeCat !== 'fav') keys = keys.filter(function (k) { return !deOtra(k); }).concat(keys.filter(deOtra));
     // (al buscar, las tarjetas que dibujan van después de los símbolos: con «ceiling», los 12 techos tapaban Ceiling Light)
     var html = '', dib = '';
     TARJETAS.forEach(function (d, i) {
@@ -11565,6 +11711,7 @@
     });
     keys.forEach(function (k) {
       var d = SYMBOLS[k];
+      if (d.viejo) return;      // (D24)
       // (auditoria 31/08) la busqueda solo miraba `name`: 'KP4', 'S3', 'norte'
       // o 'hidrante' daban "Sin resultados". Ahora tambien short, clave y pestana
       var isFav = favs.indexOf(k) >= 0;
@@ -13324,12 +13471,14 @@
         // pedido de Edgar: estirar a la MEDIDA real (un shower 36x60, una
         // tina a la medida...) — ancho y fondo independientes, en ft-in
         // con symK: en los devices (factor del proyecto) la medida real es la que se ve en el plano
-        var kD = symK(def2);
+        var kD = symK(def2, e), cjD = cajaSym(def2, e);
         // (D13-V6, 26/12/2026) en los que traen sillas, la medida es la de todo el dibujo: se dice, y el título da la de la mesa sola
         var mS = def2.mesa, kW = kD * (e.scale || 1) * (e.sx || 1), kH = kD * (e.scale || 1) * (e.sy || 1);
         var conSilla = function (i, que) { return mS && (i ? def2.h : def2.w) - mS[i] > 3 ? '<label title="' + esc('Mide el dibujo entero, con la silla. La mesa sola: ' + fmtFtIn(mS[0] * kW) + ' × ' + fmtFtIn(mS[1] * kH)) + '">' + que + ' (con silla)</label>' : '<label>' + que + '</label>'; };
-        html += '<div class="row">' + conSilla(0, 'Ancho') + '<input id="prSymW" value="' + fmtFtIn(def2.w * kD * (e.scale || 1) * (e.sx || 1)) + '"></div>';
-        html += '<div class="row">' + conSilla(1, 'Fondo') + '<input id="prSymH" value="' + fmtFtIn(def2.h * kD * (e.scale || 1) * (e.sy || 1)) + '"></div>';
+        html += '<div class="row">' + conSilla(0, 'Ancho') + '<input id="prSymW" value="' + fmtFtIn(cjD.w * kD * (e.scale || 1) * (e.sx || 1)) + '"></div>';
+        html += '<div class="row">' + conSilla(1, 'Fondo') + '<input id="prSymH" value="' + fmtFtIn(cjD.h * kD * (e.scale || 1) * (e.sy || 1)) + '"></div>';
+        // (D24) una luz puesta antes, que sale a la mitad: se pasa a su tamaño una por una
+        if (def2.ras && !e.real) html += '<div class="row"><button id="prReal" style="width:100%" title="Sale a la mitad, como se ponían antes. Así mide lo que mide de verdad. El conteo no cambia. Ctrl+Z lo deshace">A tamaño real (' + esc(fmtFtIn(def2.ras[0]) + ' × ' + fmtFtIn(def2.ras[1])) + ')</button></div>';
       }
       html += '<div class="row"><label>Contorno</label><select id="prSymRaya">' +
         [['', '——— Continuo (va en este contrato)'],
@@ -13799,7 +13948,7 @@
       renderSymbols(); renderSel(); renderMarcas && renderMarcas();
     }
     on('prAttrTag', 'change', function (n) { attrSet('tag', n.value.toUpperCase()); });
-    on('prAttrRating', 'change', function (n) { attrSet('rating', n.value.toUpperCase()); });
+    on('prAttrRating', 'change', function (n) { attrSet('rating', n.value.toUpperCase()); diceRating(e); });      // (F86)
     on('prAttrDesc', 'change', function (n) { attrSet('desc', n.value.toUpperCase()); });
     on('prAttrCkt', 'change', function (n) { attrSet('ckt', n.value.toUpperCase()); });
     on('prAttrH', 'change', function (n) { attrSet('h', n.value); });
@@ -13809,12 +13958,13 @@
     on('prSymW', 'change', function (n) {
       var v = parseDist(n.value), d2 = SYMBOLS[e.key];
       if (!v || v < 1 || !d2) return;
-      pushUndo(); e.sx = v / (d2.w * symK(d2) * (e.scale || 1)); refresh(); showProps();
+      pushUndo(); e.sx = v / (cajaSym(d2, e).w * symK(d2, e) * (e.scale || 1)); refresh(); showProps();
     });
+    on('prReal', 'click', function () { pushUndo(); e.real = 1; e.scale = 1; delete e.sx; delete e.sy; refresh(); showProps(); setHint('✔ A su tamaño: ' + nombreDe(sel) + '. El conteo no cambia · Ctrl+Z lo deshace'); });      // (D24)
     on('prSymH', 'change', function (n) {
       var v = parseDist(n.value), d2 = SYMBOLS[e.key];
       if (!v || v < 1 || !d2) return;
-      pushUndo(); e.sy = v / (d2.h * symK(d2) * (e.scale || 1)); refresh(); showProps();
+      pushUndo(); e.sy = v / (cajaSym(d2, e).h * symK(d2, e) * (e.scale || 1)); refresh(); showProps();
     });
     on('prDup', 'click', function () {
       pushUndo();
@@ -14629,7 +14779,7 @@
   /* Todo lo de una hoja que va al takeoff y es de la zona `z`, para escogerlo en el plano: [{ kind, id }] */
   function cosasDeZona(d, cz, z) {
     var L = [], W = Object.create(null), en = function (kind, o, x, y) { if (zonaDePunto(cz.rects, cz.hoja, x, y) === z) L.push({ kind: kind, id: o.id }); };
-    (d.symbols || []).forEach(function (s) { if (s && SYMBOLS[s.key] && vaAlEstimador(SYMBOLS[s.key]) && !noSeCobra(s)) en('symbol', s, s.x, s.y); });
+    (d.symbols || []).forEach(function (s) { if (s && SYMBOLS[s.key] && vaAlEstimador(SYMBOLS[s.key]) && !EST_NO_VA[s.key] && !noSeCobra(s)) en('symbol', s, s.x, s.y); });
     (d.counts || []).forEach(function (q) { var c = q && catCount(q.cat); if (c && !c.tablero) en('count', q, q.x, q.y); });
     (d.walls || []).forEach(function (w) { if (!w) return; W[w.id] = w; en('wall', w, (w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2); });
     (d.openings || []).forEach(function (o) { var w = o && W[o.wallId], p = w && ptAlong(w, wallGeom(w), o.pos); if (p) en('opening', o, p[0], p[1]); });
@@ -14667,6 +14817,7 @@
   // ¿sale en el takeoff? Una raya cualquiera no es de ninguna zona: no se le pregunta
   function lineaVaAlTakeoff(r, e) {
     if (r.kind === 'wire') return true;
+    if (r.kind === 'area' && !e.open && (AREA_PATTERNS[e.pattern] || {}).nocobra && !(LINE_STYLES[e.lineStyle] || {}).ft) return false;      // (D24) el césped no es de ninguna zona
     if (r.kind !== 'area' || !Array.isArray(e.pts)) return false;
     return !!((e.open && (e.circ || e.ruta)) || (LINE_STYLES[e.lineStyle] || {}).ft || (!e.open && e.pattern && e.pattern !== 'none' && AREA_PATTERNS[e.pattern] && !esTecho(e)));
   }
@@ -16365,7 +16516,7 @@
   /* lo que se dice al marcar las piezas `L`. Si se siguen cobrando, eso va delante: el iPad de pie enseña unas 30 letras de la barra, y lo que se leía («No
      entra en este contrato») era lo mismo que cuando ya no se cuenta. De un mueble no se dice que se cobre, sino que se cuenta */
   function fueraDicho(L) {
-    var m = fueraModo(), n = L.length, V = L.filter(function (s) { return vaAlEstimador(SYMBOLS[s.key]); }).length;
+    var m = fueraModo(), n = L.length, V = L.filter(function (s) { return vaAlEstimador(SYMBOLS[s.key]) && !EST_NO_VA[s.key]; }).length;
     if (m === 'no') return n === 1 ? 'No entra en este contrato: ya no se cuenta' : 'Las ' + n + ' no entran en este contrato: ya no se cuentan';
     return '⚠ ' + ((V || n) === 1 ? 'Se sigue ' : 'Se siguen ') + (V ? 'cobrando' : 'contando') + ': ' + (m ? 'esta obra ' + (V ? 'cobra' : 'cuenta') + ' las existentes y futuras · se cambia al final de Materiales' : 'falta decidirlo arriba, en Materiales');
   }
@@ -16384,7 +16535,7 @@
     (state.sheets || []).forEach(function (sh, i) {
       if (soloHoja && i !== state.curSheet) return;
       var L = fueraDeHoja(i), cz = z && L.length ? zonasDeFuente(lineasPorPie(i), sh && sh.zona) : null;
-      L.forEach(function (s) { if (!cz || zonaDePunto(cz.rects, cz.hoja, s.x, s.y) === z) R.push({ hoja: i, id: s.id, va: vaAlEstimador(SYMBOLS[s.key]) }); });
+      L.forEach(function (s) { if (!cz || zonaDePunto(cz.rects, cz.hoja, s.x, s.y) === z) R.push({ hoja: i, id: s.id, va: vaAlEstimador(SYMBOLS[s.key]) && !EST_NO_VA[s.key] }); });      // (F86) el signo de tierra es dibujo: no se cobra
     });
     return R;
   }
@@ -20261,7 +20412,16 @@
     if (!campos || !e) return null;
     var out = {};
     campos.forEach(function (k) { out[k] = (e[k] === undefined) ? null : e[k]; });
+    var def = kind === 'symbol' && SYMBOLS[e.key];
+    if (def && (def.ras || def.real)) out.real = esReal(def, e) ? 1 : 0;      // (D24) su «Escala» se lee sobre esto: ×2 no es lo mismo en una luz de antes que en una a su tamaño
     return out;
+  }
+  // (D24) la escala de una luz de antes (al 50 %) puesta en una a su tamaño (también las que siempre van así: el abanico, el troffer con batería), o al revés: la
+  // que da el mismo tamaño en el plano
+  function escalaEntre(fmt, e) {
+    var def = SYMBOLS[e.key];
+    if (fmt.real == null || !def || !(def.ras || def.real) || !fmt.real === !esReal(def, e)) return fmt;
+    return Object.assign({}, fmt, { scale: Math.round((fmt.scale || 1) * (fmt.real ? 1 / escSym() : escSym()) * 1000) / 1000 });
   }
   /* Aplica lo que SEA APLICABLE y devuelve cuántos campos cambiaron. Si la
      pieza de destino no comparte nada con la de origen, devuelve 0 y quien
@@ -20269,6 +20429,7 @@
   function aplicaFormato(ref, fmt, kindOrigen, deMedida, deLinea) {      // deLinea: el origen es una línea abierta (y no un contorno cerrado)
     var e = entityOf(ref); if (!e || !fmt) return 0;
     var campos = FORMATO_CAMPOS[ref.kind]; if (!campos) return 0;
+    if (ref.kind === 'symbol' && kindOrigen === 'symbol') fmt = escalaEntre(fmt, e);      // (D24)
     var mismo = (ref.kind === kindOrigen), n = 0, area = mismo && ref.kind === 'area', cruza = area && !!deMedida !== esAreaMedida(e), otraForma = area && !!deLinea !== !!e.open, deGab = !!(LINE_STYLES[fmt.lineStyle] || {}).gab;
     var deTecho = area && (!deLinea && esPatronTecho(fmt.pattern)) !== esTecho(e);      // (D15) entre un techo y lo que no lo es, como entre una medida y lo que no lo es: un piso se volvía techo y salía del takeoff, y al revés
     campos.forEach(function (k) {
@@ -22055,9 +22216,9 @@
     });
     state.symbols.forEach(function (sy) {
       var d = SYMBOLS[sy.key]; if (!d) return;
-      var an = d.w * (sy.scale || 1) * (sy.sx || 1) * symK(d), al = d.h * (sy.scale || 1) * (sy.sy || 1) * symK(d);
+      var cj = cajaSym(d, sy), an = cj.w * (sy.scale || 1) * (sy.sx || 1) * symK(d, sy), al = cj.h * (sy.scale || 1) * (sy.sy || 1) * symK(d, sy);
       var atx = attrsTexto(sy);
-      out.push({ kind: 'symbol', tipo: 'symbol', id: sy.id, nombre: d.name, det: (SYMBOL_CATS[d.cat] || d.cat) + (atx.length ? ' · ' + atx.join(' ') : ''), medida: (d.layer === 'furniture' || d.cat === 'riser' || d.cat === 'site' || d.cat === 'siteplan') ? fmtFtIn(an) + ' × ' + fmtFtIn(al) : '', num: 1 });
+      out.push({ kind: 'symbol', tipo: 'symbol', id: sy.id, nombre: d.name, det: (SYMBOL_CATS[d.cat] || d.cat) + (atx.length ? ' · ' + atx.join(' ') : ''), medida: (d.layer === 'furniture' || d.cat === 'riser' || d.cat === 'site' || d.cat === 'siteplan' || esReal(d, sy)) ? fmtFtIn(an) + ' × ' + fmtFtIn(al) : '', num: 1 });
     });
     // el Count: cada marca es una fila, con el numero que lleva en su categoria
     var ordCat = {};
@@ -22647,15 +22808,19 @@
   /* NOMBRE PARA EL ESTIMADOR: el equipo del riser se llama por su modelo
      ('Panel 200A 20/40 — Siemens PL 3R (28.6"×14.4")') y los alias del
      estimador son cortos ('Panel / Load Center'). Auditoría takeoff 03/09: 8
-     alias muertos, la acometida entera salía SIN MAPEAR. */
+     alias muertos, la acometida entera salía SIN MAPEAR.
+     (F86, 26/12/2026) CADA UNO CON SU TAMAÑO: un disconnect de 600A iba como uno de 60A, y todos los transformers como uno de 15KVA. Los que van en
+     MAYÚSCULAS son el renglón exacto del catálogo del estimador, que es como cruzan solos. riser_ats400 se queda como el de 200A a propósito: en el
+     catálogo el de 400A tiene el material en $0. */
   var EST_NOMBRE = {
-    riser_meter: 'Meter Can', riser_meter_320: 'Meter Can', riser_meter_main: 'Meter Can', riser_meter_main40: 'Meter Can',
-    riser_panel_125: 'Panel / Load Center', riser_panel_100: 'Panel / Load Center', riser_panel: 'Panel / Load Center',
-    riser_panel_200_30: 'Panel / Load Center', riser_panel_400: 'Panel / Load Center', riser_subpanel: 'Subpanel',
-    riser_disc60: 'Disconnect / Safety Switch', riser_disc100: 'Disconnect / Safety Switch', riser_disc: 'Disconnect / Safety Switch',
-    riser_disc400: 'Disconnect / Safety Switch', riser_disc600: 'Disconnect / Safety Switch',
+    riser_meter: 'Meter Can', riser_meter_320: 'Meter Can', riser_meter_main: 'Meter Can', riser_meter_main40: 'METER/MAIN COMBO 200A 40SP',
+    riser_panel_125: 'PANEL 100A MLO', riser_panel_100: 'PANEL 100A MLO', riser_panel: 'Panel / Load Center',
+    riser_panel_200_30: 'Panel / Load Center', riser_panel_400: 'DISTRIBUTION PANEL 400A', riser_subpanel: 'PANEL 100A MLO', subpanel: 'Subpanel',
+    riser_disc60: 'Disconnect / Safety Switch', riser_disc100: '100A/3P DISCONNECT SWITCH', riser_disc: '200A/3P DISCONNECT SWITCH',
+    riser_disc400: '400A/3P DISCONNECT SWITCH', riser_disc600: '600A/3P DISCONNECT SWITCH',
     riser_ats: 'ATS (Transfer Switch)', riser_ats400: 'ATS (Transfer Switch)', riser_ev: 'EV Charger', riser_ct: 'CT Cabinet',
-    riser_ground: 'Ground Rods (2)', riser_ground_esc: 'Ground Rods (2)', riser_gnd_sym: 'Ground Rods (2)', riser_spd: 'Surge Protector (SPD)',
+    riser_gen: 'RESIDENTIAL GENERATOR 22KW (Standby)',
+    riser_ground: 'Ground Rods (2)', riser_ground_esc: 'Ground Rods (2)', riser_spd: 'Surge Protector (SPD)',
     // receptáculos conmutados: mismo material que el duplex (ya cruzado en alias_takeoff)
     recep_half_sw: 'Duplex Receptacle', recep_sw: 'Duplex Receptacle',
     /* One-line: el símbolo esquemático es el MISMO equipo que su cajón real,
@@ -22664,13 +22829,198 @@
     ol_panelboard: 'Panel / Load Center', ol_loadcenter: 'Panel / Load Center',
     ol_disc_nf: 'Disconnect / Safety Switch', ol_disc_f: 'Disconnect / Safety Switch',
     ol_spd_ol: 'Surge Protector (SPD)',
-    // 480 V del riser: mismo material que sus hermanos de 120/240
-    riser_xfmr_30_480: 'Transformer', riser_xfmr_45_480: 'Transformer',
-    riser_xfmr_75_480: 'Transformer', riser_xfmr_112_480: 'Transformer',
-    riser_panel_480_100: 'Panel / Load Center', riser_panel_480_225: 'Panel / Load Center',
-    riser_panel_480_400: 'Panel / Load Center', riser_panel_480_600: 'Panel / Load Center'
+    // los transformers y los paneles de 480 V del riser (F86: hasta 225A, el panelboard de 277/480 V; de ahí para arriba, por sus amperes)
+    riser_xfmr: 'TRANSFORMER 75KVA', riser_xfmr_30_480: 'TRANSFORMER 30KVA', riser_xfmr_45_480: 'TRANSFORMER 45KVA',
+    riser_xfmr_75_480: 'TRANSFORMER 75KVA', riser_xfmr_112_480: 'TRANSFORMER 112.5KVA',
+    riser_panel_480_100: 'PANELBOARD 277/480V 3-PHASE', riser_panel_480_225: 'PANELBOARD 277/480V 3-PHASE',
+    riser_panel_480_400: 'DISTRIBUTION PANEL 400A', riser_panel_480_600: 'DISTRIBUTION PANEL 600A'
   };
+  /* (D24, 26/12/2026) LOS SÍMBOLOS NUEVOS. Los que ya se llaman igual que su renglón del catálogo (240V RANGE OUTLET…, DOME CAMERA, HEAT DETECTOR
+     W/BASE…) no están aquí: cruzan solos. La lista escrita de a dónde va cada uno, en tools/prueba-simbolos-electricos.js */
+  Object.assign(EST_NOMBRE, {
+    ev_wall: 'EV Charger', recep_gdo: 'Duplex Receptacle', sign_jbox: 'Junction Box (J-Box)', light_rec_sq: 'Recessed Light 4"',
+    exit_arrow: 'Exit Sign', exit_arrow_izq: 'Exit Sign', exit_2f: 'Exit Sign', fan52: 'Ceiling Fan', fan52_luz: 'Ceiling Fan w/ Light Kit',
+    ol_ats: 'ATS (Transfer Switch)', ol_meter: 'Meter Can', ol_gen: 'RESIDENTIAL GENERATOR 22KW (Standby)', riser_xfmr75: 'TRANSFORMER 75KVA', site_temp: 'Temporary Power Setup',
+    // sin renglón todavía: van a la mano por su forma (luzSoloInstalacion). Con «24"X24"» la tomaba por una 2×4
+    troffer22em: '2X2 LED TROFFER w/ EM BATTERY', troffer24em: '2X4 LED TROFFER w/ EM BATTERY',
+    // LO DECIDE EDGAR (propuesta de docs/propuesta-2026-12-26): el equipo, con el desconectivo que le toca, como ya va el A/C Condenser. Si además se dibuja
+    // el Disconnect al lado, cuentan dos
+    ahu: '60A/2P DISCONNECT SWITCH', ms_cond: '30A/2P DISCONNECT SWITCH', rtu: '60A/3P DISCONNECT SWITCH', rtu88: '60A/3P DISCONNECT SWITCH',
+    pool_pump: 'MOTOR CONNECTION (3/4-5) HP', pool_bond: 'BONDING LUG'
+  });
   function nombreEst(k) { return EST_NOMBRE[k] || (SYMBOLS[k] ? SYMBOLS[k].name : k); }
+  // (F86) lo que se dibuja y no es material: el signo de tierra iba como dos varillas de 5/8". Sigue en Materiales, no va al estimador
+  var EST_NO_VA = { riser_gnd_sym: 1 };
+  /* (F86, 26/12/2026) EL «RATING» ESCRITO EN PROPIEDADES MANDA. Los tamaños que hay en el catálogo, de menor a mayor: [tamaño, su renglón, el de 3 polos si
+     es otro]. Se toma el igual o el que sigue. `u`: en qué se mide. `antes`: el renglón al que cruzaban todos los de esa clase (para decir qué cambió) */
+  var EST_PANELES = [[400, 'DISTRIBUTION PANEL 400A'], [600, 'DISTRIBUTION PANEL 600A'], [800, 'DISTRIBUTION PANEL 800A'], [1200, 'DISTRIBUTION PANEL 1200A'],
+    [1600, 'DISTRIBUTION PANEL 1600A'], [2000, 'DISTRIBUTION PANEL 2000A']];
+  var EST_TAMANOS = {
+    disc: { u: 'A', nom: 'Disconnect', antes: '60A/2P DISCONNECT SWITCH', L: [[30, '30A/2P DISCONNECT SWITCH', '30A/3P DISCONNECT SWITCH'], [60, '60A/2P DISCONNECT SWITCH', '60A/3P DISCONNECT SWITCH'],
+      [100, '100A/3P DISCONNECT SWITCH'], [200, '200A/3P DISCONNECT SWITCH'], [400, '400A/3P DISCONNECT SWITCH'], [600, '600A/3P DISCONNECT SWITCH'], [800, '800A/3P DISCONNECT SWITCH'], [1200, '1200A/3P DISCONNECT SWITCH']] },
+    panel: { u: 'A', nom: 'Panel', antes: 'PANEL 200A MLO', L: [[100, 'PANEL 100A MLO'], [150, 'PANEL 150A MLO'], [200, 'PANEL 200A MLO'], [225, 'DISTRIBUTION PANEL 225A']].concat(EST_PANELES) },
+    p480: { u: 'A', nom: 'Panel', antes: 'PANEL 200A MLO', L: [[225, 'PANELBOARD 277/480V 3-PHASE']].concat(EST_PANELES) },
+    xfmr: { u: 'KVA', nom: 'Transformer', antes: 'TRANSFORMER 15KVA', L: [9, 15, 30, 45, 75, 112.5, 150, 225, 300, 500].map(function (n) { return [n, 'TRANSFORMER ' + n + 'KVA']; }) },
+    // el de 400A, sin renglón: va como sin rating (ver riser_ats400)
+    ats: { u: 'A', nom: 'ATS', antes: 'AUTOMATIC TRANSFER SWITCH 200A', L: [30, 50, 100, 200, 400, 600, 800, 1000].map(function (n) { return [n, n === 400 ? '' : 'AUTOMATIC TRANSFER SWITCH ' + n + 'A']; }) },
+    gen: { u: 'KW', nom: 'Generador', antes: '', L: [15, 22, 50, 100, 200, 300, 400, 500, 800].map(function (n) { return [n, n === 22 ? 'RESIDENTIAL GENERATOR 22KW (Standby)' : 'EMERGENCY GENERATOR ' + n + 'KW']; }) }
+  };
+  var EST_CLASE_RE = [[/^disconnect$|^ol_disc_(nf|f)$|^riser_disc/, 'disc'], [/^riser_panel_480_/, 'p480'], [/^(sub)?panel$|^ol_(panelboard|loadcenter)$|^riser_(sub)?panel/, 'panel'],
+    [/^ol_xfmr_1p$|^riser_xfmr/, 'xfmr'], [/^riser_ats|^ol_ats$/, 'ats'], [/^(riser|ol)_gen$/, 'gen']];
+  var EST_NUEVOS = { riser_xfmr75: 1, ol_ats: 1, ol_gen: 1 };      // (D24) nacieron en la v36.R: no tienen un «antes» que contar (riserCambio)
+  function claseEst(k) { for (var i = 0; i < EST_CLASE_RE.length; i++) if (EST_CLASE_RE[i][0].test(k)) return EST_CLASE_RE[i][1]; return ''; }
+  /* Lo que escribiría un electricista: «100A», «100 amp», «3P 200A», «75 KVA», «112.5», «480V 225A», «200/3» → { n: el tamaño en `u` (A, KVA o KW), 0 si no se
+     entiende; polos: 0 si no los dice; v480: ¿dice 277 o 480 V? }. Con su unidad se busca solo eso (de varios, el mayor: «200AS/150AF» es de 200, y «22KAIC»
+     no es un tamaño). Sin unidad, al quitar lo que se conoce tiene que quedar un número solo. PURA.
+     (Segunda vuelta) También «150KWE», «1.5MW» y «1MVA»; «400 C.B.» y «400 BKR»; «30A/3», trifásico y tripolar, los polos. Lo que puede ser dos cosas
+     no se adivina, que se leía más chico y callado: «1 200A» (¿1200, o uno de 200?) y «3-25KVA» o «(2) 500KW» (son varios) no dan tamaño, y se dice */
+  function leeRating(t, u) {
+    var polos = 0, v480 = false, hp = false, n = 0, m, VOLT = '(?:120|208|240|277|347|480|600)Y?';
+    // en mayúsculas; «3Ø» = 3PH; «1,200A» = 1200; «112,5» y «112 1/2 KVA» = 112.5
+    var s = ' ' + String(t == null ? '' : t).toUpperCase().replace(/[ΦØ]/g, 'PH').replace(/½/g, ' 1/2').replace(/(\d)[.,](\d{3})(?!\d)/g, '$1$2').replace(/(\d),(\d)/g, '$1.$2').replace(/(\d+)[ -]+1\/2(?=\s*[KM])/g, '$1.5') + ' ';
+    s = s.replace(/(\d+(?:\.\d+)?)\s*-?\s*M\.?\s?(W|V\.?\s?A)\.?E?(?![A-Z])/g, function (todo, x, q) { return Math.round(+x * 1e4) / 10 + (q === 'W' ? 'KW' : 'KVA'); });      // «1.5MW» = 1500KW
+    // quita del texto lo que no es el tamaño. En cada una, el primer paréntesis es lo que va delante, que se queda; el segundo, el número
+    var quita = function (re, f) { s = s.replace(re, function (todo, delante, num) { if (f) f(+num, todo); return (delante || '') + ' '; }); };
+    var volts = function (x, todo) { if (/480|277/.test(todo)) v480 = true; };
+    quita(new RegExp('(^|[^\\d.])(' + VOLT + '\\s*[\\/-]\\s*)+' + VOLT + '(?!\\d|\\s*(?:A|K))(?:\\s*V(?:OLTS?|OLTIOS|AC|DC)?(?![A-Z]))?', 'g'), volts);      // 120/240, 480Y/277V, 480-208Y/120V
+    quita(/(^|[^\d.])(\d+(?:\.\d+)?)\s*V(?:OLTS?|OLTIOS|AC|DC)?(?![A-Z])/g, volts);
+    quita(/(^|[^\d.])(\d+(?:\.\d+)?)\s*K(?:V|A|\s*A\.?I\.?C)?(?![A-Z.])/g);      // 13.2KV, 42KA, 22KAIC, 65K
+    quita(/(^|[^\d.])(\d+)\s*A\.?I\.?C(?![A-Z])/g);
+    quita(/(^|[^\d.\/])((?:\d+[ -]+)?\d+(?:\/\d+)?(?:\.\d+)?)\s*(?:HP|HZ)(?![A-Z])/g, function (x, todo) { if (/HP/.test(todo)) hp = true; });
+    quita(/(^|[^\d.])([1-4])\s*-?\s*P(?:OLES?|OLOS?)?(?![A-Z])/g, function (x) { polos = x; });
+    quita(/(^|[^\d.])([13])\s*-?\s*(?:PH(?:ASES?)?|FASES?)(?![A-Z])/g, function (x) { if (!polos && x === 3) polos = 3; });
+    quita(/(^|[^A-Z])(TRIF[AÁ]SIC[OA]S?|TRIPOLAR(?:ES)?)(?![A-Z])/g, function () { if (!polos) polos = 3; });
+    // «30A/3», «60 AMP/2»: detrás de los amperes, los polos. No si es la caja («/3R»), los hilos («/3 #4», «/3-1/0») o los juegos («/2 SETS»)
+    m = /\d\s*-?\s*A(?:MP(?:S|ERES?|ERIOS?)?|F|S|T)?\.?\s*\/\s*([123])(?![\dA-Z.])(?!\s*(?:[#"'(]|[\/-]\s*\d|W|CKT|CIR|SET|RUN|HILO|HOT|COND|AWG|KCMIL|MCM))/.exec(s);
+    if (m && !polos) polos = +m[1];
+    if (/^\s*[1-9] \d{3}\s*-?\s*A/.test(s) || /[\s(,;:][2-9]\s*[)X@-]\s*\d+(?:\.\d+)?\s*-?\s*K\.?\s?(?:V\.?\s?A|W)(?![A-Z])/.test(s)) return { n: 0, polos: polos, v480: v480 };
+    // con su unidad, el mayor de los que haya. (Más de 5000A no es un equipo: es la corriente de corto circuito)
+    var mayor = function (re) { var q, x = 0; while ((q = re.exec(s))) if (+q[1] <= 5000) x = Math.max(x, +q[1]); return x; };
+    var T = {
+      A: mayor(/(\d+(?:\.\d+)?)\s*-?\s*A(?:MP(?:S|ERES?|ERIOS?)?|F|S|T)?(?![A-Z])/g),
+      KVA: mayor(/(\d+(?:\.\d+)?)\s*-?\s*K\.?\s?V\.?\s?A(?![A-Z])/g),
+      KW: mayor(/(\d+(?:\.\d+)?)\s*-?\s*K\.?W\.?E?(?![A-Z])/g)
+    };
+    if (T.A || T.KVA || T.KW || hp) n = T[u] || 0;      // (en un transformer, unos amperes no dicen de cuántos KVA es)
+    else {
+      quita(/(^|[^\d.])([2-4])\s*-?\s*W(?:IRES?)?(?![A-Z])/g);
+      quita(/(^|[^A-Z\d])(?:(?:NEMA|TYPE|TIPO|N)\s*-?\s*\d+[A-Z]?|3R|4X)(?![A-Z\d])/g);
+      quita(/(^|[^A-Z])(?:M\.?L\.?O|M\.?C\.?B|M\.?B|C\.?B|N\.?F|MAIN|LUGS?|ONLY|BREAKER|BKR|BUS)\.?(?![A-Z])/g);
+      m = /^[\s\/,-]*(\d+(?:\.\d+)?)(?:\s*[\/-]\s*([123]))?[\s\/,-]*$/.exec(s);      // «200», «200/3»: los amperes y los polos
+      if (m && +m[1] >= (u === 'A' ? 15 : 5) && [120, 208, 240, 277, 480].indexOf(+m[1]) < 0) { n = +m[1]; if (m[2]) polos = +m[2]; }
+    }
+    return { n: n, polos: polos, v480: v480 };
+  }
+  // el renglón del catálogo de un símbolo `k` con ese rating; '' si no lleva, no se entiende o pasa del más grande: va como sin rating
+  function renglonPorRating(k, rating) {
+    var c = rating ? claseEst(k) : '', r = c && leeRating(rating, EST_TAMANOS[c].u); if (!r || !(r.n > 0)) return '';
+    if (c === 'panel' && r.v480) c = 'p480';
+    var q = EST_TAMANOS[c].L.filter(function (x) { return x[0] >= r.n; })[0];
+    return !q ? '' : q[2] && (r.polos === 3 || !r.polos && /^ol_disc/.test(k)) ? q[2] : q[1];      // (los disconnect del one-line se dibujan de 3 polos)
+  }
+  /* Con qué clave se cuenta un símbolo en el takeoff: la suya y, si su rating lo lleva a otro renglón, ese renglón detrás. Los demás, como siempre */
+  function claveDeSym(s) { var t = s.attrs && s.attrs.rating ? renglonPorRating(s.key, s.attrs.rating) : ''; return t && t !== nombreEst(s.key) ? s.key + '\u0001' + t : s.key; }
+  function dePartesSym(k) { var i = k.indexOf('\u0001'), key = i < 0 ? k : k.slice(0, i); return { key: key, nom: i < 0 ? nombreEst(key) : k.slice(i + 1) }; }
+  // sin rating, el renglón del catálogo al que cruza el símbolo `k`: el suyo o, los que salen con el nombre de siempre, el de su alias. '' = sin mapear
+  function renglonSinRating(k) { var n = nombreEst(k); return /^[^a-z]*$|Standby/.test(n) ? n : k === 'ol_xfmr_1p' ? '' : EST_TAMANOS[claseEst(k)].antes; }
+  function ratingDe(s) { return String(s.attrs && s.attrs.rating || '').trim(); }
+  /* (Segunda vuelta) EL RATING QUE NO TIENE SU RENGLÓN va como sin rating, y eso puede ser algo más barato: un generador de 1000KW va como el de 22KW.
+     { n: el tamaño leído, q: lo escrito (entre «» si no se entendió), r: con qué renglón va, p: por qué, v: 'va como el de 22KW' }; null si no lleva rating,
+     si ese símbolo no lo mira o si sí lo tiene */
+  function sinRenglon(k, rating) {
+    var c = rating ? claseEst(k) : '', F = EST_TAMANOS[c], t = String(rating).slice(0, 40), n, r, m; if (!c || renglonPorRating(k, rating)) return null;
+    n = leeRating(rating, F.u).n; r = renglonSinRating(k); m = /\d[\d.]*(?:A(?:\/\dP)?|KVA|KW)(?![A-Z])/.exec(r);
+    return { n: n, q: n > 0 ? t : '«' + t + '»', r: r, p: !(n > 0) ? 'no me da un tamaño del catálogo' : n > F.L[F.L.length - 1][0] ? 'no hay ese tamaño en el catálogo' : 'ese tamaño está sin precio en el catálogo', v: !r ? 'va sin mapear' : 'va como ' + (m ? 'el de ' + m[0] : r) };
+  }
+  // al escribir el rating, la barra dice con qué renglón va: si no se entendió, que se sepa
+  function diceRating(s) {
+    var t = ratingDe(s), q; if (!t || !claseEst(s.key)) return;
+    if (noSeCobra(s)) { setHint('✔ Rating guardado. Es ' + (s.raya === 'ex' ? 'existente' : 'futura') + ': no va al estimador'); return; }      // (F84 × F86)
+    q = sinRenglon(s.key, t);
+    setHint(!q ? '✔ Al estimador va como ' + renglonPorRating(s.key, t) : '⚠ «' + t + '»' + (q.n > 0 ? ': ' : ' ') + q.p + '. Al estimador va ' + (q.r ? 'como ' + q.r : 'sin mapear'));
+  }
+  // las piezas de F86 de lo que se manda: las del mismo takeoff, con su hoja (buildTakeoffEntries, piezasR)
+  function esDeF86(k) { return !!claseEst(k) || !!EST_NO_VA[k] || k === 'riser_meter_main40'; }
+  function piezasRiser(soloHoja, z) { return buildTakeoffEntries(soloHoja, { fuentes: fuentesTakeoff(soloHoja), zona: z }).piezasR; }
+  /* Esos ratings, para «Antes de mandar», SIEMPRE que se manda y no una vez: una obra guardada, pegada o escrita en otra versión no lo dijo nunca. Los
+     iguales van juntos: [{ t: lo que se dice, v: 'va como el de 22KW', L: [{ hoja, id }…] }…] */
+  function ratingsSinRenglon(soloHoja, z) {
+    var G = {};
+    piezasRiser(soloHoja, z).forEach(function (q) {
+      var k = q.s.key, w = sinRenglon(k, ratingDe(q.s)), g, nom; if (!w) return;
+      nom = (k === 'subpanel' ? 'Subpanel' : EST_TAMANOS[claseEst(k)].nom) + ' ' + w.q;
+      g = G[nom + '|' + w.r] || (G[nom + '|' + w.r] = { nom: nom, p: w.p, v: w.v, L: [] }); g.L.push({ hoja: q.i, id: q.s.id });
+    });
+    return Object.keys(G).map(function (c) { var g = G[c]; g.t = g.nom + (g.L.length > 1 ? ' (' + g.L.length + ')' : '') + sinCableDonde(g.L) + ': ' + g.p + ', ' + g.v + '.'; return g; });
+  }
+  // «Verlo»: la primera (de esta hoja, si aquí hay); si ya está escogida una, la siguiente. De una en una, para que se vea su «Rating»
+  function ratingVer(g) {
+    var L = g.L, i = -1, q, bb, t, s;
+    L.forEach(function (x, k) { if (sel && sel.kind === 'symbol' && x.hoja === state.curSheet && x.id === sel.id) i = k; });
+    q = i >= 0 ? L[(i + 1) % L.length] : L.filter(function (x) { return x.hoja === state.curSheet; })[0] || L[0];
+    if (!vaAVer(q.hoja)) return;
+    bb = refsBBox([{ kind: 'symbol', id: q.id }]); if (!bb) return;
+    enciendeCapa('electrical', 'Eléctrico'); escogeDesdePanel(); apartaGaveta(); centraEn(bb.cx, bb.cy); ponSel([{ kind: 'symbol', id: q.id }]);
+    t = (L.length > 1 ? L.indexOf(q) + 1 + ' de ' + L.length + ' · ' : '') + g.nom + ': ' + g.v; s = (isTouch ? '⚙' : 'Propiedades') + ' → «Rating». Si es ese, cámbialo en el estimador';
+    setHint('⚠ ' + t + '. ' + s); if (!drawing) ponAviso({ cls: 'ojo', largo: 1, t: t, s: s, dura: 9000 });
+  }
+  /* LO QUE CAMBIÓ CON F86 en una pieza: { t: «Disconnect 600A: antes 60A/2P, ahora 600A/3P», de y a: el renglón del catálogo de antes y el de ahora
+     ('' = no iba o no va), n: cuántos de ese renglón }. null si va como siempre */
+  function renglonCorto(r) { return r.replace(/ DISCONNECT SWITCH$|^TRANSFORMER |^AUTOMATIC TRANSFER SWITCH | 3-PHASE$| \(Standby\)$/g, '').replace(/^PANEL (\d)/, '$1'); }
+  function riserCambio(q) {
+    var p = dePartesSym(q.k), k = p.key, F = EST_TAMANOS[claseEst(k)], suyo = p.nom !== nombreEst(k), t, m;
+    if (EST_NUEVOS[k]) return null;
+    if (EST_NO_VA[k]) return { t: SYMBOLS[k].name + ': antes dos varillas de 5/8", ahora no va (es el signo, no el material)', de: '5/8" X 10\' COPPER GROUND ROD', a: '', n: 2 };
+    if (k === 'riser_meter_main40') return { t: 'Meter combo 40/40: antes METER CAN, ahora ' + p.nom, de: 'METER CAN', a: p.nom, n: 1 };
+    // (estos cuatro no cruzaban con nada)
+    var de = /^(riser_xfmr|ol_xfmr_1p|riser_gen|subpanel)$/.test(k) ? '' : F.antes, a = suyo ? p.nom : renglonSinRating(k); if (a === de) return null;
+    t = sinRenglon(k, ratingDe(q.s)); m = /\d[\d.]*(A|KVA|KW)\b/.exec(a);
+    t = t ? ' ' + t.q : k === 'subpanel' && !suyo ? '' : ' ' + (m ? m[0] : '480V');      // el que no tiene su tamaño, con el que dice
+    return { t: (k === 'subpanel' ? 'Subpanel' : F.nom) + t + ': antes ' + (de ? renglonCorto(de) : 'sin mapear') + ', ahora ' + renglonCorto(a), de: de, a: a, n: 1 };
+  }
+  // sale una vez por obra en «Antes de mandar» (project.riserVisto = 1); la obra nueva nace callada (estadoVacio): no tiene un antes
+  function riserCambios(soloHoja, z) {
+    if (state.project && state.project.riserVisto) return [];
+    return sinRepetir(piezasRiser(soloHoja, z).map(riserCambio).filter(Boolean).map(function (c) { return c.t; }));
+  }
+  /* (Segunda vuelta) Esa única vez, lo de la obra ENTERA aunque se mande una zona o una hoja: lo demás se callaba para siempre. Primero lo que va en este
+     envío, y detrás lo otro con su sitio: «… (en «Unidad B»)». Si en lo que se manda no cambia nada, se espera al que sí */
+  function riserLista(soloHoja, z) {
+    var L = riserCambios(soloHoja, z), D = {}, F, czs; if (!L.length || !z && !(soloHoja && state.sheets.length > 1)) return L;
+    F = fuentesTakeoff(false); czs = z ? zonasDeFuentes(F, false) : null;
+    piezasRiser(false).forEach(function (q) {
+      var c = riserCambio(q); if (!c || L.indexOf(c.t) >= 0) return;
+      (D[c.t] = D[c.t] || []).push(czs ? '«' + nomDeZona(zonaDePunto(czs[q.i].rects, czs[q.i].hoja, q.s.x, q.s.y)) + '»' : notasHojaNom(q.i));
+    });
+    return L.concat(Object.keys(D).map(function (t) { return t + ' (en ' + cortaLista(sinRepetir(D[t])) + ')'; }));
+  }
+  /* (Segunda vuelta) EL ENVÍO DE ANTES, CONTRA EL DE AHORA. Lo mandado con la v36.P trae el equipo con los renglones de antes, y al volver a mandar sin tocar
+     nada salía «MUY DISTINTO» y «ya no van». riserPares: qué se pasa de un renglón a otro, [{ de, a, n }…], primero lo que antes no iba (diferenciasTakeoff).
+     project.porTamano: los envíos que ya salieron con el tamaño de cada uno; contra esos no hay nada que pasar */
+  function riserPares(P) {
+    var M = {}; (P || []).map(riserCambio).filter(Boolean).forEach(function (c) { var k = c.de + '\u0001' + c.a; if (!M[k]) M[k] = { de: c.de, a: c.a, n: 0 }; M[k].n += c.n; });
+    return Object.keys(M).sort().map(function (k) { return M[k]; });
+  }
+  function porTamano(id) { var L = state.project.porTamano; return Array.isArray(L) && L.indexOf(id) >= 0; }
+  function porTamanoApunta(id) { var L = state.project.porTamano; state.project.porTamano = (Array.isArray(L) ? L : []).concat(id).slice(-200); }
+  // los renglones con que salía ese equipo en la v36.P, para la huella de una zona mandada entonces (zonaMandada)
+  function nombreAntesF86(k) {
+    return /^(riser_xfmr|riser_gen|subpanel)$/.test(k) ? SYMBOLS[k].name : k === 'riser_subpanel' ? 'Subpanel' : k === 'riser_gnd_sym' ? 'Ground Rods (2)' : k === 'riser_meter_main40' ? 'Meter Can' :
+      /^riser_panel/.test(k) ? 'Panel / Load Center' : /^riser_disc/.test(k) ? 'Disconnect / Safety Switch' : /^riser_xfmr_/.test(k) ? 'Transformer' : nombreEst(k);
+  }
+  function entradasDeAntes(E) {
+    var B = E.deSimbolos || {}, V = {}, out = E.slice();
+    Object.keys(B).forEach(function (c) {
+      var p = dePartesSym(c), k = p.key, cod = codigoDeSimbolo(k), i = -1; if (!SYMBOLS[k] || !esDeF86(k)) return;
+      out.some(function (e, j) { if (e.name === p.nom && e.unit === 'EA' && e.codigo === cod && e.qty === B[c] && !e.receta) { i = j; return true; } return false; });
+      if (i >= 0 && !EST_NO_VA[k]) out.splice(i, 1);
+      V[k] = (V[k] || 0) + B[c];
+    });
+    return out.concat(Object.keys(V).map(function (k) { return { name: nombreAntesF86(k), qty: V[k], unit: 'EA', codigo: k === 'riser_meter_main40' ? '04-SERV' : codigoDeSimbolo(k) }; }));
+  }
+  // solo hay signos de tierra: el takeoff sale vacío y el plano no lo está
+  function soloTierra(E) { return Object.keys(E.deSimbolos || {}).some(function (k) { return EST_NO_VA[k]; }); }
+  window.__riserDbg = { lee: leeRating, renglon: renglonPorRating, sin: renglonSinRating, nombre: nombreEst, clave: claveDeSym, cambios: riserCambios, lista: riserLista, ratings: ratingsSinRenglon, clase: claseEst };
 
   /* ==================================================================
      CÓDIGOS DE PARTIDA (cost codes) — contrato de datos §4 (punto E2)
@@ -22702,6 +23052,7 @@
      categoría. Es el que hereda el renglón del takeoff; en el estimador se
      puede cambiar renglón a renglón. */
   var CODIGO_SYM_RE = [
+    [/^riser_meter_main40$/, '05-PANEL'],      // (F86) el meter/main combo de 40 espacios, en la suya del catálogo
     [/^riser_(meter|mast|ct|wh|gutter)/, '04-SERV'],
     [/^riser_(ats|gen|bat|pv)/, '15-GEN'],
     [/^riser_ev$|^site_evped$/, '14-EV'],
@@ -22713,6 +23064,17 @@
     [/^site_(lightpole|bollard|wallpack)/, '11-LIGHT'],
     [/^site_ac$/, '10-DEV']
   ];
+  // (D24, 26/12/2026) los nuevos van delante: `^ol_` y `^riser_` se llevaban el medidor, el ATS, el generador y el smart panel a Paneles
+  CODIGO_SYM_RE = [
+    [/^(fa_|cam_|acc_)|^(smoke_co|wap|video_bell|data2|data4|spk|lv_panel)$/, '13-LV'],
+    [/^(ev_wall|recep_ev)$/, '14-EV'],
+    [/^(gen_inlet|ol_ats|ol_gen)$/, '15-GEN'],
+    [/^riser_smart$/, '16-SMART'],
+    [/^pool_bond$/, '07-GND'],
+    [/^ol_meter$/, '04-SERV'],
+    [/^site_temp$/, '02-TEMP'],
+    [/^spa_disc$/, '05-PANEL']
+  ].concat(CODIGO_SYM_RE);
   var CODIGO_CAT = { electrical: '10-DEV', lighting: '11-LIGHT', lutron: '11-LIGHT', outdoor: '10-DEV', oneline: '05-PANEL', riser: '05-PANEL' };
   function codigoDeSimbolo(k) {
     for (var i = 0; i < CODIGO_SYM_RE.length; i++) if (CODIGO_SYM_RE[i][0].test(k)) return CODIGO_SYM_RE[i][1];
@@ -22796,6 +23158,7 @@
     function add(name, qty, unit, codigo) { if (qty > 0) out.push({ name: name, qty: qty, unit: unit, codigo: codigo || CODIGO_DEFECTO }); }
     var byKey = {}, oc = {}, wg = {}, pz = {}, pzLum = {}, pzFt = {}, wl = {}, areaSumE = {}, lf = {}, cnt = {}, hayCnt = {}, rt = {}, rp = {}, circAreas = [];   // rp: rutas con hilos y tamaño, por código de partida + item exacto   // lf: líneas que se cotizan por pie (LED strip); cnt: el Count por categoría; rt: las rutas de conduit por tipo (E5)
     var lfCod = {};   // (v36.D) el código de partida de cada estilo medido
+    var piezasR = [];   // (F86) las piezas que van por su tamaño, una por una: { k: su clave (claveDeSym), s: el símbolo, i: su hoja }
     /* (PL-F2, 28/11) LAS CORRIDAS. El estimador ponía straps y conectores por
        pies sumados (1 strap cada 10 ft, 2 conectores por caja) y no sabía cuántas
        corridas hay: en corridas cortas faltaban straps (el NEC pide uno a ≤ 3 ft
@@ -22832,7 +23195,7 @@
       var cz = czs && czs[iF];
       var ajeno = function (x, y) { return !!cz && zonaDePunto(cz.rects, cz.hoja, x, y) !== filtro; }, lineaAjena = function (o) { return !!cz && zonaDeLineaVista(cz, o) !== filtro; };
       var suma = function (item, ft) { if (ft > 0) ph[opt ? pieDe(item) : ES_TUBO_TXT(item) ? 'tubo' : 'cable'] += ft; };
-      (d.symbols || []).forEach(function (s) { if (ajeno(s.x, s.y) || noSeCobra(s)) return; if (SYMBOLS[s.key] && vaAlEstimador(SYMBOLS[s.key])) byKey[s.key] = (byKey[s.key] || 0) + 1; });
+      (d.symbols || []).forEach(function (s) { if (ajeno(s.x, s.y) || noSeCobra(s)) return; if (SYMBOLS[s.key] && vaAlEstimador(SYMBOLS[s.key])) { var kS = claveDeSym(s); byKey[kS] = (byKey[kS] || 0) + 1; if (esDeF86(s.key)) piezasR.push({ k: kS, s: s, i: ph.i }); } });      // (F86) el que lleva su rating, en su renglón
       // aberturas huérfanas (pared borrada) no se cotizan — igual que en Materiales
       var wids = {}; (d.walls || []).forEach(function (w) { wids[w.id] = w; });
       (d.openings || []).forEach(function (o) {
@@ -22898,7 +23261,8 @@
           }
         }
         if (a.open || !AREA_PATTERNS[a.pattern] || a.pattern === 'none') return;
-        if (cz && zonaDeSuperficie(cz, a) !== filtro) return;
+        if (AREA_PATTERNS[a.pattern].nocobra) return;      // (D24) el césped, el mulch y el asfalto no van al estimador
+        if (cz &&zonaDeSuperficie(cz, a) !== filtro) return;
         var nomA = AREA_PATTERNS[a.pattern].name;
         areaSumE[nomA] = (areaSumE[nomA] || 0) + areaDe(a);   // se agrupa y se redondea la SUMA
       });
@@ -22917,7 +23281,7 @@
     // cada renglón sale con su código de partida (contrato §4): breakers y
     // equipo → 05-PANEL, cable → 08-ROUGH, luz por pie → 11-LIGHT, lo demás
     // hereda del símbolo o de la categoría de conteo; paredes y superficies → 20-MISC
-    Object.keys(byKey).forEach(function (k) { if (k.indexOf('__brk__') === 0) add(k.slice(7), byKey[k], 'EA', '05-PANEL'); else if (SYMBOLS[k]) add(nombreEst(k), byKey[k], 'EA', codigoDeSimbolo(k)); });
+    Object.keys(byKey).forEach(function (k) { if (k.indexOf('__brk__') === 0) add(k.slice(7), byKey[k], 'EA', '05-PANEL'); else { var pS = dePartesSym(k); if (SYMBOLS[pS.key] && !EST_NO_VA[pS.key]) add(pS.nom, byKey[k], 'EA', codigoDeSimbolo(pS.key)); } });
     Object.keys(oc).forEach(function (k) { add(OPEN_NAMES[k], oc[k], 'EA', CODIGO_DEFECTO); });
     Object.keys(wg).forEach(function (k) { add(k, pieEntero(wg[k]), 'FT', '08-ROUGH'); });
     Object.keys(pz).forEach(function (k) { add(k, pz[k], 'EA', '08-ROUGH'); });   // (23/09) conectores de liquidtight
@@ -22977,6 +23341,7 @@
       out.push(eR);
     });
     out.corridas = corr;   // (PL-F2) viaja pegado a ESTE takeoff, no en una variable que otro recálculo pise
+    out.deSimbolos = byKey; out.piezasR = piezasR;   // (F86) cuántos de cada símbolo, y con qué renglón los que llevan su rating (claveDeSym): para decir qué cambió
     if (opt) out.porHoja = porHoja;
     return out;
   }
@@ -23096,7 +23461,8 @@
      renglones que se caen sin que suban los puntos, cantidades que cambian
      más de un 25 %. No calcula dinero (eso es del estimador): compara
      CONTEOS, que es donde se pierde el dinero. PURA. */
-  function diferenciasTakeoff(ant, ensRows, items, ensL) {
+  // `riser` (F86, solo si el anterior se mandó con los renglones de antes): riserPares
+  function diferenciasTakeoff(ant, ensRows, items, ensL, riser) {
     var nomEns = {}; (ensL || []).forEach(function (e) { nomEns[String(e.id)] = e.nombre; });
     var num = function (v) { return Number(v) || 0; };
     var suma = function (arr, k) { return (arr || []).reduce(function (a, r) { return a + num(r[k]); }, 0); };
@@ -23117,6 +23483,14 @@
     var lindo = function (t) { return String(t || '').replace(/\s+/g, ' ').trim(); };   // el catálogo trae espacios de más
     antItems.forEach(function (i) { var k = norm(i.item); porItem[k] = porItem[k] || { a: 0, n: 0, nom: lindo(i.item) }; porItem[k].a += num(i.cantidad); });
     (items || []).forEach(function (i) { var k = norm(i.item); porItem[k] = porItem[k] || { a: 0, n: 0, nom: lindo(i.item) }; porItem[k].n += num(i.cantidad); });
+    /* (F86) El mismo equipo con otro renglón no es un cambio del plano: en lo anterior pasa del renglón de antes al de ahora, y se dice aparte. Solo lo que
+       al de antes le sobra (lo que hoy sigue yendo por él no es de estas piezas). Lo que antes no cruzaba con nada (de = '') se suma: allí no estaba */
+    var mismos = [];
+    (riser || []).forEach(function (p) {
+      var D = porItem[norm(p.de)], A = porItem[norm(p.a)], n = !p.de ? p.n : D ? Math.min(p.n, Math.max(0, D.a - D.n)) : 0; if (!(n > 0) || p.a && !A) return;
+      if (p.de) D.a -= n; if (p.a) A.a += n;
+      mismos.push(p.de && p.a ? renglonCorto(p.de) + ' → ' + renglonCorto(p.a) + ' ×' + n : p.a ? renglonCorto(p.a) + ' ×' + n + ' (antes sin mapear)' : lindo(p.de) + ' ×' + n + ' → ya no va (era el signo de tierra)');
+    });
     var caidos = [], nuevos = [], cambiados = [];
     Object.keys(porItem).forEach(function (k) {
       var q = porItem[k];
@@ -23132,7 +23506,8 @@
     if (caidos.length) texto += '\n\nRenglones que YA NO van: ' + caidos.join(', ');
     if (cambiados.length) texto += '\n\nCantidades que cambian más de un 25 %: ' + cambiados.join(' · ');
     if (nuevos.length) texto += '\n\nRenglones nuevos: ' + nuevos.slice(0, 8).join(', ') + (nuevos.length > 8 ? ' … (' + nuevos.length + ')' : '');
-    return { grave: grave, texto: texto, pAnt: pAnt, pNue: pNue, caidos: caidos, nuevos: nuevos, cambiados: cambiados };
+    if (mismos.length) texto += '\n\nMismo equipo, ahora por su tamaño (no cuenta como cambio): ' + mismos.join(', ');
+    return { grave: grave, texto: texto, pAnt: pAnt, pNue: pNue, caidos: caidos, nuevos: nuevos, cambiados: cambiados, mismos: mismos };
   }
   window.__takeoffCmp = diferenciasTakeoff;
   /* (P1, 17/12) ANTES DE «AL ESTIMADOR»: LO DEL CEREBRO QUE NADIE MIRÓ.
@@ -23251,17 +23626,20 @@
      una por renglón y cada una con su botón. Con una sola (o solo las del cerebro), su cuadro de siempre. Ninguna bloquea ni cambia lo que se manda */
   function avisaAntes(soloHoja, sigue, z) {
     var D = corridasDobles(soloHoja, z), H = hojasSinCat(soloHoja, z), C = cosasDeCats(soloHoja, z), vuela = pasadasEnVuelo(soloHoja), P = pendientesCerebro(soloHoja, z), ia = vuela.length || P.marcas || P.rutas, L = [], n = cuentaCorridas(D.L), m = H.reduce(function (a, q) { return a + q.n; }, 0), V = viejasAviso(soloHoja, z), K = sinCableDeObra(soloHoja, z);
+    var RC = riserLista(soloHoja, z), RM = ratingsSinRenglon(soloHoja, z);      // (F86) lo que cambió, una sola vez por obra; los ratings que no están en el catálogo, siempre
     var U = fueraModo() ? null : fueraCuales(soloHoja, z); if (U && !U.plata) U = null;      // (F84) solo si falta decidir, y con algo que se cobre en lo que se manda
-    if (!n && !m && !C.length && !V && !K.length && !U) { avisaCerebroAntes(soloHoja, sigue, z); return; }
+    if (!n && !m && !C.length && !V && !K.length && !U && !RC.length && !RM.length) { avisaCerebroAntes(soloHoja, sigue, z); return; }
     if (V) L.push({ t: V.t + V.donde + '. ' + V.s + '; si la mandas así, va como estaba guardada.', b: 'Ver qué cambia', va: function () { viejaVer(true); } });      // (F67)
     if (U) L.push({ t: fueraTxt(U) + sinCableDonde(U.L) + '.', b: fueraBotones(U), va: function (j) { if (j === 2) fueraVer(soloHoja, z); else fueraPon(j ? 'si' : 'no', true); } });      // (F84)
-    if (!C.length && !ia && !(n && m) && !V && !K.length && !U) { if (n) avisaDoblesAntes(D, sigue, z); else avisaSinCatAntes(H, m, sigue, soloHoja, z); return; }
+    if (!C.length && !ia && !(n && m) && !V && !K.length && !U && !RC.length && !RM.length) { if (n) avisaDoblesAntes(D, sigue, z); else avisaSinCatAntes(H, m, sigue, soloHoja, z); return; }
     if (n) L.push({ t: doblesTxt(D) + (state.sheets.length > 1 ? ' en ' + listaY(D.hojas.map(notasHojaNom)) : '') + '.', b: n === 1 ? 'Verla' : 'Verlas', va: function () { dobleVer(D); } });
     if (K.length) L.push({ t: sinCableTxt(K.length) + sinCableDonde(K) + '.', b: K.length === 1 ? 'Verlo' : 'Verlos', va: function () { sinCableVer(soloHoja, z); } });      // (F82)
     if (m) L.push({ t: sinCatTxt(m) + sinCatDonde(H) + '.', b: m === 1 ? 'Verla' : 'Verlas', va: function () { sinCatVer(soloHoja, z); } });
+    RM.forEach(function (g) { L.push({ t: g.t, b: g.L.length === 1 ? 'Verlo' : 'Verlos', va: function () { ratingVer(g); } }); });      // (F86)
     L = L.concat(cosasEnLineas(C));
     if (vuela.length) L.push({ t: 'El cerebro todavía está ' + vuela.join(' y ') + ': lo que encuentre no irá en este estimado.' });
     if (P.marcas || P.rutas) L.push({ t: pendientesTxt(P) + '.', b: 'Revisar', va: function () { irAPendienteCerebro(P.primera); } });
+    if (RC.length) { L.push({ t: 'El equipo del riser ahora va por su tamaño. Materiales cuenta lo mismo: lo que cambia es el estimado, en horas y en material. Esto solo sale una vez' + (z || soloHoja && state.sheets.length > 1 ? ', con lo de toda la obra:' : ':'), L: RC }); state.project.riserVisto = 1; scheduleAutosave(); }
     cuadroAntes(L, sigue, z);
   }
   function cosasEnLineas(C) { return C.map(function (q) { return { t: q.h + q.r, b: q.b, va: function () { q.va(true); } }; }); }
@@ -23327,7 +23705,8 @@
   function zonaCuanto(z) { return Object.assign(zonaResumen(z.entries), { mano: z.id === ZONA_SIN ? zonasAMano() : 0 }); }
   function zonaCuantoTxt(r) { return zonaResumenTxt(Object.assign({ pz: 0, tubo: 0, cable: 0, luz: 0, demo: 0, arq: 0 }, r), r.mano); }
   // (de una luz, si va solo labor o con material: lo suyo o, si no dice nada, lo del proyecto)
-  function zonaHuella(z) { return huella(JSON.stringify(z.entries.map(function (e) { return [e.receta || e.name, e.unit, e.codigo, e.qty, e.full ? 1 : 0, esEntradaLuz(e) ? modoDeEntrada(e) : e.luzModo || '']; }).sort())); }
+  // (`antes`, F86: la que tendría con los renglones de la v36.P)
+  function zonaHuella(z, antes) { return huella(JSON.stringify((antes ? entradasDeAntes(z.entries) : z.entries).map(function (e) { return [e.receta || e.name, e.unit, e.codigo, e.qty, e.full ? 1 : 0, esEntradaLuz(e) ? modoDeEntrada(e) : e.luzModo || '']; }).sort())); }
   function zonaApunta(z, estId) {
     var d = new Date(), dos = function (n) { return ('0' + n).slice(-2); };
     state.project.zonasEst = Object.assign({}, state.project.zonasEst);
@@ -23336,7 +23715,7 @@
   // null si no se mandó nunca; si no, { est, cuando ('22/12'), cambio, antes } (antes: lo que llevaba, si ahora lleva otra cosa)
   function zonaMandada(z) {
     var q = (state.project.zonasEst || {})[z.id]; if (!q || !q.est) return null;
-    var cambio = !!q.h && q.h !== zonaHuella(z), antes = zonaCuantoTxt(q.r || {}), f = String(q.t || '').split('-');
+    var cambio = !!q.h && q.h !== zonaHuella(z) && (porTamano(q.est) || q.h !== zonaHuella(z, true)), antes = zonaCuantoTxt(q.r || {}), f = String(q.t || '').split('-');
     return { est: q.est, cuando: f.length === 3 ? +f[2] + '/' + +f[1] : '', cambio: cambio, antes: cambio && antes !== zonaCuantoTxt(zonaCuanto(z)) ? antes : '' };
   }
   /* El último envío que no fue de una zona, para «Todo junto». project.estimateId no dice si fue la obra entera o una hoja: con
@@ -23416,6 +23795,7 @@
   if ($('#btnEst')) $('#btnEst').addEventListener('click', function () {
     if (!SB || typeof fetch === 'undefined') { uiAlert('La conexión al estimador no está configurada.'); return; }
     var entries = null, corridas = null;   // (PL-F2) las corridas del MISMO takeoff que se manda
+    var piezasR = null;                    // (F86) y sus piezas por tamaño, para comparar con el envío de antes
     var zona = null, unaHoja = '';         // (N5) la zona que se manda sola, o la hoja escogida en el cuadro de las zonas; null y '' = lo de siempre
     var deHoja = false;                    // solo la hoja abierta, y no todo el set
     // (auditoría takeoff 03/09) con E-1 y E-2 sobre la misma planta, el SET
@@ -23435,7 +23815,7 @@
     else deSiempre();
     function deUna(soloHoja) {
       entries = buildTakeoffEntries(!!soloHoja); corridas = entries.corridas || null;
-      if (!entries.length) { uiAlert('No hay nada que contar en ' + (soloHoja ? 'esta hoja' : 'el set') + '.' + sinCatSolas(!!soloHoja) + fueraSolas(!!soloHoja)); return; }
+      if (!entries.length) { uiAlert((soloTierra(entries) ? (soloHoja ? 'En esta hoja solo' : 'Solo') + ' hay signos de tierra: son dibujo, no van al estimador.' : 'No hay nada que contar en ' + (soloHoja ? 'esta hoja' : 'el set') + '.') + sinCatSolas(!!soloHoja) + fueraSolas(!!soloHoja)); return; }
       deHoja = !!soloHoja;
       avisaAntes(!!soloHoja, go);   // (F61) lo que va dos veces; (P1, 17/12) y las marcas dudosas y rutas propuestas de lo que se manda
     }
@@ -23445,12 +23825,13 @@
         return;
       }
       entries = buildTakeoffEntries(true); corridas = entries.corridas || null;
-      if (!entries.length) { uiAlert('El plano no tiene nada que contar todavía — coloca símbolos, paredes o cableado primero.' + sinCatSolas(true) + fueraSolas(true)); return; }
+      if (!entries.length) { uiAlert((soloTierra(entries) ? 'Solo hay signos de tierra: son dibujo, no van al estimador.' : 'El plano no tiene nada que contar todavía — coloca símbolos, paredes o cableado primero.') + sinCatSolas(true) + fueraSolas(true)); return; }
       // (P1, 17/12) antes de nada, el aviso de lo del cerebro sin revisar (si no hay, sigue igual que siempre)
       deHoja = true;
       avisaAntes(true, function () { if (!sbAuth()) askLogin(go); else go(); });
     }
     function go() {
+      piezasR = entries.piezasR || piezasR;      // (F86) antes de que recetasPiesAplica cambie la lista por otra
       // (v35.Y) con luces en el takeoff, primero: ¿con precio o solo labor?
       if (entries.some(function (e) { return esEntradaLuz(e) && !modoDeEntrada(e); })) {
         lucesPregunta(function (m) {
@@ -23660,7 +24041,7 @@
             ]).then(function (r) { return { est: prev, ens: r[0] || [], items: r[1] || [] }; });
           }).then(function (ant) {
             if (!ant || (!ant.ens.length && !ant.items.length)) { sigue(); return; }
-            var d = diferenciasTakeoff(ant, ensRows, items, ensL);
+            var d = diferenciasTakeoff(ant, ensRows, items, ensL, porTamano(prevId) ? null : riserPares(piezasR));
             if (!d.grave) { sigue(); return; }
             uiConfirm('⚠ ESTE TAKEOFF ES MUY DISTINTO DEL ANTERIOR (' + prevId + ')\n\n' + d.texto +
               '\n\nOK = mandarlo igual (se crea otro estimado).\nCancelar = volver a revisar antes de mandar.',
@@ -23725,6 +24106,7 @@
           localStorage.setItem('mxp_est_seq_' + year, String(seq));
           if (zona) zonaApunta(zona, estId);      // (N5) el de la obra entera no se toca
           else envioApunta(estId, unaHoja);
+          porTamanoApunta(estId);      // (F86)
           scheduleAutosave();
           var pphTxt = textoLinealesPorHoja(zona ? zona.entries.porHoja : null);
           var porCod = resumenPorPartida(items.map(function (it) { return { codigo: it.codigo, qty: it.cantidad }; }));
@@ -23994,7 +24376,7 @@
       return Promise.all([p1, p2]).then(function () { return { est: est, cu: cu }; });
     }).then(function (r) {
       localStorage.setItem('mxp_est_seq_' + year, String(seq));
-      state.project.estimateId = estId; scheduleAutosave();
+      state.project.estimateId = estId; porTamanoApunta(estId); scheduleAutosave();
       var P = scope.prop || {};
       uiAlert('✔ Estimado borrador creado desde el scope.\n\n"' + r.est.nombre + '" · modo ' + modo + '\nRecetas: ' + r.cu.ensambles.length + ' · Ítems: ' + r.cu.items.length +
         (P.preguntas && P.preguntas.length ? '\n\nAntes de cerrar el número, pregúntale al cliente:\n• ' + P.preguntas.join('\n• ') : '') +
@@ -27058,7 +27440,7 @@
   });
   $('#pjLwEsc').addEventListener('input', function () {
     state.lwEsc = Math.min(1.5, Math.max(0.3, (parseInt(this.value, 10) || 50) / 100));
-    pintaEscalas(); scheduleAutosave();
+    pintaEscalas(); renderSymbols(); scheduleAutosave();      // (D24) las luces a su tamaño llevan el grueso escrito: se dibujan otra vez
   });
   pintaEscalas();
   (function () { var sl = $('#pjSello'); if (sl) sl.addEventListener('change', function () { state.printSello = sl.value; scheduleAutosave(); pintaPanelDer(); }); })();
@@ -32158,23 +32540,35 @@
   };
   // cada mueble detectado se dibuja con SU símbolo real de la paleta
   // (la cama se ve como cama, el sofá como sofá — no un rectángulo gris)
-  function furnSymbol(cat, wIn) {
+  function furnSymbol(cat, wIn, corto) {
     switch (cat) {
-      case 'bed': return wIn < 45 ? 'bed_twin' : (wIn < 66 ? 'bed_queen' : 'bed_king');
+      // (D24, 26/12/2026) la cama se escoge por su ancho, que es el lado corto: por el largo, una queen de 60×80 entraba como king achicada
+      case 'bed': corto = corto || wIn; return corto < 46 ? 'bed_twin' : corto < 57 ? 'bed_full' : corto < 68 ? 'bed_queen' : corto < 74 && wIn >= 82 ? 'bed_calking' : 'bed_king';
       case 'sofa': return wIn < 70 ? 'loveseat' : 'sofa';
       case 'table': return 'dining6';
       case 'storage': return 'dresser';
-      case 'refrigerator': return 'fridge';
+      case 'refrigerator': return 'fridge_fd';      // (D24, 26/12/2026) los dos que cambiaron de medida: la nevera y el inodoro, los que hoy salen en la paleta
       case 'oven': return 'range';
       case 'stove': return 'range';
       case 'sink': return 'kitchen_sink';
-      case 'toilet': return 'toilet';
+      case 'toilet': return 'toilet_2p';
       case 'bathtub': return 'tub';
       case 'washerDryer': return 'washer';
       case 'dishwasher': return 'dishwasher';
       case 'television': return 'tv_console';
     }
     return null;
+  }
+  /* (D24, 26/12/2026) el símbolo que entra en el sitio de un mueble del escaneo, con su giro y su escala. Se compara con la PIEZA, no con su caja: la de la
+     mesa de comedor lleva las sillas y es más alta que ancha, y la mesa entraba atravesada. Y lo que es casi cuadrado (lavadora, lavaplatos, nevera) no se
+     voltea porque el escaneo le mida una pulgada más de fondo. Lo usan los dos: el archivo suelto (buildFloor) y el sobre (escPonMueble) */
+  function escSimboloDe(fo, ang, x, y) {
+    var key = furnSymbol(fo.cat, Math.max(fo.w, fo.d), Math.min(fo.w, fo.d)), def = key && SYMBOLS[key]; if (!def) return null;
+    var a = def.pieza ? def.pieza[0] : def.w, b = def.pieza ? def.pieza[1] : def.h, casi = function (m, n) { return Math.min(m, n) > 0.9 * Math.max(m, n); };
+    var degs = Math.round((ang * 180 / Math.PI) / 15) * 15;
+    if ((fo.w >= fo.d) !== (a >= b) && !casi(a, b) && !casi(fo.w, fo.d)) degs += 90;
+    var sMaj = Math.max(fo.w, fo.d) / Math.max(a, b), sMin = Math.min(fo.w, fo.d) / Math.min(a, b), sc = Math.max(0.5, Math.min(1.8, (sMaj + sMin) / 2));
+    return { id: uid(), key: key, x: Math.round(x), y: Math.round(y), rot: ((degs % 360) + 360) % 360, scale: Math.round(sc * 100) / 100 };
   }
   function catKey(c) {
     if (typeof c === 'string') return c;
@@ -33233,17 +33627,8 @@
   /* (G4) un mueble o aparato del escaneo, como lo pone buildFloor (el mismo símbolo de la paleta,
      escalado y orientado; sin símbolo, el rectángulo gris con su nombre). ang en radianes. */
   function escPonMueble(fo, cx2, cy2, ang) {
-    var symKey = furnSymbol(fo.cat, Math.max(fo.w, fo.d));
-    var def = symKey && SYMBOLS[symKey];
-    if (def) {
-      var degs = Math.round((ang * 180 / Math.PI) / 15) * 15;
-      if ((fo.w >= fo.d) !== (def.w >= def.h)) degs += 90;
-      var sMaj = Math.max(fo.w, fo.d) / Math.max(def.w, def.h);
-      var sMin = Math.min(fo.w, fo.d) / Math.min(def.w, def.h);
-      var sc = Math.max(0.5, Math.min(1.8, (sMaj + sMin) / 2));
-      state.symbols.push({ id: uid(), key: symKey, x: Math.round(cx2), y: Math.round(cy2), rot: ((degs % 360) + 360) % 360, scale: Math.round(sc * 100) / 100 });
-      return;
-    }
+    var sim = escSimboloDe(fo, ang, cx2, cy2);
+    if (sim) { state.symbols.push(sim); return; }
     var ux = Math.cos(ang), uy = Math.sin(ang), vx = -uy, vy = ux, hw = fo.w / 2, hd = fo.d / 2;
     state.areas.push({
       id: uid(), pattern: 'none', rot: 0, color: '#9aa4ad', lw: 0.8,
@@ -33567,6 +33952,7 @@
   })();
   // ganchos SOLO para las pruebas automáticas (tools/prueba-f36-sobre.js)
   window.__escaneosDbg = {
+    mueble: furnSymbol,      // (D24) con qué símbolo entra cada mueble del escaneo
     lista: function () { var v = escVivas(); return (state.escaneos || []).map(function (e) { var r = poseDe(e, v); return { e: JSON.parse(JSON.stringify(e)), pose: r.pose, sigue: r.sigue }; }); },
     // la capa como la dibuja la pantalla: cada raya del DOM pasada al mundo (getScreenCTM)
     capa: function (id) {
@@ -34110,16 +34496,10 @@
         fd.furn.forEach(function (fo) {
           var ang = fo.ang + rot;
           var cx2 = fo.cx + ox, cy2 = fo.cy + oy;
-          var symKey = furnSymbol(fo.cat, Math.max(fo.w, fo.d));
-          var def = symKey && SYMBOLS[symKey];
-          if (def) {
+          var sim = escSimboloDe(fo, ang, cx2, cy2);
+          if (sim) {
             // símbolo real de la paleta, escalado y orientado al mueble detectado
-            var degs = Math.round((ang * 180 / Math.PI) / 15) * 15;
-            if ((fo.w >= fo.d) !== (def.w >= def.h)) degs += 90;
-            var sMaj = Math.max(fo.w, fo.d) / Math.max(def.w, def.h);
-            var sMin = Math.min(fo.w, fo.d) / Math.min(def.w, def.h);
-            var sc = Math.max(0.5, Math.min(1.8, (sMaj + sMin) / 2));
-            state.symbols.push({ id: uid(), key: symKey, x: Math.round(cx2), y: Math.round(cy2), rot: ((degs % 360) + 360) % 360, scale: Math.round(sc * 100) / 100 });
+            state.symbols.push(sim);
           } else {
             // sin símbolo (fireplace, stairs…): rectángulo de referencia con nombre
             var ux = Math.cos(ang), uy = Math.sin(ang), vx = -uy, vy = ux;
@@ -34671,8 +35051,8 @@
       var cs = symCorners(s);
       if (cs) cs.forEach(function (q) { xs.push(q[0]); ys.push(q[1]); });
       else { var r = Math.max(d.w, d.h) * (s.scale || 1) / 2 + 10; xs.push(s.x - r, s.x + r); ys.push(s.y - r, s.y + r); }
-      var atl = attrsTexto(s);
-      if (atl.length) { var rA = Math.max(d.w, d.h) * symK(d) * (s.scale || 1) / 2; var mxL = 0; atl.forEach(function (t) { mxL = Math.max(mxL, t.length); }); xs.push(s.x + rA * 0.72 + 2 + mxL * 4.6 * 0.62); ys.push(s.y - rA * 0.72 - 6, s.y - rA * 0.72 + atl.length * 6); }
+      var atl = attrsTexto(alLado(s, d)), cj = cajaDeLoEscrito(d, s);
+      if (atl.length) { var rA = Math.max(cj.w, cj.h) * symK(d, s) * (s.scale || 1) / 2; var mxL = 0; atl.forEach(function (t) { mxL = Math.max(mxL, t.length); }); xs.push(s.x + rA * 0.72 + 2 + mxL * 4.6 * 0.62); ys.push(s.y - rA * 0.72 - 6, s.y - rA * 0.72 + atl.length * 6); var aA = arribaDe(s, d, atl.length); if (aA) { xs.push(aA[0] + mxL * 4.6 * 0.62); ys.push(aA[1] - 5); } }
     });
     // (auditoria 31/08, GRAVE) los textos contaban 60" de ancho fijo: un
     // rotulo largo, de varios renglones o centrado se RECORTABA en el PDF/PNG
@@ -36342,6 +36722,16 @@
           if (trRc.length) { cb({ tipo: 'trayecto', capa: capa, est: est, subs: trRc }); n++; }
           continue;
         }
+        // (D24, 26/12/2026) en el DXF, las esquinas redondas de un símbolo, en tramitos: el óvalo de la letra de una luz y el del alimentador salían en rectángulo
+        var rD = !opFiel && el.closest && el.closest('g.sym') ? Math.min(parseFloat(el.getAttribute('rx')) || 0, rw / 2, rh / 2) : 0;
+        if (rD > 0) {
+          var ptsR = [], porEsq = rD < 2.5 ? 2 : 8;
+          [[rx + rw - rD, ry + rD, -90], [rx + rw - rD, ry + rh - rD, 0], [rx + rD, ry + rh - rD, 90], [rx + rD, ry + rD, 180]].forEach(function (q) {
+            for (var iE = 0; iE <= porEsq; iE++) { var gE = (q[2] + 90 * iE / porEsq) * Math.PI / 180; ptsR.push(aMundo(m, q[0] + rD * Math.cos(gE), q[1] + rD * Math.sin(gE))); }
+          });
+          cb({ tipo: 'poli', capa: capa, est: est, cerrado: true, pts: ptsR }); n++;
+          continue;
+        }
         cb({ tipo: 'poli', capa: capa, est: est, cerrado: true, pts: [[rx, ry], [rx + rw, ry], [rx + rw, ry + rh], [rx, ry + rh]].map(function (q) { return aMundo(m, q[0], q[1]); }) }); n++;
       } else if (tag === 'polyline' || tag === 'polygon') {
         var ps = (el.getAttribute('points') || '').trim().split(/[\s,]+/).map(Number), arr = [];
@@ -36373,6 +36763,12 @@
           continue;
         }
         dxfSubtrazos(d).forEach(function (sd) {
+          // (D24) el que es de puras rectas sale con sus esquinas, una raya por lado: partido cada 1.2" las achaflanaba, y un lote con 60 matas pasaba de DXF_MAX_SEG
+          if (!/[CcSsQqTtAa]/.test(sd) && /^\s*M/.test(sd)) {
+            var rec = trayectoSvg(sd, function (x, y) { return aMundo(m, x, y); })[0], pR = (rec || []).filter(function (q) { return q[0] !== 'Z'; }).map(function (q) { return [q[1], q[2]]; });
+            if (pR.length > 1) { cb({ tipo: 'poli', capa: capa, est: est, cerrado: /[Zz]\s*$/.test(sd), pts: pR }); n++; }
+            return;
+          }
           tmpPath.setAttribute('d', sd);
           var L = 0;
           try { L = tmpPath.getTotalLength(); } catch (e) { L = 0; }
@@ -37791,10 +38187,12 @@
   var ARQ = { negro: '#000000', borde: '#80848a', pared: '#dcdee1', bloque: '#ebecee', hilo: '#a6aaaf', mueble: '#8f9398', letra: '#6d7176', patron: '#bcbfc3' };
   var ARQ_MM = { aparato: 0.35, circuito: 0.25, nota: 0.18, bloque: 0.25, pared: 0.2, puerta: 0.2, fina: 0.13, cota: 0.18, punta: 0.25 };      // con «Líneas» al 50 %, lo de fábrica
   var ARQ_NEGROS = { site_north: 1, site_north_simple: 1, site_scalebar: 1, site_bench: 1 };      // no son eléctricos, pero son anotación: el norte no va en gris
+  ARQ_NEGROS.ws_110 = 1;      // (D24) el espacio de trabajo del panel: es del plano eléctrico, y el inspector lo busca
   var ARQ_NEGRO_FAB = /^#(14161a|000000|000)$/i;      // el negro de fábrica: ese no lo «coloreó» nadie
   /* LA RED: si el acomodo de una cota (o el estilo entero) falla por lo que sea, la hoja SALE igual, con el sitio de la pantalla. Aquí queda
      apuntado qué falló, para que no se esconda una falla nueva: las pruebas exigen que esta lista esté vacía. */
   var arqFallas = [], arqTruena = null, arqChicas = 0, arqAjusta = false;      // arqTruena: (pruebas) hace fallar un paso a propósito. arqChicas: las medidas de la última hoja armada que salen muy chicas; arqAjusta: esa hoja no salió a la escala pedida, sino a la que cupo
+  ARQ_NEGROS.site_scale16 = ARQ_NEGROS.site_scale80 = 1;      // (D24) las dos escalas gráficas nuevas, como la de siempre
   function apuntaFalla(donde, e) { arqFallas.push(donde + ': ' + (e && e.message || e)); if (arqFallas.length > 200) arqFallas.shift(); try { console.warn('papel de arquitecto · ' + arqFallas[arqFallas.length - 1]); } catch (z) { } }
   window.__arqDbg = { pon: function (v) { arqEnPapel = !!v; }, textos: function () { return textosCotas(); }, clase: function (a) { return claseArq(a); },
     fallas: function () { return arqFallas.slice(); }, limpiaFallas: function () { arqFallas = []; }, truena: function (f) { arqTruena = f || null; }, tope: function (ms) { ARQ_TOPE = ms == null ? 3000 : ms; }, chicas: function () { return arqChicas; } };
@@ -38634,7 +39032,7 @@
     // el grueso de cada símbolo, en papel: se deshace lo que lo encoge su propia escala. Los detalles de adentro, en proporción
     function simbolo(g, mm, tope) {
       var s = por[g.getAttribute('data-id')], d = s && SYMBOLS[s.key]; if (!d) return;
-      var suya = (s.scale || 1) * Math.sqrt(Math.abs((s.sx || 1) * (s.sy || 1))) || 1, f = symK(d) * suya, base = d.lw || 1, w;
+      var suya = (s.scale || 1) * Math.sqrt(Math.abs((s.sx || 1) * (s.sy || 1))) || 1, f = symK(d, s) * suya, base = (d.lw || 1) * kLinea(d, s), w;      // (D24) kLinea: a los gruesos de adentro ya se les quitó eso (svgFino)
       if (suya < 1) mm = Math.max(Math.min(mm, 0.13), mm * Math.max(0.45, suya));      // el que él achicó lleva la línea más fina, o salía una mancha
       w = mm / k / f;
       g.style.strokeWidth = +w.toFixed(4);
@@ -38910,7 +39308,7 @@
     riser_xfmr_30_480: 'Transformer 30kVA', riser_xfmr_45_480: 'Transformer 45kVA', riser_xfmr_75_480: 'Transformer 75kVA (480V)', riser_xfmr_112_480: 'Transformer 112.5kVA', riser_panel_480_100: 'Panel 100A 480V', riser_panel_480_225: 'Panel 225A 480V',
     riser_panel_480_400: 'Panel 400A 480V', riser_panel_480_600: 'Panel 600A 480V', riser_vfd_10: 'VFD 10HP', riser_vfd_25: 'VFD 25HP', riser_vfd_50: 'VFD 50HP', riser_padmount: 'Pad-Mount Transformer', riser_ev: 'EV Charger', riser_pool: 'Pool Panel / Time Clock',
     riser_spd: 'Surge Protector (SPD)', riser_ground: 'Ground Rods', riser_ground_esc: 'Ground Rods (to scale)',
-    site_pole: 'Utility Pole (existing)', site_pole_new: 'Utility Pole (new)', site_handhole: 'Handhole', site_pullbox: 'Pull Box', site_trench: 'Trench Marker', site_lightpole2: 'Light Pole (2 heads)', site_gate: 'Gate Operator', site_guy: 'Guy Wire / Anchor',
+    site_pole: 'Utility Pole (existing)', site_pole_new: 'Utility Pole (new)', site_handhole: 'Handhole', site_pullbox: 'Pull Box', site_trench: 'Trench Marker', site_lightpole2: 'Light Pole (2 heads)', site_lightpole2_24: 'Light Pole (2 heads)', site_gate: 'Gate Operator', site_guy: 'Guy Wire / Anchor',
     ol_brk_1p: 'Breaker 1P', ol_brk_2p: 'Breaker 2P', ol_brk_3p: 'Breaker 3P', ol_disc_nf: 'Non-Fused Disconnect 3P', ol_disc_f: 'Fused Disconnect 3P', ol_fuse: 'Fuse', ol_spd_ol: 'SPD', ol_panelboard: 'Panelboard', ol_loadcenter: 'Load Center', ol_neutral_bar: 'Neutral Bar',
     ol_ground_bar: 'Equipment Ground Bar', ol_contactor: 'Contactor 3P', ol_light_contactor: 'Lighting Contactor', ol_overload: 'Overload Relay 3P', ol_starter: 'Combination Starter', ol_motor: 'Motor', ol_motor_sub: 'Submersible Motor', ol_vmonitor: '3-Phase Voltage Monitor',
     ol_cpt: 'Control Power Transformer (CPT)', ol_xfmr_1p: 'Dry-Type Transformer 1-Phase', ol_hoa: 'Hand-Off-Auto Selector', ol_pb_start: 'START Pushbutton', ol_pb_stop: 'STOP Pushbutton', ol_pilot: 'Pilot Light', ol_press_sw: 'Pressure Switch', ol_float_sw: 'Float Switch',
@@ -38921,10 +39319,22 @@
   };
   // los que solo tienen en español el nombre corto (el que va cuando la leyenda no cabe con los enteros)
   var ARQ_CORTO = { site_pole_xfmr: 'Pole Xfmr', site_pole_luz: 'Street Light Pole', site_service_pt: 'Service Point', site_lightpole: 'Light Pole' };
+  // (D24, 26/12/2026) los nuevos: el nombre del catálogo va en mayúsculas y con sus notas; en la leyenda va este
+  Object.assign(ARQ_NOM, {
+    recep_range: 'Range Receptacle 14-50', recep_dryer: 'Dryer Receptacle 14-30', recep_ev: 'EV Receptacle 14-50', ev_wall: 'EV Charger', recep_gdo: 'Garage Door Opener', recep_popup: 'Pop-Up GFCI Receptacle', recep_usbc: 'USB-C Receptacle', recep_hg: 'Hospital-Grade Receptacle', recep_hg_red: 'Hospital-Grade, Emergency',
+    floor_multi: 'Floor Box, Power + Data', floor_poke: 'Poke-Thru Floor Box', tv_box: 'Recessed TV Box', sign_jbox: 'Sign Outlet', sw_occ: 'Occupancy Sensor Switch', sw_010: '0-10V Dimmer w/ Sensor', sw_vac: 'Vacancy Sensor Switch', sw_timer: 'Timer Switch', sw_wifi: 'Wi-Fi Switch',
+    ahu: 'Air Handler', ms_cond: 'Mini-Split Condenser', rtu: 'Rooftop Unit, 3–5 ton', rtu88: 'Rooftop Unit, 7.5–10 ton', twh: 'Tankless Water Heater', ir_heater: 'Infrared Heater', gen_inlet: 'Generator Inlet 50A', pool_pump: 'Pool Pump', pool_hp: 'Pool Heat Pump', pool_bond: 'Pool Bonding Point', spa_disc: 'Spa Disconnect 50A',
+    data2: 'Data Outlet, 2 Ports', data4: 'Data Outlet, 4 Ports', wap: 'Wireless Access Point', video_bell: 'Video Doorbell', cam_dome: 'Dome Camera', cam_bullet: 'Bullet Camera', acc_card: 'Card Reader', acc_strike: 'Electric Door Strike', spk: 'Ceiling Speaker', lv_panel: 'Low-Voltage Panel', time_clock: 'Time Clock',
+    smoke_co: 'Smoke / CO Detector', fa_pull: 'FA Pull Station', fa_hs: 'FA Horn / Strobe', fa_s: 'FA Strobe', fa_smoke: 'FA Smoke Detector', fa_heat: 'FA Heat Detector', fa_duct: 'FA Duct Detector', fa_facp: 'FA Control Panel',
+    exit_arrow: 'Exit Sign, Right Arrow', exit_arrow_izq: 'Exit Sign, Left Arrow', exit_2f: 'Exit Sign, Double Face', troffer24em: '2×4 LED Troffer, EM Battery', troffer22em: '2×2 LED Troffer, EM Battery', em_remote: 'Emergency Remote Head', light_rec_sq: 'Square Recessed Light', led_slot48: 'LED Linear, Recessed', magtrack48: 'Magnetic Track Light',
+    led_mirror: 'LED Mirror', pool_light: 'Pool Light', lv_xfmr: 'Landscape Transformer 12V', led_driver: 'LED Driver 24V', ctl_pp: 'Sensor Power Pack', ctl_vac: 'Vacancy Sensor (ceiling)', riser_interlock: 'Panel 200A w/ Interlock', riser_smart: 'Smart Panel 200A', riser_xfmr75: 'Transformer 75kVA', ol_meter: 'Utility Meter', ol_ats: 'Automatic Transfer Switch', ol_gen: 'Generator',
+    lbl_emd: 'Emergency Disconnect Label', site_temp: 'Temporary Power Pole'
+  });
   function nombreArq(k, d, corto) { return ARQ_NOM[k] || (corto ? ARQ_CORTO[k] || d.short : '') || d.name; }
   // la muestra del símbolo, con la línea fuerte que lleva en el plano
   function muestraArq(d) {
     var z = Math.min(26 / (d.w + 8), 20 / (d.h + 8)), w = Math.min(1.15 / z, Math.max(d.w, d.h) * 0.12);
+    if (d.real) w = Math.min(w, Math.min(d.w, d.h) * 0.2);      // (D24) una lineal de 2 1/2" de ancho salía como una raya negra
     return symPreviewSvg(d, 26, 20).replace(/style="stroke-width:[\d.]+"/, 'style="stroke:' + ARQ.negro + ';stroke-width:' + w.toFixed(2) + '"').replace(/#14161a/g, ARQ.negro).replace(/<text/g, '<text style="fill:' + ARQ.negro + '"');
   }
   var ARQ_CABLE = { dashed: 'Switch Leg', solid: 'Circuit', conduit: 'Conduit', conduitortho: 'Conduit', emt: 'EMT Conduit', emtortho: 'EMT Conduit', pvc: 'PVC Conduit', pvcortho: 'PVC Conduit', ug: 'Underground Conduit', ugortho: 'Underground Conduit',
@@ -44853,7 +45263,7 @@
     });
     // aparato recién estrenado: el primer proyecto nace con id propio (el id
     // sacado del nombre queda solo para archivos viejos que no traen uno)
-    if (!restored && !roto && !idValido(state.project.id)) { state.project.id = nuevoIdProyecto(); state.project.creado = new Date().toISOString(); }
+    if (!restored && !roto && !idValido(state.project.id)) { state.project.id = nuevoIdProyecto(); state.project.creado = new Date().toISOString(); state.project.riserVisto = 1; }
     pintaLista(); pintaNube();
     // (17/11) antes de reanudar, se mira si la sesión guardada necesita el código del teléfono
     try { setTimeout(function () { sbRevisaCodigo().then(function () { reanudaSubidas(); revisaNube('arranque'); }); }, 1500); } catch (e7) {}

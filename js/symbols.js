@@ -45,6 +45,15 @@
     return C(0, 0, 5.5) + L(-2.4, -9, -2.4, 9) + L(2.4, -9, 2.4, 9);
   }
 
+  // (D24) tira de LED: la barra y un tope en cada punta. Antes era casi el mismo dibujo que el troffer 1×4, y son dos luces con otro precio
+  function tiraLed(m) { return R(-m, -2.1, 2 * m, 4.2) + L(-m, -4.5, -m, 4.5, 1.2) + L(m, -4.5, m, 4.5, 1.2); }
+  // (D24) el rayo de los cargadores: el mismo, lleno, en todos los EV. `k` = 1 mide 10 de alto
+  function rayoEV(x, y, k) {
+    return '<polygon points="' + [[1.2, -5], [-3, 0.8], [-0.3, 0.8], [-1.2, 5], [3, -0.8], [0.3, -0.8]].map(function (p) {
+      return +(x + p[0] * k).toFixed(2) + ',' + +(y + p[1] * k).toFixed(2);
+    }).join(' ') + '" fill="#14161a" stroke="none"/>';
+  }
+
   var S = {};
 
   /* ============================= ELÉCTRICO ============================= */
@@ -52,23 +61,23 @@
   S.recep_duplex = { name: 'Duplex Receptacle', short: 'Duplex 120V', cat: 'electrical', layer: 'electrical', w: 16, h: 20,
     svg: duplexBase() };
 
-  S.recep_quad = { name: 'Quad Receptacle', short: 'Quad Recept.', cat: 'electrical', layer: 'electrical', w: 21, h: 20, bx: 4, by: 0,
-    svg: duplexBase() + T(9.5, 3, 6, '4', { anchor: 'start', bold: true }) };
+  S.recep_quad = { name: 'Quad Receptacle', short: 'Quad Recept.', cat: 'electrical', layer: 'electrical', w: 20, h: 20,
+    svg: duplexBase() + L(-9, -2.4, 9, -2.4) + L(-9, 2.4, 9, 2.4) };      // (D24) los dos pares de rayas cruzados: el «4» de al lado se leía como un circuito
 
-  S.recep_gfci = { name: 'GFCI Receptacle', short: 'GFCI', cat: 'electrical', layer: 'electrical', w: 14.5, h: 28.5, bx: 0.5, by: 4,
-    svg: duplexBase() + T(0, 16.5, 5, 'GFCI', { bold: true }) };
+  S.recep_gfci = { name: 'GFCI Receptacle', short: 'GFCI', cat: 'electrical', layer: 'electrical', w: 17, h: 29, by: 4,
+    svg: duplexBase() + T(0, 17, 6.5, 'GFCI', { bold: true }) };
 
-  S.recep_wp = { name: 'Weatherproof Receptacle', short: 'WP Recept.', cat: 'electrical', layer: 'electrical', w: 13, h: 28.5, bx: 0, by: 4,
-    svg: duplexBase() + T(0, 16.5, 5, 'WP', { bold: true }) };
+  S.recep_wp = { name: 'Weatherproof Receptacle', short: 'WP Recept.', cat: 'electrical', layer: 'electrical', w: 13, h: 29, by: 4,
+    svg: duplexBase() + T(0, 17, 6.5, 'WP', { bold: true }) };
 
-  S.recep_220 = { name: '240V Receptacle', short: '240V Recept.', cat: 'electrical', layer: 'electrical', w: 14.5, h: 29, bx: 0.5, by: 4,
-    svg: C(0, 0, 5.5) + L(-3.2, -9, -3.2, 9) + L(0, -9.5, 0, 9.5) + L(3.2, -9, 3.2, 9) + T(0, 16.5, 5, '240V', { bold: true }) };
+  S.recep_220 = { name: '240V Receptacle', short: '240V Recept.', cat: 'electrical', layer: 'electrical', w: 17, h: 29, by: 4,
+    svg: C(0, 0, 5.5) + L(-3.2, -9, -3.2, 9) + L(0, -9.5, 0, 9.5) + L(3.2, -9, 3.2, 9) + T(0, 17, 6.5, '240V', { bold: true }) };
 
   S.recep_floor = { name: 'Floor Receptacle', short: 'Floor Recept.', cat: 'electrical', layer: 'electrical', w: 18, h: 18,
     svg: R(-8, -8, 16, 16) + C(0, 0, 5) + L(-2.2, -7.5, -2.2, 7.5) + L(2.2, -7.5, 2.2, 7.5) };
 
-  S.recep_usb = { name: 'USB Receptacle', short: 'USB Recept.', cat: 'electrical', layer: 'electrical', w: 13, h: 28.5, bx: 0, by: 4,
-    svg: duplexBase() + T(0, 16.5, 5, 'USB', { bold: true }) };
+  S.recep_usb = { name: 'USB Receptacle', short: 'USB Recept.', cat: 'electrical', layer: 'electrical', w: 15.5, h: 29, by: 4,
+    svg: duplexBase() + T(0, 17, 6.5, 'USB', { bold: true }) };
 
   /* Receptáculos CONTROLADOS POR SWITCH (Edgar, 03/09). Convención del oficio:
      el medio conmutado (half-hot: una salida siempre viva, la otra por el
@@ -108,7 +117,7 @@
     svg: swSub('M') };
 
   S.chime = { name: 'Chime', short: 'Chime CH', cat: 'electrical', layer: 'electrical', w: 14, h: 14,
-    svg: R(-6.5, -6.5, 13, 13) + T(0, 2.4, 5.5, 'CH', { bold: true }) };
+    svg: R(-6.5, -6.5, 13, 13) + T(0, 2.4, 6.5, 'CH', { bold: true }) };
 
   S.motor = { name: 'Motor', short: 'Motor', cat: 'electrical', layer: 'electrical', w: 16, h: 16,
     svg: C(0, 0, 7) + T(0, 2.8, 7, 'M', { bold: true }) };
@@ -134,7 +143,7 @@
     svg: C(0, 2, 5.5) + L(0, -3.5, 0, -10) };
 
   S.light_strip = { name: '4 ft LED Strip Light', short: 'LED 4 ft', cat: 'lighting', layer: 'electrical', w: 52, h: 14,
-    svg: R(-24, -5.5, 48, 11) + L(-24, 0, 24, 0, 0.6) };
+    svg: tiraLed(24) };
 
   S.fan_ceiling = { name: 'Ceiling Fan', short: 'Fan', cat: 'lighting', layer: 'electrical', w: 42, h: 42,
     svg: C(0, 0, 4.5) +
@@ -144,7 +153,7 @@
       '<ellipse cx="0" cy="-12.5" rx="3.4" ry="8.5"/>' };
 
   S.fan_exhaust = { name: 'Exhaust Fan', short: 'Exhaust', cat: 'electrical', layer: 'electrical', w: 20, h: 20,
-    svg: R(-9, -9, 18, 18) + C(0, 0, 6.5) + T(0, 2.4, 5.5, 'EF', { bold: true }) };
+    svg: R(-9, -9, 18, 18) + C(0, 0, 6.5) + T(0, 2.4, 6.5, 'EF', { bold: true }) };
 
   /* ============================ ILUMINACIÓN ============================
    * (Edgar, 02/09: "aliméntame más los símbolos con luminarias tipo recessed
@@ -175,13 +184,13 @@
   luz('light_downlight', 'Down Light', 'Down Light', 18, 18, C(0, 0, 7.5) + L(-4, 0, 4, 0, 0.7) + L(0, -4, 0, 4, 0.7));
   luz('light_recessed_adj', 'Recessed Adjustable (eyeball)', 'Eyeball', 18, 18,
     C(0, 0, 7.5) + C(1.8, -1.8, 3.2) + L(-5.2, 5.2, -1.6, 1.6, 0.9) + L(-5.2, 5.2, -5.2, 2.4, 0.9) + L(-5.2, 5.2, -2.4, 5.2, 0.9));
-  luz('light_recessed_wp', 'Recessed Shower Light (WP)', 'Rec WP', 18, 26, C(0, 0, 7.5) + C(0, 0, 3.8) + T(0, 15, 5, 'WP', { bold: true }), { bx: 0, by: 4 });
+  luz('light_recessed_wp', 'Recessed Shower Light (WP)', 'Rec WP', 18, 26, C(0, 0, 7.5) + C(0, 0, 3.8) + T(0, 15.4, 6.5, 'WP', { bold: true }), { bx: 0, by: 4 });
   luz('light_wallwash', 'Recessed Wall Washer', 'Wall Wash', 18, 18, C(0, 0, 7.5) + '<path d="M-7.5,0 A7.5,7.5 0 0,1 7.5,0 Z"' + DOT + '/>');
-  luz('light_soffit', 'Soffit / Eave Recessed Light', 'Soffit', 18, 26, C(0, 0, 7.5) + C(0, 0, 3.8) + T(0, 15, 4.2, 'EAVE', { bold: true }), { bx: 0, by: 4 });
+  luz('light_soffit', 'Soffit / Eave Recessed Light', 'Soffit', 19, 26, C(0, 0, 7.5) + C(0, 0, 3.8) + T(0, 15.4, 6.5, 'EAVE', { bold: true }), { bx: 0, by: 4 });
   // --- de superficie ---
   luz('light_flush', 'Flush Mount Ceiling Light', 'Flush Mount', 20, 20, C(0, 0, 8) + L(-8, 0, 8, 0, 0.7) + L(0, -8, 0, 8, 0.7));
-  luz('light_closet', 'Closet Light (surface LED)', 'Closet Lt', 16, 16, C(0, 0, 6.5) + T(0, 2.3, 5, 'C', { bold: true }));
-  luz('light_keyless', 'Keyless / Pull-Chain Light', 'Pull Chain', 16, 16, C(0, 0, 6.5) + T(0, 2.3, 4.6, 'PC', { bold: true }));
+  luz('light_closet', 'Closet Light (surface LED)', 'Closet Lt', 16, 16, C(0, 0, 6.5) + T(0, 2.4, 6.5, 'C', { bold: true }));
+  luz('light_keyless', 'Keyless / Pull-Chain Light', 'Pull Chain', 16, 16, C(0, 0, 6.5) + T(0, 2.4, 6.5, 'PC', { bold: true }));
   luz('light_puck', 'Puck Light', 'Puck', 10, 10, C(0, 0, 3.5) + C(0, 0, 1.4, DOT));
   // --- pendientes y chandeliers ---
   luz('light_pendant_mini', 'Mini Pendant', 'Mini Pend.', 14, 14, pendiente(0, 0, 5.5));
@@ -212,12 +221,12 @@
   luz('light_troffer14', '12"x48" LED Troffer (recessed)', '1x4 Rec', 52, 16, troffer(48, 12, false));
   luz('light_troffer14s', '12"x48" LED Troffer (surface)', '1x4 Surf', 52, 16, troffer(48, 12, true));
   luz('light_vapor', '12"x48" LED Vapor-Tight (WP)', 'Vapor WP', 52, 24, R(-24, -6, 48, 12, 3) + L(-24, 0, 24, 0, 0.6) + T(0, 14.5, 4.5, 'WP', { bold: true }), { bx: 0, by: 3 });
-  luz('light_strip8', '8 ft LED Strip Light', 'LED 8 ft', 100, 14, R(-48, -5.5, 96, 11) + L(-48, 0, 48, 0, 0.6));
+  luz('light_strip8', '8 ft LED Strip Light', 'LED 8 ft', 100, 14, tiraLed(48));
   luz('light_highbay', 'LED High-Bay', 'High-Bay', 22, 22, C(0, 0, 9) + L(-6.4, -6.4, 6.4, 6.4, 0.7) + L(-6.4, 6.4, 6.4, -6.4, 0.7));
   // --- emergencia ---
-  luz('light_exit', 'Exit Sign', 'EXIT', 18, 10, R(-8, -4, 16, 8) + T(0, 1.6, 4.2, 'EXIT', { bold: true }));
-  luz('light_emerg', 'Emergency Light (battery, 2 heads)', 'EM Light', 18, 14, R(-6, -1, 12, 6) + C(-4, -3.5, 2.4) + C(4, -3.5, 2.4) + T(0, 3.9, 3.6, 'EM', { bold: true }), { bx: 0, by: -1 });
-  luz('light_exit_combo', 'Exit / Emergency Combo', 'EXIT/EM', 18, 16, R(-8, -1, 16, 8) + T(0, 5, 4, 'EXIT', { bold: true }) + C(-5, -3.5, 2.4) + C(5, -3.5, 2.4), { bx: 0, by: -1 });
+  luz('light_exit', 'Exit Sign', 'EXIT', 18, 10, R(-8, -4, 16, 8) + T(0, 2.2, 6, 'EXIT', { bold: true }));
+  luz('light_emerg', 'Emergency Light (battery, 2 heads)', 'EM Light', 18, 14, R(-6, -1, 12, 6) + C(-4, -3.5, 2.4) + C(4, -3.5, 2.4) + T(0, 3.65, 4.6, 'EM', { bold: true }), { bx: 0, by: -1 });      // (D24, 26/12/2026) 4.6 y no 6: en 6" de alto, a 1/8" las letras se fundían con el marco
+  luz('light_exit_combo', 'Exit / Emergency Combo', 'EXIT/EM', 18, 16, R(-8, -1, 16, 8) + T(0, 5.15, 6, 'EXIT', { bold: true }) + C(-5, -3.5, 2.4) + C(5, -3.5, 2.4), { bx: 0, by: -1 });
   // --- exterior y jardín ---
   luz('light_flood', 'LED Flood Light (2 heads)', 'Flood x2', 16, 18, L(0, -4, 0, -9) + R(-7, -4, 6, 5) + R(1, -4, 6, 5) + L(-4, 1, -6, 6, 0.7) + L(4, 1, 6, 6, 0.7), { bx: 0, by: -1.5 });
   luz('light_path', 'LED Landscape Path Light', 'Path Lt', 12, 16, C(0, -3, 4) + L(0, 1, 0, 8, 1));
@@ -227,17 +236,17 @@
   // --- ventiladores con luz ---
   luz('fan_light', 'Ceiling Fan w/ Light Kit', 'Fan+Light', 42, 42, S.fan_ceiling.svg + C(0, 0, 2, DOT));
   luz('bath_fan_light', 'Bath Fan / Light Combo', 'Fan/Light', 20, 20, R(-9, -9, 18, 18) + C(0, 0, 6.5) + C(0, 0, 2.2, DOT));
-  luz('bath_fan_light_heat', 'Bath Fan / Light / Heater', 'Fan/Lt/Ht', 20, 20, R(-9, -9, 18, 18) + C(0, 0, 6.5) + T(0, 2.4, 5, 'H', { bold: true }));
+  luz('bath_fan_light_heat', 'Bath Fan / Light / Heater', 'Fan/Lt/Ht', 20, 20, R(-9, -9, 18, 18) + C(0, 0, 6.5) + T(0, 2.4, 6.5, 'H', { bold: true }));
   // --- controles de iluminación ---
-  luz('ctl_occ', 'Occupancy Sensor (ceiling)', 'Occ Sensor', 16, 16, C(0, 0, 6.5) + T(0, 2.3, 4.6, 'OS', { bold: true }));
-  luz('ctl_daylight', 'Daylight Sensor', 'Daylight', 16, 16, C(0, 0, 6.5) + T(0, 2.3, 4.6, 'DL', { bold: true }));
-  luz('ctl_photocell', 'Photocell', 'Photocell', 16, 16, C(0, 0, 6.5) + T(0, 2.3, 4.6, 'PE', { bold: true }));
+  luz('ctl_occ', 'Occupancy Sensor (ceiling)', 'Occ Sensor', 16, 16, C(0, 0, 6.5) + T(0, 2.4, 6.5, 'OS', { bold: true }));
+  luz('ctl_daylight', 'Daylight Sensor', 'Daylight', 16, 16, C(0, 0, 6.5) + T(0, 2.4, 6.5, 'DL', { bold: true }));
+  luz('ctl_photocell', 'Photocell', 'Photocell', 16, 16, C(0, 0, 6.5) + T(0, 2.4, 6.5, 'PE', { bold: true }));
 
   S.smoke = { name: 'Smoke Detector', short: 'Smoke Det.', cat: 'electrical', layer: 'electrical', w: 18, h: 18,
-    svg: C(0, 0, 7.5) + T(0, 2.4, 5.5, 'SD', { bold: true }) };
+    svg: C(0, 0, 7.5) + T(0, 2.4, 6.5, 'SD', { bold: true }) };
 
   S.co_det = { name: 'CO Detector', short: 'CO Det.', cat: 'electrical', layer: 'electrical', w: 18, h: 18,
-    svg: C(0, 0, 7.5) + T(0, 2.4, 5.5, 'CO', { bold: true }) };
+    svg: C(0, 0, 7.5) + T(0, 2.4, 6.5, 'CO', { bold: true }) };
 
   S.panel = { name: 'Electrical Panel', short: 'Panel', cat: 'electrical', layer: 'electrical', w: 24, h: 20, bx: 0, by: 5.5,
     svg: R(-11, -3.5, 22, 7, 0, ' fill="#14161a"') + T(0, 13.5, 5, 'PANEL', { bold: true }) };
@@ -248,20 +257,20 @@
   S.thermostat = { name: 'Thermostat', short: 'Thermostat', cat: 'electrical', layer: 'electrical', w: 16, h: 16,
     svg: C(0, 0, 6.5) + T(0, 2.6, 6.5, 'T', { bold: true }) };
 
-  S.tv_outlet = { name: 'TV / Coax Outlet', short: 'TV', cat: 'electrical', layer: 'electrical', w: 16, h: 24.5, bx: 0, by: 4,
-    svg: '<path d="M0,-7 L7,5 L-7,5 Z"/>' + T(0, 14.5, 5, 'TV', { bold: true }) };
+  S.tv_outlet = { name: 'TV / Coax Outlet', short: 'TV', cat: 'electrical', layer: 'electrical', w: 16, h: 25, by: 4.2,
+    svg: '<path d="M0,-7 L7,5 L-7,5 Z"/>' + T(0, 14.8, 6.5, 'TV', { bold: true }) };
 
-  S.data_outlet = { name: 'Data Outlet', short: 'Data', cat: 'electrical', layer: 'electrical', w: 16, h: 24.5, bx: 0, by: 4,
-    svg: '<path d="M0,-7 L7,5 L-7,5 Z"/>' + T(0, 14.5, 5, 'DATA', { bold: true }) };
+  S.data_outlet = { name: 'Data Outlet', short: 'Data', cat: 'electrical', layer: 'electrical', w: 19, h: 25, by: 4.2,
+    svg: '<path d="M0,-7 L7,5 L-7,5 Z"/>' + T(0, 14.8, 6.5, 'DATA', { bold: true }) };
 
   S.doorbell = { name: 'Doorbell Button', short: 'Doorbell', cat: 'electrical', layer: 'electrical', w: 12, h: 12,
-    svg: C(0, 0, 4.5) + T(0, 2, 4, 'DB', { bold: true }) };
+    svg: C(0, 0, 4.5) + T(0, 1.5, 4.2, 'DB', { bold: true }) };      // (D24) con 5 las letras tocaban el aro a 1/8"
 
   S.disconnect = { name: 'Disconnect', short: 'Disconnect', cat: 'electrical', layer: 'electrical', w: 16, h: 22,
-    svg: R(-7, -7, 14, 14) + T(0, 2.6, 5.5, 'DS', { bold: true }) };
+    svg: R(-7, -7, 14, 14) + T(0, 2.4, 6.5, 'DS', { bold: true }) };
 
   S.ac_unit = { name: 'A/C Condenser', short: 'A/C', cat: 'electrical', layer: 'electrical', w: 28, h: 36.5, bx: 0, by: 4,
-    svg: R(-13, -13, 26, 26) + C(0, 0, 9.5) + L(-6.7, -6.7, 6.7, 6.7, 0.7) + L(-6.7, 6.7, 6.7, -6.7, 0.7) + T(0, 20.5, 5.5, 'A/C', { bold: true }) };
+    svg: R(-13, -13, 26, 26) + C(0, 0, 9.5) + L(-6.7, -6.7, 6.7, 6.7, 0.7) + L(-6.7, 6.7, 6.7, -6.7, 0.7) + T(0, 20.6, 6, 'A/C', { bold: true }) };
 
   /* ============================ RISER / ONE-LINE ============================ */
   // Equipos para diagramas unifilares E-1 (estilo cajas de permiso, NTS)
@@ -312,8 +321,11 @@
        Socket 200A ringless UAT417-XGF ....... 15" x 12"
        Meter combo MC0816 (8/16) ............. 24½" x 16½"
        Meter combo MC4040 SECW (40/40) ....... 32¼" x 21" */
-  function meterCan(alto, ancho, rotulo) {
+  // (D24) `sub`: segundo renglón, más chico. «METER 320A» en uno solo cruzaba la caja
+  function meterCan(alto, ancho, rotulo, sub) {
     var r = Math.min(ancho, alto) * 0.30;
+    if (sub) return R(-ancho / 2, -alto / 2, ancho, alto) + C(0, -3, 4.8) + C(0, -3, 3.6) + T(0, -1.9, 2.8, 'kWh') +
+      T(0, 6, 3.2, rotulo, { bold: true }) + T(0, 9.2, 2.6, sub);
     return R(-ancho / 2, -alto / 2, ancho, alto) +
       C(0, -alto * 0.12, r) + C(0, -alto * 0.12, r * 0.74) +
       T(0, -alto * 0.12 + r * 0.28, r * 0.62, 'kWh') +
@@ -323,10 +335,10 @@
     cat: 'riser', layer: 'electrical', w: 18, h: 24, svg: meterCan(15, 12, 'METER') };
 
   S.riser_meter_320 = { name: 'Meter Can 320A/400A (21"×15", oficio)', short: 'Meter 320A',
-    cat: 'riser', layer: 'electrical', w: 26, h: 23, svg: meterCan(21, 15, 'METER 320A') };
+    cat: 'riser', layer: 'electrical', w: 21, h: 27, svg: meterCan(21, 15, 'METER', '320A') };
 
   // combo = socket arriba + load center abajo, con su main
-  function meterCombo(alto, ancho, rotulo) {
+  function meterCombo(alto, ancho, rotulo, sub) {
     var yDiv = -alto * 0.14;
     var r = ancho * 0.20;
     return R(-ancho / 2, -alto / 2, ancho, alto) +
@@ -337,13 +349,14 @@
       L(-ancho * 0.10, yDiv + alto * 0.18, ancho * 0.13, yDiv + alto * 0.12, 0.7) +
       C(-ancho * 0.10, yDiv + alto * 0.18, ancho * 0.045, ' fill="#14161a"') +
       C(ancho * 0.13, yDiv + alto * 0.12, ancho * 0.045, ' fill="#14161a"') +
-      T(0, alto / 2 - alto * 0.07, Math.min(ancho * 0.20, 4.6), rotulo, { bold: true });
+      (sub ? T(0, alto / 2 - 5, 3.6, rotulo, { bold: true }) + T(0, alto / 2 - 1.8, 2.6, sub)
+        : T(0, alto / 2 - alto * 0.07, Math.min(ancho * 0.20, 4.6), rotulo, { bold: true }));
   }
   S.riser_meter_main = { name: 'Meter Combo 200A 8/16 — Siemens MC0816 (24½"×16½")', short: 'Meter Combo',
     cat: 'riser', layer: 'electrical', w: 22, h: 34, svg: meterCombo(24.5, 16.5, 'MAIN') };
 
   S.riser_meter_main40 = { name: 'Meter Combo 200A 40/40 — Siemens MC4040 SECW (32¼"×21")', short: 'Meter Combo 40',
-    cat: 'riser', layer: 'electrical', w: 27, h: 42, svg: meterCombo(32.25, 21, 'MAIN 40/40') };
+    cat: 'riser', layer: 'electrical', w: 27, h: 42, svg: meterCombo(32.25, 21, 'MAIN', '40/40') };
 
   S.riser_ct = { name: 'CT Cabinet 36"×36" (oficio)', short: 'CT Cabinet',
     cat: 'riser', layer: 'electrical', w: 42, h: 48,
@@ -548,8 +561,7 @@
 
   S.riser_ev = { name: 'EV Charger (14"×8", oficio)', short: 'EV',
     cat: 'riser', layer: 'electrical', w: 14, h: 24,
-    svg: R(-4, -7, 8, 14) +
-      '<path d="M-1.6,-3 L0.8,-3 L-0.5,1.5 L2.6,-2 L0.4,-2 L2,-5.5" fill="none" stroke-width="0.5"/>' +
+    svg: R(-4, -7, 8, 14) + rayoEV(0, 0, 0.95) +
       T(0, 11, 3.6, 'EV', { bold: true }) };
 
   S.riser_pool = { name: 'Pool Panel / Time Clock (20"×12", oficio)', short: 'Pool Panel',
@@ -617,6 +629,8 @@
      Todo va en pulgadas reales, como el resto de la app. Los de anotacion
      (norte, escala, bench mark) van grandes a proposito: en un site plan a
      1"=20' un simbolo de 12" no se ve. Todos se estiran por las esquinas. */
+
+  // (D24) OJO: el dibujo, la caja y las palabras de muchos de estos se ponen más abajo, en el bloque «D24 · LA CASA…»: se cambian allí
 
   // ---- ANOTACION OBLIGATORIA ----
 
@@ -837,6 +851,7 @@
     svg: R(-14, -9, 28, 14, 1) + L(-6, 5, -6, 11, 0.8) + L(6, 5, 6, 11, 0.8) };
 
   /* ============================ PLOMERÍA / EQUIPOS ============================ */
+  // (D24) OJO: el dibujo, la caja y las palabras de muchos de estos se ponen más abajo, en el bloque «D24 · LA CASA…»: se cambian allí
 
   S.toilet = { name: 'Toilet', cat: 'plumbing', layer: 'furniture', w: 22, h: 30,
     svg: R(-10, -14.5, 20, 7.5, 1.5) + '<ellipse cx="0" cy="2.5" rx="8" ry="9.5"/>' };
@@ -954,6 +969,7 @@
 
   /* ============================ ALZADO / GABINETES ============================ */
   // Vista frontal (elevación) para paredes de cocina, según estilo de shop drawings
+  // (D24) OJO: el dibujo, la caja y las palabras de muchos de estos se ponen más abajo, en el bloque «D24 · LA CASA…»: se cambian allí
 
   S.elev_base_door = { name: 'Base Cabinet 24" (door)', short: 'Base Door', cat: 'elev', layer: 'furniture', w: 24, h: 35,
     svg: R(-12, -17.25, 24, 34.5) + L(-12, 13.25, 12, 13.25) + R(-10.5, -15.75, 21, 27.5) + C(8.5, 0, 0.7, ' fill="#14161a"') };
@@ -1033,6 +1049,7 @@
     svg: '<line x1="-12" y1="0" x2="12" y2="0" stroke-dasharray="2.5 1.8" stroke-width="1.2"/>' + C(-12, 0, 0.8) + C(12, 0, 0.8) };
 
   /* ============================ MOBILIARIO ============================ */
+  // (D24) OJO: el dibujo, la caja y las palabras de muchos de estos se ponen más abajo, en el bloque «D24 · LA CASA…»: se cambian allí
 
   function bed(w, h, pillows) {
     var s = R(-w / 2, -h / 2, w, h, 1.5);
@@ -1084,6 +1101,7 @@
     svg: R(-30, -9, 60, 18) + R(-24, -6.5, 48, 4, 0) };
 
   /* ============================ EXTERIOR / SITIO ============================ */
+  // (D24) OJO: el dibujo, la caja y las palabras de muchos de estos se ponen más abajo, en el bloque «D24 · LA CASA…»: se cambian allí
 
   S.tree_lg = { name: 'Tree (10 ft canopy)', short: 'Tree 10 ft', cat: 'site', layer: 'furniture', bg: 'ellipse', w: 124, h: 124,
     svg: scallop(60, 14) + C(0, 0, 2, ' fill="#14161a"') };
@@ -1826,11 +1844,13 @@
   }
   function poloSw(x) { return L(x, -16, x, -6) + L(x, 16, x, 6) + L(x, 6, x + 7, -5); }
   function poloFus(x) { return L(x, -16, x, -5) + R(x - 3, -5, 6, 10) + L(x, 16, x, 5); }
-  // UN POLO de relé de sobrecarga: la resistencia calefactora con su curva
+  // UN POLO de relé de sobrecarga. (D24) El calentador va en escalón, de 3.4 de ancho: con la curva, cada polo se montaba en el de al lado
   function poloOl(x) {
-    return L(x, -16, x, -6) + R(x - 3.5, -6, 7, 12) + L(x, 16, x, 6) +
-      PA('M' + (x + 3.5) + ',-3 q5,0 5,4 t5,4');
+    return L(x, -16, x, -6) + L(x, 16, x, 6) + PA('M' + x + ',-6 h3.4 v4 h-3.4 v4 h3.4 v4 h-3.4');
   }
+  /* (D24) UN POLO de contactor: las dos barritas –||–. Llevaba la cuchilla del disconnect y se leían igual. Las puntas siguen en y = ±16 y los
+     polos a 9: los cables de las obras guardadas pegan donde pegaban */
+  function poloCt(x) { return L(x, -16, x, -3) + L(x, 16, x, 3) + L(x - 3, -3, x + 3, -3) + L(x - 3, 3, x + 3, 3); }
   function nPolos(n, fn, paso) {
     paso = paso || 9;
     var out = '', x0 = -(n - 1) * paso / 2, i;
@@ -1841,7 +1861,12 @@
   function brkN(n) { return nPolos(n, poloBrk); }
   function swN(n) { return nPolos(n, poloSw); }
   function fusN(n) { return nPolos(n, poloFus); }
-  function olN(n) { return nPolos(n, poloOl); }
+  function olN(n) { var o = ''; for (var i = 0; i < n; i++) o += poloOl((i - (n - 1) / 2) * 9); return o; }
+  function ctN(n) { var o = ''; for (var i = 0; i < n; i++) o += poloCt((i - (n - 1) / 2) * 9); return o; }
+  // la bobina, unida a los contactos por el lado con línea discontinua: antes colgaba del polo del medio, como si fuera en serie
+  function contactor(letra, alto) {
+    return Gt(0, -13, ctN(3)) + '<path d="M-9,-13 H16 V21 H8" stroke-dasharray="2 2"/>' + C(0, 21, 8) + T(0, 21 + alto * 0.36, alto, letra, { bold: true });
+  }
   // barra de bus con sus derivaciones
   function bus(y, ancho, n, alto) {
     var out = L(-ancho / 2, y, ancho / 2, y, 1.8), i, x, paso = ancho / (n + 1);
@@ -1873,38 +1898,38 @@
     R(-28, -16, 56, 32, 1) + bus(-2, 44, 5, 10) + L(0, -16, 0, -8));
   ol('ol_loadcenter', 'Load Center (one-line)', 'Load center', 50, 34,
     R(-21, -13, 42, 26, 1) + bus(-1, 32, 4, 8) + L(0, -13, 0, -7));
-  ol('ol_neutral_bar', 'Barra de neutro', 'Barra N', 52, 26,
-    R(-20, -4, 40, 8, 1) + bus(4, 36, 5, 6) + T(-24, 3, 9, 'N', { bold: true, anchor: 'end' }));
-  ol('ol_ground_bar', 'Barra de tierra de equipos', 'Barra G (EGC)', 52, 34,
-    R(-20, -8, 40, 8, 1) + bus(0, 36, 5, 6) + gnd(0, 8, 0.9) + T(-24, -1, 9, 'G', { bold: true, anchor: 'end' }));
+  ol('ol_neutral_bar', 'Barra de neutro', 'Barra N', 62, 26,      // (D24) la caja llega hasta la letra; `nodos`, donde se pega el cable, siguen donde estaban
+    R(-20, -4, 40, 8, 1) + bus(4, 36, 5, 6) + T(-24, 3, 9, 'N', { bold: true, anchor: 'end' }), { bx: -5, nodos: [[0, -13], [26, 0], [0, 13], [-26, 0]] });
+  ol('ol_ground_bar', 'Barra de tierra de equipos', 'Barra G (EGC)', 62, 34,
+    R(-20, -8, 40, 8, 1) + bus(0, 36, 5, 6) + gnd(0, 8, 0.9) + T(-24, -1, 9, 'G', { bold: true, anchor: 'end' }), { bx: -5, nodos: [[0, -17], [26, 0], [0, 17], [-26, 0]] });
 
   /* --- control de motor --- */
   ol('ol_contactor', 'Contactor magnético 3P', 'Contactor 3P', 44, 64,
-    Gt(0, -13, swN(3)) + L(0, 3, 0, 14) + C(0, 21, 8) + T(0, 24.5, 9, 'M', { bold: true }));
+    contactor('M', 9));
   ol('ol_light_contactor', 'Contactor de alumbrado', 'Contactor LC', 44, 64,
-    Gt(0, -13, swN(3)) + L(0, 3, 0, 14) + C(0, 21, 8) + T(0, 24, 7, 'LC', { bold: true }));
+    contactor('LC', 7));
   ol('ol_overload', 'Relé de sobrecarga (OL) 3P', 'Overload OL', 44, 54,
     olN(3) + T(0, 25, 8, 'OL', { bold: true }));
   ol('ol_starter', 'Arrancador combinado (disc + contactor + OL)', 'Comb. starter', 72, 132,
     R(-32, -62, 64, 124, 2, ' stroke-dasharray="5 4"') +
-    Gt(0, -42, swN(3)) + Gt(0, -6, swN(3)) + Gt(21, -2, C(0, 0, 7) + T(0, 3.5, 8, 'M', { bold: true })) +
-    Gt(0, 28, olN(3)) + T(0, 57, 7, 'COMB. STARTER', { bold: true }));
+    Gt(0, -42, swN(3)) + Gt(0, -6, ctN(3)) + '<path d="M-9,-6 H15" stroke-dasharray="2 2"/>' + C(22, -6, 7) + T(22, -3.1, 8, 'M', { bold: true }) +
+    Gt(0, 28, olN(3)) + T(22, 30.5, 7, 'OL', { bold: true }) + T(0, 57, 7, 'COMB. STARTER', { bold: true }));
   ol('ol_motor', 'Motor (one-line) — HP y voltaje en Propiedades', 'Motor M', 34, 34,
     C(0, 0, 15) + T(0, 5.5, 15, 'M', { bold: true }));
-  ol('ol_motor_sub', 'Motor sumergible de pozo', 'Motor SUB', 36, 50,
+  ol('ol_motor_sub', 'Motor sumergible de pozo', 'Motor SUB', 36, 56,
     C(0, -6, 14) + T(0, -1, 13, 'M', { bold: true }) +
-    PA('M-14,13 q3.5,-4 7,0 t7,0 t7,0') + PA('M-14,19 q3.5,-4 7,0 t7,0 t7,0') + T(0, 24, 6, 'SUB', { bold: true }));
+    PA('M-14,13 q3.5,-4 7,0 t7,0 t7,0') + PA('M-14,19 q3.5,-4 7,0 t7,0 t7,0') + T(0, 29, 6.5, 'SUB', { bold: true }), { by: 3, nodos: [[0, -25], [18, 0], [0, 25], [-18, 0]] });
   ol('ol_vmonitor', 'Monitor de voltaje trifásico', 'Volt. monitor', 42, 42,
     R(-16, -12, 32, 24, 2) + T(0, 3.5, 10, 'VM', { bold: true }) +
     L(-8, -20, -8, -12) + L(0, -20, 0, -12) + L(8, -20, 8, -12));
-  ol('ol_cpt', 'Transformador de control (CPT)', 'CPT', 48, 44,
+  ol('ol_cpt', 'Transformador de control (CPT)', 'CPT', 48, 51,
     bobina(-5, 0, 3, 5, 1) + bobina(5, 0, 3, 5, 0) + L(-1.5, -16, -1.5, 16, 0.6) + L(1.5, -16, 1.5, 16, 0.6) +
-    T(0, 21, 8, 'CPT', { bold: true }));
+    T(0, 27, 8, 'CPT', { bold: true }), { by: 3.5, nodos: [[0, -22], [24, 0], [0, 22], [-24, 0]] });
 
   /* --- transformador y sistema derivado --- */
-  ol('ol_xfmr_1p', 'Transformador seco 1φ — kVA y voltajes en Propiedades', 'XFMR 1φ', 48, 44,
+  ol('ol_xfmr_1p', 'Transformador seco 1φ — kVA y voltajes en Propiedades', 'XFMR 1φ', 48, 51,
     bobina(-5, 0, 3, 5, 1) + bobina(5, 0, 3, 5, 0) + L(-1.5, -16, -1.5, 16, 0.6) + L(1.5, -16, 1.5, 16, 0.6) +
-    T(0, 21, 7, 'XFMR', { bold: true }));
+    T(0, 27, 8, 'XFMR', { bold: true }), { by: 3.5, nodos: [[0, -22], [24, 0], [0, 22], [-24, 0]] });
   ol('ol_mbj', 'Main Bonding Jumper (MBJ)', 'MBJ', 46, 26,
     L(-16, 3, 16, 3) + C(-16, 3, 2.4, DOT) + C(16, 3, 2.4, DOT) + T(0, -4, 8, 'MBJ', { bold: true }));
   ol('ol_sbj', 'System Bonding Jumper (SBJ)', 'SBJ', 46, 26,
@@ -1919,12 +1944,12 @@
     C(0, 0, 12) + L(0, 0, -8.5, -8.5) + C(0, 0, 1.8, DOT) +
     T(-15, -8, 6, 'H', { bold: true, anchor: 'end' }) + T(0, -15, 6, 'O', { bold: true }) +
     T(15, -8, 6, 'A', { bold: true, anchor: 'start' }) + T(0, 20, 6, 'HOA', { bold: true }));
+  // (D24) START y STOP estaban al revés: el N.O. se veía cerrado y el N.C., abierto. Los dos contactos y sus cables, donde estaban (x = ±16, y = 4)
+  function contactoPB() { return L(-16, 4, -7, 4) + L(7, 4, 16, 4) + C(-5, 4, 2) + C(5, 4, 2); }
   ol('ol_pb_start', 'Botón de arranque START (N.O.)', 'PB START', 40, 36,
-    L(-16, 4, -5, 4) + L(5, 4, 16, 4) + L(-5, 4, 5, 4) + L(0, 4, 0, -6) + L(-7, -6, 7, -6) +
-    T(0, 17, 6, 'START', { bold: true }));
+    contactoPB() + L(-7, -2, 7, -2) + L(0, -2, 0, -9) + L(-4, -9, 4, -9) + T(0, 16.4, 6.5, 'START', { bold: true }));      // abierto: la barra, arriba y sin tocar
   ol('ol_pb_stop', 'Botón de paro STOP (N.C.)', 'PB STOP', 40, 36,
-    L(-16, 4, -5, 4) + L(5, 4, 16, 4) + PA('M-5,4 L5,-2') + L(0, -2, 0, -8) + L(-7, -8, 7, -8) +
-    T(0, 17, 6, 'STOP', { bold: true }));
+    contactoPB() + L(-7, 6.7, 7, 6.7) + L(0, 6.7, 0, -7) + L(-4, -7, 4, -7) + T(0, 16.4, 6.5, 'STOP', { bold: true }));      // cerrado: la barra pegada por debajo
   ol('ol_pilot', 'Luz piloto', 'Luz piloto', 28, 28,
     C(0, 0, 11) + L(-7.8, -7.8, 7.8, 7.8) + L(-7.8, 7.8, 7.8, -7.8));
   ol('ol_press_sw', 'Switch de presión', 'Press. switch', 40, 40,
@@ -1934,37 +1959,42 @@
     L(-16, -6, -5, -6) + L(5, -6, 16, -6) + L(-5, -6, 6, -13) + L(0, -6, 0, 8) +
     PA('M-9,8 q9,-9 18,0 q-9,9 -18,0') + T(0, 22, 6, 'FS', { bold: true }));
   ol('ol_vfd', 'Variable Frequency Drive (VFD)', 'VFD', 48, 42,
-    R(-18, -14, 36, 28, 1) + L(-18, 14, 18, -14) + T(-9, 8, 9, 'VFD', { bold: true }));
+    R(-18, -14, 36, 28, 1) + T(0, 3.6, 10, 'VFD', { bold: true }) +      // (D24) sin la diagonal, que tachaba las letras: = arriba (lo que entra) y ~ abajo (lo que sale)
+    '<path d="M-15,-10.8 H-8 M-15,-8.2 H-8" stroke-width="0.7"/><path d="M8,10 q1.8,-3.6 3.6,0 t3.6,0" stroke-width="0.7"/>');
 
   /* ================== ETIQUETAS Y BLOQUES DE ANOTACIÓN ==================
      Sin estos el plano no pasa revisión. El texto que cambia por obra (el
      número de tag, los amperios de falla, la fecha) NO va dibujado: se
      escribe en Propiedades → Tag / Rating / Descripción, y sale al lado. */
-  function nota(clave, nombre, corto, w, h, svg) {
+  /* (D24) `dentro`: lo que se escribe en Propiedades y se dibuja ADENTRO de la burbuja, y ya no se repite al lado. `campo`: tag o rating · x, y, alto
+     de la letra · `cabe`: el ancho que hay (si no cabe, la letra baja) · `ej`: lo que enseñan la paleta y la leyenda · `pre`: lo que va delante. */
+  function nota(clave, nombre, corto, w, h, svg, dentro) {
     S[clave] = { name: nombre, short: corto, cat: 'notas', layer: 'electrical', w: w, h: h, svg: svg };
+    if (dentro) { S[clave].dentro = dentro; S[clave].derecha = 1; }
   }
-  nota('lbl_tag', 'Burbuja de tag de equipo', 'Tag equipo', 32, 32, C(0, 0, 14) + L(-14, 0, 14, 0));
+  nota('lbl_tag', 'Burbuja de tag de equipo', 'Tag equipo', 32, 32, C(0, 0, 14) + L(-14, 0, 14, 0),
+    [{ campo: 'tag', x: 0, y: -3.2, alto: 7.5, cabe: 21, bold: 1, ej: 'P-1' }, { campo: 'rating', x: 0, y: 8.6, alto: 6.5, cabe: 21, ej: '200A' }]);
   nota('lbl_feeder', 'Tag de alimentador (F-__)', 'Tag feeder', 44, 24,
-    R(-19, -10, 38, 20, 10) + T(0, 4, 10, 'F-', { bold: true }));
+    R(-19, -10, 38, 20, 10), [{ campo: 'tag', x: 0, y: 3.6, alto: 10, cabe: 30, bold: 1, pre: 'F-', ej: '' }]);
   nota('lbl_keynote', 'Burbuja de keynote', 'Keynote', 38, 28,
-    PA('M-17,0 L-9,-11 L9,-11 L17,0 L9,11 L-9,11 Z'));
+    PA('M-17,0 L-9,-11 L9,-11 L17,0 L9,11 L-9,11 Z'), [{ campo: 'tag', x: 0, y: 3.8, alto: 10.5, cabe: 25, bold: 1, ej: '1' }]);
   nota('lbl_delta', 'Delta de revisión', 'Delta rev.', 28, 26,
-    PA('M0,-12 L12,10 L-12,10 Z'));
-  nota('lbl_arcflash', 'Etiqueta ARC FLASH (NFPA 70E / 110.16)', 'Arc flash', 104, 52,
-    R(-50, -24, 100, 48, 2) + L(-50, -12, 50, -12) +
-    T(0, -16, 8, 'WARNING — ARC FLASH HAZARD', { bold: true }) +
+    PA('M0,-12 L12,10 L-12,10 Z'), [{ campo: 'tag', x: 0, y: 6.6, alto: 9, cabe: 12, bold: 1, ej: '1' }]);
+  nota('lbl_arcflash', 'Etiqueta ARC FLASH (NFPA 70E / 110.16)', 'Arc flash', 170, 54,      // (D24) el recuadro al ancho del texto: se salía 26" por cada lado
+    R(-83, -25, 166, 50, 2) + L(-83, -12, 83, -12) +
+    T(0, -15.6, 8, 'WARNING — ARC FLASH HAZARD', { bold: true }) +
     T(0, -3, 6.5, 'APPROPRIATE PPE REQUIRED') +
     T(0, 6, 6.5, 'DO NOT OPERATE CONTROLS OR OPEN COVERS') +
     T(0, 15, 6.5, 'WITHOUT PROPER PROTECTIVE EQUIPMENT'));
-  nota('lbl_fault', 'Etiqueta AVAILABLE FAULT CURRENT (NEC 110.24)', 'Fault current', 104, 42,
-    R(-50, -19, 100, 38, 2) + L(-50, -7, 50, -7) +
-    T(0, -11, 8, 'AVAILABLE FAULT CURRENT', { bold: true }) +
-    T(-46, 2, 6.5, 'SHORT-CIRCUIT CURRENT: ______ A', { anchor: 'start' }) +
-    T(-46, 12, 6.5, 'DATE OF CALCULATION: __________', { anchor: 'start' }));
-  nota('lbl_two_volt', 'Etiqueta CAUTION — TWO VOLTAGES', 'Dos voltajes', 104, 36,
-    R(-50, -16, 100, 32, 2) + L(-50, -4, 50, -4) +
-    T(0, -8, 8, 'CAUTION — TWO VOLTAGES', { bold: true }) +
-    T(0, 8, 6.5, 'DISCONNECT BOTH SOURCES BEFORE SERVICING'));
+  nota('lbl_fault', 'Etiqueta AVAILABLE FAULT CURRENT (NEC 110.24)', 'Fault current', 146, 41,
+    R(-71, -18.5, 142, 37, 2) + L(-71, -5.5, 71, -5.5) +
+    T(0, -9.1, 8, 'AVAILABLE FAULT CURRENT', { bold: true }) +
+    T(-65, 4.4, 6.5, 'SHORT-CIRCUIT CURRENT: ______ A', { anchor: 'start' }) +
+    T(-65, 13.6, 6.5, 'DATE OF CALCULATION: __________', { anchor: 'start' }));
+  nota('lbl_two_volt', 'Etiqueta CAUTION — TWO VOLTAGES', 'Dos voltajes', 176, 32,
+    R(-86, -14, 172, 28, 2) + L(-86, -1, 86, -1) +
+    T(0, -4.6, 8, 'CAUTION — TWO VOLTAGES', { bold: true }) +
+    T(0, 9.2, 6.5, 'DISCONNECT BOTH SOURCES BEFORE SERVICING'));
 
   window.SYMBOLS = S;
 
@@ -1979,6 +2009,7 @@
    * hornilla eléctrica es un círculo liso (la resistencia); la de gas lleva
    * su parrilla en cruz, que es como se marca en el plano de mecánica.
    * =================================================================== */
+  // (D24) OJO: el dibujo, la caja y las palabras de muchos de estos se ponen más abajo, en el bloque «D24 · LA CASA…»: se cambian allí
   function gasBurner(cx, cy, r) {
     var out = C(cx, cy, r) + C(cx, cy, r * 0.40);
     for (var i = 0; i < 4; i++) {
@@ -2077,6 +2108,427 @@
     cat: 'outdoor', layer: 'furniture', bg: 'none', w: 50, h: 15, bx: 0, by: -3.5,
     svg: R(-24, -3, 48, 6) + T(0, -5, 5, 'TV') };
 
+  /* ============ D24 · LA CASA, LOS ALZADOS, EL PATIO Y EL SITE PLAN (26/12/2026) ============
+     Lo aprobado de la propuesta del 26/12 (docs/propuesta-2026-12-26/simbolos.json): los que faltaban en Plumbing, Furniture (Casa), Elevation,
+     Landscape y Site Plan, y los que se veían mal, vueltos a dibujar. Las reglas, las mismas de los muebles (D13):
+       · pulgadas de verdad, la espalda (lo que va a la pared) hacia −y, y la caja (w, h, bx, by) al ras de lo que se dibuja;
+       · el que se vuelve a dibujar y MIDE IGUAL se queda con su clave, y en las obras guardadas no se mueve; si mide distinto es otra clave, y la vieja
+         lleva `viejo: 1` (sale de la paleta y del buscador; se sigue dibujando y contando). Ninguna clave se borra;
+       · el nombre de uno que va al estimador no se toca: es su llave. De los de aquí, solo van los dos postes de luz, con el nombre de siempre;
+       · lo que tiene mano (sofá con chaise, escalera en U, parqueo accesible) son dos claves: el espejo de la app no voltea el dibujo;
+       · lo que va en alto (campana, pérgola, TV de pared) y las matas no tapan nada: bg 'none';
+       · las matas salen de números fijos (una semilla): siempre iguales, y en cinco trazos o menos cada una, para que un lote con 60 se mueva suave.
+     `tambien`: otra pestaña donde también sale. `equipo`: a donde llega una corrida (como la nevera o la estufa de siempre). Las dos las lee la app. */
+  (function () {
+    var CAPA = { elev: 0.55, furniture: 0.75, plumbing: 0.75, site: 0.7, siteplan: 0.6, outdoor: 0.7 };
+    var RAYA = ' stroke-dasharray="4 3"', RAYITA = ' stroke-dasharray="2.5 2"', LLENO = ' fill="#14161a"', PUNTO = ' fill="#14161a" stroke="none"';
+    function nu(v) { return String(Math.round(v * 100) / 100); }
+    function gg(g) { return g ? ' stroke-width="' + g + '"' : ''; }
+    function li(x1, y1, x2, y2, g, e) { return '<line x1="' + nu(x1) + '" y1="' + nu(y1) + '" x2="' + nu(x2) + '" y2="' + nu(y2) + '"' + gg(g) + (e || '') + '/>'; }
+    function ci(x, y, r, g, e) { return '<circle cx="' + nu(x) + '" cy="' + nu(y) + '" r="' + nu(r) + '"' + gg(g) + (e || '') + '/>'; }
+    function el(x, y, a, b, g) { return '<ellipse cx="' + nu(x) + '" cy="' + nu(y) + '" rx="' + nu(a) + '" ry="' + nu(b) + '"' + gg(g) + '/>'; }
+    function re(x, y, w, h, r, g, e) { return '<rect x="' + nu(x) + '" y="' + nu(y) + '" width="' + nu(w) + '" height="' + nu(h) + '"' + (r ? ' rx="' + nu(r) + '"' : '') + gg(g) + (e || '') + '/>'; }
+    function tr(d, g, e) { return '<path d="' + (typeof d === 'string' ? d : une(d)) + '"' + gg(g) + (e || '') + '/>'; }
+    function le(x, y, alto, txt, negra) { return T(nu(x), nu(y), alto, txt, { bold: negra }); }
+    function gi(x, y, r, dentro) { return '<g transform="translate(' + nu(x) + ' ' + nu(y) + ')' + (r ? ' rotate(' + r + ')' : '') + '">' + dentro + '</g>'; }
+    // un trazo por piezas: ['M', x, y, 'Q', …] → «Mx yQ…»
+    function une(L) { return L.map(function (v, i) { return typeof v === 'string' ? v : (i && typeof L[i - 1] !== 'string' ? ' ' : '') + nu(v); }).join(''); }
+    function veces(n, f) { var s = ''; for (var i = 0; i < n; i++) s += f(i); return s; }
+    function junta(L, f) { return L.map(f).join(''); }
+
+    /* `nuevo(clave, nombre, corto, pestaña, w, h, busca, dibujo, lo demás)` pone uno nuevo. `otra(clave, { … })` cambia lo que se diga de uno de siempre, en su
+       sitio y con su nombre (null lo quita). `mide(clave, w, h, bx, by)`: su caja, al ras; `era` guarda la de antes, que es de donde sale lo que lleva escrito
+       al lado (Tag, circuito, nota): así no se corre en las obras guardadas. */
+    function nuevo(k, nombre, corto, cat, w, h, busca, svg, mas) {
+      S[k] = Object.assign({ name: nombre, short: corto, cat: cat, layer: 'furniture', w: w, h: h, busca: busca, svg: svg, lw: CAPA[cat] }, mas || {});
+      if (cat === 'furniture') S[k].sub = 'casa';
+    }
+    function otra(k, d) { Object.keys(d).forEach(function (c) { if (d[c] === null) delete S[k][c]; else S[k][c] = d[c]; }); }
+    function mide(k, w, h, bx, by) { otra(k, { cajaAntes: S[k].cajaAntes || [S[k].w, S[k].h], w: w, h: h, bx: bx || null, by: by || null }); }
+    // el fondo de un rectángulo, para los que son varias piezas
+    function hueco(x, y, w, h) { return une(['M', x, y, 'L', x + w, y, 'L', x + w, y + h, 'L', x, y + h, 'Z']); }
+
+    /* ============================ BAÑO ============================ */
+    // la taza vista de arriba: un huevo de fondo p y medio ancho a, que empieza en y
+    function huevo(y, p, a) { return une(['M', -a * 0.74, y, 'C', -a * 1.05, y + p * 0.28, -a * 1.05, y + p * 0.62, -a * 0.8, y + p * 0.81, 'C', -a * 0.58, y + p * 0.96, -a * 0.26, y + p, 0, y + p, 'C', a * 0.26, y + p, a * 0.58, y + p * 0.96, a * 0.8, y + p * 0.81, 'C', a * 1.05, y + p * 0.62, a * 1.05, y + p * 0.28, a * 0.74, y, 'Z']); }
+    // el grifo de dos llaves, contra la espalda: el caño cae adentro de la cubeta
+    function llaves(x, y) { return li(x - 3, y, x + 3, y, 0.5) + ci(x - 3, y, 0.8, 0.5) + ci(x + 3, y, 0.8, 0.5) + li(x, y, x, y + 4, 1.1); }
+    function cubeta(x, y0, f) { return re(x - 8.5, y0 + 5.6 - f, 17, 11.6 - f, 2.2, 0.5) + llaves(x, y0 + 3 - f / 2) + ci(x, y0 + 11.6 - f, 0.8, 0.5); }
+    // el mueble de baño: una cubeta o dos, y la raya del frente. `flota`: colgado, con el gabinete discontinuo más adentro
+    function mueble(w, n, h, flota) {
+      var y = -h / 2, f = flota ? 0.8 : 0; return re(-w / 2, y, w, h) + (n > 1 ? cubeta(-w / 4, y, f) + cubeta(w / 4, y, f) : cubeta(0, y, f)) + li(-w / 2, h / 2 - 1, w / 2, h / 2 - 1, 0.5) +
+        (flota ? li(1.5 - w / 2, h / 2 - 2.8, w / 2 - 1.5, h / 2 - 2.8, 0.5, RAYITA) : '');
+    }
+    var FT = 'M-9.5 -14.5H9.5V-6.5H-9.5Z';
+    nuevo('toilet_2p', 'Toilet 19×29 (two-piece)', 'Toilet 19×29', 'plumbing', 19, 29, 'inodoro sanitario poceta taza excusado bano toilet water closet wc',
+      re(-9.5, -14.5, 19, 8, 1.2) + li(-9.5, -8.2, 9.5, -8.2, 0.5) + li(-7.6, -10, -4.8, -10, 0.9) + tr(huevo(-6.5, 21, 7.25)) + tr(huevo(-2.6, 14.6, 4.8), 0.5), { fondo: FT + huevo(-6.5, 21, 7.25) });
+    var FS = 'M-8 -13.5H8V0C8 8 6 13.5 0 13.5C-6 13.5 -8 8 -8 0Z';
+    nuevo('toilet_smart', 'Smart Toilet 16×27 (bidet seat, 120V)', 'Smart Toilet', 'plumbing', 16, 27, 'inodoro inteligente electrico bidet asiento sanitario bano smart toilet bidet seat washlet',
+      tr(FS) + li(-8, -6.5, 8, -6.5, 0.5) + tr(huevo(-3.4, 14.8, 5), 0.5) + re(5.3, -11.6, 1.3, 3.4, 0.5, 0.5) + li(-3, -4.8, 3, -4.8, 1), { fondo: FS });
+    ['vanity24', 'vanity30', 'vanity36', 'vanity48'].forEach(function (k) { otra(k, { svg: mueble(S[k].w, 1, 21) }); });
+    ['vanity60', 'vanity72'].forEach(function (k) { otra(k, { svg: mueble(S[k].w, 2, 21) }); });
+    otra('lavatory', { svg: mueble(26, 1, 21) }); mide('lavatory', 26, 21); otra('lavatory2', { svg: mueble(60, 2, 21) }); mide('lavatory2', 60, 21);
+    var FLO = 'mueble de bano vanity flotante gabinete colgado lavamanos lavabo floating wall hung vanity ';
+    nuevo('vanity_flot36', 'Floating Vanity 36×20', 'Float Vanity 36"', 'plumbing', 36, 20, FLO, mueble(36, 1, 20, 1));
+    nuevo('vanity_flot48', 'Floating Vanity 48×20', 'Float Vanity 48"', 'plumbing', 48, 20, FLO, mueble(48, 1, 20, 1));
+    nuevo('vanity_flot60', 'Floating Double Vanity 60×20', 'Float Vanity 60"', 'plumbing', 60, 20, FLO + 'doble double', mueble(60, 2, 20, 1));
+    nuevo('vanity_flot72', 'Floating Double Vanity 72×20', 'Float Vanity 72"', 'plumbing', 72, 20, FLO + 'doble double', mueble(72, 2, 20, 1));
+    var FP = 'M-10 -8.5H10V-0.5C10 5.4 5.4 8.5 0 8.5C-5.4 8.5 -10 5.4 -10 -0.5Z';
+    otra('sink_pedestal', { svg: tr(FP) + el(0, 1.3, 7.2, 5, 0.5) + llaves(0, -6.2) + ci(0, 1.6, 0.8, 0.5), fondo: FP }); mide('sink_pedestal', 20, 17);
+
+    // las tinas: un solo desagüe
+    otra('tub', { svg: re(-30, -15, 60, 30, 2) + tr('M-26.5 -8.5Q-26.5 -11.5 -23.5 -11.5H14C22 -11.5 26.5 -7 26.5 0C26.5 7 22 11.5 14 11.5H-23.5Q-26.5 11.5 -26.5 8.5Z', 0.5) + ci(-21.5, 0, 1.4, 0.5) + li(-30, 0, -24.6, 0, 1.1) + li(-28.2, -2.6, -28.2, 2.6, 0.5) }); mide('tub', 60, 30);
+    function ovalada(a, b) { return el(0, 0, a, b) + el(0, 0, a - 2.4, b - 2.4, 0.5) + el(0, 0, a - 8, b - 5.6, 0.4) + ci(0, 0, 1.4, 0.5); }
+    otra('tub_oval', { svg: ovalada(33, 18) }); mide('tub_oval', 66, 36); otra('tub_oval60', { svg: ovalada(30, 16) }); mide('tub_oval60', 60, 32);
+
+    // las duchas: la charola con sus cuatro caídas al desagüe, la regadera en la pared de la izquierda
+    function caidas(x0, y0, x1, y1, cx, cy) { var q = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]; return junta(q, function (p) { var d = Math.hypot(p[0] - cx, p[1] - cy), k = 3.2 / d; return li(p[0], p[1], cx + (p[0] - cx) * k, cy + (p[1] - cy) * k, 0.4); }) + ci(cx, cy, 2, 0.5) + ci(cx, cy, 0.6, 0.5); }
+    function regadera(x, y) { return li(x, y, x + 5, y, 0.5) + ci(x + 8, y, 3, 0.5) + ci(x + 8, y, 0.6, 0.5); }
+    otra('shower', { svg: re(-18, -18, 36, 36) + caidas(-18, -18, 18, 15, 0, -1.5) + li(-18, 15, 18, 15, 0.5) + li(-16.6, 16.5, 16.6, 16.5, 1.1) + regadera(-18, -1.5) }); mide('shower', 36, 36);
+    var DU = 'ducha regadera de vidrio abierta bano shower glass panel walk in ';
+    [[48, 36, 26], [60, 32, 34], [60, 36, 34], [72, 36, 42]].forEach(function (q) {      // el muro bajo de 3 1/2" al frente, con el vidrio fijo sobre él y la entrada libre a la derecha
+      var w = q[0], h = q[1], a = w / 2, b = h / 2; nuevo('shower_' + w + h, 'Shower ' + w + '×' + h + ' (glass panel, open entry)', 'Shower ' + w + '×' + h, 'plumbing', w, h, DU + w + 'x' + h,
+        re(-a, -b, w, h) + li(-a, b - 3.5, a, b - 3.5, 0.5) + caidas(-a, -b, a, b - 3.5, 0, -1.75) + regadera(-a, -1.75) + re(-a, b - 2.25, q[2], 1, 0, 0.5) + li(q[2] - a, b - 3, q[2] - a, b - 0.5, 1.1));
+    });
+    nuevo('shower_curbless', 'Curbless Shower 60×36 (linear drain)', 'Curbless Shower', 'plumbing', 60, 36, 'ducha sin borde a ras de piso desague drenaje lineal bano accesible curbless linear drain wet room shower',
+      li(-30, -18, 30, -18) + li(-30, -18, -30, 18) + li(-30, 18, 29, 18, 0.5, RAYA) + re(29, -18, 1, 36, 0, 0.5) + re(-27, -16.4, 54, 2.6, 0, 0.5) + veces(17, function (i) { return li(3 * i - 24, -16.4, 3 * i - 24, -13.8, 0.35); }) + regadera(-30, 2) + li(8, 13, 8, -9, 0.5) + tr('M6 -5.5L8 -9L10 -5.5', 0.5) + le(17.5, 3.6, 4, 'SLOPE'), { bg: 'none' });
+
+    /* ============================ COCINA Y LAVANDERÍA ============================ */
+    function cano(x, y, l) { return ci(x, y, 1, 0.5) + li(x, y, x, y + l, 1.1); }
+    otra('kitchen_sink1', { svg: re(-12, -10.5, 24, 21, 1.5) + re(-10, -6.2, 20, 14.8, 2, 0.5) + ci(0, 0.4, 1.7, 0.5) + ci(0, 0.4, 0.6, 0.5) + cano(0, -8.4, 5) + ci(4.6, -8.4, 0.7, 0.5) }); mide('kitchen_sink1', 24, 21);
+    otra('kitchen_sink', { svg: re(-16.5, -11, 33, 22, 1.5) + junta([-7.25, 7.25], function (x) { return re(x - 6.75, -6.6, 13.5, 15.4, 2, 0.5) + ci(x, 0.4, 1.7, 0.5) + ci(x, 0.4, 0.6, 0.5); }) + cano(0, -8.8, 5) + ci(4.6, -8.8, 0.7, 0.5) }); mide('kitchen_sink', 33, 22);
+    // el frente de un aparato: la agarradera, separada de la puerta por sus dos patas
+    function agarra(x, y, l, p) { return li(x - l / 2, y, x + l / 2, y, 1) + li(x - l / 2 + 1, y - (p || 1), x - l / 2 + 1, y, 0.5) + li(x + l / 2 - 1, y - (p || 1), x + l / 2 - 1, y, 0.5); }
+    function perillas(L, y) { return junta(L, function (x) { return ci(x, y, 0.9, 0.5); }); }
+    function hornilla(x, y, r) { return ci(x, y, r, 0.5) + ci(x, y, r * 0.62, 0.4) + ci(x, y, r * 0.24, 0.4); }
+    otra('range', { svg: re(-15, -13, 30, 24) + li(-15, -11, 15, -11, 0.5) + hornilla(-7.4, -6, 3.6) + hornilla(7.4, -6, 4.2) + hornilla(-7.4, 2.9, 4.2) + hornilla(7.4, 2.9, 3.6) + li(-15, 7.9, 15, 7.9, 0.5) + perillas([-11, -6.5, 6.5, 11], 9.5) + agarra(0, 13, 24, 2) }); mide('range', 30, 26);
+    // la zona de inducción es un círculo con su cruz: no hay resistencia ni llama
+    function zona(x, y, r) { return ci(x, y, r, 0.5) + li(x - 1.2, y, x + 1.2, y, 0.4) + li(x, y - 1.2, x, y + 1.2, 0.4); }
+    var IND = 'cocina de induccion estufa tope electrica vidrio induction cooktop electric ';
+    nuevo('cooktop_ind30', 'Induction Cooktop 30×21', 'Induction 30"', 'plumbing', 30, 21, IND + '30', re(-15, -10.5, 30, 21, 1.2) + zona(-7.4, -5.6, 3.2) + zona(7.4, -5, 4) + zona(-7.4, 2.8, 4.2) + zona(7.4, 3.6, 3.2) + re(-4.5, 8.2, 9, 1.2, 0.6, 0.4), { equipo: 1 });
+    nuevo('cooktop_ind36', 'Induction Cooktop 36×21', 'Induction 36"', 'plumbing', 36, 21, IND + '36', re(-18, -10.5, 36, 21, 1.2) + zona(-11.6, -4.8, 3.6) + zona(11.6, -4.8, 3.6) + zona(-11.6, 3.8, 3.6) + zona(11.6, 3.8, 3.6) + zona(0, -0.8, 5.4) + re(-5, 8.2, 10, 1.2, 0.6, 0.4), { equipo: 1 });
+    var NEV = 'nevera refrigerador cocina refrigerator fridge ', FN = hueco(-18, -18, 36, 31) + hueco(-18, 13.6, 36, 3);
+    nuevo('fridge_fd', 'French Door Refrigerator 36×36', 'Fridge French Dr', 'plumbing', 36, 36, NEV + 'puertas francesas french door',
+      re(-18, -18, 36, 31) + re(-18, 13.6, 17.7, 3, 0.6) + re(0.3, 13.6, 17.7, 3, 0.6) + li(-2.4, 16.6, -2.4, 18, 0.5) + li(2.4, 16.6, 2.4, 18, 0.5) + li(-6, 18, -1.4, 18, 1) + li(1.4, 18, 6, 18, 1) + le(0, 0.1, 7, 'REF'), { fondo: FN, equipo: 1 });
+    nuevo('fridge_panel', 'Panel-Ready Refrigerator 36×25', 'Fridge Panel 36×25', 'plumbing', 36, 25, NEV + 'panelada empotrada integrada panel ready built in',
+      re(-18, -12.5, 36, 24) + re(-18, 11.7, 17.8, 0.8, 0, 0.5) + re(0.2, 11.7, 17.8, 0.8, 0, 0.5) + le(0, 1.9, 7, 'REF'), { equipo: 1 });
+    mide('fridge', 36, 33); mide('toilet', 20, 26.5, 0, -1.25);
+    otra('dishwasher', { svg: re(-12, -12, 24, 22) + re(-12, 10, 24, 1, 0, 0.5) + agarra(0, 12, 16) + le(0, 1.5, 7, 'DW') }); mide('dishwasher', 24, 24);
+    function deParedDe(k, nombre, corto, busca, txt) { nuevo(k, nombre, corto, 'plumbing', 33, 25, 'horno de pared empotrado gabinete cocina wall oven cabinet ' + busca, re(-16.5, -12.5, 33, 24) + re(-15, -11, 30, 21, 0, 0.5) + re(-15, 11.5, 30, 0.6, 0, 0.4) + li(-11, 12.5, 11, 12.5, 1) + txt, { equipo: 1 }); }
+    deParedDe('oven_dbl', 'Double Wall Oven 33×25', 'Wall Oven Double', 'doble double', le(0, -1.4, 5, 'DBL') + le(0, 4.6, 5, 'OVEN')); deParedDe('oven_sgl', 'Wall Oven 33×25', 'Wall Oven', 'sencillo single', le(0, 1.6, 5, 'OVEN'));
+    // la banqueta: suelta, con el respaldo a la espalda (−y), como toda silla. De las de la isla, que la miran, solo lo que sale del mostrador (11 de 14)
+    function banca(x, y) { return tr(une(['M', x - 8, y, 'V', y + 7, 'Q', x - 8, y + 11, x - 4, y + 11, 'H', x + 4, 'Q', x + 8, y + 11, x + 8, y + 7, 'V', y])) + tr(une(['M', x - 7.4, y + 7.6, 'Q', x, y + 10.2, x + 7.4, y + 7.6]), 0.5); }
+    nuevo('island_seat', 'Kitchen Island 96×42 with 4 Stools', 'Island + 4 Stools', 'plumbing', 96, 53, 'isla de cocina con asientos banquetas taburetes bancos kitchen island seating stools',
+      re(-48, -26.5, 96, 42) + re(-46.5, -25, 93, 25, 0, 0.5, RAYITA) + junta([-36, -12, 12, 36], function (x) { return banca(x, 15.5); }), { fondo: hueco(-48, -26.5, 96, 42) + junta([-36, -12, 12, 36], function (x) { return hueco(x - 7.4, 15.5, 14.8, 10.6); }) });
+    nuevo('stool', 'Counter Stool 16×14', 'Stool 16×14', 'plumbing', 16, 14, 'banqueta taburete banco de barra cocina isla counter bar stool', re(-8, -7, 16, 14, 4) + tr('M-7.4 -3.4Q0 -6 7.4 -3.4', 0.5));
+    nuevo('wh_hp', 'Heat Pump Water Heater Ø24', 'HP Water Heater', 'plumbing', 24, 24, 'calentador de agua bomba de calor hibrido heat pump water heater hpwh hybrid 240v',
+      ci(0, 0, 12) + ci(0, -3.8, 5.6, 0.5) + junta([0, 60, 120], function (a) { var c = 4.2 * Math.cos(a * Math.PI / 180), s = 4.2 * Math.sin(a * Math.PI / 180); return li(-c, -3.8 - s, c, -3.8 + s, 0.4); }) + le(0, 7.9, 5, 'HPWH'), { bg: 'ellipse', equipo: 1 });
+    mide('washer', 27, 27); mide('dryer', 27, 27); mide('washer_dryer_torre', 27, 30); mide('water_heater', 22, 22); mide('cabinet_base', 24, 24);
+    mide('cabinet_wall', 24, 12); otra('cabinet_wall', { bg: 'none' });      // va en alto: tapaba los quemadores de atrás de la estufa
+
+
+    /* ============================ LA CASA: CAMAS, SALA Y ESCALERAS ============================ */
+    // las almohadas centradas, y el doblez de la sábana a 19 y 27 de la cabecera
+    function camaDe(w, h, n) {
+      var y = -h / 2, a = n > 1 ? (w - 10) / 2 - 1 : Math.min(28, w - 12); return re(-w / 2, y, w, h, 1.5) + (n > 1 ? re(-1.5 - a, y + 3, a, 13, 3.5, 0.5) + re(1.5, y + 3, a, 13, 3.5, 0.5) : re(-a / 2, y + 3, a, 13, 3.5, 0.5)) +
+        li(-w / 2, y + 19, w / 2, y + 19, 0.5) + li(-w / 2, y + 27, w / 2, y + 27, 0.5);
+    }
+    [['bed_king', 76, 80, 2], ['bed_queen', 60, 80, 2], ['bed_twin', 38, 75, 1]].forEach(function (q) { otra(q[0], { svg: camaDe(q[1], q[2], q[3]) }); mide(q[0], q[1], q[2]); });
+    nuevo('bed_full', 'Full Bed 54×75', 'Full Bed 54×75', 'furniture', 54, 75, 'cama full matrimonial doble dormitorio cuarto double bed', camaDe(54, 75, 2));
+    nuevo('bed_calking', 'Cal King Bed 72×84', 'Cal King 72×84', 'furniture', 72, 84, 'cama california king dormitorio cuarto principal bed', camaDe(72, 84, 2));
+    nuevo('bed_twinxl', 'Twin XL Bed 38×80', 'Twin XL 38×80', 'furniture', 38, 80, 'cama individual larga twin xl dormitorio cuarto bed', camaDe(38, 80, 1));
+    // los de siempre: la caja al ras, y el piso se ve entre silla y silla
+    mide('sofa', 84, 36); mide('loveseat', 60, 36); mide('armchair', 34, 34); mide('dresser', 60, 18); mide('tv_console', 60, 18); mide('fireplace', 48, 24, 0, -2);
+    otra('nightstand', { svg: re(-12, -9, 24, 18) + ci(0, -1.4, 5, 0.5) + ci(0, -1.4, 1, 0.5) + li(-12, 7, 12, 7, 0.4) }); mide('nightstand', 24, 18);
+    function puesto(x, y) { return une(['M', x - 5, y - 8, 'H', x + 5, 'A', 3, 3, 0, 0, 1, x + 8, y - 5, 'V', y + 5, 'A', 3, 3, 0, 0, 1, x + 5, y + 8, 'H', x - 5, 'A', 3, 3, 0, 0, 1, x - 8, y + 5, 'V', y - 5, 'A', 3, 3, 0, 0, 1, x - 5, y - 8, 'Z']); }
+    otra('dining6', { fondo: hueco(-36, -18, 72, 36) + junta([-22, 0, 22], function (x) { return puesto(x, -30) + puesto(x, 30); }), pieza: [72, 36] }); mide('dining6', 72, 76);      // `pieza`: la mesa sin sus sillas, que es lo que mide el escaneo
+    otra('table_round', { bg: null, fondo: 'M-24 0A24 24 0 1 1 24 0A24 24 0 1 1 -24 0Z' + puesto(0, -34) + puesto(0, 34) + puesto(-34, 0) + puesto(34, 0) }); mide('table_round', 84, 84);
+    otra('desk', { fondo: hueco(-30, -15, 60, 30) + puesto(0, 26) }); mide('desk', 60, 49, 0, 9.5);
+
+    // el sofá con chaise: visto de frente, la chaise a la izquierda (s = 1) o a la derecha (−1)
+    function chaise(s) {
+      var F = une(['M', -52 * s, -42, 'H', 52 * s, 'Q', 56 * s, -42, 56 * s, -38, 'V', -8, 'Q', 56 * s, -4, 52 * s, -4, 'H', -24 * s, 'V', 38, 'Q', -24 * s, 42, -28 * s, 42, 'H', -52 * s, 'Q', -56 * s, 42, -56 * s, 38, 'V', -38, 'Q', -56 * s, -42, -52 * s, -42, 'Z']);
+      return { fondo: F, svg: tr(F) + li(-48 * s, -33.5, 48.5 * s, -33.5, 0.5) + li(-48 * s, -33.5, -48 * s, 42, 0.5) + li(48.5 * s, -33.5, 48.5 * s, -4, 0.5) + li(-24 * s, -33.5, -24 * s, -4, 0.5) + li(12.25 * s, -33.5, 12.25 * s, -4, 0.5) + tr(une(['M', -46 * s, -22, 'Q', -36 * s, -18.6, -26 * s, -22]), 0.4) };
+    }
+    var SEC = 'sofa seccional en l esquinero con chaise sala mueble sectional ', c1 = chaise(1), c2 = chaise(-1);
+    nuevo('sectional_izq', 'Sectional with Chaise 112×84 (left)', 'Sectional Left', 'furniture', 112, 84, SEC + 'izquierda left', c1.svg, { fondo: c1.fondo });
+    nuevo('sectional_der', 'Sectional with Chaise 112×84 (right)', 'Sectional Right', 'furniture', 112, 84, SEC + 'derecha right', c2.svg, { fondo: c2.fondo });
+    var FC = 'M-52 -56H52Q56 -56 56 -52V-22Q56 -18 52 -18H-18V52Q-18 56 -22 56H-52Q-56 56 -56 52V-52Q-56 -56 -52 -56Z';      // la esquina con sus dos lados iguales: girada 90 grados es la otra mano
+    nuevo('sectional_c', 'Sectional L 112×112 (5 seats)', 'Sectional 112×112', 'furniture', 112, 112, SEC + 'cinco puestos',
+      tr(FC) + tr('M-47.5 56V-47.5H56M48.5 -47.5V-18M-47.5 48.5H-18', 0.5) + li(-18, -47.5, -18, -18, 0.5) + li(-47.5, -18, -18, -18, 0.5) + li(15.25, -47.5, 15.25, -18, 0.5) + li(-47.5, 15.25, -18, 15.25, 0.5), { fondo: FC });
+    [[65, 57], [75, 66], [85, 75]].forEach(function (q) { var a = q[1] / 2; nuevo('tv_wall' + q[0], 'Wall TV ' + q[0] + '" (' + q[1] + '×3)', 'Wall TV ' + q[0] + '"', 'furniture', q[1], 3, 'television televisor pantalla tv de pared sala wall mounted ' + q[0], re(-a, -0.2, q[1], 1.7, 0.4) + re(-7, -1.5, 14, 1.3, 0, 0.5), { bg: 'none' }); });
+    if (S.of_pantalla) { S.of_pantalla.sub += ' casa'; S.of_pantalla.tambien = 'casa'; }      // la de 55 ya estaba, en Oficina: que salga también en Casa, al final (`tambien`): los que ya estaban no se corren
+    // la chimenea eléctrica: el vidrio al frente y la llama, una onda fina
+    [50, 60, 72].forEach(function (w) { var a = w / 2, n = Math.round((w - 8) / 4), p = (w - 8) / n; nuevo('fp_linear' + (w === 60 ? '' : w), 'Linear Electric Fireplace ' + w + '×7', 'Elec Fireplace ' + w + '"', 'furniture', w, 7, 'chimenea electrica lineal empotrada sala electric fireplace linear ' + w, re(-a, -3.5, w, 7) + li(2 - a, 2, a - 2, 2, 0.5) + tr(une(['M', 4 - a, -0.2]) + veces(n, function (i) { var x = 4 - a + i * p; return une(['Q', x + p / 4, -2.6, x + p / 2, -0.2, 'Q', x + p * 0.75, 1.2, x + p, -0.2]); }), 0.4), { equipo: 1 }); });
+
+    /* las escaleras: se sube desde abajo. Hasta el corte se ve el peldaño; de ahí en adelante la escalera va en alto, y es discontinua. La flecha sale del
+       primer escalón. La que baja se ve entera, y su flecha va al revés. `fondo`: tapan el piso (las losas se confundían con los peldaños) solo hasta el
+       corte; lo que va en alto queda libre, que debajo suele haber un clóset */
+    function quiebre(x0, x1, y) { var m = (x0 + x1) / 2, a = x1 > x0 ? 1 : -1; return [x0, y + 4.6, 'L', m - 3 * a, y + 1, 'L', m - 1.5 * a, y + 5, 'L', m + 1.5 * a, y - 5, 'L', m + 3 * a, y - 1, 'L', x1, y - 4.6]; }
+    function corte(x0, x1, y) { return tr(une(['M'].concat(quiebre(x0, x1, y)))); }
+    function flecha(x, y, s) { return tr(une(['M', x - 2.4, y + 5 * s, 'L', x, y, 'L', x + 2.4, y + 5 * s, 'Z']), 0.5, LLENO); }
+    function recta(n, baja) {
+      var h = n * 10, y0 = h / 2, k = baja ? n + 1 : Math.round(n * 0.55), yc = y0 - (k + 0.5) * 10, s = li(-18, y0, -18, -y0) + li(18, y0, 18, -y0);
+      s += veces(n + 1, function (i) { return li(-18, y0 - i * 10, 18, y0 - i * 10, 0.5, i > k ? RAYITA : ''); });
+      s += li(-15.5, y0, -15.5, baja ? -y0 : yc + 5.4, 0.4) + li(15.5, y0, 15.5, baja ? -y0 : yc - 2.6, 0.4);
+      return { fondo: baja ? hueco(-18, -y0, 36, h) : une(['M'].concat(quiebre(-18, 18, yc), 'L', 18, y0, 'L', -18, y0, 'Z')), svg: s + (baja ? ci(0, 5 - y0, 1.1, 0.5, LLENO) + li(0, 5 - y0, 0, y0 - 9, 0.5) + flecha(0, y0 - 4, -1) + le(7.5, 7.2 - y0, 6, 'DN') : corte(-18, 18, yc) + ci(0, y0 - 5, 1.1, 0.5, LLENO) + li(0, y0 - 5, 0, yc + 14, 0.5) + flecha(0, yc + 9, 1) + le(7.5, y0 - 2.8, 6, 'UP')) };
+    }
+    var ESC = 'escalera recta peldanos escalones stair stairs straight '; function escalera(k, nombre, corto, w, h, busca, E) { nuevo(k, nombre, corto, 'furniture', w, h, busca, E.svg, { fondo: E.fondo }); }
+    escalera('stair_str', 'Stair 36" straight, 15 treads', 'Stair 36" Up', 36, 150, ESC + 'sube up', recta(15));
+    escalera('stair_str_dn', 'Stair 36" straight, 15 treads (down)', 'Stair 36" Down', 36, 150, ESC + 'baja down dn', recta(15, 1));
+    escalera('stair_str13', 'Stair 36" straight, 13 treads', 'Stair 36" Up (13)', 36, 130, ESC + 'sube up techo de 8 pies trece', recta(13));
+    // en U: sube por la izquierda (s = 1) o por la derecha (−1), cruza el descanso y vuelve
+    function enU(s) {
+      return { fondo: une(['M'].concat(quiebre(3 * s, 39 * s, 14), 'L', 39 * s, -53, 'L', -39 * s, -53, 'L', -39 * s, 53, 'L', 3 * s, 53, 'Z')), svg: re(-39, -53, 78, 106) + li(-39, -17, 39, -17, 0.5) + re(-3, -17, 6, 70, 0, 0.5) + veces(6, function (i) { var y = 43 - i * 10; return li(-39 * s, y, -3 * s, y, 0.5) + li(39 * s, y, 3 * s, y, 0.5, y > 15 ? RAYITA : ''); }) +
+        corte(3 * s, 39 * s, 14) + ci(-21 * s, 48, 1.1, 0.5, LLENO) + tr(une(['M', -21 * s, 48, 'V', -35, 'H', 21 * s, 'V', 1]), 0.5) + flecha(21 * s, 6, -1) + le(-29.5 * s, 50.2, 6, 'UP') };
+    }
+    escalera('stair_u', 'Stair U with landing 78×106 (up left)', 'Stair U Left', 78, 106, 'escalera en u con descanso sube por la izquierda stair switchback landing left', enU(1));
+    escalera('stair_u_der', 'Stair U with landing 78×106 (up right)', 'Stair U Right', 78, 106, 'escalera en u con descanso sube por la derecha stair switchback landing right', enU(-1));
+
+    /* ============================ ALZADOS ============================
+       De frente, con el pie en el piso. Las agarraderas son una barra, y las rayas finas dicen para dónde abre: la punta, en la bisagra. */
+    function barra(x, y, l, v) { return v ? li(x, y - l / 2, x, y + l / 2, 1) : li(x - l / 2, y, x + l / 2, y, 1); }
+    function cara(x, y, w, h) { return re(x, y, w, h, 0, 0.4); }
+    function abre(x, y, w, h) { return tr(une(['M', x, y, 'L', x + w, y + h / 2, 'L', x, y + h]), 0.3, RAYITA); }      // la bisagra, en x + w
+    function cajon(w, h) { return re(-w / 2, -h / 2, w, h) + li(-w / 2, h / 2 - 4, w / 2, h / 2 - 4, 0.4); }      // el gabinete base, con su zócalo de 4
+    var ALZ = ' alzado elevacion de frente elevation front view', GBA = 'gabinete base bajo de cocina';
+    nuevo('elev_base_dd', 'Base Cabinet 24×34½ (drawer + door)', 'Base Drawer+Door', 'elev', 24, 34.5, GBA + ' gaveta y puerta drawer door base cabinet' + ALZ, cajon(24, 34.5) + cara(-11.8, -17, 23.6, 6.4) + cara(-11.8, -10.3, 23.6, 23.3) + barra(0, -13.8, 6) + barra(9.6, -6.2, 5, 1) + abre(11.8, -10.3, -23.6, 23.3));
+    nuevo('elev_drawer36', 'Drawer Base 36×34½ (3 drawers)', 'Drawer Base 36', 'elev', 36, 34.5, GBA + ' gavetas gavetero ollas drawer base cabinet' + ALZ, cajon(36, 34.5) + cara(-17.8, -17, 35.6, 6.4) + cara(-17.8, -10.3, 35.6, 11.5) + cara(-17.8, 1.5, 35.6, 11.5) + barra(0, -13.8, 10) + barra(0, -7.6, 10) + barra(0, 4.2, 10));
+    // de pared: los cuatro, de dos puertas
+    [[24, 42], [30, 42], [36, 42], [36, 18]].forEach(function (q) {
+      var w = q[0], h = q[1], a = w / 2, b = h / 2, j = h > 20 ? 5 : 4; nuevo('elev_wall' + w + h, 'Wall Cabinet ' + w + '×' + h + ' (elevation)', 'Wall Cab ' + w + '×' + h, 'elev', w, h, 'gabinete de pared aereo alacena wall cabinet' + (h > 20 ? '' : ' encima de la nevera over fridge') + ALZ,
+        re(-a, -b, w, h) + cara(0.2 - a, 0.2 - b, a - 0.4, h - 0.4) + cara(0.2, 0.2 - b, a - 0.4, h - 0.4) + barra(-1.8, b - j / 2 - 2, j, 1) + barra(1.8, b - j / 2 - 2, j, 1) + abre(-0.2, 0.2 - b, 0.4 - a, h - 0.4) + abre(0.2, 0.2 - b, a - 0.4, h - 0.4));
+    });
+    // el mueble flotante: el grifo, el tope a 33" del piso (de oficio va de 32 a 36), dos gavetas por lado, y el piso, discontinuo, 13 1/2" por debajo del cuerpo.
+    // Con esa raya puesta en el piso, las alturas de la hoja (el receptáculo, el espejo) salen de verdad
+    [[36, 1], [48, 1], [60, 2], [72, 2]].forEach(function (q) {
+      var w = q[0], a = w / 2, F = hueco(-a, -14.5, w, 19.5), x = q[1] > 1 ? [-w / 4, w / 4] : [0], m = q[1] > 1 ? [[0.2 - a, a - 0.4], [0.2, a - 0.4]] : [[0.2 - a, w - 0.4]];
+      nuevo('elev_vanity' + w, 'Floating Vanity ' + w + '×37 (elevation)', 'Float Vanity ' + w, 'elev', w, 37, 'mueble de bano vanity flotante lavamanos floating wall hung' + ALZ,
+        re(-a, -13, w, 18) + re(-a, -14.5, w, 1.5) + junta(m, function (r) { return cara(r[0], -12.8, r[1], 8.6) + cara(r[0], -3.9, r[1], 8.7) + barra(r[0] + r[1] / 2, -11, 10) + barra(r[0] + r[1] / 2, -2, 10); }) + junta(x, function (c) { return tr(une(['M', c, -14.5, 'V', -17.1, 'Q', c, -18.5, c + 1.4, -18.5, 'H', c + 4, 'V', -17.6]), 0.8); }) + li(-a, 18.5, a, 18.5, 0.4, RAYITA), { fondo: F });
+    });
+    var VID = 'M-8.4 5L-1.4 -6.4M-4.6 7.4L4.6 -7.4', ESP = 'espejo de bano mirror' + ALZ;
+    nuevo('elev_mirror', 'Mirror 30×36 (elevation)', 'Mirror 30×36', 'elev', 30, 36, ESP, re(-15, -18, 30, 36, 0.6) + tr(VID, 0.35));
+    nuevo('elev_mirror_led', 'LED Mirror 30×36 (elevation)', 'LED Mirror 30×36', 'elev', 30, 36, 'con luz led iluminado lighted ' + ESP, re(-15, -18, 30, 36, 0.6) + re(-13.6, -16.6, 27.2, 33.2, 0.4, 0.4) + tr(VID, 0.35));
+    // el mostrador de 1 1/2" (el de siempre mide 3 y es gris), la placa y el switch a su tamaño, y la tira de luz
+    nuevo('elev_counter15', 'Countertop 36×1½', 'Countertop 1½"', 'elev', 36, 1.5, 'mostrador tope meson encimera granito cuarzo countertop' + ALZ, re(-18, -0.75, 36, 1.5));
+    var PLA = re(-1.375, -2.25, 2.75, 4.5, 0.25);
+    nuevo('elev_placa', 'Receptacle 2¾×4½ (elevation)', 'Recept. 2¾×4½', 'elev', 2.75, 4.5, 'receptaculo tomacorriente enchufe placa toma outlet receptacle' + ALZ, PLA + re(-0.66, -1.32, 1.32, 2.64, 0.1, 0.15) + junta([-0.72, 0.6], function (y) { return li(-0.24, y - 0.24, -0.24, y + 0.08, 0.13) + li(0.24, y - 0.24, 0.24, y + 0.08, 0.13) + ci(0, y + 0.32, 0.08, 0.1); }), { lw: 0.22 });
+    nuevo('elev_placa_sw', 'Switch 2¾×4½ (elevation)', 'Switch 2¾×4½', 'elev', 2.75, 4.5, 'switch interruptor apagador de paleta placa decora paddle' + ALZ, PLA + re(-0.66, -1.32, 1.32, 2.64, 0.1, 0.15) + li(-0.66, -0.12, 0.66, -0.12, 0.13), { lw: 0.22 });
+    nuevo('elev_led24', 'Under-Cabinet LED Strip 24"', 'UC LED 24"', 'elev', 24, 1, 'tira de luz led bajo gabinete under cabinet' + ALZ, re(-12, -0.5, 24, 1, 0.2, 0.35) + junta([-10, -6, -2, 2, 6, 10], function (x) { return ci(x, 0.05, 0.2, 0.15, LLENO); }), { lw: 0.35 });
+    // los hornos de pared: doble y sencillo, y el microondas que va encima de la estufa
+    function puertaHorno(y) { return re(-14.4, y, 28.8, 21.6, 0, 0.4) + li(-11.5, y + 2.8, 11.5, y + 2.8, 1.2) + re(-10, y + 6.2, 20, 11.4, 0.6, 0.4); }
+    function mandos(y) { return li(-15, y + 5, 15, y + 5, 0.4) + re(-4, y + 1.4, 8, 2.2, 0, 0.35) + ci(-9, y + 2.5, 0.9, 0.35) + ci(9, y + 2.5, 0.9, 0.35); }
+    var HOR = 'horno de pared empotrado wall oven';
+    nuevo('elev_oven2', 'Double Wall Oven 30×51 (elevation)', 'Double Oven 30×51', 'elev', 30, 51, HOR + ' doble double' + ALZ, re(-15, -25.5, 30, 51, 0.4) + mandos(-25.5) + puertaHorno(-19.9) + puertaHorno(2.6));
+    nuevo('elev_oven1', 'Wall Oven 30×29 (elevation)', 'Wall Oven 30×29', 'elev', 30, 29, HOR + ' sencillo single' + ALZ, re(-15, -14.5, 30, 29, 0.4) + mandos(-14.5) + puertaHorno(-8.3));
+    nuevo('elev_micro', 'Over-the-Range Microwave 30×17', 'OTR Microwave 30"', 'elev', 30, 17, 'microondas sobre la estufa con campana over the range microwave otr' + ALZ, re(-15, -8.5, 30, 17, 0.6) + re(-14, -7.4, 20.6, 13.4, 0.5, 0.4) + re(-12, -5.4, 16.4, 9.4, 0.5, 0.35) + li(8.4, -6.4, 8.4, 5, 1.1) + re(10, -7.4, 4, 13.4, 0.4, 0.4) + re(10.7, -6.6, 2.6, 2, 0, 0.35) + veces(3, function (i) { return li(10.8, -2.4 + i * 2.4, 13.2, -2.4 + i * 2.4, 0.35); }) + li(-14, 7.3, 14, 7.3, 0.35));
+    // los de siempre que tenían algo mal: el zócalo del lavaplatos, la agarradera de la gaveta del freezer y las cajas con aire
+    otra('elev_dishwasher', { svg: re(-12, -17.25, 24, 34.5) + li(-12, -12.6, 12, -12.6, 0.4) + li(-12, 13.25, 12, 13.25, 0.4) + li(-9, -10.4, 9, -10.4, 1.1) + ci(-9.6, -15, 0.5, 0.35) + ci(-7.6, -15, 0.5, 0.35) + le(0, 4, 6, 'DW') }); mide('elev_dishwasher', 24, 34.5);
+    otra('elev_fridge', { svg: re(-18, -35, 36, 70, 1) + li(-18, 8, 18, 8, 0.4) + li(0, -35, 0, 8, 0.4) + li(-18, 32.6, 18, 32.6, 0.4) + barra(-2.2, -10, 24, 1) + barra(2.2, -10, 24, 1) + barra(0, 11.6, 26) });
+    mide('elev_base_door', 24, 34.5); mide('elev_base_drawers', 24, 34.5); mide('elev_sink_base', 36, 41.25, 0, -3.375);
+    otra('elev_hood', { fondo: 'M-5 -12H5V0L15 7V12H-15V7L-5 0Z' }); otra('fireplace', { fondo: hueco(-24, -14, 48, 20) + hueco(-18, 6, 36, 4) });
+
+    /* ============================ COCINA EXTERIOR ============================
+       El quemador de gas: el aro, la tapa y la parrilla en cruz, que se sale del aro. Las perillas, al frente. */
+    function llama(x, y, r) { var o = r + 1; return ci(x, y, r, 0.5) + ci(x, y, r * 0.42, 0.5) + li(x - o, y, x - r * 0.42, y, 0.5) + li(x + r * 0.42, y, x + o, y, 0.5) + li(x, y - o, x, y - r * 0.42, 0.5) + li(x, y + r * 0.42, x, y + o, 0.5); }
+    otra('range_gas', { svg: re(-15, -14, 30, 25.4) + re(-14, -12.4, 13.7, 20, 0.8, 0.4) + re(0.3, -12.4, 13.7, 20, 0.8, 0.4) + llama(-7.15, -7, 3.2) + llama(7.15, -7, 3.6) + llama(-7.15, 2.4, 3.6) + llama(7.15, 2.4, 3.2) + li(-15, 8.2, 15, 8.2, 0.5) + perillas([-12, -8.4, 8.4, 12], 9.8) + le(0, 11, 3.4, 'GAS') + agarra(0, 14, 24, 2.6) }); mide('range_gas', 30, 28);
+    otra('cooktop_gas36', { svg: re(-18, -12, 36, 24, 1.2) + re(-16.8, -10.8, 11, 18, 0.8, 0.4) + re(-5.5, -10.8, 11, 18, 0.8, 0.4) + re(5.8, -10.8, 11, 18, 0.8, 0.4) + llama(-11.3, -6.2, 2.9) + llama(11.3, -6.2, 2.9) + llama(-11.3, 2.6, 2.9) + llama(11.3, 2.6, 2.9) + llama(0, -1.8, 4.2) + perillas([-12.6, -9, 9, 12.6], 9.6) + le(0, 10.9, 3.6, 'GAS') }); mide('cooktop_gas36', 36, 24);
+    // el grill visto de arriba: la tapa atrás, las barras de atrás hacia adelante, dos divisiones que la parten en tres iguales y los mandos al frente
+    function grillDe(w, h, L) {
+      var a = w / 2, b = h / 2, x = 2.5 - a, n = 3 * Math.round((w - 5) / 6.6), p = (w - 5) / n, y1 = b - 7;
+      return re(-a, -b, w, h, 1.5) + li(-a, 4 - b, a, 4 - b, 0.5) + li(-a * 0.6, 2 - b, a * 0.6, 2 - b, 1) + re(x, 5.4 - b, w - 5, y1 - 5.4 + b, 0.4, 0.5) + veces(n - 1, function (i) { var g = (i + 1) % (n / 3) === 0; return li(x + (i + 1) * p, 5.4 - b, x + (i + 1) * p, y1, g ? 0.8 : 0.35); }) + li(-a, b - 5.4, a, b - 5.4, 0.5) + perillas(L, b - 2.7);
+    }
+    otra('grill_bbq32', { svg: grillDe(34, 26, [-11.4, -3.8, 3.8, 11.4]) }); otra('grill_bbq42', { svg: grillDe(44, 28, [-16, -8, 0, 8, 16]) });
+    otra('kamado', { svg: ci(0, 0, 12) + ci(0, 0, 9.6, 0.5) + ci(0, 0, 2.6, 0.5) + ci(0, 0, 1, 0.5) + li(-4, 10.7, 4, 10.7, 1) + tr('M-3 -9.2V-11.6M3 -9.2V-11.6', 0.6) }); mide('kamado', 24, 24);
+    otra('pizza_oven', { svg: re(-15, -14, 30, 28, 2) + ci(0, -1.4, 11.6) + ci(0, -1.4, 9, 0.5) + ci(0, -9.6, 1.8, 0.5) + tr('M-6 14V8.6M6 14V8.6M-6 11.4H6', 0.6) }); mide('pizza_oven', 30, 28);
+    // la campana va en alto: solo su orilla, discontinua, y el ducto contra la pared; así se ve el grill
+    function campana(w, h) { return re(-w / 2, -h / 2, w, h, 0, 0, RAYA) + re(-8, -h / 2, 16, 12, 0, 0.5, RAYITA); }
+    otra('hood_outdoor', { svg: campana(36, 24) }); mide('hood_outdoor', 36, 24);
+    nuevo('hood48', 'Vent Hood 48" (over the grill)', 'Hood 48"', 'outdoor', 48, 30, 'campana extractora de grill parrilla en alto vent hood 48x30', campana(48, 30), { bg: 'none' });
+    mide('wine_cooler', 24, 24); mide('ice_maker', 15, 24); mide('fridge_under', 24, 24); mide('kegerator', 24, 24); mide('bar_sink', 16, 18); mide('outdoor_tv', 48, 11.6, 0, -2.8);
+
+    /* ============================ SITE PLAN ============================ */
+    // las cajas al ras
+    mide('site_north', 48, 78, 0, -7); mide('site_north_simple', 14, 84.6, 0, -6.3); mide('site_scalebar', 492.6, 57, 2.1, 2); mide('site_bench', 18, 18); mide('site_ac', 36, 36); mide('site_well', 22, 22); mide('site_drainfield', 360, 240);
+    mide('site_wmeter', 18, 18.8, 0, -3.4); mide('site_backflow', 26, 17.3, 0, -3.65); mide('site_hydrant', 22, 22); mide('site_catchbasin', 24, 24); mide('site_cleanout', 10, 10); mide('site_lp_bur', 92, 30);
+    otra('site_scalebar', { short: "Escala 0–40'" }); otra('site_hydrant', { bg: 'none' }); otra('site_backflow', { bg: 'none' });
+    // la raya del tanque no tacha las letras; las tapas del séptico son de 24" y van sobre la línea del centro
+    otra('site_lp', { svg: re(-46, -15, 92, 30, 15) + li(-46, 0, -12, 0, 0.4) + li(12, 0, 46, 0, 0.4) + le(0, 3.2, 9, 'LP', true) }); mide('site_lp', 92, 30);
+    function tapa(x) { return ci(x, 0, 12, 0.6) + ci(x, 0, 9.6, 0.4) + li(x - 2.4, 0, x + 2.4, 0, 0.8); }
+    otra('site_septic', { svg: re(-54, -30, 108, 60, 2) + li(18, -30, 18, 30, 0.5) + tapa(-34) + tapa(36) + le(-3, -17, 9, 'SEPTIC', true) + le(-3, 23.4, 7, '1050 GAL') }); mide('site_septic', 108, 60);
+    // el rayo de los cargadores: lleno y cerrado
+    otra('site_evped', { svg: re(-6, -9, 12, 18, 1.5) + tr('M1.6 -6.2L-3.7 1.2H0.2L-1.6 6.2L3.7 -1.2H-0.2Z', 0, PUNTO) }); mide('site_evped', 12, 18);
+    otra('site_gate', { svg: re(-7, -8, 14, 16, 1.5) + le(0, 2.9, 8, 'M', true) + li(8.5, 0, 13.6, 0, 0.6) + tr('M12 -2.4L15 0L12 2.4Z', 0.5, LLENO) }); mide('site_gate', 22, 16, 4);
+    // vistos de arriba: el buzón en su columna, con la puertita al frente, la bandera y sus letras (sin ellas parecía una puerta con su manija); el rótulo, con su base
+    otra('site_mailbox', { bg: null, fondo: hueco(-8, -8, 16, 17), svg: re(-8, -8, 16, 17, 1) + re(-4.5, -6.4, 9, 15.4, 0, 0.5) + li(-4.5, 6.4, 4.5, 6.4, 0.5) + li(4.5, 1.6, 6.8, 1.6, 0.9) + li(6.8, 1.6, 6.8, -2.6, 0.9) + le(0, -10.5, 6, 'MB', true) }); mide('site_mailbox', 16, 23.8, 0, -2.9);
+    otra('site_sign', { svg: re(-14, -9, 28, 20, 1.5, 0.5, RAYITA) + re(-14, -1, 28, 4) + re(-9, -0.2, 2.4, 2.4, 0, 0.4) + re(6.6, -0.2, 2.4, 2.4, 0, 0.4) }); mide('site_sign', 28, 20, 0, 1);
+
+    /* los postes de luz, con su base de concreto de 24". Son los únicos de aquí que van al estimador: mismo nombre que los de siempre, así que caen en el
+       mismo renglón y en la misma partida */
+    function poste(dos) { return ci(0, 0, 12) + ci(0, 0, 4, 0.6) + li(-2.83, -2.83, 2.83, 2.83, 0.5) + li(-2.83, 2.83, 2.83, -2.83, 0.5) + junta(dos ? [1, -1] : [1], function (s) { return li(4 * s, 0, 17 * s, 0, 1) + re(s > 0 ? 17 : -31, -5.5, 14, 11, 1.2); }); }
+    var LUZP = 'poste de luz lampara estacionamiento parqueo parking area light pole ', PL = { layer: 'electrical', bg: 'none' };
+    nuevo('site_lightpole24', S.site_lightpole.name, 'Light Pole', 'siteplan', 43, 24, LUZP + 'una cabeza base 24', poste(0), Object.assign({ bx: 9.5 }, PL));
+    nuevo('site_lightpole2_24', S.site_lightpole2.name, 'Light Pole (2)', 'siteplan', 62, 24, LUZP + 'dos cabezas base 24', poste(1), PL);
+
+    /* los carros, con el frente arriba: el cuerpo, el capó, los vidrios y los espejos. `a` = medio ancho del cuerpo, `b` = medio largo */
+    function carro(w, l, tipo) {
+      var a = w / 2, b = l / 2, pick = tipo === 'pickup', suv = tipo === 'suv', pb = -b + l * (pick ? 0.25 : suv ? 0.27 : 0.3), e = a - 5.5;      // pb: donde empieza el parabrisas
+      var F = une(['M', -a * 0.5, -b + 1.2, 'Q', 0, -b - 1.2, a * 0.5, -b + 1.2, 'C', a * 0.84, -b + 2.2, a * 0.95, -b + 9, a * 0.97, -b + 24, 'L', a, -b * 0.42, 'V', b * 0.45, 'L', a * 0.98, b - 22, 'C', a * 0.97, b - 6, a * 0.88, b, a * 0.62, b, 'H', -a * 0.62, 'C', -a * 0.88, b, -a * 0.97, b - 6, -a * 0.98, b - 22, 'L', -a, b * 0.45, 'V', -b * 0.42, 'L', -a * 0.97, -b + 24, 'C', -a * 0.95, -b + 9, -a * 0.84, -b + 2.2, -a * 0.5, -b + 1.2, 'Z']);
+      var par = une(['M', -e, pb + 4, 'Q', 0, pb - 9, e, pb + 4, 'L', e - 5, pb + 22, 'Q', 0, pb + 14, 5 - e, pb + 22, 'Z']);
+      var s = tr(F) + tr(par) + tr(une(['M', -e + 1.5, -b + 12, 'Q', -e + 3, pb - 14, -e + 5, pb - 4, 'M', e - 1.5, -b + 12, 'Q', e - 3, pb - 14, e - 5, pb - 4]), 0.4);
+      s += tr(une(['M', -a * 0.93, -b + 14, 'Q', -a * 0.8, -b + 8, -a * 0.56, -b + 5.5, 'M', a * 0.93, -b + 14, 'Q', a * 0.8, -b + 8, a * 0.56, -b + 5.5]), 0.5);      // los faros
+      s += junta([-1, 1], function (q) { return tr(une(['M', a * q, pb + 9, 'L', (a + 4.5) * q, pb + 7.6, 'L', (a + 4.5) * q, pb + 13.4, 'L', a * q, pb + 15]), 0.6); });      // los espejos
+      if (pick) {
+        var cab = pb + l * 0.3, y0 = cab + 6;
+        s += tr(une(['M', 5 - e, pb + 22, 'L', 3 - e, cab - 11, 'Q', 0, cab - 14, e - 3, cab - 11, 'L', e - 5, pb + 22]), 0.5) + tr(une(['M', -e, cab - 3, 'Q', 0, cab - 7, e, cab - 3]), 0.5) + li(-a, cab + 1, a, cab + 1, 0.6) + re(5 - a, y0, w - 10, b - 7 - y0, 1.5) + veces(5, function (i) { var x = -a + 13 + i * (w - 26) / 4; return li(x, y0 + 3, x, b - 10, 0.35); }) + li(-a * 0.8, b - 3.6, a * 0.8, b - 3.6, 0.4);
+      } else {
+        var lu = suv ? b - 13 : b - l * 0.17, k = suv ? 12 : 20;
+        s += tr(une(['M', -e + 1, lu - 3, 'Q', 0, lu + 5, e - 1, lu - 3, 'L', e - 6, lu - k, 'Q', 0, lu - k + 5, 6 - e, lu - k, 'Z'])) + tr(une(['M', 5 - e, pb + 22, 'L', 6 - e, lu - k, 'M', e - 5, pb + 22, 'L', e - 6, lu - k]), 0.5);
+        s += tr(une(['M', -e, pb + 9, 'Q', -a + 2.5, (pb + lu) / 2, -e + 1, lu - 7, 'M', e, pb + 9, 'Q', a - 2.5, (pb + lu) / 2, e - 1, lu - 7]), 0.4) + li(-e, (pb + lu) / 2 + 2, 6.4 - e, (pb + lu) / 2 + 2, 0.4) + li(e, (pb + lu) / 2 + 2, e - 6.4, (pb + lu) / 2 + 2, 0.4);
+        if (suv) s += li(9 - e, pb + 30, 9 - e, lu - k - 6, 0.4) + li(e - 9, pb + 30, e - 9, lu - k - 6, 0.4); else s += tr(une(['M', -a * 0.86, b - 6, 'Q', 0, b - 2.5, a * 0.86, b - 6]), 0.4);
+      }
+      return { svg: s, fondo: F };
+    }
+    [['car_pickup', 'Pickup Truck 19 ft', 'Pickup Truck', 80, 232, 'pickup', 'camioneta troca trocka pickup truck'], ['car_suv', 'SUV 16 ft', 'SUV', 78, 190, 'suv', 'camioneta suv'], ['car_sedan', 'Sedan 16 ft', 'Sedan', 72, 190, 'sedan', 'sedan carro']].forEach(function (q) {
+      var c = carro(q[3], q[4], q[5]); nuevo(q[0], q[1], q[2], 'siteplan', q[3] + 9, q[4], 'carro auto vehiculo garaje parqueo car ' + q[6], c.svg, { fondo: c.fondo, lw: 0.7 });
+    });
+
+    /* el parqueo accesible de la Florida: 12 ft de puesto y 5 de pasillo rayado, a la derecha (s = 1) o a la izquierda (−1). La silla no se voltea, y es una
+       figura LLENA (la cabeza; la espalda, el brazo, la pierna y el pie; la rueda): con «Estilo de arquitecto» toda línea sale igual de fina, y de trazos gruesos se
+       quedaba en rayitas */
+    function accesible(s) {
+      var x = function (v) { return v * s; }, silla = ci(-1.6, -30, 5, 0, PUNTO) + tr('M-3.7 -21.9L0.5 -22.1L0.9 -15.5H11.6V-11.3H1.15L1.6 -4.1H16L22.7 12.6L27.6 10.5L29.3 14.3L20.5 18.2L13.2 0.1H-2.4Z', 0, PUNTO) + tr('M-7.95 -13.1A19.2 19.2 0 1 0 16.1 11.4L12.7 10.2A15.6 15.6 0 1 1 -6.85 -9.7Z', 0, PUNTO);
+      return tr(une(['M', x(-102), -120, 'V', 120, 'M', x(42), -120, 'V', 120, 'M', x(102), -120, 'V', 120])) + veces(9, function (i) { var y = -90 + i * 30, a = Math.min(120, y), b = Math.max(-120, y - 60); return li(x(42 + (y - a)), a, x(102 - (b - (y - 60))), b, 1); }) + re(x(-30) - 36, -116, 72, 6, 2, 0.8) + gi(x(-30) - 9, 42, 0, silla);
+    }
+    var ADA = 'parqueo estacionamiento discapacitado accesible silla de ruedas ada handicap accessible parking ', SUE = { bg: 'none', lw: 2 };
+    nuevo('ada_der', "Accessible Parking 12×20 ft + 5 ft aisle (right)", 'ADA Parking Right', 'siteplan', 204, 240, ADA + 'pasillo a la derecha right', accesible(1), SUE);
+    nuevo('ada_izq', "Accessible Parking 12×20 ft + 5 ft aisle (left)", 'ADA Parking Left', 'siteplan', 204, 240, ADA + 'pasillo a la izquierda left', accesible(-1), SUE);
+    nuevo('park_stall', 'Parking Stall 108×216', 'Parking Stall', 'siteplan', 108, 216, 'puesto de parqueo estacionamiento 9x18 parking stall space', tr('M-54 -108V108M54 -108V108') + re(-36, -104, 72, 6, 2, 0.8), SUE);
+
+    // la escala que cabe en una planta: tramos de 2, 2, 4 y 8 pies en dos bandas alternadas. La de 80 es la misma por cinco
+    function escalaDe(k, N) {
+      var P = [0, 24, 48, 96, 192], ne = [0, 1, 0, 1]; return veces(4, function (i) { var x = (P[i] - 96) * k, w = (P[i + 1] - P[i]) * k; return re(x, -10 * k, w, 3 * k, 0, 0, ne[i] ? LLENO : '') + re(x, -7 * k, w, 3 * k, 0, 0, ne[i] ? '' : LLENO); }) + junta([0, 1, 2, 3, 4], function (i) { return le((P[i] - 96) * k, 5.5 * k, 7 * k, String(N[i])); }) + le(0, 14.2 * k, 6 * k, 'SCALE IN FEET');
+    }
+    var ESG = 'escala grafica regla barra pies graphic scale bar feet ';
+    nuevo('site_scale16', 'Graphic Scale 0–16 ft', "Escala 0–16'", 'siteplan', 197.8, 24.2, ESG + '16 planta', escalaDe(1, [0, 2, 4, 8, 16]), { bg: 'none', bx: 1, by: 2.1 });
+    nuevo('site_scale80', 'Graphic Scale 0–80 ft', "Escala 0–80'", 'siteplan', 989.2, 121, ESG + '80 lote', escalaDe(5, [0, 10, 20, 40, 80]), { bg: 'none', bx: 4.9, by: 10.5, lw: 1.4 });
+
+
+    /* ============================ LANDSCAPE ============================
+       LAS MATAS. Cada una sale de su semilla (`azar` da siempre los mismos números), y su orilla se ajusta para que mida justo lo que dice. Todo lo que es
+       de una clase va en UN trazo: la orilla, las ramas, las hojas. */
+    function azar(s) { return function () { s = (s * 16807) % 2147483647; return s / 2147483647; }; }
+    // puntos de un arco de círculo, para saber cuánto ocupa (el que cae hacia afuera, con el sentido en 1)
+    function lobulo(a, b, r) { var dx = b[0] - a[0], dy = b[1] - a[1], c = Math.hypot(dx, dy) || 1e-9, h = Math.sqrt(Math.max(0, r * r - c * c / 4)), x = (a[0] + b[0]) / 2 - dy / c * h, y = (a[1] + b[1]) / 2 + dx / c * h, t = Math.atan2(a[1] - y, a[0] - x), d = Math.atan2(b[1] - y, b[0] - x) - t, o = []; if (d < 0) d += 2 * Math.PI; for (var i = 0; i <= 12; i++) o.push([x + r * Math.cos(t + d * i / 12), y + r * Math.sin(t + d * i / 12)]); return o; }
+    /* la orilla de una copa: lóbulos hacia afuera entre los puntos P, llevada a w × h justos. Va en tandas de ocho lóbulos, para que en el DXF salgan
+       redondos. `sombra`: los del lado de abajo a la derecha llevan otra raya por dentro, y la copa se ve redonda sin rellenarla */
+    function orilla(P, w, h, sombra) {
+      var b = [1e9, 1e9, -1e9, -1e9], n = P.length, R = P.map(function (p, i) { var q = P[(i + 1) % n], r = Math.hypot(q[0] - p[0], q[1] - p[1]) * 0.56; lobulo(p, q, r).forEach(function (z) { b[0] = Math.min(b[0], z[0]); b[1] = Math.min(b[1], z[1]); b[2] = Math.max(b[2], z[0]); b[3] = Math.max(b[3], z[1]); }); return r; });
+      var kx = w / (b[2] - b[0]), ky = h / (b[3] - b[1]), Q = P.map(function (p) { return [(p[0] - (b[0] + b[2]) / 2) * kx, (p[1] - (b[1] + b[3]) / 2) * ky]; }), s = '', z = '', junto = false;
+      Q.forEach(function (p, i) {
+        var q = Q[(i + 1) % n], a = Math.atan2(p[1] + q[1], p[0] + q[0]); s += (i % 8 ? '' : une(['M', p[0], p[1]])) + une(['A', R[i] * kx, R[i] * ky, 0, 0, 1, q[0], q[1]]);
+        if (!sombra || a < -0.55 || a > 2.1) { junto = false; return; }
+        var k = 1 - sombra; z += (junto ? '' : une(['M', p[0] * k, p[1] * k])) + une(['A', R[i] * kx * k, R[i] * ky * k, 0, 0, 1, q[0] * k, q[1] * k]); junto = true;
+      });
+      return [s, z];
+    }
+    function ruedo(r, n, q, hondo) { var P = []; for (var i = 0; i < n; i++) { var a = (i + (q() - 0.5) * 0.5) / n * 2 * Math.PI, d = r * (1 - hondo * q()); P.push([d * Math.cos(a), d * Math.sin(a)]); } return P; }
+    // las ramas: del tronco salen n, un poco torcidas, y cada una se abre dos veces
+    function ramas(r, n, q) {
+      var s = '', X = function (d, a) { return [d * Math.cos(a), d * Math.sin(a)]; }; for (var i = 0; i < n; i++) { var a = (i + 0.25 + q() * 0.35) / n * 2 * Math.PI, m = r * (0.44 + q() * 0.1), g = 1.75 / n + 0.03, t = 0.07 + q() * 0.06;
+        s += une(['M'].concat(X(r * 0.05, a + t * 1.4), 'L', X(m * 0.55, a + t), 'L', X(m, a), 'L', X(r * 0.68, a - g * 0.32), 'L', X(r * (0.84 + q() * 0.08), a - g * 0.42), 'M', X(m, a), 'L', X(r * 0.66, a + g * 0.4), 'L', X(r * (0.78 + q() * 0.08), a + g * 0.62), 'M', X(m * 0.55, a + t), 'L', X(r * 0.42, a + g * 0.95), 'L', X(r * (0.56 + q() * 0.06), a + g * 1.12))); } return s;
+    }
+    // las hojas sueltas: matitas de tres arquitos
+    function follaje(r0, r1, n, q, t) {
+      var s = ''; for (var i = 0; i < n; i++) { var a = (i + 0.2 + q() * 0.6) / n * 2 * Math.PI, d = r0 + (r1 - r0) * q(), x = d * Math.cos(a), y = d * Math.sin(a), b = a + Math.PI / 2, c = Math.cos(b) * t, e = Math.sin(b) * t;
+        s += une(['M', x - 1.5 * c, y - 1.5 * e]) + veces(3, function (j) { return une(['A', t * 0.58, t * 0.58, 0, 0, 1, x + (j - 0.5) * c, y + (j - 0.5) * e]); }); } return s;
+    }
+    function tronco(r) { return ci(0, 0, r, 0, PUNTO); }
+    function arbol(d, n, s, o) { var q = azar(s), r = d / 2, O = orilla(ruedo(r, n, q, 0.07), d, d, 0.05); return tr(O[0]) + tr(O[1], 0.45) + tr(ramas(r * 0.88, o.r, q), 0.45) + (o.h ? tr(follaje(r * 0.72, r * 0.8, o.h, q, o.t), 0.4) : '') + tronco(o.k); }
+    otra('tree_lg', { bg: 'none', lw: 0.9, svg: arbol(120, 15, 5, { r: 6, k: 2.6 }) }); mide('tree_lg', 120, 120);
+    otra('tree_md', { bg: 'none', lw: 0.8, svg: arbol(72, 11, 9, { r: 5, k: 1.8 }) }); mide('tree_md', 72, 72);
+    var ARB = 'arbol mata arboleda sombra jardin tree canopy ';
+    nuevo('tree_oak', 'Live Oak 30 ft canopy', 'Live Oak 30 ft', 'site', 360, 360, ARB + 'roble encino grande live oak', arbol(360, 27, 7, { r: 9, h: 11, t: 10, k: 8 }), { bg: 'none', lw: 1.1 });
+    nuevo('tree_shade20', 'Shade Tree 20 ft canopy', 'Shade Tree 20 ft', 'site', 240, 240, ARB + 'de sombra mediano shade', arbol(240, 20, 13, { r: 7, h: 8, t: 8, k: 5 }), { bg: 'none', lw: 1 });
+    otra('shrub', { bg: 'none', lw: 0.8, svg: (function () { var q = azar(3); return tr(orilla(ruedo(18, 9, q, 0.08), 36, 36)[0]) + tr('M-8 -3A4 4 0 0 1 -1 -6A4 4 0 0 1 5 -5M-3 5A4 4 0 0 1 4 3A3.5 3.5 0 0 1 9 4M-10 5A3 3 0 0 1 -6 3', 0.45); })() }); mide('shrub', 36, 36);
+    // el de ramas a la vista: trece lóbulos suaves
+    otra('tree_deciduous', { bg: 'none', lw: 0.8, svg: (function () { var q = azar(21), P = []; for (var i = 0; i < 13; i++) { var a = i / 13 * 2 * Math.PI; P.push([36 * Math.cos(a), 36 * Math.sin(a)]); } return tr(orilla(P, 72, 72)[0]) + tr(ramas(34, 8, q), 0.45) + tronco(1.8); })() }); mide('tree_deciduous', 72, 72);
+    // el pino: 36 puntas cortas y sus agujas
+    otra('tree_evergreen', { bg: 'none', lw: 0.8, svg: (function () { var s = '', z = ''; for (var i = 0; i < 72; i++) { var a = i * Math.PI / 36, r = i % 2 ? 32.4 : 38; s += une([i ? 'L' : 'M', r * Math.cos(a), r * Math.sin(a)]); } for (i = 0; i < 36; i++) { a = i * Math.PI / 18; r = [9, 24, 17][i % 3]; z += une(['M', r * Math.cos(a), r * Math.sin(a), 'L', 34.5 * Math.cos(a), 34.5 * Math.sin(a)]); } return tr(s + 'Z') + tr(z, 0.4) + tronco(2.2); })() }); mide('tree_evergreen', 76, 76);
+    /* la palma de pluma: n hojas en forma de lanza, curvadas al mismo lado, cada una con su nervio y sus foliolos. Las de los cuatro lados llegan justo a la orilla */
+    function palmera(d, n, s, ancho, pares, k) {
+      var q = azar(s), R = d / 2, H = '', N = '', F = '', G = [], l0 = [], i; for (i = 0; i < n; i++) { G.push((i / n + (q() - 0.5) * 0.02) * 2 * Math.PI); l0.push(R * (0.92 + q() * 0.06)); }
+      [0, 1, 2, 3].forEach(function (z) { var m = 0; G.forEach(function (g, j) { if (Math.cos(g - z * Math.PI / 2) > Math.cos(G[m] - z * Math.PI / 2)) m = j; }); l0[m] = R / Math.cos(G[m] - z * Math.PI / 2); });
+      G.forEach(function (t, i) {
+        var l = l0[i], c = R * 0.06, w = R * ancho, co = Math.cos(t), se = Math.sin(t), X = function (x, y) { return [x * co - y * se, x * se + y * co]; };
+        var eje = function (u) { return [l * u, c * 4 * u * (1 - u)]; };      // el nervio: un arco que sale y vuelve a su línea
+        var gordo = function (u) { return w * 4 * Math.max(0, (u - 0.08) / 0.92) * Math.max(0, 1 - u); };      // angosta en el tronco, para que no se monten
+        var A = [], B = []; [0.08, 0.26, 0.42, 0.58, 0.74, 0.88, 1].forEach(function (u) { var p = eje(u), g = gordo(u); A.push(X(p[0], p[1] - g)); B.unshift(X(p[0], p[1] + g)); });
+        H += suave(A) + suave(B, 1) + 'Z'; N += junta([0.03, 0.12, 0.24, 0.36, 0.48, 0.6, 0.72, 0.86, 1], function (u, i) { var p = eje(u); return une([i ? 'L' : 'M'].concat(X(p[0], p[1]))); });
+        for (var j = 1; j <= pares; j++) { var u = 0.14 + j / (pares + 1) * 0.8, p = eje(u), g = gordo(Math.min(1, u + 0.05)) * 0.86, v = g * 0.75; F += une(['M'].concat(X(p[0] + v, p[1] - g), 'L', X(p[0], p[1]), 'L', X(p[0] + v, p[1] + g))); }
+      }); return tr(H) + tr(N, 0.5) + (pares ? tr(F, 0.35) : '') + tronco(k);
+    }
+    // una curva que pasa por los puntos
+    function suave(P, sigue) { var s = une([sigue ? 'L' : 'M'].concat(P[0])); for (var i = 0; i + 1 < P.length; i++) { var a = P[i - 1] || P[i], b = P[i], c = P[i + 1], d = P[i + 2] || c; s += une(['C'].concat([b[0] + (c[0] - a[0]) / 6, b[1] + (c[1] - a[1]) / 6, c[0] - (d[0] - b[0]) / 6, c[1] - (d[1] - b[1]) / 6, c[0], c[1]])); } return s; }
+    nuevo('palm_royal', 'Royal / Queen Palm 20 ft', 'Royal Palm 20 ft', 'site', 240, 240, 'palma real reina coco palmera jardin royal queen palm', palmera(240, 12, 5, 0.112, 14, 4.4), { bg: 'none' });
+    otra('palm', { bg: 'none', svg: palmera(96, 10, 8, 0.135, 0, 2.4) }); mide('palm', 96, 96);
+
+    // el seto: una tira de lóbulos de 9" con sus hojitas; se pone uno tras otro
+    nuevo('hedge8', 'Hedge 96×36 (8 ft)', 'Hedge 8 ft', 'site', 96, 36, 'seto cerca viva arbusto mata lindero hedge clusia podocarpus ligustrum', (function () {
+      var q = azar(5), P = [], i, h = ''; for (i = 0; i < 10; i++) P.push([-42 + i * 9.33, -16 + q() * 1.8]); for (i = 0; i < 3; i++) P.push([46 - q() * 1.6, -9 + i * 9]); for (i = 0; i < 10; i++) P.push([42 - i * 9.33, 16 - q() * 1.8]); for (i = 0; i < 3; i++) P.push([-46 + q() * 1.6, 9 - i * 9]);
+      for (i = 0; i < 14; i++) h += une(['M', -39.5 + i * 5.85, (i % 3 - 1) * 8.4 + 2.5 * q(), 'a', 2.9, 2.9, 0, 0, 1, 5, 0]); return tr(orilla(P, 96, 36)[0]) + tr(h, 0.45);
+    })(), { bg: 'none', lw: 0.8 });
+
+    // ---- la piscina, el spa y su equipo ----
+    // las rayitas del agua: cuatro ondas cortas
+    function agua(L, l) { return tr(junta(L, function (p) { return une(['M', p[0] - l / 2, p[1]]) + veces(4, function (i) { var x = p[0] - l / 2 + i * l / 4; return une(['Q', x + l / 8, p[1] + (i % 2 ? 2.4 : -2.4), x + l / 4, p[1]]); }); }), 0.4); }
+    function fondoPis(x, y) { return re(x - 6, y - 6, 12, 12, 0, 0.5) + ci(x, y, 4, 0.4); }      // el main drain, con su tapa
+    otra('pool', { svg: re(-144, -72, 288, 144, 10) + re(-132, -60, 264, 120, 4) + tr('M-132 -36H-120V36H-132M-132 -48H-108V48H-132', 0.5) + re(-10, -72, 20, 12, 0, 0.5) + ci(0, -66, 3.6, 0.4) + fondoPis(84, 0) + agua([[-40, -28], [28, 14], [-52, 30], [66, -36]], 40) }); mide('pool', 288, 144);
+    nuevo('pool_shelf', 'Pool 14×28 ft with Sun Shelf', 'Pool + Sun Shelf', 'site', 336, 168, 'piscina alberca con repisa sun shelf tanning ledge baja escalon bubbler swimming pool',
+      re(-168, -84, 336, 168, 10) + re(-156, -72, 312, 144, 4) + li(-84, -72, -84, 72, 0.6) + tr('M-84 -36H-72V36H-84M-84 -48H-60V48H-84', 0.5) + ci(-120, 14, 3, 0.5) + ci(-120, 14, 7, 0.4) + ci(-120, 14, 11, 0.4) + le(-120, -28, 9, 'SUN') + le(-120, -17, 9, 'SHELF') + re(44, -84, 20, 12, 0, 0.5) + ci(54, -78, 3.6, 0.4) + fondoPis(104, 0) + agua([[-6, -34], [56, 24], [-14, 40], [104, -42]], 42));
+    function octavo(m) { var r = m / Math.cos(Math.PI / 8), s = ''; for (var i = 0; i < 8; i++) { var a = (i + 0.5) * Math.PI / 4; s += une([i ? 'L' : 'M', r * Math.cos(a), r * Math.sin(a)]); } return s + 'Z'; }
+    function chorros(n, r, g) { return veces(n, function (i) { var a = (i + 0.5) * 2 * Math.PI / n; return ci(r * Math.cos(a), r * Math.sin(a), g, 0.5); }); }
+    otra('spa', { bg: null, fondo: octavo(42), svg: tr(octavo(42)) + tr(octavo(35), 0.6) + tr(octavo(21), 0.5) + chorros(6, 28, 1.7) + ci(0, 0, 4, 0.5) + tr('M-10 -9Q-7.5 -11.4 -5 -9T0 -9T5 -9T10 -9M-10 10Q-7.5 7.6 -5 10T0 10T5 10T10 10', 0.4) }); mide('spa', 84, 84);
+    nuevo('hot_tub', 'Hot Tub 84×84 (portable)', 'Hot Tub 84×84', 'site', 84, 84, 'jacuzzi spa portatil tina caliente hot tub jacuzzi', re(-42, -42, 84, 84, 8) + re(-36, -38, 72, 70, 7, 0.6) + re(-24, -27, 48, 48, 6, 0.6) + tr('M-36 -15H-24M-36 9H-24M36 -15H24M36 9H24M-12 -38V-27M12 -38V-27M-12 32V21M12 32V21', 0.4) + ci(-30, -3, 1.7, 0.5) + ci(30, -3, 1.7, 0.5) + ci(0, -32.5, 1.7, 0.5) + ci(0, 26.5, 1.7, 0.5) + ci(0, -3, 4, 0.5) + re(-16, 34.8, 32, 4.4, 1, 0.5) + junta([-9, -3, 3, 9], function (x) { return ci(x, 37, 0.8, 0.4); }), { equipo: 1 });
+    // la losa del equipo: la bomba con su canasta, el filtro y la bomba de calor, con su tubo
+    nuevo('pool_equipo', 'Pool Equipment Pad 96×40', 'Pool Equipment', 'site', 96, 40, 'equipo de piscina bomba filtro calentador losa pool equipment pump filter heater pad',
+      re(-48, -20, 96, 40) + re(-45, -5, 11, 10, 2, 0.6) + ci(-39.5, 0, 3, 0.5) + re(-34, -4, 14, 8, 1.5, 0.6) + li(-30, -4, -30, 4, 0.5) + li(-26, -4, -26, 4, 0.5) + ci(-4, 0, 12, 0.7) + ci(-4, 0, 9, 0.5) + ci(-4, 0, 1.4, 0.5) + re(13, -17, 30, 34, 3, 0.7) + ci(28, 0, 12, 0.5) + ci(28, 0, 2, 0, PUNTO) + tr('M28 0V-12M28 0L38.4 6M28 0L17.6 6', 0.5) + li(-20, 0, -16, 0, 1.2) + li(8, 0, 13, 0, 1.2), { equipo: 1 });
+    // la pérgola va en alto: discontinua, menos los postes. Con la letra en la viga de arriba, sin tapar nada
+    nuevo('pergola_lamas', 'Louvered Pergola 156×120 (10×13 ft)', 'Louvered Pergola', 'site', 156, 120, 'pergola de lamas bioclimatica techo de patio motorizada louvered pergola louver roof',
+      re(-78, -60, 156, 120, 0, 0, ' stroke-dasharray="7 5"') + re(-72, -54, 144, 108, 0, 0.5, RAYA) + veces(17, function (i) { return li(-64 + i * 8, -54, -64 + i * 8, 54, 0.35, RAYA); }) + junta([[-78, -60], [72, -60], [-78, 54], [72, 54]], function (q) { return re(q[0], q[1], 6, 6, 0, 0.5, LLENO); }) + le(0, -55.3, 4.8, 'LOUVER'), { bg: 'none' });
+
+    /* ============================ LO QUE NO SE DIBUJA ============================ */
+    // los que salen de la paleta: su dibujo nuevo mide otra cosa y está en otra clave, la que dice `ahora` (a esa pasa su estrella de Favoritos)
+    var SITIO = { toilet: 'toilet_2p', fridge: 'fridge_fd', elev_counter: 'elev_counter15', elev_recep: 'elev_placa', elev_switch: 'elev_placa_sw', elev_undercab: 'elev_led24', elev_wall_oven: 'elev_oven2', site_lightpole: 'site_lightpole24', site_lightpole2: 'site_lightpole2_24' };
+    Object.keys(SITIO).forEach(function (k) { S[k].viejo = 1; S[k].ahora = SITIO[k]; });
+    // los que también se buscan en otra pestaña: el mismo símbolo y la misma clave, así que no se dibuja ni se cuenta otro
+    [['plumbing', 'range_gas cooktop_gas36 wine_cooler ice_maker fridge_under bar_sink'], ['lighting', 'site_wallpack site_bollard'], ['siteplan', 'riser_gen riser_padmount riser_ev']].forEach(function (q) { q[1].split(' ').forEach(function (k) { if (S[k]) S[k].tambien = q[0]; }); });
+    // las palabras en español (y las que faltaban en inglés) de los de siempre
+    var AL = 'alzado elevacion de frente elevation ', NEV2 = 'bajo mostrador cocina exterior ', PST = 'poste electrico utility pole ';
+    var DICE = {
+      elev_base_door: AL + 'gabinete base bajo una puerta cocina', elev_base_drawers: AL + 'gabinete base gavetas gavetero cajones cocina', elev_sink_base: AL + 'gabinete de fregadero lavaplatos sink base cocina', elev_wall_cab: AL + 'gabinete de pared aereo alacena cocina', elev_wall_cab36: AL + 'gabinete de pared aereo alacena cocina',
+      elev_tall_pantry: AL + 'despensa alacena gabinete alto pantry una puerta', elev_tall_pantry36: AL + 'despensa alacena gabinete alto pantry dos puertas', elev_oven_tower: AL + 'torre de horno gabinete alto microondas', elev_tall_utility: AL + 'gabinete alto de escobas limpieza lavanderia closet', elev_counter: AL + 'mostrador tope meson encimera',
+      elev_fridge: AL + 'nevera refrigerador puertas francesas', elev_range: AL + 'estufa cocina horno hornillas', elev_dishwasher: AL + 'lavaplatos lavavajillas dishwasher', elev_wall_oven: AL + 'horno de pared microondas', elev_hood: AL + 'campana extractora de estufa cocina', elev_recep: AL + 'receptaculo tomacorriente enchufe placa', elev_switch: AL + 'switch interruptor apagador placa', elev_undercab: AL + 'tira luz led bajo gabinete',
+      range_gas: 'estufa cocina de gas hornillas quemadores horno', cooktop_gas36: 'tope de gas estufa hornillas quemadores cocina', grill_bbq32: 'parrilla asador barbacoa bbq grill de gas empotrado cocina exterior', grill_bbq42: 'parrilla asador barbacoa bbq grill de gas empotrado cocina exterior', side_burner: 'hornilla quemador lateral de gas cocina exterior', kamado: 'parrilla kamado ahumador huevo carbon asador egg', pizza_oven: 'horno de pizza lena cocina exterior',
+      wine_cooler: 'vinera nevera cava de vinos ' + NEV2, ice_maker: 'maquina de hielo hielera ' + NEV2, fridge_under: 'nevera refrigerador ' + NEV2, kegerator: 'dispensador de cerveza barril ' + NEV2, bar_sink: 'fregadero de barra bar cocina exterior', hood_outdoor: 'campana extractora de grill parrilla en alto', outdoor_tv: 'television televisor pantalla exterior patio terraza lanai',
+      tree_lg: 'arbol mata sombra jardin', tree_md: 'arbol mata pequeno jardin small tree', shrub: 'arbusto mata planta jardin bush', palm: 'palma palmera areca jardin palm tree', tree_evergreen: 'pino cipres arbol pine tree evergreen', tree_deciduous: 'arbol ramas sin hojas deciduous tree', pool: 'piscina alberca swimming pool', spa: 'jacuzzi spa tina caliente octagonal', post8: 'columna poste porche terraza lanai post column',
+      site_north: 'norte flecha rosa de los vientos north arrow compass', site_north_simple: 'norte flecha sencilla north arrow', site_scalebar: 'escala grafica regla barra pies graphic scale bar feet 40', site_bench: 'nivel de referencia elevacion banco de nivel bench mark spot elevation',
+      site_pole: PST + 'existente fpl teco existing', site_pole_new: PST + 'nuevo new', site_pole_xfmr: PST + 'con transformador transformer', site_pole_luz: PST + 'con luz lampara de la calle alumbrado street light', site_guy: 'retenida tirante ancla cable tensor guy wire anchor', site_service_pt: 'punto de servicio acometida point of attachment service',
+      site_handhole: 'registro caja de piso subterranea handhole pull box', site_pullbox: 'registro caja redonda subterranea pull box junction', site_trench: 'zanja excavacion subterraneo trench', site_lightpole: 'poste de luz lampara estacionamiento area light', site_lightpole2: 'poste de luz dos cabezas estacionamiento area light', site_bollard: 'bolardo bollard luz de jardin camino path', site_wallpack: 'luz de pared exterior reflector foco wall pack flood light',
+      site_evped: 'cargador de carro electrico pedestal ev charger', site_ac: 'aire acondicionado condensador unidad de afuera losa ac condenser pad', site_lp: 'tanque de gas propano lp propane tank', site_lp_bur: 'tanque de gas propano enterrado subterraneo lp propane buried underground', site_well: 'pozo de agua bomba water well', site_septic: 'tanque septico fosa septica septic tank', site_drainfield: 'campo de drenaje infiltracion septico drain field leach',
+      site_wmeter: 'medidor contador de agua water meter', site_backflow: 'valvula antirretorno contraflujo agua backflow preventer rpz', site_hydrant: 'hidrante boca de incendio bomberos fire hydrant', site_catchbasin: 'desague pluvial alcantarilla rejilla sumidero catch basin storm inlet', site_cleanout: 'registro de limpieza cloaca drenaje cleanout sewer',
+      site_mailbox: 'buzon de correo mailbox', site_gate: 'motor operador de porton electrico gate operator opener', site_sign: 'rotulo letrero aviso anuncio sign monument'
+    };
+    Object.keys(DICE).forEach(function (k) { S[k].busca = DICE[k]; });
+    // y otras palabras corrientes, que no estaban en ninguno
+    [['banadera', 'tub tub_oval tub_oval60'], ['meseta', 'elev_counter15'], ['mesita', 'nightstand'], ['cajonera', 'dresser elev_drawer36 elev_base_drawers'], ['coche', 'car_pickup car_suv car_sedan'], ['farola', 'site_lightpole24 site_lightpole2_24 site_pole_luz'], ['boiler', 'wh_hp'],
+      ['heladera', 'fridge_fd fridge_panel fridge_under elev_fridge'], ['freezer congelador', 'fridge_fd'], ['litera', 'bed_twin bed_twinxl'], ['cocotero', 'palm_royal palm'], ['silla alta', 'stool'], ['placa', 'cooktop_ind30 cooktop_ind36'], ['discapacitados minusvalido', 'ada_der ada_izq'],
+      ['servicio', 'toilet_2p toilet_smart'], ['tocador', 'vanity24 vanity30 vanity36 vanity48 vanity60 vanity72 vanity_flot36 vanity_flot48 vanity_flot60 vanity_flot72'], ['plato', 'shower shower_4836 shower_6032 shower_6036 shower_7236'], ['dos puertas', 'fridge_fd'], ['termo', 'water_heater wh_hp'], ['gradas', 'stair_str stair_str_dn stair_str13 stair_u stair_u_der']].forEach(function (q) { q[1].split(' ').forEach(function (k) { S[k].busca += ' ' + q[0]; }); });
+    // el nuevo, en el mismo sitio de la paleta donde estaba el viejo
+    var TODO = Object.assign({}, S);
+    Object.keys(TODO).forEach(function (k) { delete S[k]; }); Object.keys(TODO).forEach(function (k) { if (S[k]) return; S[k] = TODO[k]; if (SITIO[k]) S[SITIO[k]] = TODO[SITIO[k]]; });
+  })();
+
 
   /* ===================================================================
    * LUTRON (Edgar, 08/30). En las casas de Florida que llevan control de
@@ -2136,7 +2588,9 @@
   swLutron('lut_pico_ped', 'Lutron Pico + pedestal (mesa)', 'Pico ped.', 'PICO-T');
   swLutron('lut_dim', 'Lutron Dimmer (Sunnata / Maestro)', 'Lutron Dim', 'LUT');
   swLutron('lut_fan', 'Lutron Fan Speed Control', 'Lutron Fan', 'FS');
-  swLutron('lut_occ', 'Lutron Radio Powr Savr (ocupación, inalámbrico)', 'Lutron OCC', 'OS');
+  // (D24) este va en el TECHO, con pilas: sin caja y sin cable. Con la S se contaba una caja que no existe
+  S.lut_occ = { name: 'Lutron Radio Powr Savr (ocupación, inalámbrico)', short: 'Lutron OCC', cat: 'lutron', layer: 'electrical', w: 15, h: 23, by: 2,
+    svg: C(0, -2, 7) + T(0, 0.4, 6.5, 'OS', { bold: true }) + T(0, 11.6, 6, 'RF', { bold: true }) };
 
   /* Estos tres NO son switches: son EQUIPO. En planta el equipo se dibuja
      como una caja con su rótulo, igual que el panel o el subpanel. */
@@ -2155,6 +2609,226 @@
     svg: R(-18, -5, 36, 4, 0.8) +
       '<path d="M-18,-1 L-18,3 M18,-1 L18,3" fill="none" stroke-width="0.7"/>' +
       T(0, 10, 5.5, 'SHADE', { bold: true }) };
+
+  /* ============ D24 · LO ELÉCTRICO QUE FALTABA (26/12/2026) ============
+     Alarma, voz y datos, cámaras, cargador de carro, mini-split, manejadora, generador portátil, piscina, luces a su tamaño y los tres del one-line.
+     Edgar pidió dibujo de plano de arquitecto. Las reglas (docs/propuesta-2026-12-26/simbolos.json):
+       · los aparatos de medida convencional, con las figuras de siempre (círculo de 5.5, cuadro de 14) y la letra de 6 a 6.5;
+       · los que tienen medida de verdad llevan `real: 1`: salen a su tamaño, y no al 50 % de «Símbolos»;
+       · la espalda, la que va a la pared, arriba (−y);
+       · el que cuenta lleva el nombre EXACTO del renglón del catálogo cuando lo hay: ese nombre no se cambia. A dónde van los demás: EST_NOMBRE y
+         CODIGO_SYM_RE, en app.js.
+     Lo que se retira de la paleta no se borra: `viejo: 1` lo esconde (y `ahora` dice cuál lo reemplaza), y las obras guardadas lo siguen dibujando y
+     contando igual. */
+  (function () {
+    var B = { bold: true }, NEG = ' fill="#14161a"', PUN = ' fill="#14161a" stroke="none"', FIN = ' stroke-width="0.5"', RAY = ' stroke-dasharray="4 3"';
+    function P(d, e) { return '<path d="' + d + '"' + (e || '') + '/>'; }
+    function n2(v) { return +v.toFixed(2); }
+    function rep(L0, fn) { return L0.map(fn).join(''); }
+    // la letra debajo del receptáculo, y la de adentro de un cuadro de 14 o de un círculo de 7
+    function deb(t, y) { return T(0, y || 17, 6.5, t, B); }
+    function cuadro(t) { return R(-7, -7, 14, 14) + T(0, 2.4, 6.5, t, B); }
+    function redondo(t, y, a) { return C(0, y, 7) + T(0, n2(y + a * 0.36), a, t, B); }
+    function de240() { return C(0, 0, 5.5) + L(-3.2, -9, -3.2, 9) + L(0, -9.5, 0, 9.5) + L(3.2, -9, 3.2, 9); }
+    // un dúplex chico, adentro de otra figura
+    function dupChico(x, r, k, l) { return C(x, 0, r) + L(x - k, -l, x - k, l) + L(x + k, -l, x + k, l); }
+    function flecha(x, y, s) { return '<polygon points="' + n2(x) + ',' + y + ' ' + n2(x - s * 3.4) + ',' + (y - 2.2) + ' ' + n2(x - s * 3.4) + ',' + (y + 2.2) + '"' + PUN + '/>'; }
+    // e(clave, nombre, corto, pestaña, ancho, alto, dibujo, palabras para buscar, lo demás)
+    function e(k, nombre, corto, cat, w, h, svg, busca, mas) {
+      S[k] = Object.assign({ name: nombre, short: corto, cat: cat, layer: 'electrical', w: w, h: h, svg: svg, busca: busca }, mas || {});
+    }
+    var EL = 'electrical', LU = 'lighting';
+
+    /* ---- tomas ---- */
+    e('recep_range', '240V RANGE OUTLET (NEMA 14-50)', 'Range R-50', EL, 16, 29, de240() + deb('R-50'), 'estufa cocina electrica horno 14-50 50a 240v 220 toma receptaculo tomacorriente enchufe', { by: 4 });
+    e('recep_dryer', '120/240V DRYER OUTLET (NEMA 14-30)', 'Dryer D-30', EL, 16, 29, de240() + deb('D-30'), 'secadora lavanderia 14-30 30a 240v 220 toma receptaculo tomacorriente enchufe', { by: 4 });
+    e('recep_ev', 'EV CHARGER OUTLET (NEMA 14-50)', 'EV Outlet 50A', EL, 20, 29, de240() + deb('EV-50'), 'cargador carro electrico 14-50 50a garaje tesla 220 toma receptaculo tomacorriente enchufe', { by: 4 });
+    e('ev_wall', 'EV Charger (hardwired)', 'EV Charger', EL, 16, 27, R(-7, -7, 14, 14, 2) + rayoEV(0, 0, 1.05) + L(0, -10, 0, -7) + deb('EV', 14.4), 'cargador carro electrico pared garaje 48a 60a fijo cableado tesla', { by: 3 });
+    e('recep_gdo', 'Garage Door Opener Receptacle (ceiling)', 'Garage Opener', EL, 17, 29, duplexBase() + deb('GDO'), 'garaje puerta motor abridor techo receptaculo toma tomacorriente enchufe opener', { by: 4 });
+    e('recep_popup', 'Pop-Up Countertop GFCI Receptacle', 'Pop-Up GFCI', EL, 19, 31, C(0, 0, 9) + dupChico(0, 5, 2.2, 7.6) + deb('POP', 19), 'isla mostrador cocina toma emergente escondida receptaculo tomacorriente enchufe', { by: 5.3 });
+    e('recep_usbc', '20A USB-C PD DUPLEX (60W)', 'USB-C 60W', EL, 21, 29, duplexBase() + deb('USB-C'), 'usbc carga rapida pd toma telefono laptop receptaculo tomacorriente enchufe', { by: 4 });
+    e('recep_hg', '20A HOSPITAL GRADE TR RECEPTACLE', 'Hospital Gr.', EL, 13, 29, duplexBase() + C(0, 0, 1.5, PUN) + deb('HG'), 'grado hospital medico consultorio clinica dentista receptaculo toma enchufe hg', { by: 4 });
+    e('recep_hg_red', '20A HOSPITAL GRADE TR RECEPTACLE RED', 'Hosp. Gr. EM', EL, 23, 29, C(0, 0, 5.5, NEG) + L(-2.4, -9, -2.4, -5) + L(2.4, -9, 2.4, -5) + L(-2.4, 9, -2.4, 5) + L(2.4, 9, 2.4, 5) + deb('HG-EM'),
+      'grado hospital rojo emergencia rama critica medico clinica receptaculo toma enchufe hg', { by: 4 });
+    e('floor_multi', 'MULTI-SERVICE FLOOR BOX (Power+Data)', 'Floor Pwr+Data', EL, 19, 19, R(-9, -9, 18, 18) + L(0, -9, 0, 9, 0.6) + dupChico(-4.5, 3, 1.3, 6) + P('M4.5,-4 L8,3.5 L1,3.5 Z', NEG),
+      'caja de piso corriente datos oficina conferencia losa enchufe');
+    e('floor_poke', '1 GANG POKE-THRU FLOOR BOX', 'Poke-Thru', EL, 19, 31, C(0, 0, 9) + dupChico(0, 5, 2.2, 7.6) + L(-9, 0, -5, 0) + L(5, 0, 9, 0) + deb('PT', 19), 'caja de piso losa pasante oficina conferencia enchufe poke thru', { by: 5.3 });
+    e('tv_box', 'Recessed TV Box (Power + Data)', 'TV Box', EL, 21, 22, R(-10, -6, 20, 12) + L(0, -6, 0, 6, 0.6) + dupChico(-5, 3, 1.3, 5) + P('M5,-3.8 L8.6,3.4 L1.4,3.4 Z', NEG) + deb('TV', 13.4), 'television televisor caja empotrada pared corriente data enchufe hdmi', { by: 4.2 });
+    e('sign_jbox', 'Sign Outlet (20A, exterior sign)', 'Sign Outlet', EL, 17, 26, redondo('J', 0, 7) + deb('SIGN', 16), 'letrero rotulo anuncio tienda local exterior 600.5 caja', { by: 5 });
+
+    /* ---- switches: la S de siempre con lo suyo encima ---- */
+    function sw(k, nombre, corto, sub, busca) { e(k, nombre, corto, EL, anchoSub(sub), 17, swSub(sub), busca + ' suiche', { by: -3 }); }
+    sw('sw_occ', 'PIR OCCUPANCY SENSOR', 'Switch OS', 'OS', 'sensor ocupacion pared interruptor apagador movimiento motion bano oficina sm');
+    e('sw_010', '0-10V DIMMER / OCCUPANCY SENSOR WALL SWITCH', 'Dimmer 0-10V', EL, 21, 17, T(0, 5, 14, 'S', { italic: true, bold: true }) + T(0.6, -6, 5.5, 'OS-010'), 'atenuador regulador dimer sensor ocupacion oficina comercial interruptor suiche 010', { by: -3 });
+    sw('sw_vac', 'VACANCY SENSOR (WALL SWITCH)', 'Switch VS', 'VS', 'sensor vacante ausencia pared interruptor apagador bano');
+    sw('sw_timer', '20A TIMER SWITCH (10 MIN)', 'Switch Timer', 'T', 'temporizador tiempo bano extractor interruptor apagador');
+    sw('sw_wifi', 'SMART WI-FI SWITCH (Single-Pole)', 'Switch Wi-Fi', 'WF', 'inteligente wifi interruptor apagador casa');
+
+    /* ---- equipo en planta, a su tamaño ---- */
+    e('ahu', 'Air Handler 21×22 (AHU)', 'Air Handler', EL, 21, 22, R(-10.5, -11, 21, 22) + R(-8.5, -9, 17, 10, 0, FIN) + L(-8.5, -9, 8.5, 1, 0.4) + L(8.5, -9, -8.5, 1, 0.4) + T(0, 8.2, 6, 'AHU', B),
+      'manejadora aire acondicionado evaporadora closet heat strip fan coil', { real: 1 });
+    e('ms_cond', 'Mini-Split Condenser 36×14', 'Mini-Split Cond.', EL, 36, 14, R(-18, -7, 36, 14, 1.5) + L(-18, 4, 18, 4, 0.5) + rep([-15, -12, -9, -6, -3, 0, 3, 6, 9, 12, 15], function (x) { return L(x, 4, x, 7, 0.4); }) + L(10, -7, 10, 4, 0.5) + T(-4, 0.6, 6, 'MS', B),
+      'minisplit condensador aire acondicionado inverter afuera ductless', { real: 1 });
+    // el cabezal va en alto y no tapa lo de abajo; no cuenta: lo pone el del aire
+    e('ms_head', 'Mini-Split Wall Unit 32×9', 'Mini-Split Wall', EL, 32, 9, P('M-16,-4.5 H16 V1.5 Q16,4.5 13,4.5 H-13 Q-16,4.5 -16,1.5 Z') + L(-14, 2.4, 14, 2.4, 0.5) + T(0, 0.6, 4.6, 'MS', B),
+      'minisplit cabezal evaporador pared aire acondicionado ductless', { layer: 'furniture', bg: 'none' });
+    function rtu(k, w, h, r, nombre, corto, busca) {
+      var a = w / 2, b = h / 2, x0 = n2(a - r - 2), bw = n2(w * 0.2), bh = n2(h * 0.28), bx = n2(5 - a), as = [0.4, 1.97, 3.54, 5.11];
+      e(k, nombre, corto, EL, w, h, R(-a, -b, w, h) + L(n2(a - 2 * r - 4), -b, n2(a - 2 * r - 4), b, 0.5) + C(x0, 0, r, FIN) + C(x0, 0, 1.8, PUN) +
+        rep(as, function (t) { return L(n2(x0 + 1.8 * Math.cos(t)), n2(1.8 * Math.sin(t)), n2(x0 + r * Math.cos(t)), n2(r * Math.sin(t)), 0.5); }) +
+        R(bx, n2(-bh - b * 0.17), bw, bh, 0, FIN) + L(bx, n2(-bh - b * 0.17), n2(bx + bw), n2(-b * 0.17), 0.4) + L(n2(bx + bw), n2(-bh - b * 0.17), bx, n2(-b * 0.17), 0.4) +
+        R(bx, n2(b * 0.17), bw, bh, 0, FIN) + L(bx, n2(b * 0.17), n2(bx + bw), n2(b * 0.17 + bh), 0.4) +
+        T(n2((bx + bw + a - 2 * r - 4) / 2), 3.2, 9, 'RTU', B), busca, { real: 1 });
+    }
+    rtu('rtu', 74, 47, 10.5, 'Rooftop Unit 74×47 (RTU, 3–5 ton)', 'RTU 3-5 ton', 'unidad de techo aire acondicionado comercial paquete azotea');
+    rtu('rtu88', 88, 60, 13, 'Rooftop Unit 88×60 (RTU, 7.5–10 ton)', 'RTU 7.5-10 ton', 'unidad de techo aire acondicionado comercial paquete azotea grande');
+    e('twh', 'Tankless Water Heater (electric) 18×5', 'Tankless WH', EL, 18, 5, R(-9, -2.5, 18, 5, 0.6) + T(0, 1.5, 4.2, 'TWH', B), 'calentador de agua sin tanque instantaneo de paso electrico', { real: 1 });
+    e('ir_heater', 'Electric Infrared Heater 39" 240V', 'Infrared Heater', EL, 39, 8, R(-19.5, -4, 39, 8) + rep([-1.6, 1.6], function (y) { return L(-16.5, y, -8, y, 0.6) + L(8, y, 16.5, y, 0.6); }) + T(0, 1.7, 4.6, 'HTR', B),
+      'calentador patio infrarrojo 240 lanai terraza calefaccion', { real: 1 });
+    e('gen_inlet', 'Generator Inlet Box 50A', 'Gen. Inlet 50A', EL, 15, 24, R(-7, -7, 14, 14) + C(0, 0, 5) + rep([[1.8, 1.8], [-1.8, 1.8], [-1.8, -1.8], [1.8, -1.8]], function (q) { return C(q[0], q[1], 0.8, PUN); }) + deb('GI', 14.4),
+      'generador portatil entrada toma interlock huracan 50a', { by: 4.4 });
+    /* ---- piscina ---- */
+    e('pool_pump', 'Pool Pump Connection 240V GFCI', 'Pool Pump', EL, 21, 24, redondo('M', -2, 7) + deb('PUMP', 12.6), 'bomba piscina alberca motor circuito', { by: 2.3 });
+    e('pool_hp', 'Pool Heat Pump Connection 240V', 'Pool Heat Pump', EL, 15, 24, redondo('M', -2, 7) + deb('HP', 12.6), 'bomba de calor piscina alberca calentador motor circuito', { by: 2.3 });
+    e('pool_bond', 'Pool Equipotential Bonding Point (#8 CU)', 'Pool Bond', EL, 14, 22, C(0, -3, 6.5) + L(0, -7, 0, -3) + L(-3.8, -3, 3.8, -3) + L(-2.4, -1, 2.4, -1) + L(-1, 1, 1, 1) + deb('EB', 11), 'piscina alberca tierra equipotencial union 8 cobre spa', { by: 1.4 });
+    e('spa_disc', 'Hot Tub / Spa Disconnect 50A GFCI', 'Spa Disc. 50A', EL, 15, 24, R(-7, -9, 14, 14) + T(0, 0.4, 6.5, 'DS', B) + deb('SPA', 12.8), 'jacuzzi desconectivo desconector desconectador 50a banera caliente', { by: 2.5 });
+
+    /* ---- voz, datos, cámaras, acceso ---- */
+    e('data2', 'DATA OUTLET (2 PORTS)', 'Data 2 ports', EL, 18, 16, P('M0,-8 L8,6.5 L-8,6.5 Z') + T(0, 4.6, 7, '2', B), 'red cat6 datos dos puertos rj45 internet cable', { by: -0.75 });
+    e('data4', 'DATA OUTLET (4 PORTS)', 'Data 4 ports', EL, 18, 16, P('M0,-8 L8,6.5 L-8,6.5 Z') + T(0, 4.6, 7, '4', B), 'red cat6 datos cuatro puertos rj45 internet cable', { by: -0.75 });
+    e('wap', 'WIRELESS ACCESS POINT (WAP)', 'WAP Wi-Fi', EL, 17, 17, C(0, 0, 8) + C(0, 4, 1.2, PUN) + P('M-2.6,1.37 A3.7,3.7 0 0 1 2.6,1.37 M-4.6,-0.59 A6.5,6.5 0 0 1 4.6,-0.59'), 'wifi red internet techo antena router punto de acceso inalambrico');
+    e('video_bell', 'IP DOORBELL/INTERCOM', 'Video Doorbell', EL, 10, 17, R(-4.5, -8, 9, 16, 2) + C(0, -3.6, 2.2) + C(0, -3.6, 0.8, PUN) + C(0, 3.4, 2.4), 'timbre video camara puerta portero intercomunicador');
+    e('cam_dome', 'DOME CAMERA', 'Dome Camera', EL, 17, 17, C(0, 0, 8) + P('M0,0 L-5.66,5.66 M0,0 L5.66,5.66', ' stroke-width="0.6"') + C(0, 0, 3.4, NEG), 'camara domo seguridad cctv ip vigilancia');
+    e('cam_bullet', 'BULLET CAMERA', 'Bullet Camera', EL, 14, 20, L(0, -10, 0, -6) + R(-3.5, -6, 7, 9, 1) + P('M-3.5,3 L-6.5,9 L6.5,9 L3.5,3') + C(0, -1.5, 1.4, PUN), 'camara bala exterior seguridad cctv ip vigilancia', { by: -0.5 });
+    e('acc_card', 'CARD READER', 'Card Reader', EL, 15, 15, cuadro('CR'), 'lector de tarjeta acceso control puerta');
+    e('acc_strike', 'SINGLE ELECTRIC DOOR STRIKE', 'Door Strike', EL, 15, 15, cuadro('ES'), 'cerradura electrica acceso control puerta pestillo');
+    e('spk', 'CEILING SPEAKER', 'Ceiling Speaker', EL, 17, 17, C(0, 0, 8) + P('M-4.6,-1.8 H-2 L2,-5 V5 L-2,1.8 H-4.6 Z') + P('M3.8,-2.4 A3.4,3.4 0 0 1 3.8,2.4', ' stroke-width="0.6"'), 'bocina altavoz techo musica sonido parlante corneta');
+    e('lv_panel', 'Structured Media Enclosure (low voltage panel)', 'LV Panel', EL, 23, 19, R(-11, -3.5, 22, 7) + L(-11, 3.5, 11, -3.5, 0.6) + deb('LV', 13.4), 'gabinete de red bajo voltaje router internet', { by: 5.6 });
+    e('time_clock', 'ASTRONOMICAL TIME CLOCK', 'Time Clock', EL, 15, 15, cuadro('TC'), 'reloj astronomico exterior letrero temporizador horario');
+
+    /* ---- alarma de incendio. El cuadro separa los detectores del sistema (24 V) de los redondos de la casa (120 V) ---- */
+    e('smoke_co', 'CO/SMOKE COMBO DETECTOR', 'Smoke/CO Combo', EL, 17, 17, C(0, 0, 8) + L(-7, 0.2, 7, 0.2, 0.5) + T(0, -1.2, 6, 'SD', B) + T(0, 5.7, 6, 'CO', B), 'humo monoxido detector alarma incendio casa 120v');
+    e('fa_pull', 'MANUAL PULL STATION', 'Pull Station', EL, 15, 15, R(-7, -7, 14, 14) + L(-7, -3.6, 7, -3.6, 0.6) + T(0, 4.7, 7.5, 'F', B), 'estacion manual alarma incendio fire alarm fa');
+    e('fa_hs', 'HORN/STROBE LIGHT W/BACKBOX', 'Horn/Strobe', EL, 18, 16, R(-8.5, -7.5, 17, 9.5) + T(0, -0.4, 6.5, 'F', B) + P('M-8.5,2 L-4,7.5 H4 L8.5,2') + L(-3.4, 3.4, 3.4, 6.2, 0.6) + L(-3.4, 6.2, 3.4, 3.4, 0.6), 'corneta bocina sirena luz alarma incendio fire alarm candela fa');
+    e('fa_s', 'STROBE LIGHT W/BACKBOX', 'Strobe', EL, 16, 16, C(0, 0, 7.5) + P('M-5.3,-5.3 L-2.26,-2.26 M2.26,2.26 L5.3,5.3 M-5.3,5.3 L-2.26,2.26 M2.26,-2.26 L5.3,-5.3', ' stroke-width="0.6"') + C(0, 0, 3.2) + T(0, 1.8, 5, 'F', B), 'luz estroboscopica alarma incendio visual bano fire alarm fa');
+    e('fa_smoke', 'SMOKE DETECTOR W/BASE', 'FA Smoke', EL, 17, 17, R(-8, -8, 16, 16) + C(0, 0, 6.4) + T(0, 2.6, 7.2, 'S', B), 'detector de humo sistema alarma incendio fire alarm comercial 24v fa');
+    e('fa_heat', 'HEAT DETECTOR W/BASE', 'FA Heat', EL, 17, 17, R(-8, -8, 16, 16) + C(0, 0, 6.4) + T(0, 2.6, 7.2, 'H', B), 'detector de calor sistema alarma incendio fire alarm comercial 24v fa');
+    e('fa_duct', 'DUCT SMOKE DETECTOR', 'Duct Detector', EL, 25, 17, R(-8, -8, 16, 16) + C(0, 0, 6.4) + T(0, 2.2, 6, 'SD', B) + P('M-12,-8 V8 M12,-8 V8 M-12,0 H-8 M8,0 H12', ' stroke-width="0.6"'), 'detector de humo ducto aire alarma incendio rtu ahu fa');
+    e('fa_facp', 'FIRE ALARM CONTROL PANEL', 'FA Panel', EL, 27, 15, R(-13, -7, 26, 14) + T(0, 2.4, 6.8, 'FACP', B), 'facp alarma incendio central control tablero fa');
+
+    /* ---- luces ---- */
+    // la banda llena es la cara que se ve: va del lado del cuarto (+y), porque la espalda es la que se pega a la pared. El EXIT, en el centro de lo que ella deja
+    function salida(k, nombre, corto, w, bx, y, bandas, lados, busca) {
+      e(k, nombre, corto, LU, w, 12, R(-9, -5.5, 18, 11) + T(0, y, 6.4, 'EXIT', B) + bandas + rep(lados, function (s) { return L(s * 9, 0, s * 10.5, 0) + flecha(s * 13.6, 0, s); }), busca, { bx: bx });
+    }
+    var BA = R(-9, -5.5, 18, 1.9, 0, PUN), BB = R(-9, 3.6, 18, 1.9, 0, PUN);
+    salida('exit_arrow', 'EXIT SIGN w/ ARROW (single face)', 'EXIT arrow R', 24, 2.2, 1.2, BB, [1], 'salida flecha derecha una cara letrero emergencia right');
+    salida('exit_arrow_izq', 'EXIT SIGN w/ LEFT ARROW (single face)', 'EXIT arrow L', 24, -2.2, 1.2, BB, [-1], 'salida flecha izquierda una cara letrero emergencia left');
+    salida('exit_2f', 'EXIT SIGN DOUBLE FACE (ceiling)', 'EXIT 2 faces', 28, 0, 2.3, BA + BB, [-1, 1], 'salida flecha dos caras techo letrero emergencia');
+    // los de batería, con la mitad llena; la letra, en la parte blanca
+    e('troffer24em', '24"X48" LED TROFFER w/ EM BATTERY', '2x4 EM', LU, 48, 24, R(-24, -12, 48, 24) + R(-24, -12, 24, 24, 0, PUN) + L(0, 0, 24, 0, 0.6) + T(12, -3.7, 6.5, 'EM', B), 'emergencia bateria em 2x4 oficina techo panel plafon', { real: 1 });
+    e('troffer22em', '24"X24" LED TROFFER w/ EM BATTERY', '2x2 EM', LU, 24, 24, R(-12, -12, 24, 24) + P('M-12,-12 H12 L-12,12 Z', PUN) + T(5.2, 8.6, 6.5, 'EM', B), 'emergencia bateria em 2x2 oficina techo panel plafon', { real: 1 });
+    e('em_remote', 'Emergency Light Remote Head WP (exterior)', 'EM Remote WP', LU, 17, 23, L(0, -10, 0, -5) + L(-4, -5, 4, -5) + C(-4, -1, 4) + C(4, -1, 4) + P('M-4,-5 A4,4 0 0 0 -4,3 Z M4,-5 A4,4 0 0 1 4,3 Z', PUN) + deb('EM', 11), 'cabeza remota emergencia exterior salida luz lampara wp em', { by: 1.2 });
+    e('light_rec_sq', 'Square Recessed Light 4"', 'Rec Square', LU, 12, 12, R(-5.5, -5.5, 11, 11) + R(-2.8, -2.8, 5.6, 5.6), 'empotrada cuadrada downlight luz foco ojo de buey');
+    e('led_slot48', 'LED LINEAR RECESSED (mud-in) 48"', 'Linear Slot 48"', LU, 48, 6, R(-24, -1.25, 48, 2.5) + L(-24, -2.6, 24, -2.6, 0.4) + L(-24, 2.6, 24, 2.6, 0.4), 'lineal empotrada drywall trimless linea de luz perfil', { real: 1 });
+    e('magtrack48', 'Magnetic Track Light 48V (recessed) 48"', 'Mag Track 48"', LU, 48, 6, P('M-18,-1 H-24 V1 H-18 M-7,-1 H-0.6 M-7,1 H-0.6 M4.6,-1 H6.4 M4.6,1 H6.4 M11.6,-1 H13.4 M11.6,1 H13.4 M18.6,-1 H24 V1 H18.6') + R(-18, -2.6, 11, 5.2, 0, NEG) + C(2, 0, 2.6) + C(9, 0, 2.6) + C(16, 0, 2.6),
+      'riel magnetico 48v bajo voltaje modulos', { real: 1 });
+    // (el nombre no puede decir «hardwired»: por WIRE la app no la tomaba por una luz, y en «solo labor» cobraba su material)
+    e('led_mirror', 'LED Mirror Light 30"', 'LED Mirror 30"', LU, 30, 15, R(-15, -6, 30, 2.2) + L(-15, -6, 15, -6, 1.6) + rep([-11, -5.5, 0, 5.5, 11], function (x) { return L(x, -2, x, 1, 0.6); }) + T(0, 7, 5.5, 'MIR', B), 'espejo luz bano tocador vanity', { by: 0.6, real: 1 });
+    // el abanico, a su tamaño: tres aspas (desde `c` del medio); el de luz, con el centro más grande y su X. Los giros se resuelven aquí, no con transform:
+    // con las aspas y el centro (de radio r) se hace su `fondo`, y en el plano se toca por su forma y no por su caja de 52×52. [el dibujo, el fondo]
+    function abanico(c, r) {
+      var A = [90, 210, 330].map(function (a) {
+        var s = Math.sin(a * Math.PI / 180), k = Math.cos(a * Math.PI / 180), q = function (x, y) { return n2(x * k - y * s) + ',' + n2(x * s + y * k); };
+        return 'M' + q(c, -1.8) + ' L' + q(20, -3.6) + ' C' + q(24, -4) + ' ' + q(26, -2.2) + ' ' + q(26, 0) + ' C' + q(26, 2.2) + ' ' + q(24, 4) + ' ' + q(20, 3.6) + ' L' + q(c, 1.8);
+      });
+      return [A.map(function (d) { return P(d); }).join('') + C(0, 0, r), A.join(' Z ') + ' Z M' + -r + ',0 A' + r + ',' + r + ' 0 0 1 ' + r + ',0 A' + r + ',' + r + ' 0 0 1 ' + -r + ',0 Z'];
+    }
+    var ab1 = abanico(4.7, 5), ab2 = abanico(6.8, 7);
+    e('fan52', 'Ceiling Fan 52"', 'Fan 52"', LU, 52, 52, ab1[0], 'abanico ventilador de techo aspas cuarto', { real: 1, fondo: ab1[1] });
+    e('fan52_luz', 'Ceiling Fan 52" w/ Light Kit', 'Fan 52"+Light', LU, 52, 52, ab2[0] + L(-4.95, -4.95, 4.95, 4.95) + L(-4.95, 4.95, 4.95, -4.95), 'abanico ventilador de techo con luz aspas cuarto', { real: 1, fondo: ab2[1] });
+    e('pool_light', 'Underwater Pool Light (LV LED)', 'Pool Light', LU, 21, 15, P('M-8,-6 A8,8 0 0 0 8,-6') + L(-10, -6, 10, -6, 1.4) + C(0, -3, 1.6, PUN) + P('M-6,6 q2,-2.6 4,0 t4,0 t4,0', ' stroke-width="0.6"'), 'luz piscina alberca nicho sumergible spa agua', { by: 0.4 });
+    e('lv_xfmr', 'Landscape Lighting Transformer 300W', '12V Transformer', LU, 19, 15, R(-9, -7, 18, 14) + T(0, 2.4, 6.5, '12V', B), 'transformador 12v bajo voltaje luces jardin');
+    e('led_driver', 'LED TRANSFORMER (60W 24V driver)', 'LED Driver 24V', LU, 19, 15, R(-9, -7, 18, 14) + T(0, 2.4, 6.5, '24V', B), 'transformador fuente led 24v tira strip');
+    e('ctl_pp', 'REMOTE POWER PACK', 'Power Pack', LU, 15, 15, cuadro('PP'), 'fuente rele sensor ocupacion control de luces');
+    e('ctl_vac', 'CEILING VACANCY SENSOR', 'Vac. Sensor', LU, 16, 16, C(0, 0, 6.5) + T(0, 2.4, 6.5, 'VS', B), 'sensor vacante ausencia techo control de luces');
+
+    /* ---- riser: cajones a su medida, como sus vecinos ---- */
+    e('riser_interlock', 'Panel 200A w/ Generator Interlock (28.6"×14.4")', 'Panel Interlock', 'riser', 20, 39, R(-7.2, -14.3, 14.4, 28.6) + L(0, -11, 0, -5, 0.8) + R(-4.6, -4, 9.2, 3.2) + L(-2.2, -3.2, -2.2, -1.6, 0.6) + L(2.2, -3.2, 2.2, -1.6, 0.6) +
+      T(0, 3.8, 3, 'INTLK', B) + T(0, 9.6, 3.4, 'PANEL', B) + T(0, 12.8, 2.5, '200A'), 'interlock kit tablero breakers generador portatil enclavamiento manual huracan');
+    e('riser_smart', 'Smart Panel 200A (40"×14½", oficio)', 'Smart Panel', 'riser', 20, 50, R(-7.25, -20, 14.5, 40) + L(0, -16.5, 0, -7.5, 0.8) + P('M-2,-0.96 A2.8,2.8 0 0 1 2,-0.96 M-3.6,-2.47 A5,5 0 0 1 3.6,-2.47', ' stroke-width="0.4"') + C(0, 1, 0.6, PUN) +
+      T(0, 12.8, 3.4, 'SMART', B) + T(0, 16.6, 2.8, '200A'), 'tablero breakers inteligente cargas wifi panel');
+    // el transformador, con su cajón, como los de 480: el de antes eran las dos bobinas sueltas
+    e('riser_xfmr75', 'Transformer 75kVA (30"×24" cabinet, oficio)', 'Transformer', 'riser', 30, 41, xfmrBox(30, 24, '75kVA'), 'transformador seco 75 kva');
+
+    /* ---- one-line. `nodos`: los bornes, que es donde se pega el cable (sin él, el medio de cada lado de la caja) ---- */
+    e('ol_meter', 'Utility Meter (one-line)', 'Meter M', 'oneline', 34, 42, C(0, 0, 13) + T(0, 4.7, 13, 'M', B) + L(0, -20, 0, -13) + L(0, 13, 0, 20), 'medidor contador unifilar', { nodos: [[0, -20], [0, 20]] });
+    e('ol_ats', 'Automatic Transfer Switch (one-line)', 'ATS', 'oneline', 38, 46, R(-18, -16, 36, 32, 2, RAY) + L(-10, -22, -10, -7.6) + L(10, -22, 10, -7.6) + C(-10, -6, 1.6) + C(10, -6, 1.6) + C(0, 7, 1.8, PUN) + L(0, 7, -8.9, -4.7) + L(0, 7, 0, 22) +
+      T(-14, -17.8, 5.5, 'N', B) + T(14, -17.8, 5.5, 'E', B) + T(10, 11.8, 6, 'ATS', B), 'transferencia automatica generador unifilar', { nodos: [[-10, -22], [10, -22], [0, 22]] });
+    e('ol_gen', 'Generator (one-line)', 'Generator G', 'oneline', 30, 32, C(0, -3, 14) + T(0, 2.1, 14, 'G', B) + L(0, -20, 0, -17), 'generador respaldo unifilar planta', { by: -4.5, nodos: [[0, -20]] });
+
+    /* ---- etiquetas ---- */
+    nota('lbl_lum', 'Luminaire Type Tag', 'Light Type Tag', 27, 15, R(-13, -7, 26, 14, 7), [{ campo: 'tag', x: 0, y: 3.4, alto: 9.5, cabe: 20, bold: 1, ej: 'A' }]);
+    S.lbl_lum.busca = 'tipo luminaria letra luz etiqueta fixture type schedule tabla de luces';
+    e('ws_110', 'Working Space 30×36 (NEC 110.26)', 'Working Space', 'notas', 30, 36, R(-15, -18, 30, 36, 0, RAY) + rep([[-1, -1], [1, -1], [-1, 1], [1, 1]], function (q) { return L(15 * q[0], 18 * q[1], 7.5 * q[0], 9 * q[1], 0.35); }) +
+      T(0, -3.6, 3.6, 'WORKING', B) + T(0, 1.2, 3.6, 'SPACE', B) + T(0, 6, 3.6, '30" × 36"'), 'espacio de trabajo libre frente panel tablero 110.26 clearance', { layer: 'furniture', bg: 'none', lw: 0.6, derecha: 1 });
+    nota('lbl_emd', 'Label: EMERGENCY DISCONNECT, SERVICE DISCONNECT', 'Emerg. Disc. Label', 152, 36, R(-74, -16, 148, 32, 2) + T(0, -2, 9, 'EMERGENCY DISCONNECT,', B) + T(0, 10, 9, 'SERVICE DISCONNECT', B));
+    S.lbl_emd.busca = 'desconectivo desconexion de emergencia letrero etiqueta servicio 230.85 rotulo';
+
+    /* ---- site plan ---- */
+    e('site_temp', 'Temporary Power Pole 200A', 'Temp Power Pole', 'siteplan', 28, 22, R(-3, -3, 6, 6) + L(-3, -3, 3, 3, 0.6) + L(3, -3, -3, 3, 0.6) + R(3, -6, 10, 12) + C(8, 0, 3.4, FIN) + '<line x1="-3" y1="3" x2="-13" y2="13" stroke-width="0.6" stroke-dasharray="3 2"/>' + T(4, 14.5, 6.5, 'TEMP', B),
+      'poste temporal servicio de obra provisional t-pole construccion', { bg: 'none', by: 4.3, derecha: 1 });
+
+    /* ---- lo que se retira de la paleta. No se borra: las obras guardadas lo siguen usando ---- */
+    var VIEJO = { sw_motion: 'sw_occ', fan_ceiling: 'fan52', fan_light: 'fan52_luz', riser_xfmr: 'riser_xfmr75' };
+    Object.keys(VIEJO).forEach(function (k) { S[k].viejo = 1; S[k].ahora = VIEJO[k]; });
+
+    /* ---- los que tienen medida y salían al 50 %: al ponerlos de ahora en adelante van a su tamaño (la pieza guarda real: 1). [ancho, fondo, centro x,
+       centro y] de lo que dibujan, sin aire. Los que ya están puestos no llevan la marca y siguen como estaban. ---- */
+    var RAS = { light_troffer22: [24, 24], light_troffer22s: [24, 24], light_troffer24: [48, 24], light_troffer24s: [48, 24], light_troffer14: [48, 12], light_troffer14s: [48, 12], light_vapor: [48, 12], light_strip: [48, 9], light_strip8: [96, 9],
+      light_linear: [48, 6], light_track1: [12, 7.1, 0, 0.95], light_track4: [48, 7.1, 0, 0.95], light_track8: [96, 7.1, 0, 0.95], light_island: [72, 12], light_vanity: [24, 12, 0, -1], light_vanity4: [30, 12, 0, -1], light_picture: [20, 10, 0, -2],
+      ac_unit: [26, 26], lut_shade: [36, 8, 0, -1] };
+    Object.keys(RAS).forEach(function (k) { S[k].ras = RAS[k]; });
+
+    /* ---- los que se dibujaron otra vez y les creció la caja: [ancho, alto] de antes, para que lo escrito en Propiedades salga en el mismo sitio en las
+       obras guardadas. Con la caja nueva se iba lejos: 34" en Arc flash y 37" en Dos voltajes ---- */
+    var ANTES = { recep_quad: [21, 20], recep_gfci: [14.5, 28.5], recep_wp: [13, 28.5], recep_usb: [13, 28.5], tv_outlet: [16, 24.5], data_outlet: [16, 24.5], riser_meter_320: [26, 23], ol_neutral_bar: [52, 26], ol_ground_bar: [52, 34],
+      ol_motor_sub: [36, 50], ol_cpt: [48, 44], ol_xfmr_1p: [48, 44], lbl_arcflash: [104, 52], lbl_fault: [104, 42], lbl_two_volt: [104, 36], lut_occ: [11, 17] };
+    Object.keys(ANTES).forEach(function (k) { S[k].cajaAntes = ANTES[k]; });
+
+    /* ---- el mismo símbolo, también en otra pestaña: no se dibuja ni se cuenta otro ---- */
+    var TAMBIEN = { range_gas: 'plumbing', cooktop_gas36: 'plumbing', wine_cooler: 'plumbing', ice_maker: 'plumbing', fridge_under: 'plumbing', bar_sink: 'plumbing', riser_gen: 'siteplan', riser_padmount: 'siteplan', riser_ev: 'siteplan', site_wallpack: LU, site_bollard: LU };
+    Object.keys(TAMBIEN).forEach(function (k) { if (S[k]) S[k].tambien = TAMBIEN[k]; });
+
+    /* ---- los de siempre, en español ---- */
+    var TO = 'toma receptaculo tomacorriente enchufe ', IN = 'interruptor apagador suiche ', RE = 'luz empotrada techo foco ojo de buey ', CO = 'colgante luz techo ', PA = 'luz de pared aplique ', TR = 'plafon panel oficina luz techo ', RI = 'riel luz focos ', PN = 'tablero caja de breakers brekera ', DE = 'desconectivo desconector desconectador ',
+      XF = 'transformador seco 480 ', TI = 'tierra varilla electrodo ', LUT = 'control de luces lutron botonera ', BR = 'disyuntor cortacircuito unifilar ', ET = 'etiqueta letrero rotulo aviso ';
+    var DICE = {
+      recep_duplex: TO + 'doble 120v', recep_quad: TO + 'cuadruple doble cuatro 4', recep_gfci: TO + 'bano cocina humedad proteccion', recep_wp: TO + 'intemperie exterior afuera lluvia', recep_220: TO + '220 240', recep_floor: TO + 'piso', recep_usb: TO + 'cargador telefono', recep_half_sw: TO + 'conmutado medio lampara',
+      recep_sw: TO + 'conmutado lampara', sw_single: IN + 'sencillo', sw_3way: IN + 'tres vias escalera s3', sw_4way: IN + 'cuatro vias s4', sw_dimmer: IN + 'atenuador regulador dimer', sw_double: IN + 'doble polo dos polos s2', sw_pilot: IN + 'luz piloto', sw_keyed: IN + 'llave', sw_wp2: IN + 'intemperie exterior', sw_motion: IN + 'sensor movimiento',
+      chime: 'campana timbre', motor: 'motor bomba', subpanel: PN + 'subtablero', homerun: 'flecha circuito al panel regreso', fan_exhaust: 'extractor de bano ventilador', smoke: 'detector de humo alarma incendio', co_det: 'monoxido detector de gas alarma', panel: PN + 'electrico', jbox: 'caja de paso empalme registro', thermostat: 'termostato temperatura aire',
+      tv_outlet: 'television televisor cable antena salida', data_outlet: 'red internet datos cat6 cable salida', doorbell: 'timbre boton puerta', disconnect: DE + 'seguridad cuchilla', ac_unit: 'condensador aire acondicionado afuera compresor',
+      light_ceiling: 'luz de techo superficie lampara foco', light_recessed: RE, light_pendant: CO + 'lampara', light_sconce: PA, light_strip: 'tira led fluorescente regleta garaje', light_strip8: 'tira led fluorescente regleta garaje', fan_ceiling: 'abanico ventilador de techo', fan_light: 'abanico ventilador de techo con luz',
+      light_recessed4: RE, light_downlight: RE, light_recessed_adj: RE + 'orientable ajustable', light_recessed_wp: RE + 'ducha mojado intemperie', light_wallwash: RE + 'bana pared', light_soffit: RE + 'alero soffit exterior', light_flush: 'luz de techo pegada plafon foco', light_closet: 'luz de closet armario bombillo foco', light_keyless: 'portalampara cadenita bombillo foco atico', light_puck: 'luz redonda chica bajo gabinete foco',
+      light_pendant_mini: CO + 'mini', light_island: CO + 'isla cocina tres', light_linear: CO + 'lineal', light_chandelier: 'candelabro arana lampara comedor', light_chandelier_lg: 'candelabro arana lampara grande entrada', light_sconce_updown: PA + 'arriba abajo', light_vanity: PA + 'bano espejo tres', light_vanity4: PA + 'bano espejo cuatro',
+      light_picture: PA + 'cuadro', light_coach: PA + 'farol exterior linterna', light_track1: RI + '1 pie', light_track4: RI + '4 pies', light_track8: RI + '8 pies', light_troffer22: TR, light_troffer22s: TR + 'superficie', light_troffer24: TR, light_troffer24s: TR + 'superficie', light_troffer14: TR, light_troffer14s: TR + 'superficie',
+      light_vapor: 'luz sellada humedad intemperie garaje', light_highbay: 'luz campana industrial almacen nave', light_exit: 'salida letrero emergencia', light_emerg: 'luz lampara de emergencia bateria', light_exit_combo: 'salida letrero emergencia bateria', light_flood: 'reflector foco exterior dos cabezas', light_path: 'luz de jardin camino sendero', light_step: 'luz de escalon grada',
+      light_uplight: 'luz de jardin arbol palma reflector', light_post: 'poste farol jardin', bath_fan_light: 'extractor de bano con luz ventilador', bath_fan_light_heat: 'extractor de bano con luz calentador ventilador', ctl_occ: 'sensor de ocupacion movimiento techo', ctl_daylight: 'sensor de luz natural dia', ctl_photocell: 'fotocelda exterior sensor de luz',
+      riser_meter: 'medidor contador base metro', riser_meter_320: 'medidor contador base metro', riser_meter_main: 'medidor contador con breakers combinado', riser_meter_main40: 'medidor contador con breakers combinado', riser_ct: 'gabinete transformadores de corriente medicion', riser_wh: 'mufa acometida aerea bajante', riser_mast: 'mastil tubo rigido acometida',
+      riser_panel_125: PN, riser_subpanel: PN + 'subtablero subpanel', riser_panel_100: PN, riser_panel: PN, riser_panel_200_30: PN, riser_panel_400: PN, riser_gutter: 'canaleta ducto cajon', riser_gutter_h: 'canaleta ducto cajon', riser_jbox: 'caja de paso empalme registro', riser_disc60: DE, riser_disc100: DE, riser_disc: DE, riser_disc400: DE, riser_disc600: DE,
+      riser_ats: 'transferencia automatica generador', riser_ats400: 'transferencia automatica generador', riser_gen: 'generador planta electrica respaldo', riser_bat: 'bateria respaldo solar', riser_pv: 'inversor paneles solares', riser_xfmr: XF, riser_xfmr_30_480: XF, riser_xfmr_45_480: XF, riser_xfmr_75_480: XF, riser_xfmr_112_480: XF,
+      riser_panel_480_100: PN, riser_panel_480_225: PN, riser_panel_480_400: PN, riser_panel_480_600: PN, riser_vfd_10: 'variador de frecuencia motor', riser_vfd_25: 'variador de frecuencia motor', riser_vfd_50: 'variador de frecuencia motor', riser_padmount: 'transformador de piso compania electrica', riser_ev: 'cargador carro electrico tesla', riser_pool: PN + 'piscina reloj',
+      riser_spd: 'supresor de picos sobretension', riser_ground: TI, riser_ground_esc: TI, riser_gnd_sym: 'tierra signo',
+      ol_xfmr_dy: 'transformador delta estrella compania unifilar', ol_brk_1p: BR + 'un polo', ol_brk_2p: BR + 'dos polos', ol_brk_3p: BR + 'tres polos', ol_brk_main: BR + 'principal', ol_brk_main3: BR + 'principal', ol_disc_nf: DE + 'sin fusible unifilar', ol_disc_f: DE + 'con fusible unifilar', ol_fuse: 'fusible fuse unifilar', ol_spd_ol: 'supresor de picos sobretension unifilar surge',
+      ol_panelboard: PN + 'unifilar', ol_loadcenter: PN + 'unifilar', ol_neutral_bar: 'barra de neutro neutral bar', ol_ground_bar: 'barra de tierra ground bar', ol_contactor: 'contactor motor magnetico', ol_light_contactor: 'contactor alumbrado luces lighting', ol_overload: 'sobrecarga rele termico overload relay', ol_starter: 'arrancador de motor combinado', ol_motor: 'motor bomba unifilar',
+      ol_motor_sub: 'motor bomba sumergible pozo well pump', ol_vmonitor: 'monitor de voltaje fases three phase monitor', ol_cpt: 'transformador de control', ol_xfmr_1p: 'transformador seco monofasico dry type transformer', ol_mbj: 'puente de union principal tierra neutro', ol_sbj: 'puente de union sistema tierra', ol_gec: 'conductor electrodo de tierra', ol_hoa: 'selector manual apagado automatico',
+      ol_pb_start: 'boton de arranque pushbutton', ol_pb_stop: 'boton de paro parada pushbutton', ol_pilot: 'luz piloto pilot light indicadora', ol_press_sw: 'interruptor de presion pressure switch', ol_float_sw: 'interruptor de flotador boya float', ol_vfd: 'variador de frecuencia motor',
+      lbl_tag: ET + 'equipo numero equipment tag', lbl_feeder: ET + 'alimentador', lbl_keynote: ET + 'nota numerada llamada', lbl_delta: ET + 'revision triangulo cambio', lbl_arcflash: ET + 'arco electrico peligro', lbl_fault: ET + 'corriente de falla cortocircuito', lbl_two_volt: ET + 'dos voltajes precaucion',
+      lut_kp2: LUT + 'teclado dos botones', lut_kp4: LUT + 'teclado cuatro botones', lut_kp5: LUT + 'teclado cinco botones', lut_kp6: LUT + 'teclado seis botones', lut_pico: LUT + 'remoto inalambrico', lut_pico_ped: LUT + 'remoto mesa pedestal inalambrico', lut_dim: LUT + 'atenuador regulador dimer', lut_fan: LUT + 'abanico ventilador velocidad',
+      lut_occ: LUT + 'sensor de ocupacion techo inalambrico', lut_rep: LUT + 'repetidor central', lut_panel: LUT + 'tablero', lut_shade: LUT + 'cortina persiana motorizada ventana'
+    };
+    Object.keys(DICE).forEach(function (k) { if (S[k] && !S[k].busca) S[k].busca = DICE[k].trim(); });
+  })();
 
   /* GROSOR DE LÍNEA POR FAMILIA (Edgar, 30/08, con foto del meter: "¿puede
      ser que las líneas del meter y de todos en general sean más finitas?").

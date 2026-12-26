@@ -2154,6 +2154,7 @@ body.touch #cartel button { height: 44px; min-width: 44px; font-size: 14px; }
 #askTitle .askLinea { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 10px; white-space: normal; line-height: 1.4; padding: 9px 0; border-top: 1px solid var(--mp-line, #ddd); }
 #askTitle .askLinea:first-of-type { margin-top: 8px; }
 #askTitle .askLinea span { flex: 1 1 230px; }
+#askTitle .askLinea span div { font-size: 13px; line-height: 1.35; padding: 4px 0 0 20px; text-indent: -10px; color: #3c4553; }      /* (F86, 26/12/2026) la lista corta de un renglón */
 #askTitle .askLinea.varios span { flex-basis: 100%; }      /* (F84) con varios botones, van juntos debajo */
 #askTitle .askLinea button { flex: none; max-width: 100%; padding: 6px 12px; border: 1px solid #1e2530; background: #fff; color: #1e2530; border-radius: 6px; cursor: pointer; font-size: 13px; }
 body.touch #askTitle .askLinea button { min-height: 44px; }
