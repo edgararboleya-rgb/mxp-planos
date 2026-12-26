@@ -1327,7 +1327,7 @@
     function escritorio(P, w, h) { P.rc(0, 0, w, h, 0.6, CU); P.en(0, h / 2, 0, function (Q) { compu(Q, h); sOf(Q, recto); }); }
 
     /* ============================ OFICINA ============================ */
-    var OFI = 'oficina', E = 'escritorio con silla mesa de trabajo computadora desk chair ';
+    var OFI = 'oficina', E = 'escritorio con silla mesa de trabajo computadora desk chair buro ';
     m('of_desk48', 'Desk 48×24 (with chair)', 'Desk 48×24', OFI, E, function (P) { escritorio(P, 48, 24); });
     m('of_desk60', 'Desk 60×24 (with chair)', 'Desk 60×24', OFI, E, function (P) { escritorio(P, 60, 24); });
     m('of_desk66', 'Desk 66×30 (with chair)', 'Desk 66×30', OFI, E, function (P) { escritorio(P, 66, 30); });
@@ -1345,13 +1345,13 @@
         Q.r(1 - h, h - 21, 22, 20, 0, OF);
       }, esp);
     }
-    var EL = 'escritorio en L esquinero esquina con silla retorno ';
+    var EL = 'escritorio en L esquinero esquina con silla retorno buro ';
     m('of_L60_izq', 'L-Desk 60×60 (return at left, with chair)', 'L-Desk 60×60 left', OFI, EL + 'izquierda', function (P) { enL(P, 60); });
     m('of_L60_der', 'L-Desk 60×60 (return at right, with chair)', 'L-Desk 60×60 right', OFI, EL + 'derecha', function (P) { enL(P, 60, 1); });
     m('of_L72_izq', 'L-Desk 72×72 (return at left, with chair)', 'L-Desk 72×72 left', OFI, EL + 'izquierda', function (P) { enL(P, 72); });
     m('of_L72_der', 'L-Desk 72×72 (return at right, with chair)', 'L-Desk 72×72 right', OFI, EL + 'derecha', function (P) { enL(P, 72, 1); });
     // en U: la credenza contra la pared, el puente a la izquierda y el escritorio al frente, mirando a quien entra
-    m('of_U72', 'U-Desk 72×108 (with chair)', 'U-Desk 72×108', OFI, 'escritorio en U con silla ejecutivo credenza puente', function (P) {
+    m('of_U72', 'U-Desk 72×108 (with chair)', 'U-Desk 72×108', OFI, 'escritorio en U con silla ejecutivo credenza puente buro', function (P) {
       P.g([[-36, -54], [36, -54], [36, -30], [-12, -30], [-12, 24], [36, 24], [36, 54], [-36, 54]], CU);
       P.l(-36, -30, -12, -30, FI); P.l(-36, 24, -12, 24, FI); frente(P, -36, -31, 72, 4);
       P.en(12, 24, 180, function (Q) { compu(Q, 30); sOf(Q, recto); });
@@ -1365,7 +1365,17 @@
       P.p((u ? ['M', c, e - 20, 'L', c - 20, e - 20, 'L', c - 20, b + 24] : ['M', c, b + 24]).concat(['L', a + 24, b + 24, 'L', a + 24, e]));
       P.r(a + 1, e - 21, 22, 20, 0, OF); P.en(u ? (a + 24 + c - 20) / 2 : (a + 24 + c) / 2, b + 24, 0, function (Q) { compu(Q, 24); sOf(Q, recto); });
     }
-    var CUB = 'puesto de trabajo cubiculo mampara estacion workstation cubicle ';
+    // el puesto de un solo escritorio (Edgar, 26/12/2026: «una que sea de un solo buró con su silla»): mampara atrás y a los lados, abierto por donde se entra
+    function puestoRecto(P, W, D, f) {
+      var w = W / 2, d = D / 2, t = 2.5, y = t - d + f;
+      P.g([[-w, -d], [w, -d], [w, d], [w - t, d], [w - t, t - d], [t - w, t - d], [t - w, d], [-w, d]], CU);
+      P.tapa(['M', t - w, t - d, 'L', w - t, t - d, 'L', w - t, y, 'L', t - w, y, 'Z']); P.l(t - w, y, w - t, y);
+      P.en(0, y, 0, function (Q) { compu(Q, f); sOf(Q, recto); });
+    }
+    var CUB = 'puesto de trabajo cubiculo mampara estacion workstation cubicle ', CUB1 = CUB + 'un solo escritorio buro recto sencillo call center ';
+    m('of_cub1_44', 'Workstation 48×48 (4×4 ft, single desk)', '1 Desk 4×4 ft', OFI, CUB1, function (P) { puestoRecto(P, 48, 48, 24); });
+    m('of_cub1_55', 'Workstation 60×60 (5×5 ft, single desk)', '1 Desk 5×5 ft', OFI, CUB1, function (P) { puestoRecto(P, 60, 60, 24); });
+    m('of_cub1_66', 'Workstation 72×72 (6×6 ft, single desk)', '1 Desk 6×6 ft', OFI, CUB1, function (P) { puestoRecto(P, 72, 72, 30); });
     m('of_cub66', 'Workstation 72×72 (cubicle 6×6 ft)', 'Cubicle 6×6 ft', OFI, CUB, function (P) { puesto(P, 72, 72); });
     m('of_cub68', 'Workstation 72×96 (cubicle 6×8 ft)', 'Cubicle 6×8 ft', OFI, CUB, function (P) { puesto(P, 72, 96); });
     m('of_cub88', 'Workstation 96×96 (cubicle 8×8 ft)', 'Cubicle 8×8 ft', OFI, CUB, function (P) { puesto(P, 96, 96, 1); });
@@ -1779,7 +1789,7 @@
     S.desk.sub = 'casa oficina'; S.desk.mesa = [60, 30]; S.dining6.mesa = [72, 36]; S.table_round.mesa = [48, 48];      // (D13-V6) los de siempre que traen sillas
     var YA = {
       bed_king: 'cama king matrimonial dormitorio cuarto', bed_queen: 'cama queen matrimonial dormitorio cuarto', bed_twin: 'cama individual sencilla twin nino dormitorio cuarto', sofa: 'sofa mueble sala tres puestos', loveseat: 'sofa de dos puestos loveseat sala',
-      armchair: 'butaca sillon sala', dining6: 'comedor mesa de comedor con sillas seis', table_round: 'mesa redonda comedor con sillas cuatro', desk: 'escritorio con silla oficina estudio', dresser: 'comoda gavetero dormitorio', nightstand: 'mesa de noche mesita velador buro dormitorio',
+      armchair: 'butaca sillon sala', dining6: 'comedor mesa de comedor con sillas seis', table_round: 'mesa redonda comedor con sillas cuatro', desk: 'escritorio con silla oficina estudio buro', dresser: 'comoda gavetero dormitorio', nightstand: 'mesa de noche mesita velador buro dormitorio',
       tv_console: 'mueble de television televisor consola tv sala', fireplace: 'chimenea sala', shelfrod: 'repisa de closet barra tubo de ropa armario estante',
       toilet: 'inodoro sanitario poceta taza bano', vanity24: 'mueble de bano gabinete lavamanos lavabo', vanity30: 'mueble de bano gabinete lavamanos lavabo', vanity36: 'mueble de bano gabinete lavamanos lavabo', vanity48: 'mueble de bano gabinete lavamanos lavabo', vanity60: 'mueble de bano gabinete lavamanos lavabo doble dos',
       vanity72: 'mueble de bano gabinete lavamanos lavabo doble dos', lavatory: 'mueble de bano gabinete lavamanos lavabo', lavatory2: 'mueble de bano gabinete lavamanos lavabo doble dos', sink_pedestal: 'lavamanos de pedestal lavabo bano', kitchen_sink1: 'fregadero lavaplatos de cocina una cubeta', kitchen_sink: 'fregadero lavaplatos de cocina doble dos cubetas',
