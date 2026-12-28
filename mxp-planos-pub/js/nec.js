@@ -101,6 +101,20 @@
   var AMP_75_AL = { '1/0': 120, '2/0': 135, '3/0': 155, '4/0': 180, '250': 205, '300': 230, '350': 250, '400': 270, '500': 310, '600': 340 };
   function ampacidad(calibre, mat) { return (mat === 'AL' ? AMP_75_AL : AMP_75_CU)[calibre] || 0; }
   function tierraPorFase(calibre, mat) { return tierraPorAmps(ampacidad(calibre, mat)); }
+  /* (N40, 27/12/2026) ¿QUÉ BREAKER AGUANTA UN HILO? Solo para avisar en la ventana del one-line: no dimensiona nada ni entra en el conteo.
+     Tabla 310.16 a 75 °C (la de arriba, y los calibres que allí no están) · 240.4(B): vale el tamaño normal que sigue, si no pasa
+     de 800 A · 240.4(D): el 14, el 12 y el 10 de cobre llevan su tope. Sin ajuste por agrupamiento, ni por temperatura, ni lo que deja la 310.12 en una casa.
+     → { amp: lo que lleva el hilo con sus juegos, tope: el breaker más grande que le vale }, o null si el calibre no está */
+  var AMP_75_MAS = { CU: { '700': 460, '750': 475 }, AL: { '#8': 40, '#6': 50, '#4': 65, '#3': 75, '#2': 90, '#1': 100, '700': 375, '750': 385 } };
+  var TOPE_CHICO = { '#14': 15, '#12': 20, '#10': 30 };
+  var BREAKERS = [15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 110, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500, 600, 700, 800];      // 240.6(A), hasta donde hace falta
+  function aguanta(calibre, mat, juegos) {
+    var al = mat === 'AL', a = (ampacidad(calibre, mat) || AMP_75_MAS[al ? 'AL' : 'CU'][calibre] || 0) * Math.max(1, Math.round(Number(juegos)) || 1), i;
+    if (!a) return null;
+    if (!al && TOPE_CHICO[calibre]) return { amp: a, tope: Math.min(a, TOPE_CHICO[calibre]) };
+    for (i = 0; i < BREAKERS.length; i++) if (BREAKERS[i] >= a) return { amp: a, tope: BREAKERS[i] };
+    return { amp: a, tope: a };
+  }
 
   /* Llenado con hilos de DISTINTO calibre (fases de un calibre, tierra de
      otro): la suma de áreas contra el % de la Tabla 1 según el total de
@@ -323,7 +337,7 @@
     var hijos = panelHijos(p, todos), porNum = {};
     hijos.forEach(function (h) { var n = parseInt(h.viene.num, 10); if (n > 0 && !porNum[n]) porNum[n] = h; });
     Object.keys(p.circuits || {}).forEach(function (k) {
-      var c = p.circuits[k], n = parseInt(k, 10); if (!c || !(n > 0) || porNum[n]) return;
+      var c = p.circuits[k], n = parseInt(k, 10); if (!c || !(n > 0) || porNum[n] && PANEL_SIS[porNum[n].sis]) return;      // (el que alimenta a uno de sistema «Otro» lleva el VA que él le escriba)
       var va = parseFloat(c.va) || 0;
       if (c.ocupadoPor) { if (va > 0) out.avisos.push({ t: 'vaOcupado', panel: p.name, n: n, de: c.ocupadoPor, va: va }); return; }
       if (va <= 0) return;
@@ -336,7 +350,7 @@
       var hi = { id: h.id, name: h.name, num: mio ? n : 0, va: 0, modo: '' };
       out.hijos.push(hi);
       if (vistos.indexOf(h.id) >= 0) { hi.modo = 'circulo'; out.avisos.push({ t: 'circulo', panel: p.name, hijo: h.name }); return; }
-      var HS = PANEL_SIS[h.sis]; if (!HS) { hi.modo = 'sinSis'; out.avisos.push({ t: 'hijoSinSis', panel: p.name, hijo: h.name }); return; }
+      var HS = PANEL_SIS[h.sis]; if (!HS) { hi.modo = 'sinSis'; if (cb && !cb.ocupadoPor) hi.va = Math.max(0, parseFloat(cb.va) || 0); out.avisos.push({ t: 'hijoSinSis', panel: p.name, hijo: h.name }); return; }
       var HL = HS.ang.length, hay = !!cb && !cb.ocupadoPor, polos = hay ? panelPolos(cb, L) : 0;
       var legsP = polos ? panelLegs(p.sis, n, polos) : todas;
       if (!hay) out.avisos.push({ t: 'hijoSinCkt', panel: p.name, hijo: h.name });
@@ -449,7 +463,7 @@
     pctPermitido: pctPermitido, llenado: llenado, maxConductores: maxConductores,
     tamanoMinimo: tamanoMinimo, tamanosQueCaben: tamanosQueCaben,
     ajuste: ajuste, hilos: hilos, maxCkts: maxCkts,
-    tierraPorAmps: tierraPorAmps, tierraPorFase: tierraPorFase, ampacidad: ampacidad, TIERRA_250_122: TIERRA_250_122,
+    tierraPorAmps: tierraPorAmps, tierraPorFase: tierraPorFase, ampacidad: ampacidad, aguanta: aguanta, TIERRA_250_122: TIERRA_250_122,
     llenadoMixto: llenadoMixto, tamanoMinimoMixto: tamanoMinimoMixto, tamanosQueCabenMixto: tamanosQueCabenMixto,
     itemConectorLT: itemConectorLT, TAMANOS: TAMANOS,
     itemTubo: itemTubo, itemHilo: itemHilo, factorUnidad: factorUnidad, factorAlias: factorAlias,

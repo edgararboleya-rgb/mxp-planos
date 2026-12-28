@@ -3262,6 +3262,17 @@
     else if (d.layer === 'furniture') d.lw = 0.7;  // muebles y equipo grande
   });
 
+  /* ===== N40 (27/12/2026) · LAS PIEZAS DEL RISER QUE SALE SOLO DE LOS PANELES (js/riser.js) =====
+     Son de la clase 'notas': no van al takeoff ni al estimador, ni aquí ni en la v36.R2, que ni las conoce. Las pone la app, no él.
+       rd        el dibujo no está aquí: sale de la receta de cada pieza (`rd`) y de sus letras (`le`), con RISER.svgSym
+       oculto    no sale en la paleta, ni en Materiales, ni en el CSV
+       sinLey    no va en la leyenda de la hoja: se explica solo
+     Las medidas de aquí son de relleno, para quien las mire sin la pieza. */
+  [['panel', 'Panel'], ['disc', 'Desconectivo'], ['med', 'Medidor'], ['ct', 'CT cabinet'], ['xf', 'Transformador'], ['ats', 'ATS'], ['gen', 'Generador'], ['eq', 'Equipo'], ['util', 'La compañía de luz'], ['mufa', 'Mufa'], ['tierra', 'Tierra'],
+    ['bur', 'Número de feeder'], ['tabla', 'Tabla de feeders'], ['tit', 'Título del riser'], ['notas', 'Notas del riser'], ['rnotas', 'Notas numeradas del riser']].forEach(function (q) {
+    S['rd_' + q[0]] = { name: q[1], short: q[1], cat: 'notas', layer: 'electrical', w: 40, h: 40, svg: '', bg: 'none', oculto: 1, sinLey: 1, rd: 1 };
+  });
+
   window.SYMBOL_CATS = {
     electrical: '⚡ Electrical',
     lighting: '💡 Lighting',

@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v37.A';
+  var APP_VERSION = 'v37.B';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -532,6 +532,7 @@
       soloCorr: soloCorr || undefined,
       alDia: alDia || undefined,
       dxfHoja: ((state.sheets || [])[state.curSheet] || {}).dxf || undefined,      // (N32) lo ya contado de su DXF
+      one: (state.project && state.project.one) || undefined,            // (N40) el servicio, y dónde y cómo se puso el one-line
       marT: marPaso() || undefined,                                                // (N36) qué marcas de un PDF iban traídas: deshacerlo no es «las quitaste tú»
       precImp: precImp || undefined      // siempre el último (precDeSnap lo lee del final)
     });
@@ -2108,8 +2109,8 @@
       if (base !== null && fila.rev === base) return;                    // la nube es lo que ya tengo
       var sinCambiosAqui = base !== null && pj.rev === base && !sucio && !nube.pendientes[id];
       if (base === null && !hayTrabajo()) sinCambiosAqui = true;         // aquí no hay nada: la nube manda
-      if (!sinCambiosAqui && !psAbierta()) { nube.conflictoAbierto = true; dialogoConflicto(fila); return; }      // (con el Panel Schedule abierto se pregunta al cerrarlo: quedarse con la de la nube se llevaba lo que hay en la ventana)
-      if (drawing || drag || psAbierta()) { nubePanel = psAbierta(); nubeSet('nuevo', 'Hay una versión más nueva en la nube; se trae cuando termines.'); return; }
+      if (!sinCambiosAqui && !ventanaPaneles()) { nube.conflictoAbierto = true; dialogoConflicto(fila); return; }      // (con el Panel Schedule o el One-line abierto se pregunta al cerrarlo: quedarse con la de la nube se llevaba lo que hay en la ventana)
+      if (drawing || drag || ventanaPaneles()) { nubePanel = ventanaPaneles(); nubeSet('nuevo', 'Hay una versión más nueva en la nube; se trae cuando termines.'); return; }
       /* (F24, 17/12) traer la versión de la nube NO es una elección tuya: ya no sube abriendoTok (antes, si
          acababas de elegir otra obra, esta revisión automática la cancelaba y te quedabas en la de antes).
          Sigue mirándolo: si eliges otra cosa mientras baja, no se pisa nada. */
@@ -2118,7 +2119,7 @@
       bajaProyecto(fila, function (o, err) {
         if (!o || validaProyecto(o)) { nubeFallo(err || 'La versión de la nube llegó dañada'); return; }
         // mientras bajaba: ¿Edgar dibujó, cambió de proyecto, o hay un trazo a medias? entonces NO se pisa
-        if (state.project.id === id && psAbierta()) { nubePanel = true; nubeSet('nuevo', 'Hay una versión más nueva en la nube; se trae cuando termines.'); return; }      // (N30) o abrió el Panel Schedule: lo escrito en él se guarda al cerrar
+        if (state.project.id === id && ventanaPaneles()) { nubePanel = true; nubeSet('nuevo', 'Hay una versión más nueva en la nube; se trae cuando termines.'); return; }      // (N30) o abrió el Panel Schedule: lo escrito en él se guarda al cerrar
         if (state.project.id !== id || tok !== abriendoTok || sucio || drawing || drag || state.project.rev !== revAntes || undoStack.length) {
           nubeSet('nuevo', 'Hay una versión más nueva en la nube; hubo cambios aquí mientras bajaba.'); return;
         }
@@ -2427,7 +2428,8 @@
     state.countCats = o.countCats || [];
     if (state.project) { if (o.linMano && o.linMano.length) state.project.linMano = o.linMano; else delete state.project.linMano; if (o.sinCableBien) state.project.sinCableBien = o.sinCableBien; else delete state.project.sinCableBien; }
     if (state.project) { if (o.fueraModo) state.project.fueraModo = o.fueraModo; else delete state.project.fueraModo; }      // (F84)
-    zonasDePaso(o);                // (N5) la lista de zonas, los recuadros de la hoja y la zona de la hoja entera
+    if (state.project) { if (o.one) state.project.one = o.one; else delete state.project.one; }                                              // (N40)
+    zonasDePaso(o);               // (N5) la lista de zonas, los recuadros de la hoja y la zona de la hoja entera
     state.panels = o.panels || [];
     state.guia = o.guia || [];
     state.huecos = o.huecos || [];
@@ -2459,8 +2461,10 @@
     // volver a buscar el rótulo. El GRUPO sí se suelta (auditoría 31/08).
     var keepSel = sel && entityOf(sel) ? sel : null;
     sel = keepSel; selGroup = null;
+    oneTituloSigue();              // (N40) el título de la hoja no va en el paso: el que puso la app se va con su dibujo
     refresh();
     if (psAbierta()) { buildPanelModal(); psSnap0 = snapshot(); }      // (N30) la ventana del panel estaba abierta: enseñaba lo de antes, y lo que se escribiera se perdía
+    if (oneAbierta()) { pintaOne(); oneSnap0 = snapshot(); }           // (N40) la del one-line, lo mismo
     scheduleAutosave();            // (auditoria 31/08) deshacer tambien es un cambio que hay que guardar
     return cruza;
   }
@@ -2476,6 +2480,7 @@
     if (cartelAviso && cartelAviso.vuelta && devuelveTrazo()) return;      // (D10) lo último fue cancelar un trazo: vuelve el trazo
     if (cartelAviso) quitaAviso();
     if (psAbierta() && snapshot() !== psSnap0) pushUndo(psSnap0);      // (N30) con el Panel Schedule abierto, lo primero que se deshace es lo escrito en él
+    if (oneAbierta() && snapshot() !== oneSnap0) pushUndo(oneSnap0);   // (N40) y con la del one-line
     if (!undoStack.length) return;
     var s = undoStack.pop(), pr = precDeSnap(s), zt = zonaTxtDeSnap(s), zy = zonaYaDeSnap(s), sc = soloCorridaDeSnap(s), ad = alDiaDeSnap(s);
     redoStack.push(snapshot(pr, zt, zy, sc, ad));
@@ -2620,7 +2625,7 @@
     state.symbols.forEach(function (s) {
       cand(s.x, s.y, 'center');
       var sd = SYMBOLS[s.key];
-      if (!sd || (sd.cat !== 'riser' && sd.cat !== 'oneline')) return;
+      if (!sd || (sd.cat !== 'riser' && sd.cat !== 'oneline' && !sd.rd)) return;      // (rd: N40, los equipos del riser)
       var cs = symCorners(s);
       if (!cs) return;
       // (D24) el que dice sus bornes (`nodos`): el tubo se pega ahí, y no en el medio de la caja, donde un ATS no tiene nada
@@ -2634,7 +2639,7 @@
       }
     });
     state.wires.forEach(function (w) { if (w === menos) return; cand(w.x1, w.y1, 'end'); cand(w.x2, w.y2, 'end'); });
-    state.areas.forEach(function (a) { if (a !== menos && !esTecho(a)) a.pts.forEach(function (q) { cand(q[0], q[1], 'end'); }); });      // (D15) un techo no llama a lo que se dibuja debajo
+    state.areas.forEach(function (a) { if (a !== menos && !esTecho(a) && !a.rd) a.pts.forEach(function (q) { cand(q[0], q[1], 'end'); }); });      // (D15) un techo no llama a lo que se dibuja debajo · (N40) ni el edificio del riser
     state.dims.forEach(function (d) { cand(d.x1, d.y1, 'end'); cand(d.x2, d.y2, 'end'); });
     return best;
   }
@@ -6266,7 +6271,7 @@
   // el rombo de curvatura solo cabe en lados que miden más de dos asas
   function ladoConRombo(a, i, avr) {
     var n = a.pts.length, A = a.pts[i], B = a.pts[(i + 1) % n];
-    if (esGab(a)) return false;      // (D14) un gabinete no se curva
+    if (esGab(a) || a.rd) return false;      // (D14) un gabinete no se curva · (N40) ni un tubo del riser
     if (esTecho(a) && ladoDePuente(a.pts, i)) return false;      // (D15) el puente a un bloque del medio no es un lado
     return Math.hypot(B[0] - A[0], B[1] - A[1]) >= 2.2 * avr;
   }
@@ -7321,9 +7326,10 @@
   window.__gabDbg = { geom: gabGeom, reparte: reparteGab, lado: ladoGab, empieza: empiezaGab, traza: function () { return gabTraza; }, une: uneGab, junta: juntaGab, iman: snapGab, alinea: alineaGab, texto: function (a) { return gabTexto(gabGeom(a)); }, orden: enOrdenGab };      // gancho de pruebas
 
   function renderAreas() {
-    var out = '', subeT = '', cajasT = G.areas.id ? cajasTechos() : null;      // (D15) sin id es el dibujo aparte de la hoja del arquitecto (areasArq)
+    var out = '', subeT = '', cajasT = G.areas.id ? cajasTechos() : null, RD = rdLineas(state.areas);     // (D15) sin id es el dibujo aparte de la hoja del arquitecto (areasArq)
     enOrdenGab(comoSeCobra(state.areas)).forEach(function (a) {      // (F82) el rótulo de una ruta partida dice los pies que se cobran de cada pedazo
       if (esTecho(a)) return;      // (D15) van en su propio grupo: renderTechos
+      if (a.rd && RD[a.id]) { out += RD[a.id]; return; }      // (N40) un tubo, un hilo o el edificio del riser
       if (esGab(a)) { out += gabDibujo(a); return; }      // (D14)
       var iniT = out.length;
       var pdef = AREA_PATTERNS[a.pattern];
@@ -7793,7 +7799,8 @@
   function esReal(def, s) { return !!(def && (def.real || (def.ras && s && s.real))); }
   // la caja de la pieza, en las unidades del dibujo: { w, h, bx, by }
   function cajaSym(def, s) {
-    var c = { w: def.w, h: def.h, bx: def.bx || 0, by: def.by || 0 }, r = def.ras;
+    if (esRd(def, s)) return Object.assign({}, RISER.cajaSym(s.key, s.rd, s.le));      // (N40) el gabinete; su letrero, en letrasDeSym
+    var c ={ w: def.w, h: def.h, bx: def.bx || 0, by: def.by || 0 }, r = def.ras;
     if (r && s && s.real) c = { w: r[0], h: r[1], bx: r[2] || 0, by: r[3] || 0 };
     // un switch de cabeza: la S se endereza y su letra queda arriba, así que la caja también
     if (s && deCabeza(s.rot) && letrasDerechas(def) && soloLetras(def.svg)) { c.bx = -c.bx; c.by = -c.by; }
@@ -7844,15 +7851,41 @@
   function dentroSym(def, s, ej) {
     var a = (s && s.attrs) || {};
     return (def.dentro || []).map(function (q) {
-      var t = String(ej ? q.ej || '' : a[q.campo] || '').trim(), fs;
+      var t = String(ej ? q.ej || '' : a[q.campo] || '').trim();
       if (q.pre && !(q.pre === 'F-' && /^F[\s-]*\d|^F-/i.test(t))) t = q.pre + t;
       if (!t) return '';
-      fs = Math.min(q.alto, q.cabe / Math.max(0.1, anchoHelv(t, !!q.bold) / 1000));
+      var fs = Math.min(q.alto, q.cabe / Math.max(0.1, anchoHelv(t, !!q.bold) / 1000));
       return '<text x="' + q.x + '" y="' + +(q.y - (q.alto - fs) * 0.36).toFixed(2) + '" font-size="' + +fs.toFixed(2) + '" text-anchor="middle"' + (q.bold ? ' font-weight="bold"' : '') + '>' + esc(t) + '</text>';
     }).join('');
   }
+  /* (N40) LAS PIEZAS DEL RISER llevan su receta (`rd`) y sus letras (`le`), y las dibuja js/riser.js: aquí no hay ningún SVG guardado. En los símbolos, `def.rd`; en las
+     líneas, `a.rd`. rdPluma: por cuánto van sus tres gruesos en el papel de arquitecto para que salgan en puntos de verdad (k: mm de papel por unidad). En la pantalla, 1 */
+  function rdPluma(k) { return k > 0 ? Math.max(0.3, Math.min(4, +(0.52917 / k).toFixed(4))) : 1; }
+  // (N40-C) ¿cargaron los tres archivos del riser? Si falta uno no se pinta, ni se sanea, ni se acomoda nada: la obra se queda intacta, y la ventana lo dice
+  function riserEntero() { return !!(window.RISER && window.RISER_N && window.RISER_CASA); }
+  function esRd(def, s) { return !!(def && def.rd && s && s.rd && riserEntero()); }
+  // lo que ocupa una pieza del riser fuera de su gabinete (su letrero, las patas), en el plano: [[x0, y0, x1, y1]…]
+  function letrasDeSym(def, s) {
+    if (!esRd(def, s)) return [];
+    var k = (s.scale || 1) * symK(def, s), kx = k * (s.sx || 1), ky = k * (s.sy || 1), r = numSeguro(s.rot, 0) * Math.PI / 180, c = Math.cos(r), n = Math.sin(r);
+    return RISER.letrasSym(s.key, s.rd, s.le).map(function (q) {
+      var X = [], Y = []; [[q[0], q[1]], [q[2], q[1]], [q[2], q[3]], [q[0], q[3]]].forEach(function (p) { X.push(s.x + p[0] * kx * c - p[1] * ky * n); Y.push(s.y + p[0] * kx * n + p[1] * ky * c); });
+      return [Math.min.apply(null, X), Math.min.apply(null, Y), Math.max.apply(null, X), Math.max.apply(null, Y)];
+    });
+  }
+  // las líneas del riser que hay en L, dibujadas: { id: su svg }. Las que se cruzan abren un hueco en la de abajo: por eso se miran todas juntas. En el papel de arquitecto,
+  // k (ver rdPluma) y negro: el color de fábrica, en negro de verdad
+  function rdLineas(L, k, negro) {
+    var A = riserEntero() ? L.filter(function (a) { return a && a.rd && Array.isArray(a.pts); }) : [], X = A.length ? RISER.cruces(A) : null, D = {};
+    A.forEach(function (a) {
+      var o = negro && (a.color == null || ARQ_NEGRO_FAB.test(colorSeguro(a.color))) ? Object.assign({}, a, { color: ARQ.negro }) : a;
+      D[a.id] = '<g data-id="' + a.id + '" data-rd="' + a.rd.t + '" data-capa="E-POWR"' + opAttr(a) + '>' + RISER.svgLinea(o, rdPluma(k && k * (a.rd.k || 1)), X) + '</g>';
+    });
+    return D;
+  }
   // el dibujo de la pieza tal como va en el plano, sin su fondo
   function dibujoSym(def, s) {
+    if (def.rd) return esRd(def, s) ? RISER.svgSym(s.key, s.rd, s.le) : '';
     var d = svgFino(def.svg, kLinea(def, s)) + (def.dentro ? dentroSym(def, s) : '');
     if (def.layer === 'furniture' && s) return svgSym(s, def, d);      // (D13) los muebles, con lo suyo: también saben del Espejo
     if (s && s.espR) return svgEspR(d, s.rot);
@@ -8001,7 +8034,7 @@
    * conserva la proporción (y el mínimo baja a 1"). Las asas aparecen cuando
    * el símbolo mide al menos ~44 px en pantalla: para uno chico, acércate. */
   function estirable(def) {
-    return !!def;
+    return !!def && !def.rd;      // (N40) un equipo del riser no se estira: su letrero saldría deforme. «Escala», en Propiedades
   }
   function symTransform(s) {
     var k = symK(SYMBOLS[s.key], s);
@@ -8380,7 +8413,7 @@
   function cableMarkup(w) { return conOp(w, wireMarkup(w) + rotuloCable(w)); }
   function simboloMarkup(s, def) {
     var lwS = grosorSym(def, s), sw = lwS ? ' style="stroke-width:' + lwS + '"' : '';
-    return '<g class="sym" data-id="' + s.id + '" transform="' + symTransform(s) + '"' + sw + rayaSym(s) + opAttr(s) + '>' +
+    return '<g class="sym" data-id="' + s.id + '"' + (def.rd ? ' data-rds="1"' : '') + ' transform="' + symTransform(s) + '"' + sw + rayaSym(s) + opAttr(s) + '>' +
       fondoSym(s, def) + dibujoSym(def, s) + '</g>' + attrsSym(s, def);
   }
   function renderSymbols() {
@@ -9698,8 +9731,8 @@
   /* ---------------- render: selección ---------------- */
   // (D24) el marco de un símbolo cae sobre su dibujo: en los que llevan la letra debajo, o la caja corrida de su punto (bx, by), salía corrido
   function marcoSym(def, e) {
-    var c = cajaSym(def, e);
-    return '<g transform="' + symTransform(e) + '"><rect class="sel" x="' + (c.bx - c.w / 2 - 3) + '" y="' + (c.by - c.h / 2 - 3) + '" width="' + (c.w + 6) + '" height="' + (c.h + 6) + '"/></g>';
+    var c = cajaSym(def, e), L = esRd(def, e) ? RISER.letrasSym(e.key, e.rd, e.le).map(function (q) { return '<rect class="sel" x="' + (q[0] - 1) + '" y="' + (q[1] - 1) + '" width="' + (q[2] - q[0] + 2) + '" height="' + (q[3] - q[1] + 2) + '"/>'; }).join('') : '';      // (N40) el gabinete, y su letrero
+    return '<g transform="' + symTransform(e) + '"><rect class="sel" x="' + (c.bx - c.w / 2 - 3) + '" y="' + (c.by - c.h / 2 - 3) + '" width="' + (c.w + 6) + '" height="' + (c.h + 6) + '"/>' + L + '</g>';
   }
   function selShapeMarkup(kind, e) {
     if (kind === 'wall') {
@@ -9778,6 +9811,7 @@
           if (!def) { s += selShapeMarkup('symbol', e); }
           else {
           s += marcoSym(def, e);
+          if (/^rd_(tabla|rnotas)$/.test(e.key) && esRd(def, e) && (e.rd.f || []).length) { var fR = RISER.cajaFila(e.key, e.rd, e.le || {}, oneFilaI(e)); s += '<g transform="' + symTransform(e) + '"><rect x="' + fR[0] + '" y="' + fR[1] + '" width="' + fR[2] + '" height="' + fR[3] + '" fill="#0b84ff" fill-opacity="0.14" stroke="none"/></g>'; }      // (N40) la fila que enseña Propiedades
           if (estirable(def)) {
             // asas de ESQUINA: jala una y el objeto se estira a la medida
             var scs = symCorners(e), shr = 5 / view.z + 2;
@@ -9823,12 +9857,15 @@
           // una asa por PUNTA: se arrastran igual que los extremos de una pared
           // (Edgar, 08/30: "al cerrar el poligono que yo pueda editar cada punta")
           var ahr = (document.body.classList.contains('touch') ? 9 : 5) / view.z + 2;
-          e.pts.forEach(function (q, qi) {
+          if (!e.rd) e.pts.forEach(function (q, qi) {      // (N40) un tubo o el edificio del riser no se estiran por sus puntas
             s += '<circle class="handle" data-v="' + qi + '" cx="' + q[0] + '" cy="' + q[1] + '" r="' + ahr + '"/>';
           });
           // ROMBO en el medio de cada lado: arrastralo y el lado se curva
           // (Edgar, 08/30: "convertir una linea recta de un poligono en curva")
           var mhr = ahr * 0.8;
+          if (e.rd && e.one && riserEntero()) RISER.tramos(e).forEach(function (t) {      // (N40) en un tubo del riser, un rombo en cada tramo que se puede correr
+            s += '<rect class="handle" data-m="' + t.i + '" x="' + (t.m[0] - mhr) + '" y="' + (t.m[1] - mhr) + '" width="' + (mhr * 2) + '" height="' + (mhr * 2) + '" transform="rotate(45 ' + t.m[0] + ' ' + t.m[1] + ')"/>';
+          });
           for (var mi = 0; mi < nLados(e); mi++) {
             if (!ladoConRombo(e, mi, 9 / view.z + 3)) continue;
             var MM = medioLado(e, mi);
@@ -9856,7 +9893,7 @@
         }
         // el circulito de girar tambien en una sola pieza (menos aberturas,
         // que viajan pegadas a su pared)
-        if (sel.kind !== 'opening') s += rotHandleMarkup([sel]);
+        if (sel.kind !== 'opening' && !(sel.kind === 'area' && e.rd)) s += rotHandleMarkup([sel]);      // (N40: ni un tubo o el edificio del riser)
       }
     }
     G.sel.innerHTML = s;
@@ -9939,6 +9976,11 @@
       var fx = Math.max(0, Math.abs(lx - cj.bx) - cj.w / 2) * scx;
       var fy = Math.max(0, Math.abs(ly - cj.by) - cj.h / 2) * scy;
       var ds = Math.hypot(fx, fy);
+      if (esRd(def, e)) {      // (N40) se toca por el gabinete o por su letrero. La tabla, el título y las notas ceden ante lo que tengan encima
+        RISER.letrasSym(e.key, e.rd, e.le).forEach(function (q) { ds = Math.min(ds, Math.hypot(Math.max(0, q[0] - lx, lx - q[2]) * scx, Math.max(0, q[1] - ly, ly - q[3]) * scy)); });
+        if (ds <= PX(4)) { pon('symbol', e.id, ds, /^rd_(tabla|tit|notas)$/.test(e.key) ? 5 : 9); if (cand[cand.length - 1].prio === 9) cand[cand.length - 1].chico = Math.abs(cj.w * scx * cj.h * scy); }
+        continue;
+      }
       if (ds > PX(4)) continue;
       /* (v36.R, cruces) LO ELÉCTRICO, ENCIMADO: a su tamaño un troffer tapa 48×24, y el detector o la toma que lleva dentro no se podía tocar. `chico`: lo que
          ocupa su caja; a igual distancia gana la más chica (al final). El que no la llena y dice su `fondo` (el abanico) cuenta por su forma, y entre sus aspas,
@@ -10094,6 +10136,9 @@
       for (i = 0; i < state.areas.length; i++) {
         e = state.areas[i];
         if (!e.pts || e.pts.length < 2 || esTecho(e)) continue;      // (D15) un techo se mira al final: tocaTecho
+        if (e.rd && riserEntero()) {      // (N40) un tubo, por todo su ancho; el edificio, por sus rayas y nunca por dentro
+          var dR = RISER.tocaLinea(e, p); if (dR <= PX(4)) pon('area', e.id, dR, e.rd.t === 'ed' ? 2 : 5); continue;
+        }
         if (esGab(e)) {      // (D14) un gabinete se escoge por cualquier parte, con la prioridad de una superficie: lo que lleva encima se escoge antes
           var tG = tocaGab(p, e);
           if (tG.d <= PX(4)) { pon('area', e.id, tG.d, 1 - Math.min(0.9, tG.area / 1e8)); cand[cand.length - 1].gab = 1; }
@@ -11062,7 +11107,7 @@
     else if (d.mode === 'openJamb') d.en = ptAlong(d.wall, wallGeom(d.wall), d.open.pos + d.end * d.open.w / 2);
     else if (d.kind === 'opening') { w = state.walls.find(function (x) { return x.id === d.e.wallId; }); d.en = w ? ptAlong(w, wallGeom(w), d.e.pos) : p; }
     else if (d.mode !== 'symResize') d.en = p;
-    d.antes = (d.items ? d.items.map(function (it) { return it.e; }) : [d.wall, d.open, d.dim, d.wire, d.e].concat((d.opsW || []).map(function (q) { return q.o; }))).filter(Boolean).map(function (e) { return { e: e, o: JSON.stringify(e) }; });
+    d.antes = (d.items ? d.items.map(function (it) { return it.e; }) : [d.wall, d.open, d.dim, d.wire, d.e].concat((d.opsW || []).map(function (q) { return q.o; }), (d.van || []).map(function (q) { return q.e; }))).filter(Boolean).map(function (e) { return { e: e, o: JSON.stringify(e) }; });
   }
   /* (N31) Al estirar una punta con el ratón, el plano no llama hasta que la mano se aparta 4 px de donde la agarró: un clic con 1 px de temblor
      se llevaba la punta a la esquina de al lado, y le cambiaba los pies. El dedo y el Pencil ya traen su margen */
@@ -11281,7 +11326,7 @@
   function selectDown(p, ev) {
     // el circulito de giro manda: se comprueba ANTES de cualquier otra cosa
     if (selGroup && tryRotateGrab(p, selGroup)) return;
-    if (sel && sel.kind !== 'opening' && findSel() && tryRotateGrab(p, [sel])) return;
+    if (sel && sel.kind !== 'opening' && findSel() && !(sel.kind === 'area' && findSel().rd) && tryRotateGrab(p, [sel])) return;
     var h = hitTest(p);
     // arrastrar cualquier pieza del grupo mueve el grupo completo…
     // …salvo que se esté SUMANDO: ahí tocar una pieza del grupo la quita, que
@@ -11347,8 +11392,12 @@
     // asas de PUNTA de un poligono / polilinea seleccionada
     if (sel && sel.kind === 'area') {
       var asel = findSel();
-      if (asel && asel.pts) {
-        var avr = (document.body.classList.contains('touch') ? 14 : 9) / view.z + 3;
+      if (asel && asel.rd && asel.one && riserEntero()) {      // (N40) el rombo de un tramo de tubo: se corre de lado
+        var aR9 = (document.body.classList.contains('touch') ? 14 : 9) / view.z + 3, cR9 = RISER.tramos(asel).map(function (t) { return { i: t.i, d: Math.hypot(p[0] - t.m[0], p[1] - t.m[1]) }; }).sort(function (a, b) { return a.d - b.d; })[0];
+        if (cR9 && cR9.d < aR9) { drag = oneTramo(asel, p, cR9.i); return; }
+      }
+      if (asel && asel.pts && !asel.rd) {
+        var avr =(document.body.classList.contains('touch') ? 14 : 9) / view.z + 3;
         // la PUNTA manda sobre el rombo: en un lado de 30" el rombo se comía el
         // vértice y no había forma de mover la esquina (auditoría áreas 03/09)
         for (var vi = 0; vi < asel.pts.length; vi++) {
@@ -11402,6 +11451,10 @@
       drag = { mode: 'marquee', start: p, cur: p, suma: esSumar(ev), techo: esSumar(ev) && !selRefs().every(function (r) { return r.kind === 'area' && esTecho(entityOf(r)); }) ? null : { kind: 'area', id: h.id } };
       return;
     }
+    /* (N40) EL EDIFICIO DEL RISER, igual que el techo: arrastrar empezando en una de sus rayas abre el marco, y un toque lo escoge. Ya escogido, se mueve él solo:
+       con el dedo se lo llevaba sin querer */
+    var edH = h && h.kind === 'area' && !esSumar(ev) ? entityOf(h) : null; edH = edH && edH.rd && edH.rd.t === 'ed' ? edH : null;
+    if (edH && !(sel && mismaRef(sel, h))) { ponSel([]); drag = { mode: 'marquee', start: p, cur: p, techo: { kind: 'area', id: h.id } }; return; }
     /* SUMAR A LA SELECCIÓN: con Shift (o Ctrl/⌘) en la PC, o con el modo "＋"
        encendido en el iPad, donde no hay teclado.
        VA AQUÍ A PROPÓSITO, no antes: las asas de girar, estirar y curvar se
@@ -11439,13 +11492,17 @@
     var suelo = tool === 'select' && h.kind === 'area' && !h.techo ? entityOf(h) : null, enSuelo = !!suelo && !suelo.open && !(h.prio > 1 && sobreMuros(suelo)), encima = enSuelo && toqueSuelo && sel && mismaRef(sel, h) && toqueSuelo.id === h.id && Math.hypot(p[0] - toqueSuelo.x, p[1] - toqueSuelo.y) * view.z < 12 ? tocaTecho(p, PX(4)) : null;
     toqueSuelo = enSuelo ? { id: h.id, x: p[0], y: p[1] } : null;
     selGroup = null;
+    if (h.kind === 'symbol') oneTocaFila(entityOf(h), p);      // (N40) qué fila de la tabla de feeders
     sel = h; renderSel(); showProps();
     var e = findSel(), rT = h.techo === 'rotulo' && techoRotulos[h.id];
     // (D15) el rótulo de un techo se arrastra él solo: si cayó encima de algo, se quita de ahí sin llevarse el techo
     if (rT) { drag = { mode: 'techoRot', kind: 'area', e: e, start: p, x: rT.x, y: rT.y, snap: snapshot(), moved: false }; return; }
+    var tT9 = h.kind === 'area' ? oneTramo(e, p) : null; if (tT9) { drag = tT9; return; }      // (N40) un tubo del riser: el tramo que se toca
+    if (edH && !edDicho && edH.one) { edDicho = true; setHint('Se mueve solo el edificio. Para llevarlo todo, haz un marco'); }
     drag = { mode: 'move', kind: h.kind, e: e, start: p, snap: snapshot(), moved: false, orig: JSON.parse(JSON.stringify(e)), encima: encima && { kind: 'area', id: encima.id } };
   }
   var toqueSuelo = null;      // (D15) { id, x, y }: el último toque que escogió una superficie, y dónde
+  var edDicho = false;      // (N40) ya se le dijo que el edificio se mueve solo
 
   function applyGroupDelta(items, dx, dy, paso) {      // paso: a cuánto se redondea lo que se corre (a la pulgada; pasoDedo)
     paso = paso || 1; dx = Math.round(dx / paso) * paso; dy = Math.round(dy / paso) * paso;
@@ -11621,10 +11678,13 @@
     } else if (ref.kind === 'area' && esGab(e)) {
       nom = nombreDe(ref);      // (D14) los otros del mismo tipo
       if (LV.areas) state.areas.forEach(function (ar) { if (esGab(ar) && ar.lineStyle === e.lineStyle) out.push({ kind: 'area', id: ar.id }); });
+    } else if (ref.kind === 'area' && e.rd) {
+      nom = nombreDe(ref);      // (N40) los otros tubos del riser: por el patrón se llevaba también el edificio
+      if (LV.areas) state.areas.forEach(function (ar) { if (ar.rd && ar.rd.t === e.rd.t) out.push({ kind: 'area', id: ar.id }); });
     } else if (ref.kind === 'area') {
       // una superficie se parece a otra si lleva el mismo patrón
       nom = (AREA_PATTERNS[e.pattern] && AREA_PATTERNS[e.pattern].name) || 'superficie';
-      if (esTecho(e) ? LV.techos : LV.areas) state.areas.forEach(function (ar) { if ((ar.pattern || '') === (e.pattern || '')) out.push({ kind: 'area', id: ar.id }); });      // (D15) la de los techos es otra capa
+      if (esTecho(e) ? LV.techos : LV.areas) state.areas.forEach(function (ar) { if (!ar.rd && (ar.pattern || '') === (e.pattern || '')) out.push({ kind: 'area', id: ar.id }); });      // (D15) la de los techos es otra capa
     }
     return { refs: out, comoSeLlama: nom };
   }
@@ -11701,7 +11761,8 @@
     if (LV.areas) state.areas.forEach(function (ar) {
       if (esTecho(ar)) return;
       var G = toca && esGab(ar) ? gabGeom(ar) : null;      // (D14) un gabinete, por su contorno
-      var dentro = G ? G.lazos.some(function (p) { return poliCortaRect(r, p, true); }) : toca ? poliCortaRect(r, ar.pts, !ar.open) : puntosVista(ar).every(function (q) { return inside(q[0], q[1]); });
+      // (N40) el edificio del riser, solo si cabe entero, abra el marco para donde abra: con uno chico se cogen los equipos
+      var dentro = ar.rd && ar.rd.t === 'ed' ? ar.pts.every(function (q) { return inside(q[0], q[1]); }) : G ? G.lazos.some(function (p) { return poliCortaRect(r, p, true); }) : toca ? poliCortaRect(r, ar.pts, !ar.open) : puntosVista(ar).every(function (q) { return inside(q[0], q[1]); });
       if (dentro) g.push({ kind: 'area', id: ar.id });
     });
     // (D15) un techo entra si el marco le toca la orilla, o si cabe entero: con un marco chico dentro del cuarto se cogen los muebles, no el techo
@@ -12016,6 +12077,7 @@
       refresh(); renderSel();
       return;
     }
+    if (drag.mode === 'oneTramo') { oneTramoVa(drag, p); return; }      // (N40) un tramo de un tubo del riser
     if (drag.mode === 'techoRot') {      // (D15) el rótulo de un techo
       var rdx = p[0] - drag.start[0], rdy = p[1] - drag.start[1]; if (Math.hypot(rdx, rdy) < 2 / view.z && !(drag.dedo && drag.moved)) return;
       if (finoOn(ev)) { rdx *= FINO; rdy *= FINO; }
@@ -12155,6 +12217,7 @@
       }
       pasoDeArrastre();
       acomoda(drag.refs, corridaDe(drag.items[0].orig, drag.items[0].e));
+      oneSigueA(drag.items.map(oneMovido));      // (N40)
       refreshCounts();
     }
     if (drag.mode === 'areaVtx' || drag.mode === 'dimEnd' || drag.mode === 'wireEnd') G.prev.innerHTML = '';
@@ -12182,11 +12245,13 @@
     }
     if (drag.mode === 'move' && drag.kind === 'symbol' && drag.moved) renderSymbols();   // la capa completa, una vez, al soltar
     if (drag.encima && !drag.moved && entityOf(drag.encima)) { ponSel([drag.encima]); setHint('El techo que está encima · otro toque en el mismo sitio vuelve a la superficie'); }      // (D15) segundo toque
+    if (drag.mode === 'oneTramo' && drag.moved) { pasoDeArrastre(); setHint('Tramo corrido: se queda así también al ponerlo al día · Ctrl+Z lo devuelve'); showProps(); }      // (N40)
     if (drag.mode === 'techoRot' && drag.moved) { pasoDeArrastre(); showProps(); setHint('Rótulo corrido · en Propiedades, «A su sitio» lo devuelve'); }      // (D15)
     if ((drag.mode === 'move' || drag.mode === 'endpoint' || drag.mode === 'openJamb' || drag.mode === 'dimEnd' || drag.mode === 'wireEnd' || drag.mode === 'wireBul' || drag.mode === 'symResize' || drag.mode === 'areaVtx' || drag.mode === 'areaBul') && drag.moved) {
       pasoDeArrastre();
       if (drag.mode === 'move') { if (drag.kind !== 'leader') acomoda([{ kind: drag.kind, id: drag.e.id }], corridaDe(drag.orig, drag.e)); }      // (de una nota solo se corre el texto: la punta sigue en lo que señala)
       else if (/^(endpoint|dimEnd|wireEnd|areaVtx)$/.test(drag.mode)) preguntaEstirada(drag.wall || drag.dim || drag.wire || drag.e);
+      if (drag.mode === 'move' && drag.kind === 'symbol') oneSigueA([oneMovido(drag)]);      // (N40) los tubos del riser siguen a su equipo
       refreshCounts(); showProps();
     }
     var gabS = drag.moved && (drag.mode === 'move' || drag.mode === 'areaVtx') && esGab(drag.e) ? drag.e.id : '';      // (D14) soltado: si toca a otro, se unen, en su propio paso de Ctrl+Z
@@ -12994,7 +13059,7 @@
     var formas = palabras.map(function (w) { return formasDe(w, palabras.length === 1); }), nota = {};
     var sale = function (d, k) { return (nota[k] = casaBusca(d, k, formas)) >= 0; };
     // si desde el principio de las palabras no sale nada, se busca también en medio, como antes
-    if (q && !Object.keys(SYMBOLS).some(function (k) { return !SYMBOLS[k].viejo && sale(SYMBOLS[k], k); }) && !TARJETAS.some(function (d) { return sale(d, d.k); }))
+    if (q && !Object.keys(SYMBOLS).some(function (k) { return !SYMBOLS[k].viejo && !SYMBOLS[k].oculto && sale(SYMBOLS[k], k); }) && !TARJETAS.some(function (d) { return sale(d, d.k); }))
       sale = function (d, k) { var h = pajarDe(d, k); return palabras.every(function (w) { return h.indexOf(w) >= 0; }); };
     pintaSubs(q);
     // AL BUSCAR se mira TODA la biblioteca, no solo la pestaña abierta (ni
@@ -13018,7 +13083,7 @@
     });
     keys.forEach(function (k) {
       var d = SYMBOLS[k];
-      if (d.viejo) return;      // (D24)
+      if (d.viejo || d.oculto) return;      // (D24) y (N40) los del one-line los pone la app
       // (auditoria 31/08) la busqueda solo miraba `name`: 'KP4', 'S3', 'norte'
       // o 'hidrante' daban "Sin resultados". Ahora tambien short, clave y pestana
       var isFav = favs.indexOf(k) >= 0;
@@ -13440,10 +13505,14 @@
     else { dx = forceOffset != null ? forceOffset : Math.round(at[0] - clipboard.ref[0]); dy = forceOffset != null ? forceOffset : Math.round(at[1] - clipboard.ref[1]); }
     var wallMap = {};
     var newRefs = [];
+    /* (N40) del one-line, lo copiado es un dibujo suelto. Lo cortado y pegado sigue siendo del dibujo: en su hoja (o en otra, si se cortó entero) y con su sitio
+       vacío. En otra obra, no: sus paneles son otros */
+    var oneH = clipboard.items.some(function (it) { return it.data.one; }) ? oneHoja() : -1, oneYa = {}, oneP = [], oneVa = !CT.otra && (oneH < 0 || oneH === state.curSheet) && !!(state.project.one || {}).kk; if (oneH >= 0 && oneVa) onePiezas(state).forEach(function (v) { oneYa[v.e.one.k] = 1; });
     clipboard.items.forEach(function (it) {
       var d = JSON.parse(JSON.stringify(it.data));
       var oldId = d.id;
       d.id = uid();
+      if (d.one && !(oneVa && onePiezaSana(d.one) && !oneYa[d.one.k] && state.project.one.kk.indexOf(d.one.k) >= 0)) oneSuelta(d); else if (d.one) oneP.push(d);
       if (it.kind === 'opening') d.plano = paredes[d.wallId];        // va con su pared: con los pies que tenía ella
       else if (it.kind === 'wall') paredes[oldId] = d.plano;
       piesDePegado(d, mismo, K); delete d.rescala;
@@ -13486,6 +13555,8 @@
       }
     });
     tiradasDeCopia(newRefs);      // (F82)
+    if (oneP.length) oneVuelve(oneP);      // (N40) su feeder, que se fue al cortarlo
+    if (oneVa) oneSigueA(newRefs.map(function (r) { return { e: entityOf(r), dx: dx, dy: dy }; }));      // (N40) un equipo cortado y pegado en otro sitio: sus tubos van a donde quedó
     // (repaso de F52) con Ctrl+V se pone donde se señala; duplicar, repetir y «Copiar desde» cuentan desde el original, y se quedan con él
     if (forceOffset == null) acomoda(newRefs, mismo ? Math.hypot(dx, dy) : Infinity, true);
     var nZ = zonasAlPegar(clipboard, dx, dy, newRefs, K);     // (N5)
@@ -13710,6 +13781,7 @@
     if (!refs || !refs.length) return false;
     pushUndo();
     moveRefs(refs, dx * step, dy * step);
+    oneSigueA(refs.map(function (r) { return { e: entityOf(r), dx: dx * step, dy: dy * step }; }));      // (N40)
     refresh(); renderSel();
     setHint('⬌ Movido ' + fmtFtIn(step) + ' — flechas = 1" · Shift+flecha = 1 pie · Alt+flecha = 1/4"');
     return true;
@@ -13763,6 +13835,13 @@
         e.x = mx(e.x); e.y = my(e.y);
         // el glifo no se refleja (las letras seguirian leyendose); la
         // orientacion si: un angulo t pasa a 180-t (eje vertical) o -t
+        /* (N40) un equipo del riser que sale de los paneles cambia de sitio y no se voltea, ni él ni sus letras: los tubos y el edificio, sí. La tierra y la mufa tienen
+           lado (de ahí sale su hilo), y un número lleva su línea de llamada al otro */
+        if (esRd(SYMBOLS[e.key], e)) {
+          e.rot = ((vertical ? -(e.rot || 0) : e.rot || 0) % 360 + 360) % 360;
+          if (e.rd.l) e.rd = Object.assign({}, e.rd, { l: vertical ? [-e.rd.l[0], e.rd.l[1]] : [e.rd.l[0], -e.rd.l[1]] }); else if (vertical && /^rd_(mufa|tierra)$/.test(e.key)) { e.rd = Object.assign({}, e.rd, { esp: e.rd.esp ? 0 : 1 }); if (!e.rd.esp) delete e.rd.esp; }
+          return;
+        }
         var rot = e.rot || 0, defE = SYMBOLS[e.key] || {}, riserE = defE.cat === 'riser', mueble = defE.layer === 'furniture', campoE = riserE ? 'espR' : 'esp';
         /* (Riser, 27/12/2026) el equipo del riser también (espejado): con la cuenta de arriba, ⇋ ponía la mufa, el panel y el desconectivo de cabeza. De arriba abajo
            un equipo parado sigue parado, como siempre; el codo y el LB sí se voltean, y lo que está acostado también */
@@ -13931,6 +14010,7 @@
       var items = d.refs.map(function (r) { var e = entityOf(r); return e ? { ref: r, e: e, orig: JSON.parse(JSON.stringify(e)) } : null; }).filter(Boolean);
       applyGroupDelta(items, dx, dy);
       if (!tecleado) acomoda(d.refs, Math.hypot(dx, dy));      // (6' tecleados son pies de verdad, contados desde donde estaba)
+      oneSigueA(items.map(oneMovido));      // (N40)
       drawing = null; G.prev.innerHTML = '';
       refresh();
       setHint('⤢ Movido ' + fmtFtIn(Math.hypot(dx, dy)) + ' · Ctrl+Z deshace');
@@ -13969,7 +14049,9 @@
   // 📐 ENDEREZAR: gira la selección lo justo para que sus paredes queden
   // rectas (horizontales/verticales) — un toque y el cuarto sale derecho
   function straightenRefs(refs) {
-    var a = refsAngle(refs);
+    var todas = refs || [], a; refs = todas.filter(function (r) { var e = entityOf(r); return !(e && (e.rd || e.one)); });      // (N40) el riser siempre está a escuadra: ni dice el ángulo ni se gira
+    if (todas.length && !refs.length) { setHint('📐 El riser ya está recto'); return; }
+    a = refsAngle(refs);
     if (Math.abs(a) < 0.05) { setHint('📐 Ya está recto'); return; }
     pushUndo();
     rotateRefs(refs, -a);
@@ -14389,8 +14471,9 @@
 
   function deleteGroup() {
     if (!selGroup) return;
-    var eranMedidas = soloMedidas() ? selGroup.length : 0;
-    pushUndo();
+    var eranMedidas = soloMedidas() ? selGroup.length : 0, deOne, E9 = selGroup.map(entityOf), no9 = '', van9 = selGroup.filter(function (r, i) { var t = oneNoSeBorra(E9[i], E9); no9 = no9 || t; return !t; });
+    if (no9 && !van9.length) { oneNoBorra(no9); return; } selGroup = van9;      // (N40) el número de un equipo que se queda, se queda
+    pushUndo(); deOne = oneBorra(selGroup.map(entityOf));      // (N40)
     selGroup.forEach(function (r) {
       if (r.kind === 'wall') {
         var wDel = null;
@@ -14408,6 +14491,7 @@
     selGroup = null;
     refresh();
     if (eranMedidas) avisaBorrada(eranMedidas);
+    if (/se quedan?:/.test(no9)) deOne = [no9, deOne].filter(Boolean).join('. '); if (deOne) setHint(deOne);
   }
 
   /* PROPIEDADES POR GRUPOS (Edgar, 15/09): lo que DESCRIBE la marca se queda
@@ -14791,7 +14875,7 @@
       html += '<button class="danger" id="prDelete">' + ICO.svg('papelera') + ' Borrar esta marca</button>';
     } else if (sel.kind === 'symbol') {
       var def = SYMBOLS[e.key];
-      html += '<div><b>' + esc(def.name) + '</b></div>';
+      html += '<div><b>' + esc(def.rd && oneNumDe(e) || def.name) + '</b></div>' + (def.rd ? onePropsHtml(e) : '');      // (N40)
       html += '<div class="row"><label>Rotación</label><input id="prRot" type="number" step="15" value="' + (e.rot || 0) + '"></div>';
       var def2 = SYMBOLS[e.key];
       html += '<div class="row"><label>Escala</label><input id="prScale" type="number" step="0.1" min="0.1" value="' + (e.scale || 1) + '"></div>';
@@ -14808,7 +14892,7 @@
         // (D24) una luz puesta antes, que sale a la mitad: se pasa a su tamaño una por una
         if (def2.ras && !e.real) html += '<div class="row"><button id="prReal" style="width:100%" title="Sale a la mitad, como se ponían antes. Así mide lo que mide de verdad. El conteo no cambia. Ctrl+Z lo deshace">A tamaño real (' + esc(fmtFtIn(def2.ras[0]) + ' × ' + fmtFtIn(def2.ras[1])) + ')</button></div>';
       }
-      html += '<div class="row"><label>Contorno</label><select id="prSymRaya">' +
+      if (!def.rd) html += '<div class="row"><label>Contorno</label><select id="prSymRaya">' +      // (N40: en el one-line, lo existente se marca en su ventana)
         [['', '——— Continuo (va en este contrato)'],
          ['fut', '– – – Discontinuo — futuro / N.I.C. / fuera de este scope'],
          ['ex', '· · · Punteado — existente, se queda']].map(function (rr) {
@@ -14820,6 +14904,8 @@
         (fdAct ? ' checked' : '') + ' title="Tapa el patrón del mostrador o del piso que queda debajo"></div>';
       // atributos (fase 5.1): circuito, altura, nota — viajan con el símbolo
       var at = e.attrs || {};
+      if (def.rd) html += oneLetrasHtml(e);      // (N40) una pieza del riser: solo lo que se ve en ella, y con su nombre
+      else {
       html += '<div class="muted small" style="margin-top:6px"><b>Atributos</b> (salen junto al símbolo y en la Lista de marcas)</div>';
       html += '<div class="row"><label>Tag</label><input id="prAttrTag" placeholder="ej: P-1 · MTR-2 · ATS-1" value="' + esc(at.tag || '') + '"></div>';
       html += '<div class="row"><label>Rating</label><input id="prAttrRating" placeholder="ej: 200A 3P · 75kVA · 5HP 208V" value="' + esc(at.rating || '') + '"></div>';
@@ -14827,6 +14913,7 @@
       html += '<div class="row"><label>Altura</label><input id="prAttrH" placeholder="ej: 48&quot; AFF" value="' + esc(at.h || '') + '"></div>';
       html += '<div class="row"><label>Nota</label><input id="prAttrNote" placeholder="ej: GFCI · WP · DEDICATED" value="' + esc(at.note || '') + '"></div>';
       html += '<div class="row"><label>Descripción</label><input id="prAttrDesc" placeholder="ej: BOMBA DE POZO — SERVICE SIZE 1¼&quot;C" value="' + esc(at.desc || '') + '"></div>';
+      }
       html += '<div class="row"><button id="prDup">⧉ Duplicar</button><button id="prRot45">⟳ 45°</button></div>';
       html += '<button class="danger" id="prDelete">' + ICO.svg('papelera') + ' Borrar</button>';
       html += cobProps(e);      // (N39) lo último, detrás de «Herramientas» (agrupaProps): en medio, bajaba Duplicar, 45° y lo demás
@@ -14936,6 +15023,10 @@
       html += '<button class="danger" id="prDelete">' + ICO.svg('papelera') + ' Borrar</button>';
     } else if (sel.kind === 'area' && esTecho(e)) {
       html += propsTecho(e);      // (D15)
+    } else if (sel.kind === 'area' && e.rd) {      // (N40) un tubo, un hilo o el edificio del riser: nada de puntas, medidas ni convertir
+      html += '<div><b>' + esc(oneLineaT(e)) + '</b></div><div class="muted small">' + (!e.one ? 'Es un dibujo suelto: no cambia con los paneles.' : e.rd.t === 'ed' ? 'Se mueve solo: los equipos se quedan donde están. Para llevarlo todo, haz un marco.' : e.rd.t !== 'tubo' ? 'Va con su equipo.' : 'Va con sus equipos: al mover uno, lo sigue.' + (riserEntero() && RISER.tramos(e).length ? ' Un tramo se corre por su rombo.' : '')) + '</div>' + (e.one && e.rd.t === 'tubo' ? onePropsHtml(e) + oneLetrasHtml(e) : '') +
+        '<div class="row"><label>Color</label><div class="swRow" id="prColorRow">' + COLOR_PRESETS.map(function (c) { return '<span class="sw' + ((e.color || '#14161a') === c[0] ? ' cur' : '') + '" data-c="' + c[0] + '" title="' + c[1] + '" style="background:' + c[0] + '"></span>'; }).join('') + '</div></div>' +
+        '<button class="danger" id="prDelete">' + ICO.svg('papelera') + ' Borrar</button>';
     } else if (sel.kind === 'area') {
       var vE = e.tirada ? comoSeCobra(state.areas)[state.areas.indexOf(e)] : e;      // (F82) lo que se cobra de este pedazo
       var gabE = esGab(e);      // (D14) un gabinete corrido: lo suyo, y nada de puntas, esquinas redondas ni convertir
@@ -15146,15 +15237,15 @@
         'title="Deja el objeto atenuado sin borrarlo — para lo que es de referencia">' +
         '<span id="prOpacN" class="muted small" style="width:38px;text-align:right">' + opAct + '%</span></div>';
     }
-    if (sel && /^(wall|dim|wire|area|leader|text)$/.test(sel.kind)) {
+    if (sel && /^(wall|dim|wire|area|leader|text)$/.test(sel.kind) && !(sel.kind === 'area' && e.rd)) {      // (N40) un tubo o el edificio del riser no se giran solos
       html += '<div style="display:flex;gap:6px;margin-top:6px">' +
         '<button id="prRotSelL" style="flex:1" title="Girar 90 a la izquierda">↺ 90°</button>' +
         '<button id="prRotSelR" style="flex:1" title="Girar 90 a la derecha">↻ 90°</button>' +
         '<button id="prRotSel45" style="flex:1" title="Girar 45">↻ 45°</button></div>' +
         '<button id="prEndSel" style="width:100%;margin-top:6px" title="Pone la pieza a escuadra (recta)">' + ICO.svg('ortho') + ' Enderezar</button>';
     }
-    if (sel.kind !== 'opening') html += botonesCad(sel.kind === 'area' && !esGab(e)) + botonParecidos() + botonesFormato(false, 1);
-    html += '<button id="prCofre" style="width:100%;margin-top:2px" title="Guarda esta marca YA CONFIGURADA como herramienta tuya: después es un solo toque y sale otra igual. Se guarda en este aparato y sirve en todos tus proyectos.">' + ICO.svg('cofre') + ' Guardar como herramienta</button>';
+    if (sel.kind !== 'opening') html += (sel.kind === 'area' && e.rd ? '' : botonesCad(sel.kind === 'area' && !esGab(e))) + botonParecidos() + (sel.kind === 'symbol' && e.rd ? '' : botonesFormato(false, 1));
+    if (!e.rd) html += '<button id="prCofre" style="width:100%;margin-top:2px" title="Guarda esta marca YA CONFIGURADA como herramienta tuya: después es un solo toque y sale otra igual. Se guarda en este aparato y sirve en todos tus proyectos.">' + ICO.svg('cofre') + ' Guardar como herramienta</button>';
     if (e.bb) html = html.replace('<button class="danger" id="prDelete">', function (b) { return bbHtml(e) + b; });      // (N36) de qué PDF vino, encima de los botones
     body.innerHTML = html;
     agrupaProps(body);
@@ -15294,7 +15385,7 @@
     on('prAttrH', 'change', function (n) { attrSet('h', n.value); });
     on('prAttrNote', 'change', function (n) { attrSet('note', n.value.toUpperCase()); });
     on('prRot45', 'click', function () { pushUndo(); e.rot = ((e.rot || 0) + 45) % 360; refresh(); });
-    on('prScale', 'change', function (n) { pushUndo(); e.scale = Math.max(0.1, parseFloat(n.value) || 1); refresh(); });
+    on('prScale', 'change', function (n) { var era = e.scale || 1; pushUndo(); e.scale = Math.max(0.1, parseFloat(n.value) || 1); oneSigueA([{ e: e, k: e.scale / era }]); refresh(); });      // (oneSigueA: N40)
     on('prSymW', 'change', function (n) {
       var v = parseDist(n.value), d2 = SYMBOLS[e.key];
       if (!v || v < 1 || !d2) return;
@@ -15306,9 +15397,11 @@
       if (!v || v < 1 || !d2) return;
       pushUndo(); e.sy = v / (cajaSym(d2, e).h * symK(d2, e) * (e.scale || 1)); refresh(); showProps();
     });
+    on('prOneVa', 'click', function (n) { if (n.dataset.a === 'panel') { psId = n.dataset.id; $('#btnPanel').click(); } else abreOne(); });      // (N40)
+    $$('#propsBody .prLe').forEach(function (n) { n.addEventListener('change', function () { oneEscribeLe(n.dataset.k, n.value); }); }); oneEnganchaTabla();
     on('prDup', 'click', function () {
       pushUndo();
-      var c = JSON.parse(JSON.stringify(e)); c.id = uid(); c.x += 24; c.y += 24;
+      var c = JSON.parse(JSON.stringify(e)); c.id = uid(); c.x += 24; c.y += 24; oneSuelta(c);      // (N40: una copia no es del one-line)
       state.symbols.push(c); sel = { kind: 'symbol', id: c.id }; refresh();
     });
     // (auditoria 31/08) al teclear, refresh() reconstruia el panel entero y el
@@ -15676,8 +15769,8 @@
   }
   function deleteSelected() {
     var e = findSel(); if (!e) return;
-    var eraMedida = esMedida(sel);
-    pushUndo();
+    var eraMedida = esMedida(sel), deOne = oneNoSeBorra(e); if (deOne) { oneNoBorra(deOne); return; }      // (N40) el número de una nota, o una nota
+    pushUndo(); deOne = oneBorra([e]);      // (N40)
     if (sel.kind === 'wall') {
       // Edgar borró esta pared A PROPÓSITO (p. ej. para dejar el hueco de
       // una puerta). Se recuerda el centro: la soldadura no rellena ahí.
@@ -15691,6 +15784,7 @@
     sel = null;
     refresh();
     if (eraMedida) avisaBorrada(1);
+    if (deOne) setHint(deOne);
   }
 
 
@@ -17974,7 +18068,7 @@
      Materiales, arriba, y el cuadro de antes de mandar. La decisión es de la obra, project.fueraModo: 'no' = no se cobran · 'si' = se cobran, y no avisa más.
      docs/F84-F86-DINERO.md · tools/prueba-existente.js */
   var fueraPend = false;
-  function esFuera(s) { return !!s && (s.raya === 'ex' || s.raya === 'fut') && !!SYMBOLS[s.key] && !esAjeno(s); }
+  function esFuera(s) { return !!s && (s.raya === 'ex' || s.raya === 'fut') && !!SYMBOLS[s.key] && !SYMBOLS[s.key].oculto && !esAjeno(s); }      // (oculto: N40, el riser que sale de los paneles nunca se cuenta)
   /* (Riser, 27/12/2026) LO QUE PONE OTRO: el poste y el transformador de la compañía, y los equipos de frente del riser (condensador, RTU, chiller…). Son dibujo:
      nunca cuentan, diga lo que diga la obra, y salen aparte, en ese mismo «No se cobra». Lo dice el símbolo (`ajeno`, en symbols.js). docs/RISER-PALETA.md */
   function esAjeno(s) { var d = s && SYMBOLS[s.key]; return !!(d && d.ajeno); }
@@ -21897,8 +21991,10 @@
      toque para eso. Sin esto, en el iPad había que salir y volver a entrar. */
   var pincelCogeOrigen = false;
 
+  // (N40) de lo que dibuja el riser solo pasa el color, y solo en sus tubos: el tamaño y el trazo son de la receta
+  function camposFmt(kind, e) { return e && e.rd ? kind === 'area' ? ['color', 'op'] : null : FORMATO_CAMPOS[kind]; }
   function formatoDe(kind, e) {
-    var campos = FORMATO_CAMPOS[kind];
+    var campos = camposFmt(kind, e);
     if (!campos || !e) return null;
     var out = {};
     campos.forEach(function (k) { out[k] = (e[k] === undefined) ? null : e[k]; });
@@ -21918,7 +22014,7 @@
      llama lo dice en cristiano: nunca se hace el que trabajó sin trabajar. */
   function aplicaFormato(ref, fmt, kindOrigen, deMedida, deLinea) {      // deLinea: el origen es una línea abierta (y no un contorno cerrado)
     var e = entityOf(ref); if (!e || !fmt) return 0;
-    var campos = FORMATO_CAMPOS[ref.kind]; if (!campos) return 0;
+    var campos = camposFmt(ref.kind, e); if (!campos) return 0;
     if (ref.kind === 'symbol' && kindOrigen === 'symbol') fmt = escalaEntre(fmt, e);      // (D24)
     var mismo = (ref.kind === kindOrigen), n = 0, area = mismo && ref.kind === 'area', cruza = area && !!deMedida !== esAreaMedida(e), otraForma = area && !!deLinea !== !!e.open, deGab = !!(LINE_STYLES[fmt.lineStyle] || {}).gab;
     var deTecho = area && (!deLinea && esPatronTecho(fmt.pattern)) !== esTecho(e);      // (D15) entre un techo y lo que no lo es, como entre una medida y lo que no lo es: un piso se volvía techo y salía del takeoff, y al revés
@@ -21957,6 +22053,7 @@
     if (ref.kind === 'wire') return WIRE_STYLE_NAMES[e.style || 'dashed'] || 'cable';
     if (ref.kind === 'area' && esAreaMedida(e)) return e.open ? 'recorrido' : 'área medida';
     if (ref.kind === 'area' && esGab(e)) return LINE_STYLES[e.lineStyle].gab === 12 ? 'gabinete de pared' : 'gabinete corrido';      // (D14)
+    if (ref.kind === 'area' && e.rd) return { ed: 'edificio del riser', rack: 'tubos agrupados del riser', hilo: 'hilo a tierra del riser', caida: 'cables de la compañía' }[e.rd.t] || 'tubo del riser';      // (N40)
     if (ref.kind === 'area') return e.open ? 'línea' : ((AREA_PATTERNS[e.pattern] || {}).name || 'superficie');
     if (ref.kind === 'ink') return e.modo === 'hi' ? 'resaltado' : 'trazo a mano';
     if (ref.kind === 'count') { var c = catCount(e.cat); return c ? c.nom : 'conteo'; }
@@ -22190,7 +22287,7 @@
   function aplicaMasivo(refs, campo, v) {
     pushUndo(); if (campo.k === 'raya' && v) primeraFuera();      // (F84)
     refs.forEach(function (r) {
-      var e = entityOf(r); if (!e || campo.k === 'lineStyle' && porPieDe(v) && esCorridaORuta(e)) return;      // (F61)
+      var e = entityOf(r); if (!e || campo.k === 'lineStyle' && porPieDe(v) && esCorridaORuta(e) || e.rd && !/^(color|op)$/.test(campo.k)) return;      // (F61) · (N40) lo del riser no cambia de tipo de línea: con el de una tira LED se cobraba
       var era = e.lineStyle; escribeCampo(e, campo.k, v);
       if (FORMATO_TRAS[r.kind]) FORMATO_TRAS[r.kind](e, campo.k);
       if (campo.k === 'lineStyle' && r.kind === 'area') trasGab(e, era);      // (D14) igual que con «Line»: al que deja de ser gabinete se le quita lo suyo
@@ -22599,10 +22696,11 @@
       a.push({ id: 'menos', ico: 'menos', tip: 'Más chico' });
       a.push({ id: 'mas', ico: 'mas', tip: 'Más grande' });
     }
-    if (k !== 'opening') a.push({ id: 'girar', ico: 'girar', tip: k === 'symbol' ? 'Girar 45°' : 'Girar 90°' });
+    var rdL = refs.map(entityOf), rdA = rdL.every(function (e) { return e && e.rd; }), rdC = rdA && k === 'area' && rdL.some(function (e) { return e.one; });      // (N40) del riser: sus tubos y su edificio no se giran solos ni se duplican, y sus equipos no pasan formato
+    if (k !== 'opening' && !rdC) a.push({ id: 'girar', ico: 'girar', tip: k === 'symbol' ? 'Girar 45°' : 'Girar 90°' });
     if (k && k !== 'opening') a.push({ id: 'parecidos', ico: 'varita', tip: 'Marcar los parecidos de esta hoja' });
-    if (k !== 'opening') a.push({ id: 'fmt', ico: 'pincel', tip: formatoClip ? 'Pegar el formato copiado' : 'Copiar el formato de esto' });
-    if (k !== 'opening') a.push({ id: 'dup', ico: 'copiar', tip: 'Duplicar' });
+    if (k !== 'opening' && !(rdA && k === 'symbol')) a.push({ id: 'fmt', ico: 'pincel', tip: formatoClip ? 'Pegar el formato copiado' : 'Copiar el formato de esto' });
+    if (k !== 'opening' && !rdC) a.push({ id: 'dup', ico: 'copiar', tip: 'Duplicar' });
     a.push({ id: 'del', ico: 'papelera', tip: 'Borrar', clase: 'mal' });
     return a;
   }
@@ -22639,11 +22737,13 @@
     if (id === 'mas' || id === 'menos') {
       var d = (id === 'mas') ? 1 : -1;
       pushUndo();
+      var eras = refs.map(function (r) { var e = entityOf(r); return e && r.kind === 'symbol' ? e.scale || 1 : 0; });
       refs.forEach(function (r) {
         var e = entityOf(r); if (!e) return;
         if (r.kind === 'text' || r.kind === 'leader') e.size = Math.max(3, Math.round(((e.size || 9) + d) * 2) / 2);
         else if (r.kind === 'symbol') e.scale = Math.max(0.1, Math.round(((e.scale || 1) + d * 0.1) * 100) / 100);
       });
+      oneSigueA(refs.map(function (r, i) { var e = entityOf(r); return { e: e, k: eras[i] ? e.scale / eras[i] : 1 }; }));      // (N40) un equipo del riser cambió de tamaño: sus tubos llegan a su borde
       refresh(); renderSel();
       return;
     }
@@ -23498,6 +23598,9 @@
         else if (k === 'viejaVer' || k === 'viejaPon') { quitaAviso(); if (k === 'viejaVer') viejaVer(); else viejaPon(); }      // (F67)
         else if (k === 'otraEscNo' || k === 'otraEscSi') callaOtraEscala(k === 'otraEscNo');      // (F91)
         else if (k === 'vistaMarca') vistaMarca();      // (N29)
+        else if (k === 'oneDia') { quitaAviso(); abreOne(); }      // (N40) la ventana, que dice qué cambió
+        else if (k === 'oneCabe') { quitaAviso(); oneAlDia(false); }      // (N40-C) lo que escribió en las notas no cabe abajo
+        else if (k === 'onePapel') { quitaAviso(); oneUsaPapel((((state.project || {}).one || {}).g || {}).papel); }      // (N40)
         else if (k === 'escLeida') { var eL = diceEscrita(); if (eL && eL.f) pideEscala(eL.f); }      // la misma puerta que tocarla en la lista
         else if (k === 'marcas') { quitaAviso(); abreMarPdf(); }      // (N36) «Este PDF trae 92 marcas» → Verlas
         if (raton) calmaEn(ev.clientX, ev.clientY);
@@ -23554,7 +23657,7 @@
         if (!(num > 0)) return;
         var c = p.circuits[num], ya = psLleno(c), ultimo = num + (poles - 1) * 2;
         if (c && c.ocupadoPor) { avisos.push(dice + ': el #' + num + ' es parte del breaker del #' + c.ocupadoPor + ' y una corrida lo usa aparte'); return; }
-        if (ultimo > (p.spaces || 30)) { p.spaces = Math.ceil(ultimo / 2) * 2; avisos.push(dice + ' creció a ' + p.spaces + ' espacios por el #' + num); }
+        if (ultimo > (p.spaces || 30)) { psCrece(p, ultimo); avisos.push(dice + ' creció a ' + p.spaces + ' espacios por el #' + num); }
         if (ya && !desc) return;
         c = p.circuits[num] = c || {};
         if (!String(c.desc || '').trim() || c.desc === c.descApp || c.desc === ar.circ.cable) { if (c.claseApp !== undefined && c.claseApp === c.desc) c.claseApp = desc; c.desc = desc; if (desc) c.descApp = desc; }      // (el cable lo ponía la versión de antes)
@@ -23582,7 +23685,7 @@
     var byCat = {}, desconocidos = 0;
     V.symbols.forEach(function (s) {
       var d = SYMBOLS[s.key]; if (!d) { desconocidos++; return; }
-      if (noSeCobra(s)) return;      // (F84) va al final, en «No se cobra»
+      if (d.oculto || noSeCobra(s)) return;      // (F84) va al final, en «No se cobra» · (N40) el one-line es dibujo: no cuenta
       byCat[d.cat] = byCat[d.cat] || {};
       byCat[d.cat][s.key] = (byCat[d.cat][s.key] || 0) + 1;
     });
@@ -23832,7 +23935,7 @@
       out.push({ kind: 'opening', tipo: 'opening', id: o.id, nombre: OPEN_NAMES[o.type] || o.type, det: '', medida: fmtFtIn(o.w), num: o.w });
     });
     state.symbols.forEach(function (sy) {
-      var d = SYMBOLS[sy.key]; if (!d) return;
+      var d = SYMBOLS[sy.key]; if (!d || d.rd) return;      // (N40) el riser que sale de los paneles no es una lista de marcas: ni sus equipos, ni sus tubos, ni sus letreros
       var cj = cajaSym(d, sy), an = cj.w * (sy.scale || 1) * (sy.sx || 1) * symK(d, sy), al = cj.h * (sy.scale || 1) * (sy.sy || 1) * symK(d, sy);
       var atx = attrsTexto(sy);
       out.push({ kind: 'symbol', tipo: 'symbol', id: sy.id, nombre: d.name, det: (SYMBOL_CATS[d.cat] || d.cat) + (atx.length ? ' · ' + atx.join(' ') : ''), medida: (d.layer === 'furniture' || d.cat === 'riser' || d.cat === 'site' || d.cat === 'siteplan' || esReal(d, sy)) ? fmtFtIn(an) + ' × ' + fmtFtIn(al) : '', num: 1 });
@@ -23846,7 +23949,7 @@
         det: ct ? (COUNT_FORMAS[ct.forma] || '') : '', medida: '#' + ordCat[c.cat], num: ordCat[c.cat] });
     });
     state.texts.forEach(function (t) {
-      out.push({ kind: 'text', tipo: 'text', id: t.id, nombre: String(t.text || '').replace(/\n/g, ' / '), det: t.style === 'circle' ? 'burbuja' : t.style === 'hex' ? 'hexágono' : '', medida: '', num: 0 });
+      if (!t.one) out.push({ kind: 'text', tipo: 'text', id: t.id, nombre: String(t.text || '').replace(/\n/g, ' / '), det: t.style === 'circle' ? 'burbuja' : t.style === 'hex' ? 'hexágono' : '', medida: '', num: 0 });
     });
     state.inks.forEach(function (k) {
       var Lk = polyPerim(k.pts, true);
@@ -23860,6 +23963,7 @@
       out.push({ kind: 'dim', tipo: 'dim', id: d.id, nombre: d.meas ? 'Medición' : 'Cota', det: '', medida: fmtFtIn(L), num: L });
     });
     comoSeCobra(state.areas).forEach(function (a) {
+      if (a.rd) return;
       var est = LINE_STYLES[a.lineStyle] || LINE_STYLES.solid;
       if (a.open && a.circ) {
         var Lh = largoHomerun(a);
@@ -24008,7 +24112,7 @@
       var cur = !!marcadas[f.kind + '/' + f.id];
       h += '<tr class="fila' + (cur ? ' cur' : '') + '" data-i="' + i + '"><td class="k">' + esc(MARCAS_TIPO[f.tipo] || f.tipo) + '</td><td title="' + esc(f.nombre) + '">' + esc(f.nombre) + '</td><td class="k">' + esc(f.det) + '</td><td class="n">' + esc(f.medida) + '</td></tr>';
     });
-    if (!filas.length) h += '<tr><td colspan="4" class="k" style="padding:14px;text-align:center">Nada que listar' + (q || tipo ? ' con ese filtro' : ' — el plano está vacío') + '</td></tr>';
+    if (!filas.length) h += '<tr><td colspan="4" class="k" style="padding:14px;text-align:center">Nada que listar' + (q || tipo ? ' con ese filtro' : onePiezas(state).length ? ' — el riser no se lista: sale de los paneles' : ' — el plano está vacío') + '</td></tr>';
     $('#marcasTabla').innerHTML = h + '</tbody>';
     $('#marcasN').textContent = filas.length === todas.length ? todas.length + ' marcas' : filas.length + ' de ' + todas.length;
     pintaBotonMarcar();
@@ -24060,7 +24164,7 @@
     var rows = [['Category', 'Item', 'Label', 'Qty', 'Length (ft)', 'Length (ft-in)', 'Area (sq ft)']];
     var byCat = {};
     state.symbols.forEach(function (s) {
-      var d = SYMBOLS[s.key]; if (!d || noSeCobra(s)) return;      // (F84) esos, al final
+      var d = SYMBOLS[s.key]; if (!d || d.oculto || noSeCobra(s)) return;      // (F84) esos, al final · (N40) el one-line, no
       byCat[s.key] = (byCat[s.key] || 0) + 1;
     });
     Object.keys(byCat).forEach(function (k) {
@@ -27654,7 +27758,7 @@
   }
   // resumen COMPACTO del plano: números ya medidos, no el JSON crudo
   function planoResumen() {
-    var L = [];
+    var L = [], delRiser = function (e) { return !!e && (!!e.one || !!e.rd); };      // (N40) el riser que está al lado no es la planta: ni sus letreros ni sus tubos
     L.push('PAREDES (x1,y1,x2,y2 en pulgadas · tipo):');
     state.walls.forEach(function (w, i) {
       L.push(' w' + i + ' ' + Math.round(w.x1) + ',' + Math.round(w.y1) + ' → ' +
@@ -27672,7 +27776,7 @@
     if (rooms.length) {
       L.push('CUARTOS CERRADOS:');
       rooms.forEach(function (r) {
-        var nom = state.texts.filter(function (t) { return !/SQ FT/i.test(t.text) && ptInPoly(t.x, t.y, r.poly); })[0];
+        var nom = state.texts.filter(function (t) { return !delRiser(t) && !/SQ FT/i.test(t.text) && ptInPoly(t.x, t.y, r.poly); })[0];
         L.push(' ' + (nom ? nom.text : '(sin nombre)') + ' — ' + r.sqft + ' sq ft');
       });
     }
@@ -27681,7 +27785,7 @@
        y sí había un rótulo KITCHEN. Los nombres solo viajaban si el cuarto
        salía como polígono CERRADO, y en un plano armado por piezas casi
        ninguno cierra todavía. El rótulo es dato del oficio: va siempre. */
-    var etq = state.texts.filter(function (t) { return t.text && !/SQ FT/i.test(t.text); });
+    var etq = state.texts.filter(function (t) { return t.text && !delRiser(t) && !/SQ FT/i.test(t.text); });
     if (etq.length) {
       L.push('RÓTULOS ESCRITOS EN EL PLANO (nombre · dónde está, en pulgadas):');
       etq.forEach(function (t) {
@@ -27694,7 +27798,7 @@
         'necesitas saber cuál de las dos es, míralo por las paredes de alrededor ' +
         'o pregúntaselo a Edgar.');
     }
-    var amano = (state.areas || []).filter(function (a) { return !esAreaMedida(a) && !esTecho(a) && !esGab(a); });      // (D10) lo medido no es una superficie marcada; un techo (D15) y un gabinete (D14) tampoco
+    var amano = (state.areas || []).filter(function (a) { return !delRiser(a) && !esAreaMedida(a) && !esTecho(a) && !esGab(a); });      // (D10) lo medido no es una superficie marcada; un techo (D15) y un gabinete (D14) tampoco
     if (amano.length) {
       L.push('ÁREAS MARCADAS A MANO:');
       amano.forEach(function (a) {
@@ -30167,6 +30271,21 @@
     // (H1) «esta hoja tiene recuadros de zona», fuera de sus datos: un Planos viejo tira la lista y deja esto (zonaAMedias)
     if (zonaRectsHoja().length || zonaAMedias) sh._zr = 1; else delete sh._zr;
   }
+  /* (N40) la receta de una pieza del riser (RISER.sanea): solo lo que vale, y nada de dibujos escritos en el archivo. Un símbolo con la receta rota sale con la caja
+     genérica y sus letras; una línea, suelta. El que esta versión no conoce se queda como llegó: no se dibuja. Si falta un archivo del riser no se toca nada: mejor no dibujar que borrar */
+  function saneaRd(o, sim) {
+    var d, r; if (!o || o.rd === undefined && o.le === undefined || !riserEntero()) return;
+    if (sim) {
+      d = Object.prototype.hasOwnProperty.call(SYMBOLS, o.key) && SYMBOLS[o.key]; if (!d) return;
+      if (!d.rd) { delete o.rd; delete o.le; return; }
+      r = RISER.sanea(o.key, o.rd, o.le) || RISER.sanea(o.key, { s: 6.8, r: 6.8, m: 300 }, o.le); if (r) { o.rd = r.rd; o.le = r.le; }
+      return;
+    }
+    // (una línea del riser no cobra, tampoco si el archivo le metió un circuito, una ruta o un tipo de línea; y con 40 puntos le sobra: con 200 se trababa la cuenta de los cruces)
+    r = Array.isArray(o.pts) && o.pts.length > (o.rd && o.rd.t === 'ed' ? 3 : 1) && o.pts.length <= 40 && RISER.sanea(null, o.rd, o.le); if (!r || !r.le) delete o.le; if (!r) { delete o.rd; return; }
+    // (N40-C) un tubo guarda sus letras: su breaker, su circuito, su hilo…
+    o.rd = r.rd; if (r.le) o.le = r.le; o.open = true; o.pattern = 'none'; o.lineStyle = 'solid'; ['circ', 'ruta', 'relleno', 'numCaja', 'med', 'propuesta', 'tirada', 'viene', 'bul'].forEach(function (k) { delete o[k]; });
+  }
   /* SANEAR lo que entra por archivo: números que sean números, colores que
      sean colores, fondos que sean imágenes del aparato. Un solo embudo para
      abrir proyecto, cambiar de hoja y autosave. */
@@ -30194,6 +30313,7 @@
         });
       }
     });
+    (state.symbols || []).forEach(function (o) { saneaRd(o, true); });      // (N40)
     (state.texts || []).forEach(function (o) { nums(o, ['x', 'y', 'size', 'rot', 'op']); col(o); if (o.text != null) o.text = String(o.text); });
     (state.dims || []).forEach(function (o) { nums(o, ['x1', 'y1', 'x2', 'y2', 'off', 'op']); saneaFmtCota(o); });
     (state.areas || []).forEach(function (o) { if (o.pts) o.pts = pts(o.pts); nums(o, ['lw', 'rot', 'rc', 'op', 'glifoK', 'rellenoOp']); col(o); if (o.relleno != null) o.relleno = colorSeguro(o.relleno); if (o.arco != null && !CLOUD_ARCS[o.arco]) delete o.arco; if (o.ledRot != null && o.ledRot !== 'encima' && o.ledRot !== 'no') delete o.ledRot; if (o.cond != null) { if (typeof o.cond !== 'object') delete o.cond; else o.cond = condDe(o); } if (o.bul) o.bul = Array.isArray(o.bul) ? o.bul.map(function (b) { return N(b, 0); }) : undefined; saneaAreaMedida(o); });
@@ -30203,6 +30323,7 @@
     (state.areas || []).concat(state.wires || []).forEach(function (o) { ['tirada', 'pedazo'].forEach(function (k) { if (o[k] !== undefined && !(typeof o[k] === 'string' && o[k] && o[k].length <= 40)) delete o[k]; }); });      // (F82)
     (state.areas || []).forEach(function (o) { if (o.viene !== undefined && !vieneDe(o)) delete o.viene; });      // (N41) un enlace mal escrito
     (state.areas || []).forEach(saneaTecho);          // (D15)
+    (state.areas || []).forEach(function (o) { saneaRd(o, false); });      // (N40)
     (state.areas || []).forEach(function (o) { if (o) ['gabF', 'gabL', 'gabD', 'gabN', 'gabT'].forEach(function (k) { if (o[k] !== undefined && !(typeof o[k] === 'number' && isFinite(o[k]))) delete o[k]; }); });      // (D14)
     state.escaneos = saneaEscaneos(state.escaneos);   // (F36) la capa 📷: lo que no se pueda dibujar, fuera
     state.counts = (state.counts || []).filter(function (o) { return o && typeof o === 'object'; });
@@ -30272,7 +30393,8 @@
     cadaPieza(function (e) { if (e.rescala !== undefined && !rescalaSana(e.rescala)) delete e.rescala; });      // (F60) dos números de 0 para arriba (el 0 vale)
     state.parte = saneaParte(state.parte);
     saneaPaneles();    // (N30)
-    saneaZonas();      // (N5) la lista de zonas, los recuadros y la zona de cada hoja y de cada línea
+    saneaOne();        // (N40) lo que él contestó del one-line, y la liga de cada pieza con lo suyo
+    saneaZonas();     // (N5) la lista de zonas, los recuadros y la zona de cada hoja y de cada línea
     /* (15/09) Los circuitos de un plano GUARDADO: se les pone el tipo
        (sin tipo = homerun, como siempre) y se les rellenan los números de
        los circuitos que van en el tubo. Sin esto, un tubo de 2 ckts
@@ -30338,6 +30460,7 @@
     scheduleAutosave();
     if (avT) ponAviso({ t: avT.t, s: avT.s + ', en la otra hoja' });
     if (sigPend) sigCartel(!!avT);      // (N41) sigue buscando la otra mitad
+    else if (onePiezas(state).length) oneAvisa(true);      // (N40) la del one-line: ¿quedó viejo? Buscando la otra mitad, se queda para la próxima
   }
   function switchSheet(i) {
     if (i === state.curSheet || !state.sheets[i]) return;
@@ -37633,6 +37756,7 @@
     sel = null; selGroup = null; drawing = null; G.prev.innerHTML = ''; arrastreAjeno();
     cotasNuevas = []; cotaTocada = null; if (cartelAviso) quitaAviso();
     if (psAbierta()) { psSnap0 = psPasa = null; $('#panelModal').hidden = true; }      // (N30) la ventana enseñaba los paneles de antes, y lo que se escribiera ahí se perdía (con el choque de la nube, «Quedarme con la de la nube»)
+    if (oneAbierta()) { oneSnap0 = null; $('#oneModal').hidden = true; }      // (N40) lo mismo
     // (F36 · U5) el 📋 Recibo del último escaneo era de la obra que se cierra (si es la misma obra, traída de la nube, se queda)
     if (!mismaObra) { ultimoRecibo = null; escUltimoRec = null; }
     ['walls', 'openings', 'symbols', 'texts', 'dims', 'areas', 'wires', 'leaders', 'panels', 'guia', 'huecos', 'inks', 'counts', 'countCats', 'escaneos'].forEach(function (k) {
@@ -37736,6 +37860,7 @@
     // (la misma obra que vuelve de la nube no repite el cartel: Materiales lo sigue diciendo. (V2) Menos si llegó mientras se leía, que se iba en menos de un segundo)
     if (viejaSola || obraVieja && (seLeia || !(mismaObra && viejaDicha === state.project.id))) { viejaDicha = state.project.id; cartelObraVieja(viejaSola); }
     if (esvD.length) diceDudosasEsv(esvD, esvN || esvH.length); else if (esvN || esvH.length) diceAlDiaEsv(esvN ? null : esvH);      // (N29)
+    if (onePiezas(state).length) oneAvisa(true);      // (N40) se abrió en la hoja del one-line, y un panel cambió en otro sitio
     try { limpiaBusca(); } catch (e) {}   // (4ª ronda) los resultados de Buscar eran del proyecto anterior
     try { purgaPdfBin(); } catch (e) {}   // lo que el proyecto nuevo no usa, fuera
     // (7.1) lo abierto queda registrado en la biblioteca, sin subir el rev
@@ -37804,6 +37929,7 @@
       if (cs) cs.forEach(function (q) { xs.push(q[0]); ys.push(q[1]); });
       else { var r = Math.max(d.w, d.h) * (s.scale || 1) / 2 + 10; xs.push(s.x - r, s.x + r); ys.push(s.y - r, s.y + r); }
       var atl = attrsTexto(alLado(s, d)), cj = cajaDeLoEscrito(d, s);
+      letrasDeSym(d, s).forEach(function (q) { xs.push(q[0], q[2]); ys.push(q[1], q[3]); });      // (N40) el letrero de un equipo del riser va fuera de su caja
       if (atl.length) { var rA = Math.max(cj.w, cj.h) * symK(d, s) * (s.scale || 1) / 2; var mxL = 0; atl.forEach(function (t) { mxL = Math.max(mxL, t.length); }); xs.push(s.x + rA * 0.72 + 2 + mxL * 4.6 * 0.62); ys.push(s.y - rA * 0.72 - 6, s.y - rA * 0.72 + atl.length * 6); var aA = arribaDe(s, d, atl.length); if (aA) { xs.push(aA[0] + mxL * 4.6 * 0.62); ys.push(aA[1] - 5); } }
     });
     // (auditoria 31/08, GRAVE) los textos contaban 60" de ancho fijo: un
@@ -38056,8 +38182,8 @@
     return PAPELES[v] ? v : 'carta';
   }
   // el área de dibujo que deja el papel (pulgadas): márgenes, marco y carátula (que crece con el zoom)
-  function utilPapel(vertical, llena) {
-    var P = PAPELES[papelActual()];
+  function utilPapel(vertical, llena, papel) {
+    var P = PAPELES[papel || papelActual()];
     // (F40) solo el plano del ingeniero, sin marco ni carátula: es todo lo que deja el margen de 8 mm
     if (llena) return { w: (vertical ? P.S : P.L) - 0.64, h: altoHoja(vertical, true) / 25.4 };
     return vertical ? { w: P.S - 0.9, h: P.L - (0.6 + 1.0 * P.zoom) } : { w: P.L - 0.7, h: P.S - (0.6 + 1.7 * P.zoom) };
@@ -38119,7 +38245,7 @@
     var pad = h * 2;
     var y = b.y + b.h + h * 3.2;
     var x = b.x + pad;
-    var seg = L / 4, sw = h * 0.16, nts = planoSinEscala() || kP === 'mixta';
+    var seg = L / 4, sw = h * 0.16, nts = planoSinEscala() || kP === 'mixta' || esHojaNTS();      // (N40) un esquema no tiene pies
     var g = '<g id="escalaGraf" font-family="Arial, Helvetica, sans-serif">';
     for (var i = 0; !nts && i < 4; i++) {
       g += '<rect x="' + (x + seg * i).toFixed(2) + '" y="' + y.toFixed(2) + '" width="' + seg.toFixed(2) + '" height="' + h.toFixed(2) +
@@ -38164,7 +38290,7 @@
     }
     state.symbols.forEach(function (s) { if (ve(symCorners(s) || [[s.x, s.y]], true)) usados[s.key] = (usados[s.key] || 0) + 1; });
     Object.keys(usados).forEach(function (k) {
-      var d = SYMBOLS[k]; if (!d) return;
+      var d = SYMBOLS[k]; if (!d || d.sinLey) return;      // (sinLey: N40, las cajas del one-line dicen lo que son)
       if (arq) { if (d.layer === 'electrical') items.push('<span class="it">' + muestraArq(d) + esc(nombreArq(k, d, arq === 'corto')) + '</span>'); return; }
       items.push('<span class="it">' + symPreviewSvg(d, 26, 20) + esc(d.short || d.name) + '</span>');
     });
@@ -38176,7 +38302,7 @@
     });
     var pat = {}, lin = {};
     state.areas.forEach(function (a) {
-      if (q && !ve(lados(a), !a.open)) return;
+      if (a.one || a.rd || q && !ve(lados(a), !a.open)) return;      // (N40) las líneas del one-line, tampoco
       if (esTecho(a) && (arq || !layerVisible.techos)) return;      // (D15) en la del arquitecto, solo lo eléctrico; y con la capa apagada no está en la hoja
       if (arq) { rayaLeyArq(rayasA, a, null); return; }
       if (a.open) { if (a.lineStyle && LINE_STYLES[a.lineStyle] && !LINE_STYLES[a.lineStyle].gab) lin[a.lineStyle] = 1; }      // (D14) un gabinete se entiende solo: no va en la leyenda
@@ -38907,7 +39033,7 @@
     var va = function (e) { tramosDeLinea(e).forEach(function (t) { pon(t[0], t[1], t[2], t[3], e); }); };
     state.walls.forEach(function (w) { if (!(excl && excl.kind === 'wall' && excl.id === w.id)) pon(w.x1, w.y1, w.x2, w.y2, w); });
     state.wires.forEach(function (w) { if (!(excl && excl.kind === 'wire' && excl.id === w.id)) va(w); });
-    state.areas.forEach(function (a) { if (!(excl && excl.kind === 'area' && excl.id === a.id) && Array.isArray(a.pts) && !esTecho(a)) va(a); });      // (D15) un techo no corta
+    state.areas.forEach(function (a) { if (!(excl && excl.kind === 'area' && excl.id === a.id) && Array.isArray(a.pts) && !esTecho(a) && !a.rd) va(a); });      // (D15) un techo no corta · (N40) ni el edificio del riser, que es un recuadro
     return out;
   }
   /* (F58, 23/12/2026) Algo que ya traía sus pies se recortó o se alargó hasta una línea de este plano, que ya tiene escala: esa punta sale de
@@ -39227,6 +39353,7 @@
       setHint('Toca una pared, un cable o una línea — es lo que se puede ' + TRIM_NOM[trimModo].toLowerCase());
       return;
     }
+    if ((entityOf(h) || {}).rd) { setHint('⚠ Es del dibujo del riser: no se corta. Un tubo se corre por su rombo, con Seleccionar'); return; }      // (N40)
     var antes = { lista: piezasDe(h).slice(), puntas: puntosDePieza(entityOf(h)).map(String) };
     var r = trimModo === 'extend' ? alarga(h, p) : trimModo === 'break' ? parte(h, p) : recorta(h, p), eT = entityOf(h);
     if (r.ok) {
@@ -39280,8 +39407,8 @@
      10/20 es donde empieza de verdad, para el programa que no mira el anclaje */
   function dxfTexto(capa, x, y, alto, txt, rot, anc, ancho) {
     // el DXF R12 no lleva acentos fuera de ASCII con garantías: se pasan a su
-    // letra sin tilde antes que salga un símbolo raro en AutoCAD
-    var t = String(txt).replace(/\r?\n/g, ' ').replace(/×/g, 'x').replace(/[·•]/g, '-').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, '');
+    // letra sin tilde antes que salga un símbolo raro en AutoCAD. (N40) El Ø es %%c en todos los CAD, y la raya larga es un guion: «3Ø» salía «3»
+    var t = String(txt).replace(/\r?\n/g, ' ').replace(/×/g, 'x').replace(/[·•–—]/g, '-').replace(/[Øø⌀]/g, '%%c').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, '');
     if (!t) return '';
     var j = anc === 'middle' ? 1 : anc === 'end' ? 2 : 0, atras = j * (ancho || 0) / 2, g = (rot || 0) * Math.PI / 180;
     return '0\nTEXT\n' + dxfPar(8, capa) +
@@ -39495,6 +39622,7 @@
       m = inv.multiply(m);
       var capa = dxfCapaDe(el, world);
       var est = estiloDe(el);
+      if (op.dxf) { var gRd = el.closest('g[data-rd], g[data-rds]'); if (gRd) { est.rd = 1; est.rdId = gRd.getAttribute('data-id'); } }      // (N40) del riser que sale de los paneles, y de qué pieza
       if (opFiel) {
         if (est.oculto) continue;
         est.nodo = el;                                               // (N4) de qué marca es: marcasSueltas
@@ -39569,7 +39697,7 @@
           trayectoSvg(d, function (x, y) { return aMundo(m, x, y); }).forEach(function (s) { cb({ tipo: 'poli', capa: capa, est: est, cerrado: s[s.length - 1][0] === 'Z', pts: s.filter(function (q) { return q.length > 2; }).map(function (q) { return [q[1], q[2]]; }) }); n++; });
           continue;
         }
-        var enSym = !!(el.closest && el.closest('g.sym'));
+        var enSym = !!(el.closest && el.closest('g.sym, g[data-rd]'));      // (data-rd, N40: los tubos del riser, con sus codos redondos)
         dxfSubtrazos(d).forEach(function (sd) {
           // (D24) el que es de puras rectas sale con sus esquinas, una raya por lado: partido cada 1.2" las achaflanaba, y un lote con 60 matas pasaba de DXF_MAX_SEG
           if (!/[CcSsQqTtAa]/.test(sd) && /^\s*M/.test(sd)) {
@@ -39610,6 +39738,7 @@
         pzT.cursiva = csT.fontStyle === 'italic' || csT.fontStyle === 'oblique';
         pzT.familia = /courier|mono/i.test(ffT) ? 'C' : (/times|georgia/i.test(ffT) || /(^|,)\s*serif\s*(,|$)/i.test(ffT)) ? 'T' : 'H';
         pzT.anchoM = pzT.ancho * alto / fs;      // lo que ocupa, en pulgadas del plano
+        if (op.dxf && el.closest('[data-rds]')) pzT.rd = 1;
         if (opFiel) {
           // (N21) y cada renglón (<tspan>) donde empieza de verdad, ya alineado
           pzT.renglones = [];
@@ -39639,9 +39768,25 @@
       ent += dxfLinea(capa, a[0], a[1], b[0], b[1], raya);
       nSeg++;
     }
+    /* (N40) Un CAD no pinta blanco: las rayas del tubo pasaban por encima de su número. Las del riser se cortan en el borde de cada burbuja. sale(a, b, C): lo que queda fuera de ellas y de las cajas C.
+       (N40-C) TR: de cada tubo que pasa por detrás de un equipo (`rd.tr`), las cajas que lo tapan (RISER.tapas), por su id: ahí se corta */
+    var BU = state.symbols.filter(function (e) { return e.key === 'rd_bur' && e.rd; }).map(function (e) { return [e.x, e.y, (e.rd.r || 6) * 2 / 3 * (e.scale || 1)]; }), TR = {};
+    if (riserEntero()) state.areas.forEach(function (a) { var K = a.rd && a.rd.tr; if (Array.isArray(K)) TR[a.id] = [].concat.apply([], state.symbols.filter(function (e) { return e.rd && e.one && K.indexOf(e.one.k) >= 0; }).map(RISER.tapas)); });
+    function sale(a, b, C) {
+      var L = [[0, 1]], x = b[0] - a[0], y = b[1] - a[1], A = x * x + y * y; if (!A) return [];
+      function quita(t0, t1) { if (t1 <= 0 || t0 >= 1 || t1 <= t0) return; L = [].concat.apply([], L.map(function (q) { return [[q[0], Math.min(q[1], t0)], [Math.max(q[0], t1), q[1]]].filter(function (z) { return z[1] - z[0] > 1e-6; }); })); }
+      BU.forEach(function (c) {
+        var u = a[0] - c[0], v = a[1] - c[1], B = u * x + v * y, d = B * B - A * (u * u + v * v - c[2] * c[2]); if (d <= 0) return; d = Math.sqrt(d); quita((-B - d) / A, (-B + d) / A);
+      });
+      (C || []).forEach(function (c) {
+        var t0 = 0, t1 = 1; [[a[0], x, c[0], c[2]], [a[1], y, c[1], c[3]]].forEach(function (q) { var m = (q[2] - q[0]) / q[1], n = (q[3] - q[0]) / q[1]; if (Math.abs(q[1]) < 1e-9) { if (q[0] <= q[2] || q[0] >= q[3]) t1 = -1; return; } t0 = Math.max(t0, Math.min(m, n)); t1 = Math.min(t1, Math.max(m, n)); }); quita(t0, t1);
+      });
+      return L.map(function (q) { return q.map(function (t) { return [a[0] + x * t, a[1] + y * t]; }); });
+    }
+    function ponO(o, a, b, raya) { if (o.est.rd && (BU.length || TR[o.est.rdId])) sale(a, b, TR[o.est.rdId]).forEach(function (q) { pon(o.capa, q[0], q[1], raya); }); else pon(o.capa, a, b, raya); }
     /* (D13-V8) Lo discontinuo. Un <path> llega aquí en pedacitos de 1.2", y en cada uno no cabe ni una raya: los que siguen derecho se juntan en una sola
        línea DASHED, y en las curvas se ponen y se saltan los pedacitos a mano */
-    function ponRayas(capa, P) {
+    function ponRayas(o, P) {
       var R = [P[0]], largo = 0;
       for (var i = 1; i < P.length; i++) {
         var a = R[R.length - 2], b = R[R.length - 1], c = P[i];
@@ -39649,21 +39794,22 @@
       }
       for (i = 0; i + 1 < R.length; i++) {
         var l = Math.hypot(R[i + 1][0] - R[i][0], R[i + 1][1] - R[i][1]);
-        if (l > 6.5) { pon(capa, R[i], R[i + 1], 1); largo = 0; continue; }
-        if (R.length < 6 || (largo + l / 2) % 6.5 < 4) pon(capa, R[i], R[i + 1]);
+        if (l > 6.5) { ponO(o, R[i], R[i + 1], 1); largo = 0; continue; }
+        if (R.length < 6 || (largo + l / 2) % 6.5 < 4) ponO(o, R[i], R[i + 1]);
         largo += l;
       }
     }
     recorreDibujo(function (o) {
-      if (o.tipo === 'poli' && o.est.raya) ponRayas(o.capa, o.cerrado && o.pts.length > 2 ? o.pts.concat([o.pts[0]]) : o.pts);
+      if (o.tipo === 'poli' && o.est.raya) ponRayas(o, o.cerrado && o.pts.length > 2 ? o.pts.concat([o.pts[0]]) : o.pts);
       else if (o.tipo === 'poli') {
-        for (var i = 0; i + 1 < o.pts.length; i++) pon(o.capa, o.pts[i], o.pts[i + 1]);
-        if (o.cerrado && o.pts.length > 2) pon(o.capa, o.pts[o.pts.length - 1], o.pts[0]);
+        for (var i = 0; i + 1 < o.pts.length; i++) ponO(o, o.pts[i], o.pts[i + 1]);
+        if (o.cerrado && o.pts.length > 2) ponO(o, o.pts[o.pts.length - 1], o.pts[0]);
       } else if (o.tipo === 'circ') {
         if (nSeg < DXF_MAX_SEG) { ent += dxfCirculo(o.capa, o.c[0], o.c[1], o.r, o.est.raya); nSeg++; }
       } else if (o.tipo === 'texto') {
         // en un CAD la altura es la de la mayúscula, 0.72 de la nuestra: las letras de un mueble van con esa, o VACCINE no cabe en la nevera. Las demás, como siempre
-        if (nSeg < DXF_MAX_SEG) { var t = dxfTexto(o.capa, o.p[0], o.p[1], o.capa === 'A-FURN' ? o.alto * 0.72 : o.alto, o.txt, o.rot, o.anchor, o.anchoM); if (t) { ent += t; nSeg++; } }
+        // y las del riser que sale de los paneles (N40): con la altura de siempre, las de la tabla de feeders se salían de su casilla
+        if (nSeg < DXF_MAX_SEG) { var t = dxfTexto(o.capa, o.p[0], o.p[1], o.capa === 'A-FURN' || o.rd ? o.alto * 0.72 : o.alto, o.txt, o.rot, o.anchor, o.anchoM); if (t) { ent += t; nSeg++; } }
       }
     }, null, { dxf: 1 });
 
@@ -42039,6 +42185,7 @@
   function fondoALaVista() { return !!layerVisible.background && !!(state.bg || state.bg2); }
   // una superficie o una línea: 'casa', 'elec' o 'marca' (la regla de arriba)
   function claseArq(a) {
+    if (a.rd) return 'elec';      // (N40)
     if (a.ruta || a.numCaja || a.med || a.relleno || !(a.color == null || ARQ_NEGRO_FAB.test(colorSeguro(a.color)))) return 'marca';
     var est = LINE_STYLES[a.lineStyle] || {}, servicio = /^(ohe|uge|ugt|catv|fo)$/.test(a.lineStyle);
     if (esGab(a)) return 'casa';      // (D14)
@@ -42881,6 +43028,7 @@
     }
     if (gE) Array.prototype.forEach.call(gE.querySelectorAll('g.sym'), function (g) {
       var s = por[g.getAttribute('data-id')], d = s && SYMBOLS[s.key];
+      if (d && d.rd) { if (esRd(d, s)) g.innerHTML = RISER.svgSym(s.key, s.rd, s.le, rdPluma(k * (s.scale || 1))); return; }      // (N40) el riser, con sus tres gruesos en puntos de papel
       if (d) simbolo(g, d.cat === 'notas' ? Math.min(0.2 * q, apar * 0.8) : apar, 1.6);
     });
     if (!marcas) {
@@ -42918,12 +43066,12 @@
         if (nota) { g.style.stroke = ARQ.negro; Array.prototype.forEach.call(g.querySelectorAll('text'), function (t) { t.style.fill = ARQ.negro; }); }
       });
       // --- pisos, mostradores y líneas ---
-      if (gA) ponAreas(areasArq(k, q, circ, fina, pluma(0.18, 0.7)));
+      if (gA) ponAreas(areasArq(rdLineas(state.areas, k, true), k, q, circ, fina, pluma(0.18, 0.7)));
       Array.prototype.forEach.call(clone.querySelectorAll('pattern[id*="pat_"]'), function (p) {
         tinta(p, '#8a8578', ARQ.patron); Array.prototype.forEach.call(p.querySelectorAll('[stroke-width]'), function (l) { l.setAttribute('stroke-width', u(fina * 0.85)); });
       });
       [gE, gF, gA].forEach(function (g) { tinta(g, PAPEL, '#ffffff'); tinta(g, '#e9e7e1', ARQ.bloque); });
-    } else if (gA && state.areas.some(sobreMuros)) ponAreas(areasArq(0));
+    } else if (gA && state.areas.some(sobreMuros)) ponAreas(areasArq(rdLineas(state.areas, k), 0));
     /* (D15, 26/12/2026) los techos: son casa, así que van en gris de verdad y con la línea más fina de la hoja, por debajo de lo eléctrico. Con el plano
        del ingeniero a la vista, como en la pantalla */
     var gT = gr('gTechos'); if (gT && !marcas && capaTechos()) gT.innerHTML = techosHtml({ lw: u(Math.max(0.07, fina * 0.8)), tope: ARQ.borde, letra: ARQ.letra });
@@ -42938,13 +43086,15 @@
   }
   /* Las superficies y las líneas, dibujadas otra vez con la misma función de la pantalla (renderAreas) pero aparte y con copias: el
      color y el grueso de cada una según la regla. Con `k` en 0 (el plano del ingeniero a la vista), tal como están en la pantalla. Ni la
-     pantalla ni la obra se tocan. (F78) Devuelve dos dibujos: [lo que va debajo de las paredes, lo que va encima]. */
-  function areasArq(k, q, circ, fina, tope) {
+     pantalla ni la obra se tocan. (F78) Devuelve dos dibujos: [lo que va debajo de las paredes, lo que va encima]. RD (N40): las del riser, ya dibujadas todas
+     juntas (rdLineas): aquí se dibuja una a una, y se perderían los huecos de los cruces. */
+  function areasArq(RD, k, q, circ, fina, tope) {
     var reales = state.areas, gReal = G.areas, g = document.createElementNS('http://www.w3.org/2000/svg', 'g'), out = ['', ''];
     try {
       G.areas = g;
       enOrdenGab(comoSeCobra(reales)).forEach(function (a) {
         var cual = sobreMuros(a) ? 1 : 0;
+        if (a.rd && RD[a.id]) { out[cual] += RD[a.id]; return; }
         if (!k) { state.areas = [a]; renderAreas(); out[cual] += g.innerHTML; return; }
         var c = claseArq(a), suyo = gruesoSuyo(a), o = Object.assign({}, a), est = LINE_STYLES[a.lineStyle] || {}, raya = 0;
         if (c === 'casa') { o.color = ARQ.mueble; if (!suyo) o.lw = fina / k; }
@@ -42994,8 +43144,9 @@
     // (el plano ROJO de «Comparar» cuenta como fondo aunque falte el azul: entra entero en la caja y no se mueve)
     var parte = opt && opt.caja, marcas = fondoALaVista(), fija = !!parte || !!state.bg || marcas, vieja = parte || conRojo(cajaPapel()), vert = vieja.h > vieja.w * 1.02;
     ponOrientacion(vert);
-    var modo = ($('#pjSheet') || {}).value || 'limpia', llena = modo === 'limpia' && !!state.bg, pide = $('#pjScale').value, f0 = PRINT_SCALES[pide] ? +pide : 0;
+    var modo = ($('#pjSheet') || {}).value || 'limpia', llena = modo === 'limpia' && !!state.bg, pide = $('#pjScale').value;
     var no = state.project.sheetNo || 'E-1', tit = state.project.sheetTitle || 'PLANO', frame = document.createElement('div');
+    var esq = esHojaNTS(), f0 = PRINT_SCALES[pide] && !esq ? +pide : 0;      // (N40) la hoja del one-line: sin barra de pies, «N.T.S.», y ninguna escala la encoge
     var kP = kDeCaja(parte), kN = kP > 0 ? kP : 1;      // (N29) una parte que es un detalle a otra escala: cabe, mide y dice la suya. (Con recuadros siempre hay plano, así que la caja es `fija`)
     state.printScale = pide; state.printSheet = modo; state.printSello = ($('#pjSello') || {}).value || '';
     frame.className = 'sheetFrame' + (modo === 'limpia' ? ' sinMarco' : '') + (vert ? ' pagPie' : ' pagLado');
@@ -43020,14 +43171,14 @@
     cobSinLey = false;
     var hu = interiorDe(area), W = (hu.r - hu.l) / 96, H = (hu.b - hu.t) / 96;
     // lo que cabía en la hoja de siempre (en pulgadas), con su barra
-    var barV = modo !== 'limpia' && !(parte && vieja.w * kN < 40) ? escalaGrafica(vieja, null, kP) : null, vh = vieja.h + (barV ? barV.alto : 0), utH = modo === 'full' ? Math.min(ut.h, HV) : ut.h;
+    var barV = modo !== 'limpia' && !esq && !(parte && vieja.w * kN < 40) ? escalaGrafica(vieja, null, kP) : null, vh = vieja.h + (barV ? barV.alto : 0), utH = modo === 'full' ? Math.min(ut.h, HV) : ut.h;
     var fV = !f0 ? 0 : Object.keys(PRINT_SCALES).map(Number).sort(function (a, b) { return a - b; }).filter(function (x) { return x >= f0 && vieja.w * kN / x <= ut.w && vh * kN / x <= utH; })[0] || 0;
     var clone = cleanSvgClone(vieja);
     if (parte) recortaClon(clone, parte);
     clone.removeAttribute('width'); clone.removeAttribute('height');
     clone.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     area.appendChild(clone);
-    var O = tintaArq(clone), k = 0, f = 0, b = vieja, bar = barV, C = null, txt = 'Graphic / N.T.S.', ult = null;
+    var O = tintaArq(clone), k = 0, f = 0, b = vieja, bar = barV, C = null, txt = esq ? 'N.T.S.' : 'Graphic / N.T.S.', ult = null;
     arqReloj = { fin: performance.now() + ARQ_TOPE };
     /* (F78) las cotas a `kk`. Buscando la escala se arman varias veces, a escalas casi iguales: si otra vuelta ya no cabe en el tiempo que
        queda, sirve la última completa (su letra cambia un pelo). Así se gasta el tiempo en una buena, y no en la mitad de tres */
@@ -43040,7 +43191,7 @@
       k = f ? 25.4 * kN / f : Math.min(W / vieja.w, H / vh) * 25.4;
       if (f) txt = PRINT_SCALES[f];
       if (kP === 'mixta') txt = 'AS NOTED';      // (N29)
-      if (planoSinEscala()) txt = 'N.T.S.';      // (F78)
+      if (planoSinEscala() || esq) txt = 'N.T.S.';      // (F78) y (N40), que manda sobre «AS NOTED»
       C = cotasArq(k, O, vieja, marcas);
       if (bar) bar = escalaGrafica(vieja, txt, kP);
     } else {
@@ -43049,7 +43200,7 @@
         var c = hechas[kk] || (hechas[kk] = cotasDe(kk, null)), t =O.c && c.c ? [Math.min(O.c[0], c.c[0]), Math.min(O.c[1], c.c[1]), Math.max(O.c[2], c.c[2]), Math.max(O.c[3], c.c[3])] : O.c || c.c, m = mm / kk;
         if (!t) return null;
         // la barra, a 3 mm del dibujo; y debajo de ella el mismo aire que arriba
-        var r = { x: t[0] - m, y: t[1] - m, w: t[2] - t[0] + 2 * m, h: t[3] - t[1] + 2 * m }, y = t[3] + Math.min(m, 3 / kk), ba = modo === 'limpia' ? null : barraArq(t[0], y, t[2] - t[0], letrero, kk), sobra;
+        var r = { x: t[0] - m, y: t[1] - m, w: t[2] - t[0] + 2 * m, h: t[3] - t[1] + 2 * m }, y = t[3] + Math.min(m, 3 / kk), ba = modo === 'limpia' || esq ? null : barraArq(t[0], y, t[2] - t[0], letrero, kk), sobra;
         if (ba && (sobra = ba.ancho + 2 * m - r.w) > 0) { r.x -= sobra / 2; r.w += sobra; ba = barraArq(r.x + m, y, r.w - 2 * m, letrero, kk); }
         if (ba) ba.alto += Math.min(m, 3 / kk);
         return { b: r, bar: ba, C: c, h: r.h + (ba ? ba.alto : 0) };
@@ -43069,10 +43220,10 @@
           return !!f;
         });
       }
-      if (f) txt = PRINT_SCALES[f];
+      if (f && !esq) txt = PRINT_SCALES[f];
       if (!f) {
         // ajustada a la hoja: el tamaño de la letra depende de la escala y la escala de la caja. Se afina en unas vueltas
-        var kV = Math.min(W / vieja.w, H / vh) * 25.4, kMax = Math.max(kV, 25.4 / 24);
+        var kV = Math.min(W / vieja.w, H / vh) * 25.4, kMax = esq && oneUno() || Math.max(kV, 25.4 / 24); kV = Math.min(kV, kMax);      // (N40) oneUno: el riser, en el papel para el que se acomodó, del tamaño con que se acomodó
         [6, 4, 2.5, 1].some(function (mm) {
           var kk = kV, v, k2;
           for (v = 0; v < 6; v++) { x = arma(kk, mm, txt); if (!x) return true; k2 = Math.min(W * 25.4 / x.b.w, H * 25.4 / x.h, kMax); if (Math.abs(k2 / kk - 1) < 0.003) break; kk = k2; }
@@ -43250,8 +43401,12 @@
        plano por abajo). */
     // (N29) una parte que es un detalle a otra escala: cabe, mide y dice la suya. Con más de una escala a la vista, «AS NOTED» y sin barra
     var kP = kDeCaja(opt && opt.caja), kN = kP > 0 ? kP : 1;
-    var barra = (modo0 !== 'limpia' && !(opt && opt.caja && b.w * kN < 40)) ? escalaGrafica(b, null, kP) : null;     // (N24-2) en un detalle de menos de 40" no cabe ni la regla de 1 pie
-    if (barra) b = { x: b.x, y: b.y, w: b.w, h: b.h + barra.alto };
+    /* (N40) la hoja del riser: sin el letrero suelto «SCALE: N.T.S.» (lo dicen su título y el cajetín, y era lo que encogía el dibujo), con el aire de la hoja de arquitecto (6 mm) y, en
+       su papel, del tamaño con que se acomodó: igual que con la casilla */
+    var esqN = !(opt && opt.caja) && esHojaNTS(), unoN = esqN ? oneUno() : 0, aireN = esqN ? Math.max(0, 30 - 6 / (unoN || 25.4 / 48)) : 0;
+    if (aireN) b = { x: b.x + aireN, y: b.y + aireN, w: b.w - 2 * aireN, h: b.h - 2 * aireN };
+    var barra = (modo0 !== 'limpia' && !esqN && !(opt && opt.caja && b.w * kN < 40)) ? escalaGrafica(b, null, kP) : null;     // (N24-2) en un detalle de menos de 40" no cabe ni la regla de 1 pie
+    if (barra) b ={ x: b.x, y: b.y, w: b.w, h: b.h + barra.alto };
     var clone = cleanSvgClone(b);
     if (opt && opt.caja) recortaClon(clone, opt.caja);
     clone.removeAttribute('width'); clone.removeAttribute('height');
@@ -43259,7 +43414,7 @@
 
     // escala de impresión: 'fit' = gráfica, o divisor (48 → 1/4" = 1'-0", porque 12"/48 = 1/4")
     var scaleVal = $('#pjScale').value;
-    state.printScale = scaleVal;
+    state.printScale = scaleVal; if (esHojaNTS()) scaleVal = 'fit';      // (N40) el riser no va a escala: a la hoja
     var scaleText = 'Graphic / N.T.S.';
     /* LA HOJA: el recuadro, y con «full» la leyenda y la carátula. Se arma ANTES de decidir la escala (revisión
        F40): con una leyenda de varias filas queda menos sitio que el calculado, y la regla de la escala salía
@@ -43318,7 +43473,7 @@
       scaleText = PRINT_SCALES[scaleVal];
     }
     if (kP === 'mixta') scaleText = 'AS NOTED';      // (N29)
-    if (planoSinEscala()) scaleText = 'N.T.S.';      // (F78) con un plano sin escala, ni la barra ni «1/4"» serían verdad
+    if (planoSinEscala() || esHojaNTS()) scaleText = 'N.T.S.';      // (N40, la hoja del one-line) · (F78) con un plano sin escala, ni la barra ni «1/4"» serían verdad
     // la barra ya se midió arriba; ahora se pinta con el texto de la escala
     if (barra) {
       var b0 = { x: b.x, y: b.y, w: b.w, h: b.h - barra.alto };
@@ -43337,6 +43492,10 @@
     ponMarco(scaleText);
     frame.querySelector('.drawArea').appendChild(clone);
     container.appendChild(frame);
+    if (unoN) {      // (N40) si cabe, a su tamaño y en el centro; si no (otro papel ya no llega aquí), a la hoja
+      container.style.width = anchoPapelPx(vert).toFixed(3) + 'px'; var huN = interiorDe(frame.querySelector('.drawArea')), wN = b.w * unoN / 25.4, hN = b.h * unoN / 25.4;
+      if (wN <= (huN.r - huN.l) / 96 + 0.02 && hN <= (huN.b - huN.t) / 96 + 0.02) { clone.style.width = wN + 'in'; clone.style.height = hN + 'in'; clone.style.display = 'block'; clone.style.position = 'absolute'; ['left', 'top', 'right', 'bottom'].forEach(function (k) { clone.style[k] = '0'; }); clone.style.margin = 'auto'; }
+    }
     if (cobAlFin) cobPonLey(frame, function (paleta) { return leyendaHtml(opt && opt.caja, undefined, paleta); }, scaleVal !== 'fit' ? b.h / f : 0);      // (N39)
   }
   /* ==================================================================
@@ -44282,7 +44441,7 @@
     // (N4) como comentarios va la hoja entera, y solo si alguna tiene un PDF del ingeniero debajo
     if (conAnot() && salida.que === 'parte') salida.que = 'hoja';
     if (conAnot() && hojasQueSalen().length && !anotConPdf().length) salida.como = 'fijas';
-    pintaTenue(); pintaSinEscala(); pintaSalCapas(); pintaOriginal();
+    pintaTenue(); pintaSinEscala(); pintaSalCapas(); pintaOneViejo(); pintaOriginal();      // (pintaOneViejo: N40)
     var fV = $('#salTapaFila'); if (fV) fV.hidden = !layerVisible.background || !hojasQueSalen().some(function (i) { return tapaPuesta(i); });      // (N35) solo si alguna de las que van a salir está tapada en la pantalla
     var pap = salida.original ? 'original' : papelActual(), bP = $('#salParte'), rP = salida.que === 'parte' ? parteMundo() : null;
     if ((salida.que === 'parte' && !rP) || (salida.que === 'hojas' && state.sheets.length < 2)) { salida.que = 'hoja'; marcaSalida(); return; }
@@ -44560,6 +44719,7 @@
   /* (revisión N24) Enter sobre una opción la escoge (abajo, en el teclado); pero si se tocó con el ratón, el foco
      vuelve al botón de aceptar, para que «clic en Media y Enter» siga exportando. */
   $$('#salidaModal .salOps button').forEach(function (b) { b.addEventListener('click', function (ev) { if (ev.detail > 0 && !salida.ocupado) try { $('#salOk').focus(); } catch (e) { } }); });
+  $('#salOneUsa').addEventListener('click', function () { var b = $('#salPapel button[data-v="' + this.dataset.v + '"]'); if (b) b.click(); });      // (N40) el papel para el que se hizo el riser
   $('#salCancel').addEventListener('click', cierraSalida);
   // tocar el fondo lo cierra, como los otros diálogos, PERO (N21, revisión): no en el primer medio
   // segundo (con un doble toque en el botón, el segundo caía en el fondo y lo cerraba), y nunca
@@ -48196,7 +48356,7 @@
   // el panel A que pone la app, y nadie ha tocado: su sitio lo puede tomar el primero que traiga una corrida
   function psIntacto(p) {
     var f = defaultPanel();
-    return !p.viene && !Object.keys(p.circuits).some(function (k) { return psLleno(p.circuits[k]); }) && psDeFabrica(p) && (!p.cuenta || p.metodo === f.metodo) && ['name', 'volts', 'main', 'mount', 'aic', 'spaces'].every(function (k) { return p[k] === f[k]; });
+    return !p.viene && !p.espSi && !Object.keys(p.circuits).some(function (k) { return psLleno(p.circuits[k]); }) && psDeFabrica(p) && (!p.cuenta || p.metodo === f.metodo) && ['name', 'volts', 'main', 'mount', 'aic', 'spaces'].every(function (k) { return p[k] === f[k]; });
   }
   function curPanel() {
     if (!state.panels.length) state.panels.push(defaultPanel());
@@ -48218,6 +48378,7 @@
       if (!Array.isArray(p.loads)) p.loads = [];
       for (var j = p.loads.length - 1; j >= 0; j--) if (!vale(p.loads[j])) p.loads.splice(j, 1);
       var n = Math.ceil(Number(p.spaces)); n = n >= 2 && n <= 1000 ? n + n % 2 : 30; if (p.spaces !== n) p.spaces = n;
+      ['espSi', 'espApp'].forEach(function (k) { if (p[k] === undefined || p[k] === 1 || k === 'espSi' && typeof p[k] === 'number' && p[k] >= 2 && p[k] <= 1000 && p[k] % 1 === 0) return; if (p[k]) p[k] = 1; else delete p[k]; });      // (N40-C) quién dijo cuántos espacios son: oneEspacios
       ['name', 'volts', 'main', 'mount', 'aic'].forEach(function (k) { if (typeof p[k] !== 'string') p[k] = p[k] == null || typeof p[k] === 'object' ? '' : String(p[k]); });
       if (p.sis !== undefined && p.sis !== 'otro' && !Object.prototype.hasOwnProperty.call(NEC.PANEL_SIS, p.sis)) { delete p.sis; delete p.cuenta; }      // vuelve a la de antes, y pregunta
       if (p.cuenta !== undefined && (p.cuenta !== 2 || !p.sis)) delete p.cuenta;
@@ -48324,6 +48485,29 @@
     var s = sisDeTexto(p.volts) || (sistemaDePanel(p.volts).est === 'otro' ? 'otro' : '');
     return s === p.sis ? '' : s;
   }
+  /* (N40) EL VOLTAJE DE UN PANEL, para saber si de uno a otro va un transformador: { v: entre líneas, n: a neutro (0 = no lo dice), f: fases (0 = no lo dice), h3: de tres
+     fases y tres hilos, o sea sin neutro, a: el de entre líneas como él lo escribió, t: como sale en el papel }. El de su sistema; con «Otro» (toda delta) o con la
+     cuenta de antes, el que dice su texto. Null si no se entiende, o si cambió y falta decir cuál es (psChoque) */
+  function psVolt(p) {
+    if (!p || psChoque(p)) return null;
+    var S = NEC.PANEL_SIS[p.sis] || !p.sis && NEC.PANEL_SIS[sisDeTexto(p.volts)], m, V, N, f;
+    if (S) return { v: S.vll, n: S.vln, f: S.ang.length === 3 ? 3 : 1, h3: false, a: S.vll, t: S.corto.replace(/ (\d)\u00D8$/, ', $1\u00D8') };
+    m = /^([\d\/]+) V(?:, ([13])\u00D8)?/.exec(sistemaDePanel(p.volts).dice); if (!m) return null;
+    // los nominales: 230 es 240, 460 es 480
+    V = m[1].split('/').map(Number).sort(function (a, b) { return b - a; }); f = +m[2] || 0;
+    N = V.map(function (x) { return x >= 110 && x <= 127 ? 120 : x >= 200 && x <= 208 ? 208 : x >= 220 && x <= 250 ? 240 : x >= 265 && x <= 277 ? 277 : x >= 440 && x <= 480 ? 480 : x >= 575 && x <= 600 ? 600 : x; });
+    if (N.length > 2 && N.join() !== '240,208,120' || N.length === 2 && !psEsNeutro(N[0], N[1])) return null;      // (240/208/120 es la pata alta; «480/208» son los dos lados de un transformador)
+    return { v: N[0], n: N.length > 1 ? N[N.length - 1] : 0, f: f, h3: f === 3 && N.length === 1 && /(?:^|\D)3\s*-?\s*(?:W(?:IRES?)?|H(?:ILOS)?)(?![A-Z])/.test(manoLlano(p.volts)), a: V[0], t: m[1] + 'V' + (f ? ', ' + f + '\u00D8' : '') };
+  }
+  function psEsNeutro(v, n) { return [2, Math.sqrt(3)].some(function (k) { return Math.abs(v / n - k) < 0.08; }); }      // 120 es el neutro de 240 y de 208
+  // ¿va un transformador de P a h? null: no · { t: «480V – 208Y/120V, 3Ø» }: sí · { duda: 'volt' | 'neutro' | 'fases', de: el del voltaje que no se entiende }: no se sabe
+  function psTrafo(h, P) {
+    var a = psVolt(P), b = psVolt(h), igual; if (!a || !b) return { duda: 'volt', de: a ? h : P };
+    igual = a.v === b.v || !b.n && a.n === b.v;      // (uno de 277 o de 120 solo sale de la línea y el neutro)
+    if (igual) return b.n && a.h3 ? { duda: 'neutro' } : null;
+    if (b.f === 3 && a.f === 1) return { duda: 'fases' };
+    return !a.n && !a.h3 && !b.n && psEsNeutro(a.v, b.v) ? { duda: 'neutro' } : { t: a.a + 'V – ' + b.t };
+  }
   /* (N30) el año del NEC de la obra; no el del FBC («NEC 2020 / FBC 2023» es el del 2020). 0 si no lo dice */
   function edNec(t) {
     t = String(t || '').replace(/N\s*\.\s*E\s*\.\s*C\b\.?/gi, 'NEC').replace(/F\s*\.\s*B\s*\.\s*C\b\.?/gi, 'FBC');
@@ -48350,6 +48534,15 @@
     if (/^— \(\dP del #\d+\)$/.test(String(c.desc || ''))) c.desc = '';
     if (!Object.keys(c).some(function (q) { return !!c[q]; })) delete p.circuits[k];
   }
+  /* (N40-C) CUÁNTOS ESPACIOS TIENE, según quién lo dijo. psCrece: los sube la app porque hay un circuito más abajo; desde ahí el número ya no es de nadie, tampoco si antes él había escrito otro.
+     oneEspacios: los que se pueden decir en el papel del riser; 0, no se sabe. Lo que escribió él vale mientras el panel siga teniendo esos: un Planos viejo los sube y no lo apunta. El 30 lo pone la
+     app de fábrica. En una obra guardada antes de esto, más de 30 y justo hasta el último circuito los subió la app, si no es una medida de panel de las que se compran. El Panel Schedule no cambia */
+  function psCrece(p, n) { p.spaces = Math.ceil(n / 2) * 2; delete p.espSi; p.espApp = 1; }
+  var ONE_MEDIDAS = [40, 42, 54, 60, 66, 72, 84];
+  function oneEspacios(p) {
+    var n = +p.spaces || 0, u; if (p.espSi) return p.espSi === 1 || p.espSi === n ? n : 0; if (p.espApp || n === 30) return 0;
+    u = Math.max.apply(null, [0].concat(psNumeros(p.circuits).filter(function (k) { return p.circuits[k].ocupadoPor || psLleno(p.circuits[k]); }))); return n > 30 && n === u + u % 2 && ONE_MEDIDAS.indexOf(n) < 0 ? 0 : n;
+  }
   // → { ok: true } o { ok: false, choca: espacio, por: 'tiene' | 'ocupado' | 'fuera' }. `crece`: el panel se alarga si no cabe
   function psOcupa(p, num, polos, crece) {
     var C = p.circuits, toca = {}, e, k, fin = num + 2 * (polos - 1);
@@ -48361,7 +48554,7 @@
       if (C[k] && (C[k].ocupadoPor ? psSuyo(C[k]) : psLleno(C[k]))) return { ok: false, choca: k, por: 'tiene' };
       toca[k] = 1;
     }
-    if (fin > p.spaces) p.spaces = fin + fin % 2;
+    if (fin > p.spaces) psCrece(p, fin);
     Object.keys(toca).forEach(function (q) { C[q] = Object.assign(C[q] || {}, { desc: '— (' + polos + 'P del #' + num + ')', trip: '', poles: '', ocupadoPor: num }); });
     Object.keys(C).forEach(function (q) { if (C[q] && +C[q].ocupadoPor === num && !toca[q]) psSuelta(p, q); });
     return { ok: true };
@@ -48407,8 +48600,8 @@
   function psHijosDe(P, r) {      // con el sistema «Otro» no hay cuenta por fase, pero los VA de sus hijos sí se saben
     var toma = {};
     return r.ok ? r.hijos : NEC.panelHijos(P, state.panels).map(function (h) {
-      var n = parseInt(h.viene.num, 10) || 0, x = NEC.panelCalc(h, state.panels); if (toma[n]) n = 0; toma[n] = 1;
-      return { id: h.id, name: h.name, num: n, va: !x.ok ? 0 : x.lista ? x.demanda : x.conectado, modo: 'otro' };
+      var n = parseInt(h.viene.num, 10) || 0, x = NEC.panelCalc(h, state.panels), c; if (toma[n]) n = 0; toma[n] = 1; c = n > 0 && P.circuits[n];
+      return x.ok ? { id: h.id, name: h.name, num: n, va: x.lista ? x.demanda : x.conectado, modo: 'otro' } : { id: h.id, name: h.name, num: n, va: c && !c.ocupadoPor ? Math.max(0, parseFloat(c.va) || 0) : 0, modo: 'sinSis' };
     });
   }
   function psSincroniza() {
@@ -48417,15 +48610,23 @@
       var C = P.circuits, es = {};
       psHijosDe(P, NEC.panelCalc(P, state.panels)).forEach(function (h) {
         var c = h.num > 0 && C[h.num], q = psPanel(h.id), t; if (!c || c.ocupadoPor) return;
-        if (!c.sub && c.vaSuyo === undefined && parseFloat(c.va) > 0 && Math.round(parseFloat(c.va)) !== Math.round(h.va)) c.vaSuyo = String(c.va);
-        es[h.num] = 1; c.va = String(Math.round(h.va)); c.sub = h.id;
+        es[h.num] = 1;
+        if (h.modo === 'sinSis') {      // un hijo de sistema «Otro»: su carga no se sabe, y ese VA lo escribe él (`vaLibre`). El que tuviera antes del hijo, vuelve; la copia de la app se va
+          if (!c.vaLibre) { if (parseFloat(c.vaSuyo) > 0) c.va = c.vaSuyo; else if (c.sub === h.id) c.va = ''; delete c.vaSuyo; c.vaLibre = 1; }
+        } else {
+          if (c.vaLibre) { delete c.vaLibre; if (parseFloat(c.va) > 0) c.vaSuyo = String(c.va); }
+          if (!c.sub && c.vaSuyo === undefined && parseFloat(c.va) > 0 && Math.round(parseFloat(c.va)) !== Math.round(h.va)) c.vaSuyo = String(c.va);
+          c.va = String(Math.round(h.va));
+        }
+        c.sub = h.id;
         // el breaker que puso la app lleva el trip del main del hijo, y lo sigue: con «+ Panel» el main se escribe después. El que él escribió, no se toca
-        t = String(NEC.panelMain(q.main).amps || '');
-        if (psBreakerDeApp(c, q) && (!c.trip || c.trip === c.tripApp) && (c.trip || '') !== t) c.trip = c.tripApp = t;
+        t = psTripDe(q, P); if (psBreakerDeApp(c, q) && (!c.trip || c.trip === c.tripApp) && (c.trip || '') !== t) c.trip = c.tripApp = t;
       });
-      Object.keys(C).forEach(function (k) { var c = C[k]; if (!c.sub || es[k]) return; delete c.sub; if (parseFloat(c.vaSuyo) > 0) c.va = c.vaSuyo; delete c.vaSuyo; });
+      Object.keys(C).forEach(function (k) { var c = C[k]; if (!c.sub || es[k]) return; delete c.sub; delete c.vaLibre; if (parseFloat(c.vaSuyo) > 0) c.va = c.vaSuyo; delete c.vaSuyo; });
     });
   }
+  // el trip que pone la app en el breaker de P que alimenta a h: el main de h. Con un transformador en medio, ninguno: esos amperes son del otro lado (150 A a 208 V son 65 a 480)
+  function psTripDe(h, P) { var X = psTrafo(h, P); return X && !X.duda ? '' : String(NEC.panelMain(h.main).amps || ''); }
   /* el hijo deja su breaker. El que puso la app se quita entero. El que escribió él se queda, y vuelve a tener el VA que él le había escrito (`vaSuyo`): si se
      equivocó de circuito, esa carga se perdía. Si no le había escrito ninguno, y el hijo se va a otro sitio (`mueve`), sin VA: contaba dos veces.
      Devuelve el trip que llevaba el de la app, y lo que hay que decir: «el #2 vuelve a tener sus 24,000 VA» */
@@ -48433,19 +48634,19 @@
     var P = psPadre(h), n = P && parseInt(h.viene.num, 10), c = n > 0 && P.circuits[n], o = { trip: '', dice: '' }; if (!c || c.sub !== h.id) return o;
     if (psBreakerDeApp(c, h)) { delete P.circuits[n]; Object.keys(P.circuits).forEach(function (k) { if (+P.circuits[k].ocupadoPor === n) psSuelta(P, k); }); o.trip = c.trip; return o; }
     if (parseFloat(c.vaSuyo) > 0) { c.va = c.vaSuyo; o.dice = 'el #' + n + ' vuelve a tener sus ' + fmtVa(parseFloat(c.va)) + ' VA.'; }
-    else if (mueve) c.va = '';
+    else if (mueve && !c.vaLibre) c.va = '';
     else if (parseFloat(c.va) > 0) o.dice = 'el #' + n + ' se queda con ' + fmtVa(parseFloat(c.va)) + ' VA: bórralos si ya no van.';
-    delete c.sub; delete c.vaSuyo;
+    delete c.sub; delete c.vaSuyo; delete c.vaLibre;
     return o;
   }
   // engancha h al espacio n de P: vacío, pone el breaker; con uno puesto, no le toca el trip, los polos ni la descripción. Devuelve por qué no se pudo, o ''
   function psEngancha(h, P, n, trip) {
-    var c = P.circuits[n], S = NEC.PANEL_SIS[P.sis], k = NEC.PANEL_SIS[h.sis] ? NEC.PANEL_SIS[h.sis].ang.length : 2, r;
+    var c = P.circuits[n], S = NEC.PANEL_SIS[P.sis], k = NEC.PANEL_SIS[h.sis] ? NEC.PANEL_SIS[h.sis].ang.length : (psVolt(h) || {}).f === 3 ? 3 : 2, r;
     if (c && c.ocupadoPor) return 'El espacio ' + n + ' es parte del breaker del #' + c.ocupadoPor + '. Escoge el #' + c.ocupadoPor + '.';
     if (!psLleno(c)) {
       if (S) k = Math.min(k, S.ang.length);
       r = psOcupa(P, n, k); if (!r.ok) return psNombre(P) + ': ' + psChocaT(P, r, k);
-      r = String(NEC.panelMain(h.main).amps || '');
+      r = psTripDe(h, P);
       P.circuits[n] = Object.assign(c || {}, { desc: psDescHijo(h), descApp: psDescHijo(h), trip: trip || r, tripApp: r, poles: String(k) });
     } else if (!c.sub && parseFloat(c.va) > 0) c.vaSuyo = String(c.va);      // para devolvérselo al irse (psDejaBreaker)
     h.viene.num = n;
@@ -48514,8 +48715,13 @@
       : a.t === 'casaTresFases' ? 'El cálculo de casa es para una fase. Escoge otro cálculo.'
       : a.t === 'menos100' ? 'El 220.82 pide un servicio de 100 A o más.'
       : a.t === 'circulo' ? a.panel + ' y ' + a.hijo + ' se alimentan uno al otro. Corrige «Viene de». No sumé a ' + a.hijo + '.'
-      : a.t === 'hijoSinSis' ? a.hijo + ' no tiene sistema escogido: no sumé su carga.'
+      : a.t === 'hijoSinSis' ? a.hijo + ' es de sistema «Otro»: su carga no sube sola. Cuenta el VA que escribas en su breaker.'
       : a.t === 'hijoPolos' ? a.hijo + ' pide un breaker de ' + a.pide + ' polos y el #' + a.n + ' es de ' + a.polos + '. Su carga sube repartida pareja.' : '';
+  }
+  // el breaker que puso la app en el #n de P para q, y se quedó sin trip: [la frase], o []
+  function psSinTrip(P, q, n) {
+    var c = n > 0 && P.circuits[n], X; if (!c || c.ocupadoPor || parseFloat(c.trip) > 0 || !psBreakerDeApp(c, q)) return [];
+    X = psTrafo(q, P); return ['El #' + n + ' de ' + psNombre(P) + ' no tiene trip. ' + (X && !X.duda ? 'Escríbelo tú: con un transformador en medio no es el main de ' + psNombre(q) + '.' : 'Escribe el main de ' + psNombre(q) + ', o ponlo a mano.')];
   }
   // lo que sabe la app de un hijo h (de r.hijos) de P: otro voltaje, casa, y si su breaker alcanza. `ahi`: se dice en la ventana del hijo
   function psAvisosHijo(P, r, h, ahi) {
@@ -48524,7 +48730,7 @@
     if (H.ang.length > S.ang.length) O.push(psNombre(q) + ' es de tres fases y ' + psNombre(P) + ' es de una: de ahí no puede salir.');
     if (otroV) O.push('Entre ' + psNombre(P) + ' y ' + psNombre(q) + ' hay otro voltaje (un transformador). Su carga sube repartida pareja.');
     if (/^220/.test(P.metodo)) O.push(psNombre(q) + ' no se suma ' + (ahi ? 'en ' + psNombre(P) : 'aquí') + ': va en la lista de cargas de la casa.');
-    if (c && !(trip > 0) && psBreakerDeApp(c, q)) O.push('El #' + h.num + ' de ' + psNombre(P) + ' no tiene trip. Escribe el main de ' + psNombre(q) + ', o ponlo a mano.');
+    O = O.concat(psSinTrip(P, q, h.num));
     if (trip > 0) {      // con un transformador en medio, el breaker lleva los amperes del lado del padre
       x = NEC.panelCalc(q, state.panels); k = Math.max(1, Math.min(S.ang.length, parseInt(c.poles, 10) || 1));
       amps = otroV ? (x.minimo || x.demanda) / (k === 3 ? Math.sqrt(3) * S.vll : k === 2 ? S.vll : S.vln) : x.ampsMinimo || x.ampsDemanda;
@@ -48537,7 +48743,10 @@
     var ajeno = function (c) { return psSuyo(c, 'desc') || psSuyo(c, 'trip') || psSuyo(c, 'poles'); };      // en un espacio tomado: otro circuito, no solo un VA que falta pasar
     if (k && state.panels.some(function (q) { return q !== p && clavePanel(q.name) === k; })) O.push('Ya hay otro panel «' + p.name.trim() + '».');
     if (!p.cuenta) return O;
-    if (p.sis === 'otro' && !psChoque(p)) O.push('Con el sistema «Otro» no salen fases ni amperes: solo los VA.');
+    if (p.sis === 'otro' && !psChoque(p)) {
+      O.push('Con el sistema «Otro» no salen fases ni amperes: solo los VA.'); P = psPadre(p);
+      if (P) O.push('Su carga no sube sola a ' + psNombre(P) + ': escribe su VA allá, en el ' + (parseInt(p.viene.num, 10) > 0 ? '#' + parseInt(p.viene.num, 10) : 'breaker que lo alimenta') + '.');
+    }
     (r.avisos || []).forEach(function (a) { var t = a.t === 'vaOcupado' && a.panel === p.name && C[a.n] && ajeno(C[a.n]) ? '' : psAvisoT(p, a); if (t) O.push((a.panel !== p.name ? a.panel + ': ' : '') + t); });
     if (r.ok) r.hijos.forEach(function (h) { O = O.concat(psAvisosHijo(p, r, h)); });
     // un subpanel (o el suyo) con la pregunta del voltaje sin contestar: allá no salen amperes, y aquí se suma como estaba
@@ -48553,7 +48762,8 @@
     if (rP && rP.ok) {
       rP.avisos.forEach(function (a) { if (a.panel === P.name && a.hijo === p.name && a.t !== 'circulo') O.push(psAvisoT(P, a)); });
       rP.hijos.forEach(function (h) { if (h.id === p.id) O = O.concat(psAvisosHijo(P, rP, h, true)); });
-    }
+    } else if (P) O = O.concat(psSinTrip(P, p, parseInt(p.viene.num, 10)));      // con «Otro» en uno de los dos no hay cuenta, pero esto sí se sabe
+    if (!r.ok) state.panels.forEach(function (q) { if (psPadre(q) === p) O = O.concat(psSinTrip(p, q, parseInt(q.viene.num, 10))); });
     Object.keys(C).map(Number).sort(function (a, b) { return a - b; }).forEach(function (n) {
       var c = C[n], po = c && !c.ocupadoPor ? Math.min(3, parseInt(c.poles, 10) || 1) : 1, va = parseFloat((c || {}).va) || 0, e, d; if (!c) return;
       if (c.ocupadoPor && ajeno(c)) O.push('El #' + n + ' es parte del breaker del #' + c.ocupadoPor + ' y tiene ' + (psSuyo(c, 'desc') ? '«' + String(c.desc).trim().slice(0, 40) + '»' : 'otro circuito') + ' escrito' + (va > 0 ? ' (' + fmtVa(va) + ' VA): no cuenta ni sale en el papel' : ': no sale en el papel') + '. Bórralo de ahí, o baja los polos del #' + c.ocupadoPor + '.');
@@ -48579,8 +48789,8 @@
   function psOpciones(L, v, vacia) { return (vacia ? '<option value="">' + esc(vacia) + '</option>' : '') + L.map(function (q) { return '<option value="' + esc(q[0]) + '"' + (q[0] === v ? ' selected' : '') + '>' + esc(q[1]) + '</option>'; }).join(''); }
   function psNombre(p) { return p.name.trim() || '(sin nombre)'; }
   function psRotulo(L, k) { return (L.filter(function (q) { return q[0] === k; })[0] || ['', ''])[1]; }
-  // la casilla que no se escribe: las del espacio que toma otro breaker (lo que él dejó escrito ahí sí se puede borrar), y el VA del breaker de un subpanel, que es el del subpanel
-  function psFija(c, f) { return c.ocupadoPor ? !psSuyo(c, f) : f === 'va' && !!c.sub; }
+  // la casilla que no se escribe: las del espacio que toma otro breaker (lo que él dejó escrito ahí sí se puede borrar), y el VA del breaker de un subpanel, que es el del subpanel (menos si es de sistema «Otro»)
+  function psFija(c, f) { return c.ocupadoPor ? !psSuyo(c, f) : f === 'va' && !!c.sub && !c.vaLibre; }
   // los polos, al salir de la casilla: toma o suelta los espacios de abajo. No se repinta la tabla: se perdía el sitio donde se estaba escribiendo
   function psPolos(inp) {
     var p = curPanel(), n = +inp.dataset.ckt, t = String(inp.value).trim(), antes = inp.dataset.antes || '', polos = t === '' ? 1 : /^[123]$/.test(t) ? +t : 0, c = p.circuits[n], r = t === '' && c && c.ocupadoPor ? { ok: true } : polos ? psOcupa(p, n, polos) : { por: 'cual' };
@@ -48656,15 +48866,15 @@
     psSincroniza();      // el VA de los breakers que alimentan a otro panel, al día
     if (psPasa && (psPasa.id !== p.id || nueva)) psPasa = null;
     $('#psName').value = p.name; $('#psVolts').value = p.volts; $('#psMain').value = p.main;
-    $('#psMount').value = p.mount; $('#psSpaces').value = p.spaces; $('#psAic').value = p.aic;
+    $('#psMount').value = p.mount; $('#psSpaces').value = oneEspacios(p) ? p.spaces : ''; $('#psSpaces').placeholder = p.spaces; $('#psAic').value = p.aic;      // (N40-C) los que puso la app, en gris: así, escribir 30 sí es decirlo
     $('#psSel').innerHTML = psOpciones(state.panels.map(function (q) { return [q.id, psNombre(q)]; }), p.id);
     $('#psBorra').disabled = state.panels.length < 2;
     $('#psSis').innerHTML = nueva ? psOpciones(PANEL_SIS_T, p.sis) : psOpciones([], '', 'El de antes');
     $('#psMetodo').innerHTML = nueva ? psOpciones(PANEL_MET_T, p.metodo) : psOpciones([], '', 'El de antes');
     $('#psSis').disabled = $('#psMetodo').disabled = !nueva;
-    // de qué panel sale: los de la cuenta nueva, menos él y los que cuelgan de él. Con «Otro» no sube a nadie
+    // de qué panel sale: los de la cuenta nueva, menos él y los que cuelgan de él. Con «Otro» también (lo pide el one-line), aunque su carga no suba sola
     $('#psDe').innerHTML = psOpciones([['', '—']].concat(state.panels.filter(function (q) { return q !== p && (q === padre || q.cuenta && !cuelga[q.id]); }).map(function (q) { return [q.id, psNombre(q)]; })), padre ? padre.id : '');
-    $('#psDe').disabled = !nueva || p.sis === 'otro' && !padre;
+    $('#psDe').disabled = !nueva;
     $('#psDeNum').value = padre && parseInt(p.viene.num, 10) || ''; $('#psDeNum').disabled = !nueva || !padre;
 
     var libre = function (c) { return nueva && c.sub && psPanel(c.sub) ? psDescHijo(psPanel(c.sub)) : 'SPACE'; }, fase = function (n) { return nueva ? '<td class="fa" data-n="' + n + '"></td>' : ''; }, lee = function (c, f) { return nueva && psFija(c, f) ? ' readonly' : ''; }, antes = function (c) { return nueva ? ' data-antes="' + esc(c.poles || '') + '"' : ''; };
@@ -48692,6 +48902,7 @@
         var n = inp.dataset.ckt;
         p.circuits[n] = p.circuits[n] || {};
         p.circuits[n][inp.dataset.f] = nueva && inp.dataset.f === 'va' ? psSinComas(inp.value) : inp.value;
+        if (inp.dataset.f === 'trip') delete p.circuits[n].tripApp;      // (N40) desde aquí es suyo, aunque escriba el mismo número que había puesto la app
         updatePanelTotals();
       });
       // (al repintar la tabla con el foco dentro, la casilla que se va también dice «change»: eso no es él)
@@ -48853,6 +49064,7 @@
     clearTimeout(psReloj); psEnDisco = false;
     psSnap0 = null; psPasa = null;
     $('#panelModal').hidden = true;
+    oneAvisa();      // (N40) si lo que cambió deja viejo el one-line, se dice
     if (nubePanel) { nubePanel = false; setTimeout(function () { revisaNube('panel'); }, 300); }      // (N30) la versión nueva que esperaba: si aquí hubo cambios, se pregunta; si no, se trae
   }
   /* (v38) LO ESCRITO EN LA VENTANA SE GUARDA SIN ESPERAR A CERRARLA, segundo y medio después (y al esconderse la página): una recarga se llevaba varios paneles seguidos.
@@ -48889,6 +49101,7 @@
       pushUndo();
       // y lo mismo que con «—» en «Viene de»: el que puso la app se va con él; el que escribió él se queda, y se dice
       var sueltos = [], P = psPadre(p), dejo = P ? psDejaBreaker(p, false).dice : ''; if (dejo) dejo = 'En ' + psNombre(P) + ', ' + dejo;
+      oneEdiDeja(p);      // (N40-C) si abría un edificio aparte, lo suyo pasa al siguiente que va ahí
       state.panels.splice(state.panels.indexOf(p), 1);
       state.panels.forEach(function (q) {
         if (q.viene && q.viene.de === p.id) { delete q.viene; sueltos.push(psNombre(q)); }
@@ -48911,7 +49124,7 @@
   $('#psDe').addEventListener('change', function () {
     var p = curPanel(), P0 = psPadre(p), t; if (!p.cuenta || (P0 ? P0.id : '') === this.value) return;
     psSincroniza(); t = psDejaBreaker(p, !!this.value).dice;
-    if (this.value) p.viene = { de: this.value, num: '' };      // (el número era del otro panel: aquí puede ser otra cosa)
+    if (this.value) { p.viene = { de: this.value, num: '' }; oneSinSE(p); }      // (el número era del otro panel: aquí puede ser otra cosa)
     else delete p.viene;
     if (t) psDice(psNombre(p) + ' ya no viene de ' + psNombre(P0) + '. Ahí, ' + t);
     buildPanelModal();
@@ -48926,7 +49139,7 @@
       va = P.circuits[n] && !P.circuits[n].sub ? parseFloat(P.circuits[n].va) : 0;
       e = psEngancha(p, P, n, dejo.trip);
       if (e) { foto = JSON.parse(foto); P.circuits = foto[0]; p.viene = foto[1]; dejo = { dice: '' }; }
-      else if (va > 0) e = 'El #' + n + ' de ' + psNombre(P) + ' tenía ' + fmtVa(va) + ' VA escritos: ahora lleva la carga de ' + psNombre(p) + '.';
+      else if (va > 0 && NEC.PANEL_SIS[p.sis]) e = 'El #' + n + ' de ' + psNombre(P) + ' tenía ' + fmtVa(va) + ' VA escritos: ahora lleva la carga de ' + psNombre(p) + '.';
     }
     e = [dejo.dice && 'En ' + psNombre(P) + ', ' + dejo.dice, e].filter(Boolean); if (e.length) psDice(e);
     buildPanelModal();
@@ -48943,7 +49156,7 @@
     if (m.id === 'askModal' || m.id === 'salidaModal') return;     // el de Imprimir/Exportar lleva el suyo (N21)
     m.addEventListener('click', function (ev) {
       if (ev.target !== m) return;
-      if (m.id === 'panelModal') psCerrar(); else m.hidden = true;
+      if (m.id === 'panelModal') psCerrar(); else if (m.id === 'oneModal') cierraOne(); else m.hidden = true;
     });
   });
   $('#psAddLoad').addEventListener('click', function () {
@@ -49028,7 +49241,7 @@
       // (`claseApp`: lo puso la app, y lo puede quitar o poner al día)
       tipo = g.otro || g.rec && g.luz ? '' : g.luz ? 'luz' : vA ? 'toma' : '';
       if (tipo && (!c.clase || c.claseApp !== undefined)) { c.clase = tipo; c.claseApp = c.desc; } else if (c.claseApp !== undefined) { delete c.clase; delete c.claseApp; }
-      if (+n > (p.spaces || 30)) p.spaces = Math.ceil(+n / 2) * 2;
+      if (+n > (p.spaces || 30)) psCrece(p, +n);
       escritos++;
     });
     var fut = futurosDelPanel(p, Object.keys(deFut).filter(function (n) { return !grupos[n]; }));      // (F84)
@@ -49073,8 +49286,8 @@
     pushUndo(antes); if (abierta) psSnap0 = snapshot();
   });
   $('#psSpaces').addEventListener('change', function () {
-    var v = Math.max(2, Math.min(84, parseInt(this.value, 10) || 30));
-    curPanel().spaces = v % 2 ? v + 1 : v;
+    var n = parseInt(this.value, 10) || 0, v = Math.max(2, Math.min(84, n || 30)), p = curPanel();
+    p.spaces = v % 2 ? v + 1 : v; delete p.espApp; if (n) p.espSi = p.spaces; else delete p.espSi;     // (en blanco: los de fábrica, y nadie los dijo)
     buildPanelModal();
   });
 
@@ -49190,6 +49403,1437 @@
     psCerrar();          // (N30) se escondía la ventana sin guardar lo escrito
     mandaAlPapel();       // (F40) no se esconde a los 500 ms: cuando se cierra el cuadro del navegador
   }
+
+  /* ===== N40 (27/12/2026) · EL ONE-LINE QUE SALE DE LOS PANELES =====
+     docs/N40-ONELINE.md. Dónde va cada cosa y cómo se dibuja lo decide js/riser.js (RISER), con los equipos de js/riser-equipos.js. Aquí: de dónde sale cada letrero, la
+     ventana de preguntas y ponerlo en la hoja.
+       · NO CUENTA. Son símbolos rd_* (clase Etiquetas, `oculto`), polilíneas y textos: ni el takeoff ni el estimador los miran, ni aquí ni en la v36.R2.
+       · El dato va del panel al dibujo, nunca al revés: escribir en la caja no cambia el panel.
+       · Lo que no se sabe sale (VERIFY). Ningún número se inventa, y lo que solo se supone se pregunta.
+     Lo que él contesta se guarda, y no se vuelve a preguntar:
+       panel.one    med: por qué medidor viene del servicio (0 = dijo «No lo sé») · disc: 'main' | 'aparte' | 'combo' | 'mm' (este panel ES el meter-main) · discT: sus amperes · fdr: el feeder escrito a
+                    mano, que manda sobre la corrida · sec, kva y xg: del transformador, y su hilo a tierra · bkb: su breaker en el banco, si el banco lleva main · ex: existente, el panel y nada más · discEx: su desconectivo aparte · fdrEx: su feeder · scondEx: el hilo que le llega del medidor (cada uno se dice solo: ninguno depende de los otros) · tip: cuántos iguales · ats: { t, gen, gb:
+                    el breaker del generador, gf: el hilo del generador al ATS, sf: el del ATS al panel, ctl: el del control, se: 1 | 0, es el desconectivo del servicio, ext: 1 | 0, va afuera, lm: qué
+                    maneja el módulo de cargas, ruta: por dónde va el tubo del generador }, antes de este panel · edi: el edificio aparte donde va (oneEdis) · casa: 1, va en la casa aunque lo alimente uno de un edificio aparte · piso: 1, 2… o 'ROOF' · ext: va afuera · discC: 'fus' | 'brk' · discE: 'fuera' | 'dentro' · scond: el hilo del medidor al
+                    desconectivo · eqi: lo de cada equipo, por su circuito: { 7: { n: qué decía ese circuito, va: 1 lo agregó, 0 lo quitó, piso, ext,
+                    d: 'fus' | 'nf' | 'int' | 'no', a: sus amperes, h: su hilo, ex: 1, es existente, exd: 1, y su desconectivo a la vista también } }. Si el equipo cambia de circuito, lo suyo lo sigue (oneEqiDe). Lo que no agregó ni quitó sale si es de ONE_SOLO amperes o más: también lo que escriba
+                    después; y en una casa, el A/C y lo de la piscina, de lo que sean (oneAireVale)
+       panel        espSi: cuántos espacios escribió él (1: los que diga, de antes de guardar el número) · espApp: 1, los subió la app (oneEspacios)
+       project.one  serv: { volts, acom, cond, gec, ed: 'casa' | 'com', falla, spd: '1' | '2' | 's' | 'no', spdEn: en qué panel, o 'serv', el main del banco (sin decirlo, oneSpdEq), condEx: 1, la acometida es existente, bco: 'main' | 'sin', bcoA, cu: 'si' |
+                    'no', var: '0' | '1' | '2', varT: su medida, agua, acero, zap, ct: 'si' | 'no', lado: 'izq' | 'der', por dónde llega la luz viendo la casa de frente, sube: 1, la subterránea
+                    sube por la pared, ptx: 1, el poste lleva transformador, medEx: 1, el medidor es existente, pared: 'lisa', nema: '3R' | '4X', el de las cajas de afuera, gut: 1, un gutter une el
+                    medidor, el ATS y el panel, gutT: su medida, quita: lo que se quita } · aire: 1, en una casa el A/C chico sale solo (oneAireVale) · b, esc, g y kk: dónde, de qué tamaño, con qué acomodo (RISER.congela)
+                    y con qué claves se puso · f: en qué orden van los números, con todas las claves (RISER.vistas) · no: cómo se llamaba cada equipo · pa: de quién colgaba cada equipo (onePadres) · si: en qué piso, y si afuera (oneSitios) · re: lo contestado que no
+                    cambia una letra de las que se comparan (oneResp)
+       pieza        rd: su receta, en puntos de papel · le: sus letras (también las de un tubo) · one: { k: su clave, g: dónde la puso la app, a: lo que escribió la app }. Una copia no lleva
+                    `one`: es un dibujo suelto (oneSuelta)
+     Con eso, cuando algo cambia después (oneEstado) se sabe qué quedó viejo y qué es de él, sin guardar nada más. */
+  var ONE_V = '(VERIFY)', ONE_TIT = 'ELECTRICAL RISER DIAGRAM', ONE_SOLO = 60, ONE_LISTA = 30;
+  var ONE_TUBO = { EMT: 'EMT', PVC40: 'PVC SCH 40', PVC80: 'PVC SCH 80', GRS: 'RMC', IMC: 'IMC', ENT: 'ENT', FMC: 'FMC', LFMC: 'LFMC' };
+  var ONE_ACOM = { aereo: 'OVERHEAD SERVICE', sub: 'UNDERGROUND SERVICE' };
+  // lo del servicio que se guarda, y qué vale en cada cosa (null: lo que él escriba)
+  var ONE_SERV = { volts: null, acom: /^(aereo|sub)$/, cond: null, gec: null, ed: /^(casa|com)$/, falla: null, spd: /^(1|2|s|no)$/, spdEn: null, bco: /^(main|sin)$/, bcoA: null, cu: /^(si|no)$/, 'var': /^[012]$/, varT: null, agua: /^1$/, acero: /^1$/, zap: /^1$/, ct: /^(si|no)$/,
+    lado: /^(izq|der)$/, sube: /^1$/, ptx: /^1$/, medEx: /^1$/, condEx: /^1$/, pared: /^lisa$/, nema: /^(3R|4X)$/, gut: /^1$/, gutT: null, quita: null };
+  var ONE_UNO = /^(agua|acero|zap|sube|ptx|medEx|condEx|gut)$/;     // las que son sí o nada: se guarda 1
+
+  /* ---- lo que se guarda ---- */
+  function oneObj(o) { return !!o && typeof o === 'object' && !Array.isArray(o) ? o : null; }
+  function onePiso(v) { return v === 'ROOF' ? v : /^([1-9]|[1-9]\d)$/.test(v) ? +v : 0; }      // 1 a 99, o el techo; 0 = no lo dijo
+  /* lo que contestó del equipo del circuito n (su piso, su desconectivo a la vista). Lleva lo que decía ese circuito: si ahora dice otra cosa, es otro equipo y no vale
+     (oneModelo lo dice). Null si no hay nada */
+  function oneEqi(p, n) { var k = oneEqiDe(p, n); return k ? p.one.eqi[k] : null; }
+  /* con qué número está guardado lo suyo ('' si nada). Si el equipo cambió de circuito (del 2 al 10), sigue con el de antes: el 2 ya no dice eso, y no hay otro que se llame igual */
+  function oneEqiDe(p, n) {
+    var E = (p.one || {}).eqi || {}, d = function (k) { return clavePanel((p.circuits[k] || {}).desc); }, q = d(n), H; if (E[n] && clavePanel(E[n].n) === q) return String(n); if (!q || E[n]) return '';
+    H = Object.keys(E).filter(function (k) { return clavePanel(E[k].n) === q && d(k) !== q; }); return H.length === 1 && psNumeros(p.circuits).filter(function (k) { return !p.circuits[k].ocupadoPor && d(k) === q && !E[k]; }).length === 1 ? H[0] : '';
+  }
+  function onePonEqi(p, n, k, v) {
+    var x = Object.assign({}, (p.one || {}).eqi), de = oneEqiDe(p, n), q = Object.assign({}, de && x[de]); if (oneAireVale()) state.project.one = Object.assign({ v: 1 }, state.project.one, { aire: 1 }); if (de && de !== String(n)) delete x[de]; if (v === '' || v == null) delete q[k]; else q[k] = v;
+    delete q.n; if (Object.keys(q).length) { q.n = String((p.circuits[n] || {}).desc || '').trim().slice(0, 120); x[n] = q; } else delete x[n];
+    onePon(p, 'eqi', Object.keys(x).length ? x : '');
+  }
+  function onePiezaSana(v) {
+    return !!oneObj(v) && typeof v.k === 'string' && !!v.k && v.k.length <= 120 && !!oneObj(v.a) && Array.isArray(v.g) && !!v.g.length &&
+      v.g.every(function (q) { return Array.isArray(q) && q.length === 2 && q.every(function (n) { return typeof n === 'number' && isFinite(n); }); });
+  }
+  // lo que llega de un archivo: solo lo que vale. Una pieza con la liga rota pasa a ser un dibujo suelto
+  function saneaOne() {
+    var num = function (v) { return typeof v === 'number' && isFinite(v); }, txt = function (v) { return typeof v === 'string' || typeof v === 'number' ? String(v).slice(0, 120) : ''; };
+    state.panels.forEach(function (p) {
+      if (p.one === undefined) return;
+      var o = oneObj(p.one) || {}, n = {}, a = oneObj(o.ats), m = Number(o.med), t = Number(o.tip);
+      if (o.med != null && o.med !== '' && m >= 0 && m <= 99 && m % 1 === 0) n.med = m;
+      if (/^(main|aparte|combo|mm)$/.test(o.disc)) n.disc = o.disc;
+      ['discT', 'fdr', 'sec', 'kva', 'xg', 'bkb'].forEach(function (k) { if (txt(o[k]).trim()) n[k] = txt(o[k]); });
+      if (o.ex) n.ex = 1; if (o.fdrEx) n.fdrEx = 1; if (o.discEx) n.discEx = 1; if (o.scondEx) n.scondEx = 1;
+      if (t >= 2 && t <= 999 && t % 1 === 0) n.tip = t;
+      if (a) { n.ats = { t: txt(a.t), gen: txt(a.gen) }; ['gb', 'gf', 'sf', 'ctl', 'lm', 'ruta'].forEach(function (k) { if (txt(a[k]).trim()) n.ats[k] = txt(a[k]); }); ['se', 'ext'].forEach(function (k) { if (a[k] === 0 || a[k] === 1) n.ats[k] = a[k]; }); }
+      if ((a = oneObj(o.edi)) && typeof a.b === 'string' && a.b) {      // el edificio aparte: el que lo abre lleva lo suyo; los demás, solo cuál es
+        n.edi = { b: a.b }; if (a.b === p.id) { if (txt(a.n).trim()) n.edi.n = txt(a.n).slice(0, 40); if (/^(izq|der)$/.test(a.l)) n.edi.l = a.l; if (/^(var|zap)$/.test(a.g)) n.edi.g = a.g; if (txt(a.gt).trim()) n.edi.gt = txt(a.gt); if (txt(a.d).trim()) n.edi.d = txt(a.d); }
+      }
+      if (onePiso(o.piso)) n.piso = onePiso(o.piso);
+      if (o.ext) n.ext = 1; if (o.casa && !n.edi) n.casa = 1;
+      if (/^(fus|brk)$/.test(o.discC)) n.discC = o.discC;
+      if (/^(fuera|dentro)$/.test(o.discE)) n.discE = o.discE;
+      if (txt(o.scond).trim()) n.scond = txt(o.scond);
+      Object.keys(oneObj(o.eqi) || {}).forEach(function (k) {
+        var e = oneObj(o.eqi[k]), q = {}; if (!e || !/^[1-9]\d{0,2}$/.test(k)) return;
+        if (e.va === 0 || e.va === 1) q.va = e.va;
+        if (onePiso(e.piso)) q.piso = onePiso(e.piso);
+        if (e.ext === 0 || e.ext === 1) q.ext = e.ext;
+        if (/^(fus|nf|int|no)$/.test(e.d)) q.d = e.d;
+        if (txt(e.a).trim()) q.a = txt(e.a);
+        if (txt(e.h).trim()) q.h = txt(e.h); if (e.ex) q.ex = 1; if (e.exd) q.exd = 1;
+        if (Object.keys(q).length) { q.n = txt(e.n); (n.eqi = n.eqi || {})[k] = q; }
+      });
+      if (Object.keys(n).length) p.one = n; else delete p.one;
+      // (la primera forma de esto, la lista fija de los marcados: pasa a lo que agregó y lo que quitó)
+      if (Array.isArray(o.eq)) {
+        a = o.eq.map(Number); psNumeros(p.circuits).forEach(function (k) { if (a.indexOf(k) >= 0 && !p.circuits[k].ocupadoPor) onePonEqi(p, k, 'va', 1); });
+        oneEquipos(p).forEach(function (q) { if (q.on && a.indexOf(q.n) < 0) onePonEqi(p, q.n, 'va', 0); });
+      }
+    });
+    var P = state.project, o = P && oneObj(P.one), q = { v: 2 }, s = {}, m, g, abre = {}, si0 = o && oneObj(o.si) || {};
+    /* un edificio que nadie abre: si el panel que lo abría ya no está (lo borró un Planos viejo, que no sabe pasárselo a otro), lo abre el primero que quede ahí, con lo que decía el dibujo: su
+       nombre, su lado y su tierra (oneSitios). Si está y ya no lo abre, fuera */
+    state.panels.forEach(function (p) {
+      var e = (p.one || {}).edi, B = e && psPanel(e.b), n; if (!e || B && B.one && B.one.edi && B.one.edi.b === B.id) return; if (B) { onePon(p, 'edi', ''); return; } if (abre[e.b]) { onePon(p, 'edi', { b: abre[e.b] }); return; }
+      abre[e.b] = p.id; n = { b: p.id }; g = typeof si0[e.b] === 'string' && /\|[^,|]*,(.*),(izq|der),(var|zap|)$/.exec(si0[e.b]); if (g) { if (g[1].trim()) n.n = g[1].slice(0, 40); n.l = g[2]; if (g[3]) n.g = g[3]; } onePon(p, 'edi', n);
+    }); g = null;
+    if (P && P.one !== undefined) {
+      o = o || {}; m = oneObj(o.serv) || {}; Object.keys(ONE_SERV).forEach(function (k) { var t = txt(m[k]); if (t.trim() && (!ONE_SERV[k] || ONE_SERV[k].test(t))) s[k] = ONE_UNO.test(k) ? 1 : t; });
+      if (Object.keys(s).length) q.serv = s;
+      if (Array.isArray(o.kk) && Array.isArray(o.b) && o.b.length === 2 && o.b.every(num)) {
+        q.b = o.b; q.esc = num(o.esc) && o.esc > 0 ? o.esc : 1; g = riserEntero() ? RISER.saneaG(o.g) : oneObj(o.g); if (g) q.g = g; q.kk = o.kk.filter(function (k) { return typeof k === 'string'; });
+        if (oneObj(o.re)) { q.re = { casa: o.re.casa ? 1 : 0, cu: txt(o.re.cu) }; [['f', /^(izq|der)\|[01]\|[01]\|[01]\|(bloque|lisa)$/], ['ne', /^(3R|4X)?$/], ['qu', /^.{0,120}$/], ['ru', /^.{0,120}$/]].forEach(function (c) { if (typeof o.re[c[0]] === 'string' && c[1].test(o.re[c[0]])) q.re[c[0]] = o.re[c[0]]; }); }
+        if (Array.isArray(o.f)) q.f = o.f.filter(function (k) { return typeof k === 'string' && k.length <= 120; }).slice(0, 400);
+        ['pa', 'si', 'no'].forEach(function (c) { if (oneObj(o[c])) { q[c] = {}; Object.keys(o[c]).forEach(function (k) { if (typeof o[c][k] === 'string') q[c][k] = o[c][k].slice(0, 120); }); } });
+      }
+      if (o.aire) q.aire = 1; if (q.serv || q.kk || q.aire) P.one = q; else delete P.one;
+    }
+    var ya = Object.create(null);      // (dos con la misma clave: una copia hecha en un Planos viejo. Se queda la primera; la otra es un dibujo suelto)
+    ['symbols', 'areas', 'texts'].forEach(function (c) { (state[c] || []).forEach(function (e) { if (!e || e.one === undefined) return; if (!onePiezaSana(e.one) || ya[e.one.k]) oneSuelta(e); else ya[e.one.k] = 1; }); });
+  }
+  /* LAS VISTAS (N40-C): los números, RISER NOTES, la tabla y los GROUPED CONDUITS se vuelven a escribir de lo que dicen hoy las piezas (RISER.vistas), en el mismo paso de Ctrl+Z. Hay que
+     llamarla cada vez que cambia una letra o se va una pieza: si no, el papel dice una cosa y Propiedades otra. V: las que quedan (sin él, las de la hoja). Devuelve { corridos, pasa } o null */
+  function oneVistas(V) {
+    var o = (state.project || {}).one, r; V = V || onePiezas(state); if (!riserEntero() || !o || !o.f || !o.g || !V.length) return null;
+    r = RISER.vistas(V, { f: o.f, alto: oneFondo(o, V) }); if (r.saca.length) state.texts = state.texts.filter(function (e) { return r.saca.indexOf(e) < 0; }); return r;
+  }
+  function oneFondo(o, V) { return o.b[1] + RISER.corrido(V)[1] + o.g.u[1] * 2 / 3 * (o.esc || 1); }      // hasta dónde llega el papel para el que se acomodó
+  /* CUÁNTO SE SALE POR ABAJO lo que dicen las notas, en unidades del dibujo; 0, cabe. Se mira en una copia. mudas: donde las puso la app, sin contar que él las haya corrido (entonces ponerlo al día sí
+     lo arregla) */
+  function onePasa(V, mudas) {
+    var o = (state.project || {}).one, D; if (!riserEntero() || !o || !o.f || !o.g || !o.b || !V.length) return 0; D = RISER.corrido(V);
+    V = JSON.parse(JSON.stringify(V)); if (mudas) V.forEach(function (v) { if (/^(rnotas|tabla|notas)$/.test(v.e.one.k)) { v.e.x = v.e.one.g[0][0] + D[0]; v.e.y = v.e.one.g[0][1] + D[1]; } }); return RISER.vistas(V, { f: o.f, alto: oneFondo(o, V) }).pasa;
+  }
+  /* BORRAR UN EQUIPO DEL DIBUJO se lleva lo suyo (RISER.seVan): sus tubos, sus números, su desconectivo a la vista y sus notas. Se quedaban colgados, con un tubo que terminaba en el aire. Va dentro
+     del paso de Ctrl+Z de quien borra, antes de quitar las piezas `E`. Devuelve lo que hay que decirle, o ''.
+     oneIdos: lo que se llevó el último borrado, por si es un cortar y pegar (oneVuelve) */
+  var oneIdos = null;
+  function oneBorra(E) {
+    var K = E.filter(function (e) { return e && onePiezaSana(e.one); }).map(function (e) { return e.one.k; }), V, q, va, r, eq = K.filter(function (k) { return /^[epl]:/.test(k); }); oneIdos = null; if (!K.length || !riserEntero()) return '';
+    V = onePiezas(state); if (K.length >= V.length) return ''; q = RISER.seVan(V, K); va = V.filter(function (v) { return q.k[v.e.one.k] && K.indexOf(v.e.one.k) < 0; });
+    oneIdos = { hoja: (state.sheets || [])[state.curSheet], K: K, L: JSON.parse(JSON.stringify(va)), P: JSON.parse(JSON.stringify(V.filter(function (v) { return /^(gr$|notas$|ed:b:)/.test(v.e.one.k) && !q.k[v.e.one.k]; }).map(function (v) { return { k: v.e.one.k, rd: v.e.rd, le: v.e.le, one: v.e.one }; }))) };
+    RISER.suelo(V, V.filter(function (v) { return /^ed:b:/.test(v.e.one.k) && q.k[v.e.one.k]; }).map(function (v) { return v.e.pts; }));      // (el suelo, sin el hueco del edificio que se va)
+    // los que cuelgan de lo borrado y siguen en el dibujo: se quedan sin quien los alimente, y se dice
+    var sin = sinRepetir(V.filter(function (v) { var w = (v.e.rd || {}).va; return w && /^t:/.test(v.e.one.k) && q.k[w[0]] && !q.k[w[1]]; }).map(function (v) { var w = v.e.rd.va[1]; return ((V.filter(function (z) { return z.e.one.k === w; })[0] || { e: {} }).e.le || {}).nom; }).filter(Boolean));
+    va.forEach(function (v) { state[v.c] = state[v.c].filter(function (e) { return e !== v.e; }); }); V = V.filter(function (v) { return !q.k[v.e.one.k]; }); RISER.sinZapata(V); r = oneVistas(V);
+    return [eq.length && va.length && 'Se fue con su feeder' + (sin.length ? ', y ' + (sin.length > 1 ? 'quedan equipos' : 'queda un equipo') + ' sin alimentar: ' + cortaLista(sin) : '') + '. Para que no vuelva a salir, quítalo también en Panel Sch. → One-line…', r && r.corridos && oneNombraNota(V) && ONE_CORRIDOS].filter(Boolean).join('. ');
+  }
+  // lo cortado y pegado en su hoja vuelve con lo que se llevó, si están otra vez todos los que se cortaron. P: las piezas pegadas que siguen siendo del dibujo
+  function oneVuelve(P) {
+    var I = oneIdos, hay = {}; if (!I || I.hoja !== (state.sheets || [])[state.curSheet] || !riserEntero()) return; onePiezas(state).forEach(function (v) { hay[v.e.one.k] = 1; });
+    if (!I.K.every(function (k) { return hay[k]; }) || !P.length) return; oneIdos = null;
+    I.L.forEach(function (v) { if (!hay[v.e.one.k]) state[v.c].push(Object.assign({}, v.e, { id: uid() })); });
+    onePiezas(state).forEach(function (v) { I.P.forEach(function (q) { if (q.k !== v.e.one.k) return; if (q.k !== 'notas') v.e.rd = q.rd; else { v.e.le = Object.assign({}, v.e.le, { t: (q.le || {}).t }); v.e.one = Object.assign({}, v.e.one, { a: q.one.a }); } }); });      // (el hueco en el suelo y las líneas generales que se habían ido con él)
+    oneVistas();      // (y sus notas vuelven a su sitio: lo dice el orden guardado, project.one.f)
+  }
+  // una pieza que deja de ser del one-line: un dibujo suelto, que ni cambia con los paneles ni sigue a nadie
+  function oneSuelta(e) { delete e.one; if (e.rd) ['de', 'a', 'va', 'd', 'cj', 'tr'].forEach(function (c) { delete e.rd[c]; }); }
+  // las piezas del dibujo que hay en `d` (state, o los datos de otra hoja): [{ c: 'symbols' | 'areas' | 'texts', e }]
+  function onePiezas(d) {
+    var R = []; ['symbols', 'areas', 'texts'].forEach(function (c) { (Array.isArray(d[c]) ? d[c] : []).forEach(function (e) { if (e && onePiezaSana(e.one)) R.push({ c: c, e: e }); }); });
+    return R;
+  }
+  // la hoja que lleva el dibujo: la abierta si lo tiene; si no, la primera. -1 si ninguna
+  function oneHoja() {
+    var S = state.sheets || [], i;
+    if (onePiezas(state).length) return state.curSheet;
+    for (i = 0; i < S.length; i++) if (i !== state.curSheet && S[i] && typeof S[i].data === 'string' && S[i].data.indexOf('"one":{"k":') >= 0) return i;
+    return -1;
+  }
+  // ¿la hoja abierta es la del esquema? Sin plano ni paredes, y con piezas del dibujo, o de una copia suya: no tiene pies. (No es planoSinEscala: de ese dependen los pies de lo que se mide)
+  function esHojaNTS() { return !state.bg && !state.walls.length && (onePiezas(state).length > 0 || state.symbols.some(function (s) { return !!(SYMBOLS[s.key] || {}).rd; }) || state.areas.some(function (a) { return !!a.rd; })); }
+  // mm de papel por unidad con que el riser sale del tamaño en que se acomodó (la letra, de 3/32" para arriba), si el papel es aquel para el que se hizo. 0: a la hoja, con lo que quepa
+  function oneUno() { var o = (state.project || {}).one || {}; return o.g && o.g.papel === papelActual() && onePiezas(state).length ? 25.4 / 48 / (o.esc || 1) : 0; }
+
+  /* ---- los letreros: en mayúsculas, como van en el papel ---- */
+  function oneMayus(t) { return String(t == null ? '' : t).replace(/[\u201C\u201D\u2033]/g, '"').replace(/[\u2018\u2019\u2032]/g, "'").replace(/\s+/g, ' ').trim().toUpperCase(); }
+  // lo que escribe él, en pedazos: la coma con espacio parte («4#4/0 + #4 G, 2-1/2" EMT»). Nunca por largo: el corte caía en medio de «2 1/2"» y salía un tubo de 1/2". El dibujo dobla solo
+  function oneRenglones(t) { return String(t).split(/\n|,\s+/).map(oneMayus).filter(Boolean); }
+  // los kiloamperes, siempre igual: «22 KA», «22ka» y «22 KAIC» son 22 kA y 22 kAIC
+  function oneKa(t) { return String(t == null ? '' : t).replace(/(\d)\s*k\s?a(ic)?\b/gi, function (x, n, ic) { return n + ' kA' + (ic ? 'IC' : ''); }); }
+  /* el AIC de un panel, detrás de «AIC:»: «22» y «22k» son 22 kA; «22000», 22,000 A, como la corriente de falla. Y sin repetir: «10 kAIC» es 10 kA. Lo que diga detrás se queda, en mayúsculas como toda la
+     hoja («10 kA min.», 10 kA MIN.; «22 series rated», 22 kA SERIES RATED). Dos números («22/10», «10 a 22») salen como él los escribió */
+  function oneAic(t) {
+    var s = oneKa(oneMayus(t)).replace(/^AIC\s*[:=]?\s*(?=\d)/, '').replace(/^([\d.,]+)\s*K(?=$|\s)/, '$1 kA').replace(/(\d kA)IC\b/g, '$1'), m = /^([\d.,]+)(?:\s*(?:A|AMPS?))?(?:\s*A?IC)?(?=$|\s+(?!kA\b|(?:A|TO|Y|AND|O|OR)\s+\d)[A-Z(])/.exec(s), n = m ? +psSinComas(m[1]) : 0; if (!(n > 0)) return s;
+    return (n < 1000 ? n + ' kA' : fmtVa(n) + ' A') + s.slice(m[0].length);
+  }
+  /* LO QUE ÉL ESCRIBE EN PROPIEDADES EN UNA CASILLA QUE EN EL PAPEL LLEVA SU NOMBRE («AIC:», «AVAILABLE FAULT CURRENT:», «SPD:», «GEC:»). La casilla ya se llama así a la izquierda, y lo natural es poner solo el
+     dato: «22 kA» salía suelto en la nota. a: lo que había, y de ahí sale el nombre de lo que falta («BUILDING DISCONNECT: (VERIFY)») */
+  function oneConNombre(key, c, v, a) {
+    var q = c === 'disc' && /^(BUILDING DISCONNECT|SERVICE DISC\.|MAIN): \(VERIFY\)$/.exec(a || ''), sin = function (r) { return v.replace(r, ''); }; if (!v) return v;
+    if (c === 'aic') return 'AIC: ' + oneAic(sin(/^AIC\s*[:=]?\s*/));
+    if (c === 'falla') return /FAULT/.test(v) && !/^(AVAILABLE\s+)?FAULT\s+CURRENT\s*[:=]?\s/.test(v) ? v : 'AVAILABLE FAULT CURRENT: ' + oneFalla(sin(/^(AVAILABLE\s+)?FAULT\s+CURRENT\s*[:=]?\s*/));
+    if (c === 'spd') return /\bSPD\b|SURGE/.test(v) ? v : 'SPD: ' + v.replace(/^(?:TIPO\s*)?([12])$/, 'TYPE $1').replace(/^TIPO\b/, 'TYPE');
+    if (key === 'rd_tierra' && c === 'gec') return /\bGEC\b|GROUNDING ELECTRODE/.test(v) ? v : 'GEC: ' + v;
+    if (key === 'rd_xf' && c === 'tierra') return /\bGND\b|GROUND|\bGEC\b/.test(v) ? v : 'SDS GND: ' + v;
+    if (key === 'rd_eq' && c === 'disc') return /\bDISC/.test(v) ? v : 'DISC.: ' + v;
+    return q && !/DISC|^MAIN\b/.test(v) ? q[1] + ': ' + v : v;
+  }
+  // un panel que se llama «A» o «101-104» sale como PANEL A y PANEL 101-104: la letra sola en el papel no dice qué es. «2ND FLOOR PANEL» ya lo dice
+  function onePanelT(p) { var t = oneMayus(p.name); return !t ? 'PANEL: ' + ONE_V : /^([A-Z0-9]{1,2}$|\d)/.test(t) && !/PANEL\b/.test(t) ? 'PANEL ' + t : t; }
+  // la carga de un equipo: el número solo son VA; con su unidad («11.5 kVA», «40 KW»), como él la escribió
+  function oneCarga(t) {
+    var s = psSinComas(String(t == null ? '' : t)).trim(), m = /^(\d*\.?\d+)\s*(?:VA)?$/i.exec(s); return m ? +m[1] > 0 ? fmtVa(+m[1]) + ' VA' : '' : /[1-9]/.test(s) ? oneMayus(t) : '';
+  }
+  function oneConUnidad(t, u) { t = oneMayus(t); return /^\d+(\.\d+)?$/.test(t) ? t + (u === 'A' ? '' : ' ') + u : t; }      // «200» son 200A; «45», 45 KVA
+  function oneTripT(t) { return String(t == null ? '' : t).replace(/(\d),(?=\d{3}(?!\d))/g, '$1').toUpperCase(); }
+  /* los amperes de un trip escrito: «1,200» son 1200. Con su frame («225AF/175AT», «225A FRAME 175A TRIP») manda el trip. 0, y sale como él lo escribió, si empieza
+     por los polos («2P-100»), si son dos números («100-125», «50/30») o si solo dice el frame */
+  function oneTrip(t) {
+    var s = oneTripT(t), m = /(\d+(?:\.\d+)?)\s*(?:AT|A?\s*TRIP)\b/.exec(s) || /\bTRIP\s*[:=]?\s*(\d+(?:\.\d+)?)/.exec(s), f; if (m) return +m[1];
+    f = s.replace(/\d+(?:\.\d+)?\s*(?:AF|A?\s*FRAME)\b/g, ' '); if (f !== s) f = f.replace(/^[\s\/,;+-]+/, '');
+    m = /^\s*(\d+(?:\.\d+)?)(?![\d.]|\s*P|\s*A?\s*(?:[-\/]|TO\b)\s*\d{2,}(?![\d.]|\s*[PVK]))/.exec(f); return m ? +m[1] : 0;      // («100A/480V» y «100A/22K» no son dos trips)
+  }
+  // de cuántos amperes es ese breaker, para saber si es grande: su trip o, si no se sabe cuál es, el número mayor de los escritos
+  function oneTripGr(t) { return oneTrip(t) || Math.max.apply(null, [0].concat((oneTripT(t).replace(/\b[1-4]\s*-?\s*P(?:OLES?|OLOS?|H)?\b/g, ' ').match(/\d+(?:\.\d+)?/g) || []).map(Number))); }
+  // ¿es un breaker sin nada conectado? SPARE, REPUESTO, FUTURE… (un «SPACE HEATER» es un equipo)
+  function oneLibre(t) { t = manoLlano(t); return /^\W*(?:SPARES?(?!\s+PARTS)|REPUESTOS?|FUTUR[EOA]S?)\b/.test(t) || /^\W*(?:SPACES?|ESPACIOS?|RESERV(?:A|AS|ED|E)|LIBRES?|DISPONIBLES?|VACI[OA]S?|BLANK|EMPTY)(?:\W+(?:BREAKERS?|BRKR|SPACES?|SPARE|FUTUR[EO]))?\W*\d*\W*$/.test(t); }
+  // el sistema de un panel. Con el voltaje cambiado y sin contestar (psChoque) no se sabe cuál es: null
+  function oneSis(p) { return p && !psChoque(p) && NEC.PANEL_SIS[p.sis] || null; }
+  function oneCal(k) { k = String(k); return (/^#/.test(k) ? k : '#' + k) + (/^\d{3,4}$/.test(k) ? ' KCMIL' : ''); }
+  /* EL RÓTULO DE UNA CORRIDA, con los hilos de ESE circuito (resumenNEC suma los demás del tubo). `amps`: los del breaker del panel, que es el que se dibuja;
+     si la tierra la pone la app, es la de ese breaker. { L: renglones, egc: la tierra la puso la app, min: el tubo es el mínimo } */
+  function oneRotulo(c0, amps) {
+    var c = amps > 0 && +c0.amps !== amps && !c0.gndCal ? Object.assign({}, c0, { amps: amps }) : c0, L, t, r, g, p, pt;
+    if (!esTuboCirc(c)) { t = oneMayus(c.cable); return { L: [/^\d+\/\d+$/.test(t) ? 'NM-B ' + t : t || 'WIRE: ' + ONE_V].concat(+c.mult > 1 ? ['SETS: ' + ONE_V] : []) }; }
+    if (!c.ckts) {      // una de antes del 15/09, todavía sin tocar: lo que dice su cable, y los hilos con que se cuenta
+      pt = partesTubo(c.cable); return { L: pt ? [hilosDe(c) + pt.calibre, oneMayus(pt.tubo)] : [oneMayus(c.cable) || 'WIRE: ' + ONE_V] };
+    }
+    r = resumenNEC(c); g = tierraCirc(c); p = Math.max(1, Math.min(3, +c.poles || 1));
+    L = [(p + (c.neutro === 'ninguno' ? 0 : 1)) + oneCal(c.calibre || '#12') + (matCirc(c) === 'AL' ? ' AL' : '') + (!g.n ? '' : g.calibre ? ' + ' + oneCal(g.calibre) + ' G' : ' + G: ' + ONE_V)];
+    L.push(r ? r.tam + ' ' + (ONE_TUBO[c.tubo || 'EMT'] || c.tubo) : 'CONDUIT: ' + ONE_V);
+    if (+c.ckts > 1) L.push('(SHARED CONDUIT)');
+    if (+c.mult > 1) L.push('SETS: ' + ONE_V);      // `mult` son unidades iguales, no juegos en paralelo
+    return { L: L, egc: !!(g.n && g.auto), min: !!r && r.tam === r.min };
+  }
+  // las corridas de la obra, con su hoja (corridasDeLaObra no la dice). Las propuestas del cerebro, no. `t`: cuál es; los pedazos de una partida (F82), la misma; '' si es la
+  // que sigue de otra hoja (N41)
+  function oneCorridas() {
+    var R = []; (state.sheets || []).forEach(function (sh, i) {
+      (i === state.curSheet ? state.areas : lineasPorPie(i).corridas || []).forEach(function (a) { if (a && a.open && a.circ && !a.propuesta) { var k = clavePanel(a.circ.panel); if (k) R.push({ c: a.circ, k: k, hoja: i, t: vieneDe(a) ? '' : i + ':' + (a.tirada || a.id) }); } });
+    });
+    return R;
+  }
+  // de qué medidor sale un panel que no sale de otro: lo que él dijo; sin decirlo, el 1 si es el único de la obra que está así. 0 = no se sabe
+  function oneMed(p) {
+    if (psPadre(p)) return 0;
+    if (p.one && p.one.med != null) return p.one.med;
+    return state.panels.filter(function (q) { return !psPadre(q); }).length === 1 ? 1 : 0;
+  }
+  // cuántos medidores hay: uno por cada medidor, y los iguales cuentan cada uno
+  function oneMedidores() {
+    var M = {}; state.panels.forEach(function (p) { var m = oneMed(p); if (m) (M[m] = M[m] || []).push(p); }); return Object.keys(M).reduce(function (s, m) { return s + (M[m].length === 1 && (M[m][0].one || {}).tip > 1 ? M[m][0].one.tip : 1); }, 0);
+  }
+  /* (N40-C) EL METER-MAIN CON VARIOS BREAKERS ES UN PANEL del Panel Schedule: el medidor va adentro. Lo dice él ('mm') o, sin contestar, su nombre. Solo con un medidor: con dos sale el banco.
+     oneDisc: dónde está el desconectivo de un panel del servicio, contando con eso y con el ATS ('se') */
+  function oneMMSolo(p) { return !(p.one || {}).disc && !psPadre(p) && !!oneMed(p) && oneMedidores() === 1 && /\bMETER\s*[-\/ ]\s*MAIN\b/i.test(p.name || ''); }
+  /* EL ATS QUE ES EL DESCONECTIVO DEL SERVICIO (SE rated). Solo puede serlo el que va antes de un panel que sale de verdad del servicio, y que no es él mismo el meter-main; con main en el banco, el
+     desconectivo es ese main. Si lo es, manda sobre lo que diga «Desconectivo» de ese panel: así nunca salen dos */
+  function oneATSServ(p) { return !!p && !psPadre(p) && !!oneMed(p) && !oneConMain() && (p.one || {}).disc !== 'mm' && !oneMMSolo(p); }
+  function oneSE(p) { var a = p && (p.one || {}).ats; return !!a && a.se === 1 && oneATSServ(p); }
+  // el ATS que ya no va antes de un panel del servicio deja de ser su desconectivo, y con él se va el gutter: si vuelve, se le pregunta otra vez
+  function oneSinSE(p) { var a = (p.one || {}).ats; if (!a || oneATSServ(p) || a.se == null) return; a = Object.assign({}, a); delete a.se; onePon(p, 'ats', a); onePonServ('gut', ''); }
+  // ¿se puede preguntar por el gutter? El medidor, un ATS de servicio que no va adentro y un panel afuera
+  function oneGutVale(p) { return oneSE(p) && p.one.ats.ext !== 0 && !!p.one.ext; }
+  /* EL EDIFICIO APARTE (el garaje, el pool house). Lo abre un panel, que guarda lo suyo: panel.one.edi = { b: su propio id, n: cómo se llama, l: de qué lado queda, g: 'var' | 'zap', su tierra, gt: su
+     hilo, d: su desconectivo, si el panel que recibe el feeder dice MLO }; los demás que van ahí llevan solo b. Sin contestar, el nombre sale del panel, y el lado es el contrario al de la luz. → [{ b, p: el que lo abre, n, l, g, gt }] */
+  function oneEdis() {
+    var der = ((state.project.one || {}).serv || {}).lado === 'der';
+    return state.panels.filter(function (p) { return ((p.one || {}).edi || {}).b === p.id; }).map(function (p) { var e = p.one.edi, t = oneMayus(p.name); return { b: p.id, p: p, n: oneMayus(e.n) || (/GARAGE|GARAJE/.test(t) ? 'DETACHED GARAGE' : /POOL|PISCINA/.test(t) ? 'POOL HOUSE' : /\bSHED\b/.test(t) ? 'SHED' : 'DETACHED BUILDING'), l: e.l || (der ? 'izq' : 'der'), g: e.g || '', gt: oneMayus(e.gt), d: e.d ? oneConUnidad(e.d, 'A') : '' }; });
+  }
+  // ¿a ese edificio le llega la luz a un panel que dice MLO? Entonces hay que decir cuál es su desconectivo
+  function oneEdiMLO(b) { return state.panels.some(function (p) { var e = (p.one || {}).edi, P = psPadre(p); return !!e && e.b === b && NEC.panelMain(p.main).mlo && !(P && (oneEdiDe(P) || {}).b === b); }); }
+  // en cuál va un panel: el suyo o, si no dijo, el de quien lo alimenta. Null si va en la casa
+  function oneEdiDe(p) {
+    var E = oneEdis(), q = p, i, r, va = function (e) { return e.b === q.one.edi.b; }; for (i = 0; q && i < 30; i++) { if (q.one && q.one.edi) { r = E.filter(va)[0]; if (r) return oneEdiVale(q) ? r : null; } if ((q.one || {}).casa) return null; q = psPadre(q); } return null;
+  }
+  // ¿lo alimenta uno de un edificio aparte? Entonces él puede decir que va en la casa, y su feeder vuelve enterrado
+  function oneCasaVale(p) { var P = psPadre(p); return !!P && !!oneEdiDe(P); }
+  // ¿puede ir en un edificio aparte? Le tiene que llegar un feeder: el que sale derecho del medidor es el del servicio, y va en la casa
+  function oneEdiVale(p) { return !oneMed(p) || oneConMain() || /^(aparte|combo)$/.test(oneDisc(p)); }
+  // sale de su edificio. Si era el que lo abría, lo suyo pasa al siguiente que quede ahí
+  function oneEdiDeja(p) {
+    var e = (p.one || {}).edi, n, R; if (!e) return; n = (oneEdis().filter(function (q) { return q.b === p.id; })[0] || {}).n; onePon(p, 'edi', ''); if (e.b !== p.id) return;
+    R = state.panels.filter(function (q) { return ((q.one || {}).edi || {}).b === p.id; }); R.forEach(function (q, i) { onePon(q, 'edi', i ? { b: R[0].id } : Object.assign({}, e, { b: q.id, n: n })); });
+  }
+  // los paneles L, a un edificio aparte: al que abre el panel `b` o, sin él, a uno nuevo que abre el primero (si ya tenían uno para ellos solos, se quedan en él con su nombre)
+  function oneEdiPon(L, b) {
+    var suyo = function (p) { return ((p.one || {}).edi || {}).b; }, a = b ? psPanel(b) : L.filter(function (p) { return suyo(p) === p.id && !state.panels.some(function (q) { return suyo(q) === p.id && L.indexOf(q) < 0; }); })[0];
+    if (!a) { a = L[0]; oneEdiDeja(a); onePon(a, 'edi', { b: a.id }); }
+    L.forEach(function (p) { onePon(p, 'piso', ''); onePon(p, 'casa', ''); if (p === a) return; oneEdiDeja(p); onePon(p, 'edi', { b: a.id }); });
+  }
+  function oneDisc(p) { var d = (p.one || {}).disc || ''; return oneSE(p) ? 'se' : d === 'mm' && oneMedidores() !== 1 ? NEC.panelMain(p.main).mlo ? '' : 'main' : oneMMSolo(p) ? 'mm' : d; }
+  // ¿le llega un feeder que se puede escribir? El de otro panel, el de su desconectivo aparte o el de su breaker en el banco. Del medidor a su main no: eso es la acometida
+  function oneConFeeder(p, d) { return !!psPadre(p) || !!oneMed(p) && (/^(aparte|combo)$/.test(d) || !d && oneConMain()); }
+  // ¿le llega un hilo derecho del medidor (o del banco) que se puede escribir? A su desconectivo aparte, a su main o al ATS
+  function oneConTramo(p, d) { return !psPadre(p) && !!oneMed(p) && /^(aparte|main|se)$/.test(d); }
+  /* DÓNDE VA EL PROTECTOR si él no lo dijo: en el equipo del servicio, que es donde se pone y donde ya salía su (VERIFY). Si el desconectivo no es el main del panel, es ese: el aparte, el meter-main o el ATS. (En el
+     panel salía «SPD: TYPE 2» en uno viejo que nadie iba a abrir, 28/12/2026.) Con el main en el banco, cada unidad lleva el suyo mientras él no diga otra cosa. m: cuántos medidores */
+  function oneSpdEq(p, d, m) { return !oneConMain() && (d === 'aparte' || d === 'se' || d === 'combo' && m === 1); }
+  // el NEMA que él escribió en «Montaje». El de fábrica no lo dijo nadie
+  function oneNema(p) { var m = p.mount !== 'Surface — NEMA 1' && /NEMA\s*-?\s*(\d+[A-Z]*)/i.exec(p.mount || ''); return m ? 'NEMA ' + m[1].toUpperCase() : ''; }
+  // ¿el main del banco de medidores es el desconectivo del servicio? Entonces lo de cada unidad es un feeder con su breaker, y no se le pregunta por el servicio
+  function oneConMain() { return ((state.project.one || {}).serv || {}).bco === 'main' && oneMedidores() > 1; }
+  /* los circuitos de un panel que pueden salir como equipo: [{ n, desc, tr, po, cuanto: «60A/3P», solo: sale sin que él lo diga, on: sale, lib: es un SPARE }]. No los que
+     alimentan a otro panel. Se guarda lo que él agregó y lo que quitó, no la lista: con la lista fija, un equipo grande escrito después no salía nunca y nadie lo decía */
+  /* EN UNA CASA, el condensador, el A/C, la bomba de calor y lo de la piscina salen solos aunque sean de 20 o 30 A, si su circuito es de 2 polos: así va el dibujo que aprobó el dueño (28/12/2026). Lo que
+     él quite no vuelve. En un comercio siguen los 60 A.
+       oneAireVale: ¿vale en esta obra? No en una que ya contestó EQUIPOS, o ya estaba dibujada, con la regla de antes: esa no cambia (project.one.aire lo apunta en las demás)
+       oneEsCasa: ¿es una casa?, sin armar el modelo, que lo pregunta desde adentro. Sin decirlo él ni los paneles, lo mismo que decide el dibujo (RISER.esCasa) */
+  var ONE_AIRE = /\bA\/C\b|\bAC\b|\bA\.\s?C\b|\bAIR\s+COND|\bAIRE\b|\bCONDENS(?!ATE\b)|\bCOND\.?\s+UNIT|\bCU[-\s]?\d|\bHEAT\s+PUMP\b|\bBOMBA\s+DE\s+CALOR\b|\bDUCTLESS\b|\bMINI\s*-?\s*SPLIT|\bPOOL\b|\bPISCINA\b/;
+  // (la manejadora va adentro: sola, y dibujada como un condensador en el patio, era falsa)
+  var ONE_NOAIRE = /\bHANDLER|\bMANEJADOR|\bAHU\b|\bAHU-?\d|\bFAN\s+COIL|\bFCU|\bHEAT\s+STRIP|\bWATER\s+HEATER|\bCALENTADOR\s+DE\s+AGUA|COMPRES|\b(SUB)?PANEL|\bFEEDER\b|\bLIGHTS?\b|\bLIGHTING\b|\bLUZ\b|\bLUCES\b/;
+  function oneAireVale() { var o = state.project.one || {}; return !!o.aire || !o.kk && !state.panels.some(function (p) { return !!oneObj((p.one || {}).eqi); }); }
+  function oneEsCasa() {
+    var s = (state.project.one || {}).serv || {}, m = oneMedidores(), ed = s.ed || oneEdificio(m); if (ed) return ed === 'casa'; if (!riserEntero()) return false;
+    return RISER.esCasa({ medidores: m, serv: { volts: s.volts }, metros: [{ hijos: state.panels.map(function (p) { var x = p.one || {}, P = psPadre(p), X = P && psTrafo(p, P); return { tipo: 'panel', volts: oneMayus(p.volts), extra: x.tip > 1 ? 'TYPICAL OF ' + x.tip : '', piso: x.piso, xf: X && (!X.duda || x.kva || x.sec) ? 1 : 0 }; }) }] });
+  }
+  function oneEsAire(c) { var t = manoLlano(c.desc); return parseInt(c.poles, 10) === 2 && ONE_AIRE.test(t) && !ONE_NOAIRE.test(t); }
+  function oneEquipos(p) {
+    var C = p.circuits, suyo = {}, casa = oneAireVale() && oneEsCasa();
+    state.panels.forEach(function (q) { if (psPadre(q) === p) suyo[parseInt(q.viene.num, 10)] = 1; });
+    return psNumeros(C).filter(function (n) { return !C[n].ocupadoPor && !suyo[n] && psLleno(C[n]); }).map(function (n) {
+      var c = C[n], tr = oneTrip(c.trip), gr = oneTripGr(c.trip), po = parseInt(c.poles, 10) || 0, q = oneEqi(p, n) || {}, lib = oneLibre(c.desc), solo = !lib && (gr >= ONE_SOLO || casa && oneEsAire(c));
+      return { n: n, desc: String(c.desc || '').trim(), tr: tr, po: po, lib: lib, solo: solo, cuanto: tr ? tr + 'A' + (po ? '/' + po + 'P' : '') : String(c.trip || '').trim() || 'sin trip', on: q.va === undefined ? solo : !!q.va, lista: q.va === 1 || solo || gr >= ONE_SOLO || gr >= ONE_LISTA && po > 1 };
+    }).filter(function (q) { return q.lista; });
+  }
+  // «Todavía no hay paneles»: ninguno, o solo el A de fábrica sin tocar
+  function oneSinPaneles() { return !state.panels.length || state.panels.length === 1 && psIntacto(state.panels[0]); }
+
+  // el desconectivo del servicio: «400A/3P FUSED». Con qué protege: lo que escogió, o lo que ya escribió en los amperes
+  function oneDiscC(x) { var t = x.discT || ''; return x.discC || (/\bNF\b|NON|\bSIN\b/i.test(t) ? '' : /FUS/i.test(t) ? 'fus' : /MCB|BREAKER|BRKR/i.test(t) ? 'brk' : ''); }
+  function oneDiscT(x) { var t = x.discT ? oneConUnidad(x.discT, 'A') : 'RATING: ' + ONE_V; return t + (x.discC && !/FUS|\bNF\b|MCB|BREAKER|BRKR/.test(t) ? x.discC === 'fus' ? ' FUSED' : ' MCB' : ''); }
+  // el desconectivo a la vista de un equipo (NEC 430.102 y 440.14): «60A/3P NF». '' = no lo dijo, es del equipo, o desde él se ve su breaker
+  function oneLocal(q, po) {
+    if (!q || q.d === 'int' || q.d === 'no' || !q.d && !q.a) return '';
+    var t = q.a ? oneConUnidad(q.a, 'A') : 'RATING: ' + ONE_V; if (po && /^\d+(\.\d+)?A$/.test(t)) t += '/' + po + 'P';
+    return /FUS|\bNF\b/.test(t) ? t : !q.d ? t + ', FUSED OR NF: ' + ONE_V : t + (q.a ? ' ' : ', ') + (q.d === 'fus' ? 'FUSED' : 'NF');
+  }
+  // los electrodos de tierra, como van en el papel. '' = no lo dijo
+  function oneElectrodos(s) {
+    var n = +s['var'] || 0, L = !n ? [] : ['(' + n + ') ' + (s.varT ? oneMayus(s.varT) + ' ' : '') + 'GROUND ROD' + (n > 1 ? 'S' : '') + (s.varT ? '' : ', SIZE: ' + ONE_V) + (n > 1 ? ', 6\'-0" APART MIN.' : '')];      // (los 6 pies son del NEC 250.53(A)(3))
+    return L.concat(s.agua ? 'METAL WATER PIPE' : [], s.acero ? 'BUILDING STEEL' : [], s.zap ? 'CONCRETE-ENCASED ELECTRODE' : []).join(', ');
+  }
+  /* ¿CASA O EDIFICIO?, sin preguntar, por lo que dicen los paneles: tres fases, el cálculo comercial o más de dos medidores, edificio; el cálculo de casa, casa.
+     '' = no está claro, y se pregunta */
+  function oneEdificio(medidores) {
+    var casa = 0, com = 0;
+    state.panels.forEach(function (p) { var s = p.cuenta ? p.sis : sisDeTexto(p.volts); if (/-3$/.test(s) || p.metodo === 'comercial') com = /-3$/.test(s) ? 2 : com || 1; else if (p.cuenta && /^220/.test(p.metodo)) casa = 1; });
+    return com > 1 || medidores > 2 || com && !casa ? 'com' : casa && !com ? 'casa' : '';
+  }
+
+  /* DE LOS PANELES AL MODELO DEL DIBUJO (lo que pide RISER.busca). Además: ojo, lo que hay que mirar, en español · volts, el voltaje del servicio que sale solo ·
+     fdr, { id: la corrida de cada panel }, para la ventana · cor, { id: el circ de su corrida }, para mirar el hilo.
+     Lo que no se sabe no va (docs/N40-ONELINE.md), y el dibujo pone (VERIFY) */
+  function oneModelo() {
+    var T = state.panels, S0 = (state.project.one || {}).serv || {}, C = oneCorridas(), vis = {}, ojo = [], usa = {}, fdr = {}, cor = {}, metros = {}, orden = [], sueltos = [], raiz = [], nom = {}, giran, vs, volts, total = oneMedidores(), conMain = oneConMain(), sv, R0, casa, no9;
+    var mms = function (m) { return (metros[m] || []).filter(function (p) { return oneDisc(p) === 'mm'; }); };      // los paneles del medidor m que son el meter-main
+    var spd = !S0.spd || S0.spd === 'no' ? '' : { 1: 'TYPE 1', 2: 'TYPE 2' }[S0.spd] || 'TYPE: ' + ONE_V, spdEn = psPanel(S0.spdEn);
+    // el breaker del espacio n de P, y sus circuitos
+    var breaker = function (P, n) {
+      var c = n > 0 && P.circuits[n], si = !!c && !c.ocupadoPor, tr = si ? oneTrip(c.trip) : 0, po = si ? parseInt(c.poles, 10) : 0; po = po >= 1 && po <= 3 ? po : 0;
+      var N = n > 0 ? numsDeBreaker({ poles: po || 1 }, n) : [];
+      return { tr: tr, po: po, b: { t: tr > 0 ? tr + 'A' + (po ? '/' + po + 'P' : ', POLES: ' + ONE_V) : si && /\d\s*(AF|A?\s*FRAME)\b/i.test(c.trip) ? oneMayus(c.trip) + ', TRIP: ' + ONE_V : 'BRKR: ' + (si && oneMayus(c.trip) || ONE_V), ckt: N.length ? 'CKT ' + N.join('-') : '', a: tr, p: po, n: N } };
+    };
+    // el rótulo de la corrida que sale del circuito n de P. Con dos distintas, ninguna: null, y se dice cuáles. Con dos paneles de ese nombre tampoco: no se sabe de cuál es.
+    // `motor` (solo en un equipo): puede llevar el hilo más chico que su breaker
+    var corrida = function (P, n, quien, tr, motor) {
+      var K = clavePanel(P.name), L = !K || nom[K] > 1 || !(n > 0) ? [] : C.filter(function (q) { return q.k === K && numsCirc(q.c).indexOf(n) >= 0; }), F = L.filter(function (q) { return tipoCorrida(q.c) === 'feeder'; }), por = {}, D, d, x, i;
+      (F.length ? F : L).forEach(function (q) { var r = oneRotulo(q.c, tr), k = r.L.join('\n'), o = por[k] || (por[k] = { r: r, c: q.c, hojas: [], va: {} }); if (o.hojas.indexOf(q.hoja) < 0) o.hojas.push(q.hoja); if (q.t) (o.va[q.hoja] = o.va[q.hoja] || {})[q.t] = 1; });
+      D = Object.keys(por).map(function (k) { return por[k]; }); if (!D.length) return null;
+      if (D.length > 1) {
+        ojo.push(quien + ': hay ' + (D.length === 2 ? 'dos' : D.length) + ' corridas distintas en el ckt ' + n + ' (' + D.slice(0, 3).map(function (q) { return q.r.L.join(', ') + ' en ' + listaY(q.hojas.map(notasHojaNom)); }).join('; ') + '). Salió ' + ONE_V);
+        return null;
+      }
+      d = D[0]; usa.egc = usa.egc || d.r.egc; usa.min = usa.min || d.r.min;
+      if (tr > 0 && +d.c.amps > 0 && +d.c.amps !== tr) ojo.push(quien + ': su breaker dice ' + tr + ' A y la corrida ' + d.c.amps + ' A. Salió el del panel');
+      // dos veces la misma en una hoja, y una sola no aguanta: pueden ser dos tubos en paralelo. Los juegos no se inventan
+      i = Object.keys(d.va).filter(function (h) { return Object.keys(d.va[h]).length > 1; })[0]; x = i !== undefined && !motor && tr > 0 && d.r.L.indexOf('SETS: ' + ONE_V) < 0 && esTuboCirc(d.c) && NEC.aguanta(d.c.calibre, matCirc(d.c), 1);
+      if (x && x.tope < tr) {
+        x = Object.keys(d.va[i]).length; ojo.push(quien + ': hay ' + (x === 2 ? 'dos' : x) + ' corridas iguales del ckt ' + n + ' en ' + notasHojaNom(+i) + ', y una sola no aguanta su breaker. Si van en paralelo, escribe los juegos en su ' + (motor === undefined ? 'Feeder' : 'letrero, en el dibujo') + ' («' + x + ' SETS: …»). Salió SETS: ' + ONE_V);
+        d.r = Object.assign({}, d.r, { L: d.r.L.concat('SETS: ' + ONE_V) });
+      }
+      return d;
+    };
+    var nodo = function (p, P) {      // P: el panel de donde sale; null si es la raíz, o si gira en círculo
+      vis[p.id] = 1;
+      var x = p.one || {}, n = P ? parseInt(p.viene.num, 10) || 0 : 0, S = oneSis(p), X = P && psTrafo(p, P), va = X && (!X.duda || x.kva || x.sec), c = n > 0 && P.circuits[n], med = psPadre(p) ? 0 : oneMed(p), mlo = NEC.panelMain(p.main).mlo, d = oneDisc(p), b, r, oc, sc, H = { id: p.id, tipo: 'panel', ex: !!x.ex, hijos: [] }, toma = {};
+      H.nom = onePanelT(p); H.main = oneMayus(p.main) || 'MAIN: ' + ONE_V; H.volts = oneMayus(p.volts) || 'VOLTAGE: ' + ONE_V;
+      H.aic = 'AIC: ' + (oneAic(p.aic) || ONE_V);
+      if (med && d === 'mm' && mms(med)[0] !== p) d = mlo ? '' : 'main';      // (dos meter-main en el mismo medidor: vale el primero, y se dice)
+      if (med && d === 'main' && mlo) { ojo.push(psNombre(p) + ' dice MLO: no tiene main. Escoge «Aparte»'); d = ''; }
+      if (med && d === 'mm' && mlo) ojo.push(psNombre(p) + ' dice MLO: ¿cuál es su main? Escríbelo en el panel');
+      if ((x.ext || med && d === 'mm') && /NEMA\s*-?\s*1(?!\d)/i.test(p.mount)) ojo.push(psNombre(p) + ' va afuera y su horario dice NEMA 1. Cámbialo en Montaje');
+      H.extra = [x.tip > 1 ? 'TYPICAL OF ' + x.tip : '', med && d === 'main' && !conMain ? 'SERVICE EQUIPMENT' : '', x.ex ? 'EXISTING' : '', oneEspacios(p) ? p.spaces + ' SPACES' : '', oneNema(p)].filter(Boolean).join(' · ');
+      // sus espacios y los breakers que tiene de verdad (la app no lleva tandem: uno por espacio). Sin ningún circuito escrito no se sabe, y no va
+      H.esp = p.spaces; oc = psNumeros(p.circuits).filter(function (k) { return k <= p.spaces && !p.circuits[k].ocupadoPor && psLleno(p.circuits[k]); }).map(function (k) { return { e: k, p: psPolosDe(p.circuits, k) }; }); if (oc.length) H.ocupa = oc;
+      if (x.piso) H.piso = x.piso; if (x.ext) H.ext = 1; if (spd && (spdEn ? spdEn === p : med && !oneSpdEq(p, d, total) && !(conMain && S0.spdEn === 'serv'))) H.spd = spd;
+      if (P) {
+        b = breaker(P, n); H.brk = b.b;
+        // el trip que puso la app es el main de este panel, o sea los amperes del otro lado del transformador (en una obra ya guardada; hoy psSincroniza no lo pone)
+        if (X && c && c.tripApp && String(c.trip) === String(c.tripApp)) {
+          b.tr = b.b.a = 0; b.b.t = 'BRKR: ' + ONE_V;
+          ojo.push(psNombre(p) + ': su breaker en ' + psNombre(P) + ' dice ' + c.trip + ' A, que es el main de ' + psNombre(p) + ', y en medio ' + (X.duda ? 'puede ir' : 'va') + ' un transformador. Escribe el suyo en el #' + n + ' de ' + psNombre(P) + '. Salió ' + ONE_V);
+        }
+        if (va) H.xf = { kva: x.kva ? oneConUnidad(x.kva, 'KVA') : 'KVA: ' + ONE_V, volts: X.t || 'VOLTAGE: ' + ONE_V, sec: x.sec ? oneRenglones(x.sec) : ['SECONDARY: ' + ONE_V], gec: 'SDS GND: ' + (oneMayus(x.xg) || ONE_V) };
+        r = x.fdr ? null : corrida(P, n, psNombre(p), b.tr); if (r) { fdr[p.id] = r; cor[p.id] = r.c; }
+        H.fdr = (x.fdr ? oneRenglones(x.fdr) : r ? r.r.L : ['FEEDER: ' + ONE_V]).concat(X && !va ? 'TRANSFORMER: ' + ONE_V : []);
+        if (X && X.duda === 'neutro') ojo.push(psNombre(p) + ' lleva neutro y ' + psNombre(P) + (psVolt(P).h3 ? ' dice 3 hilos' : ' no dice si lo lleva') + ': no se sabe si en medio va un transformador. Si lo lleva, escribe su KVA; si no, corrige el voltaje. Salió ' + ONE_V);
+        else if (X && X.duda === 'volt' && !psChoque(X.de)) ojo.push((String(X.de.volts).trim() ? 'No entendí el voltaje de ' + psNombre(X.de) + ' («' + String(X.de.volts).trim().slice(0, 40) + '»)' : psNombre(X.de) + ' no dice su voltaje') + ': no se sabe si entre ' + psNombre(P) + ' y ' + psNombre(p) + ' va un transformador. Tócale el nombre y escríbelo. Salió ' + ONE_V);
+        if (r && S && !X && esTuboCirc(r.c) && r.c.neutro === 'ninguno') ojo.push(psNombre(p) + ' lleva neutro y su corrida va sin él. Revisa la corrida');
+      } else if (med) {
+        sc = x.scond && !/^(combo|mm)$/.test(d) ? oneRenglones(x.scond) : null;      // del medidor al desconectivo (o al panel, si es su main). En un combo y en un meter-main no hay tramo
+        if (d === 'mm') H.disc = { modo: 'mm' }; else if (d === 'se') H.disc = sc ? { cond: sc } : {}; else if (d === 'aparte' || d === 'combo') {
+          H.disc = { modo: d, tag: d === 'combo' ? 'METER/MAIN COMBO' : '', t: oneDiscT(x), ex: d === 'aparte' && !!x.discEx }; H.fdr = x.fdr ? oneRenglones(x.fdr) : ['FEEDER: ' + ONE_V]; if (spd && !spdEn && oneSpdEq(p, d, total)) H.disc.spd = spd;
+          if (sc) H.disc.cond = sc; if (d === 'aparte' && x.discE) H.disc.ext = x.discE === 'fuera' ? 1 : 0;
+        } else if (!d) H.fdr = !conMain ? ['SERVICE DISC.: ' + ONE_V] : x.fdr ? oneRenglones(x.fdr) : ['FEEDER: ' + ONE_V];
+        else { H.disc = { modo: 'main' }; if (sc) { H.disc.cond = sc; H.fdr = sc; } }
+        if (conMain && H.disc && d !== 'combo' && x.bkb) H.disc.bk = oneConUnidad(x.bkb, 'A');      // su breaker en el banco: protege el hilo que sale de ahí
+        H.gec = 'GEC: ' + (oneMayus(S0.gec) || ONE_V);
+      }
+      // (lo existente, pieza por pieza: el feeder y el hilo que le llega del medidor pueden ser los de antes con el panel nuevo)
+      if (x.fdrEx && oneConFeeder(p, d)) H.fdrEx = 1; if (x.scondEx && oneConTramo(p, d)) H.tramoEx = 1;
+      if (x.ats && med && d === 'mm') ojo.push('El ATS no puede ir antes del meter-main. Ponlo antes del panel que alimenta');
+      else if (x.ats) { H.ats = { t: x.ats.t ? oneConUnidad(x.ats.t, 'A') : ONE_V, gen: x.ats.gen ? oneConUnidad(x.ats.gen, 'KW') : 'KW: ' + ONE_V, sec: x.ats.sf ? oneRenglones(x.ats.sf) : ['LOAD SIDE: ' + ONE_V], gfdr: x.ats.gf ? oneRenglones(x.ats.gf) : 'FEEDER: ' + ONE_V }; if (x.ats.gb) H.ats.gbrk = oneConUnidad(x.ats.gb, 'A');
+        if (d === 'se') { H.ats.se = 1; if (spd && !spdEn) H.ats.spd = spd; } if (x.ats.ext != null) H.ats.ext = x.ats.ext; if (x.ats.ctl) H.ats.ctl = oneMayus(x.ats.ctl); if (x.ats.ruta) H.ats.ruta = oneMayus(x.ats.ruta); }
+      // lo que cuelga: los paneles y los equipos grandes, en el orden de su circuito
+      var L = T.filter(function (q) { return psPadre(q) === p && !vis[q.id]; }).map(function (q) { return { n: parseInt(q.viene.num, 10) || 0, q: q }; });
+      L.forEach(function (h) { if (h.n > 0) (toma[h.n] = toma[h.n] || []).push(psNombre(h.q)); });
+      Object.keys(toma).forEach(function (k) { if (toma[k].length > 1) ojo.push(listaY(toma[k]) + ' dicen que salen del mismo circuito, el #' + k + ' de ' + psNombre(p) + '. Salieron con el mismo breaker'); });
+      L.concat(oneEquipos(p).filter(function (e) { return e.on; }).map(function (e) { return { n: e.n, e: e }; })).sort(function (a, z) { return (a.n || 9999) - (z.n || 9999); }).forEach(function (h) {
+        if (h.q) { if (!vis[h.q.id]) H.hijos.push(nodo(h.q, p)); return; }
+        var B = breaker(p, h.n), quien = h.e.desc || 'El #' + h.n + ' de ' + psNombre(p), R, va = oneCarga(p.circuits[h.n].va), eqA = (x.eqi || {})[h.n], e = oneEqi(p, h.n), l;
+        if (h.e.lib) { H.hijos.push({ id: p.id + '_' + h.n, tipo: 'libre', nom: oneMayus(h.e.desc), brk: B.b, hijos: [] }); return; }      // un SPARE no lleva hilo, ni equipo, ni desconectivo
+        R = e && e.h ? null : corrida(p, h.n, quien, B.tr, ONE_MOTOR.test(quien) || p.circuits[h.n].clase === 'motor'); l = oneLocal(e, B.po);
+        var Q = { id: p.id + '_' + h.n, tipo: 'equipo', nom: oneMayus(h.e.desc) || 'EQUIPMENT: ' + ONE_V, main: va, brk: B.b, fdr: e && e.h ? oneRenglones(e.h) : R ? R.r.L : ['WIRE: ' + ONE_V], hijos: [] };
+        if (R) { cor[Q.id] = R.c; fdr[Q.id] = R; }
+        if (va && !/ VA$/.test(va)) ojo.push(quien + ': su VA dice «' + String(p.circuits[h.n].va).trim().slice(0, 40) + '» y el Panel Schedule lo suma como ' + fmtVa(parseFloat(psSinComas(p.circuits[h.n].va)) || 0) + ' VA. Escríbelo en VA');
+        if (!e && eqA && (eqA.piso || eqA.d || eqA.a || eqA.ext !== undefined)) ojo.push('El #' + h.n + ' de ' + psNombre(p) + ' era «' + (eqA.n || 'sin nombre') + '» y ahora es «' + (h.e.desc || 'sin nombre') + '»: di otra vez su piso y su desconectivo');
+        if (e) { if (e.piso) Q.piso = e.piso; if (e.ext != null) Q.ext = e.ext; if (l) Q.local = l; if (e.d === 'int') { Q.localInt = 1; Q.extra = 'INTEGRAL DISC.'; } if (e.d === 'no') Q.localNo = 1; if (e.ex) Q.ex = true; if (e.ex && e.exd && l) Q.localEx = 1; }
+        H.hijos.push(Q);
+      });
+      return H;
+    };
+    T.forEach(function (p) {
+      var k = clavePanel(p.name), m = oneMed(p); if (k) { nom[k] = (nom[k] || 0) + 1; if (nom[k] === 2) ojo.push('Hay dos paneles «' + p.name.trim() + '» y las corridas se buscan por el nombre: el hilo de lo que sale de ellos queda ' + ONE_V + '. Cámbiale el nombre a uno'); }
+      if (psChoque(p)) ojo.push(psNombre(p) + ': su voltaje cambió y falta decir qué sistema es. Tócale el nombre y contéstalo: hasta entonces no se sabe si lleva transformador');
+      if (psPadre(p)) return;
+      raiz.push(p); if (m) { if (!metros[m]) { metros[m] = []; orden.push(m); } metros[m].push(p); }
+    });
+    orden.sort(function (a, b) { return a - b; });
+    // dos paneles del mismo medidor, y solo uno dice que es un combo: sale el combo, que es lo que alguien dijo, y se le pregunta
+    if (!conMain) orden.forEach(function (m) { var L = metros[m], C2 = L.filter(function (p) { return oneDisc(p) === 'combo'; }); if (C2.length && C2.length < L.length) ojo.push(listaY(L.map(psNombre)) + ' salen del mismo medidor y solo ' + listaY(C2.map(psNombre)) + (C2.length > 1 ? ' dicen' : ' dice') + ' «Meter-main combo». Salió el combo: revisa sus desconectivos');
+      if (C2.length && L.length > 1) ojo.push('Del meter-main salen ' + listaY(L.map(psNombre)) + '. Escríbelo como un panel en Panel Sch. y escoge «Este panel es el meter-main»'); });
+    orden.forEach(function (m) { var A = mms(m)[0], L = metros[m].filter(function (p) { return p !== A; }); if (A && L.length) ojo.push(listaY(L.map(psNombre)) + (L.length > 1 ? ' dicen que salen' : ' dice que sale') + ' del medidor, y ahí está ' + psNombre(A) + '. Si sale' + (L.length > 1 ? 'n' : '') + ' de él, escógelo en «Viene de»'); });
+    if (total > 1 && raiz.some(function (p) { return oneMed(p) && (p.one || {}).disc === 'mm'; })) ojo.push('Con dos medidores el meter-main propio todavía no se dibuja: salió el banco');
+    var M = orden.map(function (m) { return { n: m, t: orden.length > 1 ? 'METER ' + m : 'UTILITY METER', t2: metros[m].length === 1 && (metros[m][0].one || {}).tip > 1 ? 'TYPICAL OF ' + metros[m][0].one.tip : '', hijos: metros[m].map(function (p) { return nodo(p, null); }) }; });
+    raiz.forEach(function (p) { if (!oneMed(p)) sueltos.push(nodo(p, null)); });
+    giran = T.filter(function (p) { return !vis[p.id]; });
+    if (giran.length) ojo.push(listaY(giran.map(psNombre)) + ' se alimentan uno al otro. Corrige «Viene de». Salieron sin decir de dónde vienen');
+    giran.forEach(function (p) { if (!vis[p.id]) sueltos.push(nodo(p, null)); });
+    // el voltaje de la compañía es el del panel, si hay uno. Con varios de dos patas de una estrella (apartamentos), el servicio es otro: no se supone
+    vs = raiz.filter(oneMed); volts = vs.map(function (p) { return oneMayus(p.volts); }).filter(function (v, i, A) { return A.indexOf(v) === i; });
+    volts = volts.length === 1 && volts[0] && (vs[0].sis !== '208-1' || vs.length === 1 && !((vs[0].one || {}).tip > 1)) ? volts[0] : '';
+    sv = { volts: oneMayus(S0.volts) || volts || 'VOLTAGE: ' + ONE_V, acom: ONE_ACOM[S0.acom] || 'SERVICE TYPE: ' + ONE_V, cond: S0.cond ? oneRenglones(S0.cond) : ['SERVICE COND.: ' + ONE_V] };
+    if (S0.gec) sv.gec = oneMayus(S0.gec); if (S0.falla) sv.falla = oneFalla(S0.falla); if (oneElectrodos(S0)) sv.varillas = oneElectrodos(S0); if (spd) sv.spd = spd; if (S0.spd === 'no') sv.spdNo = 1;
+    if (S0['var'] !== undefined) sv.varN = +S0['var']; if (S0.ct) sv.ct = S0.ct;      // (sin contestar no van: ni varillas ni CT cabinet se dibujan)
+    // (el banco, solo si él contestó cómo es)
+    R0 = { medidores: total, codigo: String(state.project.codigo || '').trim() || codigoVigente() };
+    if (S0.ed || oneEdificio(total)) R0.edificio = S0.ed || oneEdificio(total);
+    if (S0.cu === 'si') R0.conductores = 'CU THWN-2';
+    // con un solo medidor y un main grande la compañía puede pedir el CT cabinet: se pregunta. Más de 400 A, o de 200 A en tres fases
+    if (total === 1 && M[0].hijos.length === 1) {
+      var n1 = M[0].hijos[0], p1 = psPanel(n1.id), x1 = p1.one || {}, d1 = oneDisc(p1), a1 = d1 === 'aparte' ? NEC.panelMain(x1.discT || '').amps : d1 === 'se' ? NEC.panelMain(x1.ats.t || '').amps : /^(combo|mm)$/.test(d1) ? 0 : NEC.panelMain(p1.main).amps, s1 = oneSis(p1);
+      if (a1 > 400 || a1 > 200 && s1 && s1.ang.length === 3) sv.ctPide = 1;
+      if (R0.edificio === 'casa' && (d1 === 'aparte' && x1.discE === 'dentro' || d1 === 'se' && x1.ats.ext === 0)) ojo.push('El desconectivo del servicio va adentro. En una casa nueva el NEC 230.85 pide uno afuera');
+    }
+    if (total > 1 && S0.bco) R0.banco = S0.bco === 'sin' ? { main: 0 } : { main: 1, datos: [!S0.bcoA ? 'MAIN: ' + ONE_V : /MAIN/i.test(S0.bcoA) ? oneMayus(S0.bcoA) : oneConUnidad(S0.bcoA, 'A') + ' MAIN', sv.volts] }; if (conMain && spd && S0.spdEn === 'serv') R0.banco.spd = spd;
+    // (N40-C) lo de afuera, y lo que solo se dibuja en una casa. Lo contestado se guarda aunque hoy no salga: aquí se decide, no en la ventana
+    if (S0.condEx) sv.condEx = 1; if (S0.ptx && S0.acom === 'aereo') sv.ptx = 1; if (S0.nema) R0.nema = S0.nema; if (S0.medEx) M.forEach(function (m) { m.ex = 1; }); if (S0.quita) R0.quita = oneMayus(S0.quita);
+    Object.assign(R0, {
+      serv: sv, metros: M, sueltos: sueltos, titulo: ONE_TIT, ojo: ojo, volts: volts, fdr: fdr, cor: cor,
+      juegos: function (L) { var h = oneHiloDe(L); return !h || h.duda ? 0 : h.sets; },      // cuántos juegos en paralelo dice un rótulo, leído igual que en los avisos
+      notas: function (huecos) {
+        return ['DIAGRAM IS SCHEMATIC. NOT TO SCALE.', huecos ? 'ITEMS MARKED ' + ONE_V + ' TO BE CONFIRMED BEFORE INSTALLATION.' : '', usa.egc ? 'EGC SIZED BY BREAKER RATING, NEC TABLE 250.122.' : '', usa.min ? 'CONDUIT: MINIMUM SIZE BY NEC CH. 9, TABLE 1.' : ''].filter(Boolean).map(function (t, i) { return (i + 1) + '. ' + t; });
+      }
+    });
+    casa = riserEntero() && RISER.casa(R0); if (casa) {
+      if (S0.lado) sv.lado = S0.lado; if (S0.sube && S0.acom === 'sub') sv.sube = 1; if (S0.pared) sv.pared = S0.pared;
+      T.forEach(function (p) { if (S0.gut && oneGutVale(p)) { sv.gut = 1; if (S0.gutT) sv.gutT = oneMayus(S0.gutT); } }); if (sv.gut) ojo.push('Por el gutter van juntos el hilo del servicio y el ya protegido. Confírmalo con el inspector (NEC 230.7)');
+      // los edificios aparte: S, del lado de la compañía; F, del otro. Todos los de uno llevan el mismo objeto
+      var EDI = {}, noVan = []; oneEdis().forEach(function (q) { var e = EDI[q.b] = { b: q.b, n: q.n, l: q.l === (S0.lado || 'izq') ? 'S' : 'F' }; if (q.g) e.g = q.g; if (q.gt) e.gt = q.gt; if (q.d) e.d = q.d; });
+      var enCasa = function (n) { var p = psPanel(n.id), x = p && p.one || {}; if (!p) return; if (x.edi && EDI[x.edi.b]) { if (oneEdiVale(p)) n.edi = EDI[x.edi.b]; else noVan.push(p); } else if (x.casa && oneCasaVale(p)) n.casa = 1; if (n.ats && x.ats.lm) n.ats.lm = oneMayus(x.ats.lm); n.hijos.forEach(enCasa); };
+      M.forEach(function (m) { m.hijos.forEach(enCasa); }); sueltos.forEach(enCasa);
+      if (noVan.length) ojo.push(listaY(noVan.map(psNombre)) + (noVan.length > 1 ? ' reciben' : ' recibe') + ' la luz derecho del medidor: se dibuja' + (noVan.length > 1 ? 'n' : '') + ' en la casa, no en el edificio aparte. Si sale de otro panel, escógelo en «Viene de»');
+      // lo que él dijo y no se puede dibujar tal cual: su nota lo dice, y aquí también
+      RISER.raros(R0).forEach(function (r) {
+        var en = r.en || 'la casa', lv = 'LEVEL ' + r.p; ojo.push(r.nom + (r.q === 'techo' ? ' va en el techo' + (r.en ? ' de ' + en : '') + ' y se dibuja al lado, en el suelo: su nota dice ON ROOF' : r.q === 'piso' ? ' va en el piso ' + r.p + ' y ' + en + ' se dibuja de un piso: su nota dice ' + lv
+          : ' va afuera, en el piso ' + r.p + ', y se dibuja abajo, en la pared o en el patio: su nota dice ' + lv));
+      });
+    }
+    else if (R0.edificio === 'casa') ojo.push('Con más de 3 pisos sale como edificio: el garaje aparte, el lado de la luz y el gutter no se dibujan');
+    else { no9 = [S0.lado === 'der' && 'el lado de la luz', S0.sube && S0.acom === 'sub' && 'la caja de la compañía', S0.pared && 'la pared lisa', oneEdis().length && 'el edificio aparte', S0.gut && T.some(oneGutVale) && 'el gutter', T.some(function (p) { return p.one && p.one.ats && p.one.ats.lm; }) && 'el módulo de cargas'].filter(Boolean); if (no9.length) ojo.push('Sale como edificio: ' + listaY(no9) + (no9.length > 1 ? ' no se dibujan' : ' no se dibuja')); }
+    return R0;
+  }
+  // la corriente de falla: «22» y «22k» son 22 kA; «22000», 22,000 A (nadie dice 22 A de falla)
+  function oneFalla(t) {
+    var s = oneMayus(t), m = /^(\d+(?:\.\d+)?)\s*(K|KA|KAIC|A|AMPS?)?$/.exec(psSinComas(s)); if (!m) return oneKa(s);
+    return /^K/.test(m[2] || '') || !m[2] && +m[1] < 1000 ? m[1] + ' kA' : fmtVa(+m[1]) + ' A';
+  }
+
+  /* ---- LO QUE UN ELECTRICISTA VERÍA MAL. Solo se dice, en la ventana: ni el papel ni un número cambian ----
+     Mira: el hilo contra su breaker, el breaker de 2 o 3 polos que no tiene sus circuitos, el breaker más grande que lo que alimenta a su panel o que la barra de un MLO
+     (408.36), y las fases: un panel de tres que sale de uno de una, o con un breaker de dos polos.
+     Lo que la regla deja pasar no se avisa: el tamaño que sigue hasta 800 A (240.4(B)), el 83 % del hilo principal de una vivienda (310.12), y motores y A/C (430
+     y 440). Lo que no mira —taps, el secundario de un transformador, el cable, varios circuitos en un tubo— se dice que no se revisó */
+  /* CUÁNTOS JUEGOS DICE un rótulo, de las maneras de escribirlo: «2 SETS», «2 juegos de», «2 RUNS», «2 PARALLEL», «(2) 4#350», «2(4#350 + #1 G)», «4#350 x 2» y los
+     tubos: «2-3" EMT», «(2) 3" EMT», «2 CONDUITS». («2 x 4#350» ya llega como «2 SETS».) Un «2-1/2"» es una medida, no dos tubos */
+  var ONE_JUEGOS = [/(?:^|[^\d#\/.-])(\d+)\)?\s*(?:PARALL?EL[A-Z]*\s+)?(?:SETS?|JUEGOS?|RUNS?|CORRIDAS?|TIRADAS?|PARALL?EL[A-Z]*)\b/, /^\W*\((\d+)\)\s*\(?\d+\)?\s*#/, /(?:^|[\s,])\(?(\d+)\)?\s*\(\s*\d+\)?\s*#/,
+    /#\s*(?:\d\/0|\d{1,3})\s*(?:KCMIL|MCM)?\s*X\s*(\d+)\b(?!\s*[\/"-])/, /\)\s*X\s*(\d+)\b(?!\s*[\/"-])/, /(?:^|[^\d#\/.-])(\d+)\)?\s*(?:CONDUITS|TUBOS|PIPES|TUBES|DUCTS|CONDUCTOS)\b/, /(?:^|[^\d#\/.-])(\d+)\s*-\s*\d(?:[- ]\d\/\d)?\s*"/, /\((\d+)\)\s*-?\s*(?:(?:\d[- ])?\d\/\d|\d)\s*"/, /"[^,+#]*\bX\s*(\d+)\b(?!\s*[\/"-])/];
+  var ONE_CUANTOS = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5, SIX: 6, UN: 1, DOS: 2, TRES: 3, CUATRO: 4, CINCO: 5, SEIS: 6 };
+  /* del rótulo de un feeder a su hilo: { cal, mat, n: cuántos, sets, t: lo que dice }. Null si no se entiende o es cable. { duda: 1 } si puede llevar varios juegos y no
+     dice cuántos (EACH, PARALLEL, PER PHASE, SETS: (VERIFY), más de cinco hilos): con uno solo, un feeder en paralelo bien puesto daba un aviso falso */
+  function oneHiloDe(L) {
+    var s = oneMayus(L.join(', ')).replace(/\b(ONE|TWO|THREE|FOUR|FIVE|SIX|UN|DOS|TRES|CUATRO|CINCO|SEIS)\b/g, function (x) { return ONE_CUANTOS[x]; }).replace(/(\d)\s*X\s*(?=\(?\d+\)?\s*#)/g, '$1 SETS '), m, j = null, al, t;
+    m = /(?:^|[^\w\/.-])(\d+)\)?\s*#\s*(\d\/0|\d{1,3})(?![\d\/])\s*(?:KCMIL|MCM)?([^+,]*)/.exec(' ' + s); if (!m || /^(NM|MC|AC|SER|SEU|UF)\b/.test(s)) return null;      // también «(4) #4/0»
+    if (/SETS: \(VERIFY\)|\b(PER|POR|\/)\s*(PHASE|PH|FASE|LEG)\b/.test(s)) return { duda: 1 };
+    ONE_JUEGOS.some(function (r) { return !!(j = r.exec(s)); }); j = j ? +j[1] : 0;
+    if (j > 20 || !j && (+m[1] > 5 || /\b(EACH|EA|CADA|SETS?|JUEGOS?|RUNS|CONDUITS|TUBOS|PIPES|TUBES|DUCTS)\b|PARALL?EL|C\/U|\bX\s*\d/.test(s))) return { duda: 1 };
+    // el aluminio, delante o detrás del calibre, hasta el «+» o la coma; o solo, entre comas
+    al = /\bAL\b|ALUM/.test((' ' + s).slice(0, m.index + 1).split(/[+,]/).pop() + ' ' + m[3]) || /,\s*(?:ALL\s+|TODO\s+)?AL(?:UM[A-Z]*)?\.?\s*(?:,|$)/.test(s);
+    t = m[0].replace(/^[\s,:)(]+/, '').replace(/^(\d+)\)\s*/, '$1').replace(/\s*(?:\(|\bX\s*\d|\b(?:EACH|EA|CADA)\b|C\/U).*$/, '').trim();
+    return { cal: (/^\d{1,2}$/.test(m[2]) ? '#' : '') + m[2], mat: al ? 'AL' : 'CU', n: +m[1], sets: j || 1, t: (j > 1 ? j + ' juegos de ' : '') + t + (al && !/\bAL\b|ALUM/.test(t) ? ' AL' : '') };
+  }
+  var ONE_MOTOR = /\bCH-?\d|CHILLER|\bRTU|ROOF ?TOP|PACKAGE|\bA\/?C\b|\bA-?C-?\d|\bCU-?\d|CONDENS|COMPRES|HEAT PUMP|MINI ?SPLIT|\bAHU|AIR HAND|\bFCU|\bVRF|\bVFD|\bEF-?\d|\bAIRE\b|HVAC|MOTOR|\bFAN|EXTRACTOR|PUMP|BOMBA|POOL|PISCINA|ELEVA|ASCENSOR|\bLIFT|HOIST|CRANE|COOLER|EVAP|FREEZER|REFRIG|WALK-?IN|WELD|SOLDA/i;
+  var ONE_FIJO = /\bEV|CHARGER|CARGADOR|CARRO|HEATER|CALENTADOR|RANGE|ESTUFA|OVEN|HORNO|COOKTOP|DRYER|SECADORA|LIGHT|LUCES|LUZ|SIGN|LETRERO|PANEL|RECEP|TOMA/i;
+  // → { A: lo que está mal, R: lo que no se revisó }
+  function oneAvisosHilo(M) {
+    var A = [], cab = [], jue = [], jun = [], sec = [], tap = [], mot = [], S0 = (state.project.one || {}).serv || {};
+    // quien: de quién es · L: su rótulo · B: su breaker · o: { casa: puede ser el hilo principal de una vivienda, main: el main donde llega, motor, raro, varios, como: el aviso ya escrito }
+    var hilo = function (quien, L, B, o) {
+      if (!(B > 0) || !L || /^[A-Z .]+: \(VERIFY\)$/.test(L[0])) return;      // («FEEDER: (VERIFY)»: no hay hilo que mirar)
+      var h = oneHiloDe(L), q, t; if (h && h.duda) { jue.push(quien); return; } q = h && NEC.aguanta(h.cal, h.mat, h.sets); if (!q) { cab.push(quien); return; }
+      if (o.po > 1 && h.n < o.po) A.push(quien + ': su breaker es de ' + o.po + ' polos y el hilo dice ' + h.t + ': no llega a todas las fases');
+      if (B <= q.tope) { if (o.varios) jun.push(quien); return; }
+      if (o.casa && B >= 100 && B <= 400 && q.amp >= 0.83 * B) return;
+      if (o.motor) { mot.push(quien); return; }
+      if (o.main > 0 && o.main <= q.tope) { tap.push(quien); return; }
+      t = h.t + ' aguanta ' + q.amp + ' A'; A.push((o.como ? o.como + ': ' + t + ' y el desconectivo es de ' + B + ' A' : quien + ': ' + t + ' y su breaker es de ' + B + ' A') + (q.tope !== q.amp ? '. Con ese hilo, hasta ' + q.tope + ' A' : '') + (o.raro ? '. Si es un motor o un A/C, puede valer' : ''));
+    };
+    var amp = function (t) { return NEC.panelMain(t).amps || 0; };
+    // un panel de una fase es de una vivienda, si nada dice que es un comercio: sus iguales son apartamentos
+    var vivienda = function (p) { return p.metodo === '220.82' || (p.one || {}).tip > 1 || S0.ed !== 'com' && p.metodo !== 'comercial'; };
+    // n: el nodo · P: su panel, si sale de otro · U: { a: amperes, t: cómo se dice }, lo que alimenta a P
+    var mira = function (n, P, U) {
+      var eq = n.tipo === 'equipo', p = eq ? null : psPanel(n.id), x = p && p.one || {}, b = n.brk, c = M.cor[n.id], quien = p ? psNombre(p) : n.nom, S = p && oneSis(p), uno = !!S && S.ang.length === 2, mio = p ? NEC.panelMain(p.main) : {}, C, malo, num, V, X = p && P && psTrafo(p, P), v = p && P && psVolt(p), pide = !v ? 0 : v.f === 3 ? 3 : S && !X ? 2 : 0;
+      var casa = uno && vivienda(p);
+      if (b && P) {
+        num = b.n[0]; C = P.circuits;
+        // en su panel: los espacios de abajo son de otro, o no los hay
+        malo = b.n.slice(1).filter(function (k) { return k > P.spaces || C[k] && +C[k].ocupadoPor !== num && (C[k].ocupadoPor || psLleno(C[k])); });
+        if (malo.length) A.push(quien + ': su breaker es de ' + b.p + ' polos y en ' + psNombre(P) + ' solo tiene el #' + num + ': el ' + listaY(malo.map(function (k) { return '#' + k; })) + (malo[0] > P.spaces ? ' no existe en ese panel' : malo.length > 1 ? ' son de otro circuito' : ' es de otro circuito'));
+        if (c && b.p > 1 && +c.poles > 0 && +c.poles < b.p) A.push(quien + ': su breaker es de ' + b.p + ' polos y la corrida está puesta como de ' + +c.poles + (+c.poles > 1 ? ' polos' : ' polo'));
+        if (v && v.f === 3 && (psVolt(P) || {}).f === 1) A.push(quien + ' es de tres fases y ' + psNombre(P) + ' es de una: de ahí no puede salir');
+        else if (b.p && b.p < pide) A.push(quien + ' pide un breaker de ' + pide + ' polos y el #' + num + ' de ' + psNombre(P) + ' es de ' + b.p);
+        if (U && b.a > U.a) A.push(quien + ': su breaker es de ' + b.a + ' A, y ' + U.t);
+        // el único que cuelga del panel de una casa lleva toda su carga: también es el hilo principal
+        V = casa && !psPadre(P) && !psNumeros(C).some(function (k) { return k !== num && !C[k].ocupadoPor && psLleno(C[k]); });
+        hilo(quien, n.fdr, b.a, { po: c && +c.poles < b.p ? 0 : b.p, casa: V, main: !X && !mio.mlo && mio.amps, motor: eq && (ONE_MOTOR.test(quien) || (C[num] || {}).clase === 'motor'), raro: eq && !ONE_FIJO.test(quien), varios: c && +c.ckts > 1 });
+        if (n.xf) sec.push(quien);
+      } else if (p && n.disc) {
+        if (n.ats && n.ats.se) { num = amp(x.ats.t); hilo(quien, n.ats.sec, num, { casa: casa, como: 'El hilo del ATS a ' + quien }); }      // (el desconectivo es el ATS)
+        else if (!/^(main|mm)$/.test(n.disc.modo)) { num = amp(x.discT); hilo(quien, n.fdr, num, { casa: casa, como: 'El hilo del desconectivo a ' + quien }); }
+        if (n.disc.bk) hilo(quien + ', del banco', n.disc.cond, amp(x.bkb), { casa: casa, main: n.disc.modo === 'main' ? mio.amps : num });
+      }
+      // lo que alimenta a este panel: su main, o el breaker (o el desconectivo) de donde sale
+      if (p) {
+        V = b ? !X && b.a : n.disc && n.disc.modo !== 'main' && num; if (mio.mlo && mio.amps && V > mio.amps) A.push(quien + ': es MLO de ' + mio.amps + ' A y ' + (b ? 'su breaker' : 'su desconectivo') + ' es de ' + V + ' A. No protege la barra (NEC 408.36)');
+        V = [mio.amps && !mio.mlo ? { a: mio.amps, t: 'el main de ' + quien + ' es de ' + mio.amps + ' A' } : null, b && b.a && !X ? { a: b.a, t: 'a ' + quien + ' lo alimenta uno de ' + b.a + ' A' } : null, !b && n.disc && num ? { a: num, t: 'el desconectivo de ' + quien + ' es de ' + num + ' A' } : null].filter(Boolean).sort(function (a, z) { return a.a - z.a; })[0];
+        n.hijos.forEach(function (h) { mira(h, p, V); });
+      }
+    };
+    M.metros.forEach(function (m) { m.hijos.forEach(function (n) { mira(n, null, null); }); }); M.sueltos.forEach(function (n) { mira(n, null, null); });
+    // la acometida: con un medidor y un solo panel del servicio se sabe qué la protege
+    if (M.metros.length === 1 && M.metros[0].hijos.length === 1 && !(M.medidores > 1)) {
+      var n0 = M.metros[0].hijos[0], p0 = psPanel(n0.id), x0 = p0.one || {}, D = n0.disc, s0 = oneSis(p0), B0 = !D ? 0 : n0.ats && n0.ats.se ? amp(x0.ats.t) : /^(main|mm)$/.test(D.modo) ? amp(p0.main) : amp(x0.discT), o0 = { casa: !!s0 && s0.ang.length === 2 && vivienda(p0) };
+      if (S0.cond) hilo('la acometida', M.serv.cond, B0, Object.assign({ como: 'La acometida' }, o0)); if (D && D.cond) hilo('el tramo del medidor', D.cond, B0, Object.assign({ como: 'Del medidor al desconectivo' }, o0));
+    }
+    var de = function (L) { return cortaLista(sinRepetir(L)); };
+    return { A: sinRepetir(A), R: [sec.length && 'el secundario del transformador de ' + de(sec) + ' (NEC 240.21(C))', tap.length && 'el hilo de ' + de(tap) + ': es más chico que su breaker y puede ser un tap (NEC 240.21(B))', mot.length && 'el hilo de ' + de(mot) + ': en motores y A/C el breaker puede ser más grande (NEC 430 y 440)',
+      jun.length && 'el hilo de ' + de(jun) + ' con otros circuitos en su tubo: baja lo que aguanta', jue.length && 'el hilo de ' + de(jue) + ': no se sabe cuántos juegos en paralelo son', cab.length && 'el hilo de ' + de(cab) + ': es cable, o no se entiende como está escrito'].filter(Boolean) };
+  }
+  /* LO QUE EL PAPEL LE DEJA AL DIBUJO, en pulgadas: { lado: [ancho, alto] }. Siempre apaisado. Medido en la hoja impresa: con carátula se va la carátula, que crece con el
+     papel (0.79" en carta, 0.92 en 11×17, 1.65 en 24×36; aquí un poco más, por si el nombre o la dirección salen en dos renglones; esta hoja no lleva leyenda). Se cuenta
+     siempre con ella, aunque hoy la hoja vaya limpia o con marco: acomodado para la limpia y mandado con carátula, la letra bajaba de 3/32" */
+  function onePapel(papel, modo) {      // modo: sin él, con carátula
+    var P = PAPELES[papel || papelActual()], quita = modo === 'limpia' ? 0.05 : modo === 'marco' ? 0.2 : 0.25 + 0.65 * P.zoom;
+    return { lado: [utilPapel(false, false, papel).w - (modo === 'limpia' ? 0 : 0.05), altoHoja(false, false, papel) / 25.4 - quita] };
+  }
+  /* DE QUÉ TAMAÑO SALDRÍA LA LETRA DEL RISER con lo escogido en Imprimir o PDF: { mm, papel: para cuál se hizo, i: su hoja }, o null si sale como se acomodó, si su hoja no va a salir o si no se
+     sabe (en otra hoja, al lado de un plano). En su hoja sola, por lo que deja cada papel; al lado de un plano o de una casa, por la caja de toda la hoja */
+  function oneSale() {
+    var o = (state.project || {}).one, i, D, u, q, r, b, L, k, vert; if (!o || !o.g || !o.kk || salida.que === 'parte') return null; i = oneHoja(); if (i < 0 || hojasQueSalen().indexOf(i) < 0) return null;
+    L = Math.min(o.g.G.L, o.g.A.Ln || o.g.G.L); q = onePapel(null, ($('#pjSheet') || {}).value || 'limpia').lado; if (i !== state.curSheet && (o.esc || 1) !== 1) return null;
+    if (i === state.curSheet && !esHojaNTS()) { b = cajaPapel(); vert = b.h > b.w * 1.02; q = vert ? utilPapel(true) : { w: q[0], h: q[1] }; k = Math.min(q.w / b.w, q.h / b.h); r = PRINT_SCALES[$('#pjScale').value] && 1 / +$('#pjScale').value; if (r && r < k) k = r; r = k * 48 * (o.esc || 1); }
+    else {      // hasta dónde llega de verdad lo de abajo: si lo que él escribió no cabe, la hoja encoge entera
+      D = oneDonde(); D = D ? onePasa(D.V) * 1.5 / (o.esc || 1) : 0; u = [o.g.u[0], o.g.u[1] + D]; r = Math.min((q[0] - 0.5) * 72 / u[0], (q[1] - 0.5) * 72 / u[1]); if (o.g.papel === papelActual()) r = D ? Math.min(1, r) : 1;
+    }
+    return L * r >= 6.6 ? null : { mm: L * r / 72 * 25.4, papel: o.g.papel, i: i, sola: i !== state.curSheet || esHojaNTS(), pasa: !!D && o.g.papel === papelActual() };
+  }
+  // los papeles en que se prueba: el que está puesto y los más grandes. `util`, en puntos, sin los 6 mm de aire por lado que deja hojaArq
+  function onePapeles() {
+    var K = Object.keys(PAPELES), r = function (v) { return Math.round((v - 0.5) * 720) / 10; };
+    return K.slice(K.indexOf(papelActual())).map(function (k) { var q = onePapel(k).lado; return { k: k, util: [r(q[0]), r(q[1])] }; });
+  }
+  function oneUsaPapel(k) { var p = $('#pjPapel'); if (!p || !PAPELES[k]) return; p.value = k; p.dispatchEvent(new Event('change')); setHint('✔ Se imprime en ' + PAPELES[k].nom); }
+
+  /* ---- ACOMODARLO tarda: de casi nada a 5 s (RISER.TOPE). Va a pedacitos de 40 ms, para que la pantalla no se quede pegada, y la última cuenta se guarda: «Dibujar» usa la que
+     ya hizo la ventana ---- */
+  var oneHecha = null, oneTarea = null;      // oneHecha: { id: de qué modelo y papeles, B } · oneTarea: lo que se está dibujando
+  // acomoda M y llama a listo(B): B.R, el dibujo; B.papel, para cuál; B.casi, si algo quedó apretado. Devuelve { para }: con para = true se deja a medias
+  function oneCuenta(M, listo) {
+    var P = onePapeles(), id = JSON.stringify([P, M]), q = { para: false }, B; if (oneHecha && oneHecha.id === id) { listo(oneHecha.B); return q; }
+    B = RISER.busca(M, { papeles: P });
+    setTimeout(function sigue() { if (q.para) return; if (B.paso(40)) { oneHecha = { id: id, B: B }; listo(B); } else setTimeout(sigue, 0); }, 0);      // (la primera también aparte: el toque ya hizo lo suyo)
+    return q;
+  }
+  // con el botón: hasta 300 ms no se dice nada. La obra no se toca hasta el final (pon), y si entretanto cambió de hoja o de obra, se bota. fin(lo que devolvió pon, o null)
+  function oneAcomoda(M, pon, fin) {
+    var o = { hoja: (state.sheets || [])[state.curSheet], obra: state.project, fin: fin }; onePara(); oneTarea = o;
+    o.reloj = setTimeout(function () { oneOcupa(true); setHint('⏳ Acomodando el riser… Esc lo para'); }, 300);
+    o.cuenta = oneCuenta(M, function (B) {
+      if (oneTarea !== o) return; oneTarea = null; clearTimeout(o.reloj); oneOcupa(false);
+      fin(o.obra === state.project && o.hoja === (state.sheets || [])[state.curSheet] ? pon(B) : null);
+    });
+  }
+  // la deja a medias, si hay una, y lo dice (sin decirlo, la barra se quedaba en «Acomodando…»). Devuelve si la había
+  function onePara(t) {
+    var o = oneTarea; if (!o) return false; oneTarea = null; clearTimeout(o.reloj); if (o.cuenta) o.cuenta.para = true; oneOcupa(false); setHint(t || 'El riser se quedó sin dibujar. La obra está como estaba'); o.fin(null); return true;
+  }
+  function oneOcupa(si) { var b = $('#oneDibuja'); b.textContent = si ? 'Dibujando…' : 'Dibujar'; b.disabled = si; $('#oneCancela').hidden = !si; }
+
+  /* ---- el dibujo ---- */
+  function oneHojaVacia() { return !hayContenido() && !state.bg; }
+  // «E-5»: el que sigue al mayor E-n de la obra
+  function oneNoNuevo() { var m = 0; (state.sheets || []).forEach(function (sh) { var q = /^\s*E\s*-?\s*(\d+)/i.exec((sh && sh.no) || ''); if (q) m = Math.max(m, +q[1]); }); return 'E-' + (m + 1); }
+  function oneHayHoja(no) { var k = function (t) { return String(t || '').toUpperCase().replace(/[\s-]+/g, ''); }; return (state.sheets || []).some(function (sh) { return sh && k(sh.no) === k(no); }); }
+  // ¿se puede poner en la hoja abierta? Encima de un plano, el tamaño de la letra sale de su escala
+  function oneCabeAqui() { return !state.bg || aEscala(state.bg); }
+  // por qué no se puede dibujar, o ''
+  function oneNoSePuede(donde, no, hoja) {      // hoja: la de oneHoja, si ya se sabe (leer un set grande en cada tecla se nota)
+    if (hoja == null) hoja = oneHoja();
+    return oneSinPaneles() ? 'Todavía no hay paneles. Escríbelos en Panel Sch.' : hoja >= 0 ? 'El one-line ya está en ' + notasHojaNom(hoja)
+      : donde === 'nueva' && !String(no || '').trim() ? 'Escribe el número de la hoja nueva' : donde === 'nueva' && oneHayHoja(no) ? 'Ya hay una hoja ' + String(no).trim() + ': escribe otro número'
+      : donde !== 'nueva' && !oneCabeAqui() ? 'El plano de esta hoja no tiene escala: ponla, o dibuja en una hoja nueva' : '';
+  }
+  /* DIBUJAR. donde: 'nueva' (con su número) o 'aqui': a la derecha de lo que haya en la hoja abierta, y del tamaño que pide la escala de su plano.
+     Un solo paso de Ctrl+Z. La hoja nueva no se deshace, como cualquier hoja: se quita con su ×. fin(R): al terminar, con lo que se dibujó, o null */
+  function oneDibuja(donde, no, fin) {
+    var e = oneNoSePuede(donde, no), M; fin = fin || function () { }; if (e) { setHint('⚠ ' + e); fin(null); return; }
+    M = oneModelo();
+    oneAcomoda(M, function (B) {
+      var R = B.R, b = [0, 0], esc = 1, vacia, bb, P, pw, hoja, tapadas, n, t, ojo, S; if (!R) { setHint('⚠ No se pudo acomodar el one-line'); return null; }
+      if (oneAbierta()) cierraOne();
+      if (donde === 'nueva') addSheet(String(no).trim());
+      vacia = oneHojaVacia();
+      if (!vacia) { pw = papelAncho(state.bg); if (pw > 0) esc = +(state.bg.w / pw / 48).toFixed(4); bb = contentBBox(); b = [Math.round(bb.x + bb.w - 30 + 48 * esc), Math.round(bb.y + 30)]; }
+      pushUndo(); oneFijaMed(); oneMete(R, M, b, esc); P = state.project;
+      if (vacia && !String(P.sheetTitle || '').trim()) { P.sheetTitle = ONE_TIT; oneTitDe = (state.sheets || [])[state.curSheet]; syncProjectInputs(); }      // el título que él escribió se queda
+      refresh(); zoomFit(); scheduleAutosave();
+      hoja = notasHojaNom(state.curSheet); tapadas = oneTapadas(); n = R.huecos; t = 'One-line en ' + hoja; ojo = oneApuros(B, esc);
+      S = tapadas.length ? ['No se ve entero: en Capas, enciende ' + listaY(tapadas)] : ojo.concat(n ? (n === 1 ? 'Falta 1 dato: sale' : 'Faltan ' + n + ' datos: salen') + ' como ' + ONE_V : [], 'No se cuenta: el equipo se cuenta de lo que pongas en planta o en Riser');
+      oneCartel(t, S, tapadas.length || ojo.length, B, esc, 9000);
+      return R;
+    }, fin);
+  }
+  function oneNoms(R) { var D = {}; R.P.forEach(function (p) { if (/^[pe]:/.test(p.k) && (p.le || {}).nom) D[p.k.slice(2)] = p.le.nom; }); return D; }      // el nombre de cada equipo, para decir cuál era el que él borró del dibujo
+  // las piezas de R en la hoja, y lo que hace falta para saber después qué cambió. b: dónde va su esquina; esc: su tamaño
+  function oneMete(R, M, b, esc) {
+    var o = Object.assign({}, state.project.one, oneAireVale() ? { aire: 1 } : {}, { v: 2, b: b, esc: esc, g: RISER.congela(R), kk: R.P.map(function (p) { return p.k; }), f: R.f, no: oneNoms(R), pa: onePadres(M), si: oneSitios(M), re: oneResp(M) });
+    R.P.forEach(function (p) { var q = RISER.pieza(p, b, esc); q.e = Object.assign({ id: uid() }, JSON.parse(JSON.stringify(q.e))); state[q.c].push(q.e); });
+    state.project.one = o;
+  }
+  // lo que hay que decirle del acomodo: que va para un papel más grande, o qué quedó apretado
+  function oneApuros(B, esc) {
+    var L = [], a = (B.R.aprieta || []).slice(0, 6); if (esc === 1 && B.papel !== papelActual()) L.push('En ' + PAPELES[papelActual()].nom + ' no cabe con letra que se lea. Va para ' + PAPELES[B.papel].nom);
+    if (B.R.z) L.push('Ni en ' + PAPELES[B.papel].nom + ' cabe con letra que se lea: salió encogido'); else if (B.casi) L.push(a.length ? (a.length > 1 ? 'Quedaron apretados: ' : 'Quedó apretado: ') + a.join(', ') + '. ' + (a.length > 1 ? 'Sepáralos' : 'Sepáralo') + ' con el dedo' : 'Quedó muy apretado');
+    return L;
+  }
+  function oneCartel(t, S, ojo, B, esc, dura) {
+    var s = S.join('. '), otro = esc === 1 && B.papel !== papelActual(); setHint((ojo ? '⚠ ' : '✔ ') + t + ' · ' + s);
+    if (!drawing) ponAviso({ cls: ojo ? 'ojo' : 'bien', largo: 1, t: t, s: s, dura: otro ? 16000 : dura, b: otro ? ['onePapel', 'Usar ' + PAPELES[B.papel].nom] : undefined });
+  }
+  /* el título que puso la app en una hoja vacía (oneTitDe: cuál). Los títulos no van en el paso de deshacer: al quitar el dibujo se quedaba una hoja vacía que decía
+     ELECTRICAL RISER DIAGRAM. Se va con él, y al rehacer vuelve. Si él ya escribió otro, no se toca */
+  var oneTitDe = null;
+  function oneTituloSigue() {
+    var P = state.project, sh = (state.sheets || [])[state.curSheet], hay, t; if (!oneTitDe || sh !== oneTitDe || !P) return;
+    hay = onePiezas(state).length > 0; t = String(P.sheetTitle || '').trim(); if (hay ? t : t !== ONE_TIT || !oneHojaVacia()) return;
+    P.sheetTitle = sh.title = hay ? ONE_TIT : ''; syncProjectInputs(); renderSheetTabs();
+  }
+  function oneFijaMed() { state.panels.forEach(function (p) { var m = oneMed(p); if (m && !(p.one && p.one.med)) p.one = Object.assign({}, p.one, { med: m }); }); }      // el medidor que salió solo queda dicho: con otro panel, ya no se sabría
+  function oneTapadas() { return [['electrical', 'Eléctrico'], ['areas', 'Áreas y líneas'], ['annotation', 'Cotas y textos']].filter(function (k) { return !layerVisible[k[0]]; }).map(function (k) { return '«' + k[1] + '»'; }); }
+
+  /* ---- CUANDO ALGO CAMBIA DESPUÉS ----
+     El dibujo no se toca solo: se dice qué cambió, y él lo pone al día. Se compara lo que la app escribió la última vez (one.a) con lo que escribiría hoy, así que
+     lo que él cambió a mano no cuenta como viejo. Corre solo al cerrar el panel, al abrir la hoja del dibujo, al abrir Imprimir o PDF y con la ventana abierta:
+     nunca en refresh. Sin dibujo en la obra (sin `kk`) no mira nada */
+  // de quién cuelga cada caja: el id de su panel, '@1' (el medidor 1) o ''. Cambiar «Viene de» puede no cambiar ni una letra del papel
+  function onePadres(M) {
+    var D = {}, va = function (L, de) { (L || []).forEach(function (n) { D[n.id] = de; va(n.hijos, n.id); }); };
+    M.metros.forEach(function (m) { va(m.hijos, '@' + m.n); }); va(M.sueltos, ''); return D;
+  }
+  /* y en qué piso va cada uno, y si afuera: '2|', 'ROOF|1', '|0'. Cambia de sitio en el dibujo, no de letras. Con un edificio aparte, '|0|' y cuál es; el que lo abre, con lo suyo:
+     '||gp,DETACHED GARAGE,der,zap'; y '||@casa', el que va en la casa aunque lo alimente uno de un edificio aparte */
+  function oneSitios(M) {
+    var lado = M.serv.lado || 'izq', D = {}, va = function (L) {
+      (L || []).forEach(function (n) {
+        var b = n.edi; if (n.piso || n.ext != null || b || n.casa) D[n.id] = (n.piso || '') + '|' + (n.ext == null ? '' : +!!n.ext) + (!b ? n.casa ? '|@casa' : '' : '|' + b.b + (b.b !== n.id ? '' : ',' + b.n.replace(/\|/g, ' ') + ',' + (b.l === 'S' ? lado : lado === 'der' ? 'izq' : 'der') + ',' + (b.g || '')));
+        if (n.disc && n.disc.ext != null) D['d:' + n.id] = '|' + n.disc.ext; if (n.ats && n.ats.ext != null) D['a:' + n.id] = '|' + n.ats.ext; va(n.hijos);
+      });
+    };      // (d: el desconectivo del servicio; a: el ATS)
+    M.metros.forEach(function (m) { va(m.hijos); }); va(M.sueltos); return D;
+  }
+  /* lo que se contesta y no cambia ninguna letra de las que se comparan: si se dibuja como casa, la nota del hilo (cu), la del NEMA de lo que va afuera (ne), la de lo que se quita (qu) y la de por dónde va el tubo del generador (ru; '-', no hay generador): las generales no se comparan. Y f:
+     por dónde llega la luz, si la subterránea sube por la pared, si el poste lleva transformador, si hay gutter y de qué es la pared */
+  function oneNodos(M, f) { function va(L) { (L || []).forEach(function (n) { f(n); va(n.hijos); }); } M.metros.forEach(function (m) { va(m.hijos); }); va(M.sueltos); }      // cada panel y cada equipo del modelo
+  function oneRuta(M) { var r = '-'; oneNodos(M, function (n) { if (n.ats) r = n.ats.ruta || ''; }); return r; }
+  function oneResp(M) { var s = M.serv; return { casa: RISER.casa(M), cu: M.conductores || '', ne: RISER.afuera(M) && M.nema || '', qu: M.quita || '', ru: oneRuta(M), f:[s.lado || 'izq', +!!s.sube, +!!s.ptx, +!!s.gut, s.pared || 'bloque'].join('|') }; }
+  /* LOS EQUIPOS QUE CAMBIARON DE CIRCUITO: { id viejo: id nuevo }. En un mismo panel, uno que ya no está y uno nuevo con el mismo nombre, uno solo de cada lado: es el mismo. La clave de un equipo
+     lleva su circuito, y sin esto salían dos, con lo movido y lo contestado perdido */
+  function oneMudas(V, LE, kk) {
+    var A = {}, B = {}, M = {}, pon = function (O, id, nom) { var c = id.slice(0, id.lastIndexOf('_')) + '|' + clavePanel(nom); (O[c] = O[c] || []).push(id); }, hay = {};
+    V.forEach(function (v) { var k = v.e.one.k; hay[k] = 1; if (/^e:/.test(k) && !LE[k]) pon(A, k.slice(2), v.e.one.a.nom); }); Object.keys(LE).forEach(function (k) { if (/^e:/.test(k) && !hay[k] && kk.indexOf(k) < 0) pon(B, k.slice(2), LE[k].nom); });
+    Object.keys(A).forEach(function (c) { if (A[c].length === 1 && B[c] && B[c].length === 1) M[A[c][0]] = B[c][0]; }); return Object.keys(M).length ? M : null;
+  }
+  // la hoja del dibujo y sus piezas: { i, V }. Las de la abierta, las de verdad; las de otra, leídas de sus datos
+  function oneDonde() {
+    var i = oneHoja(), d = state, V; if (i < 0) return null;
+    if (i !== state.curSheet) { try { d = JSON.parse(state.sheets[i].data); } catch (e) { d = null; } }
+    V = d && typeof d === 'object' ? onePiezas(d) : []; return V.length ? { i: i, V: V } : null;
+  }
+  // ¿él le escribió algo a una pieza que no lleva número? hay: las claves que están; kk: las que puso la app
+  function oneSinNumero(v, hay, kk) { var k = v.e.one.k; return v.c === 'symbols' && !/^l:/.test(k) && !hay['n:' + k] && kk.indexOf('n:' + k) < 0 && !!RISER_N.ORACION[v.e.key] && RISER.escritas(v).length > 0 && !!RISER_N.notaEq(v.e.key, v.e.le || {}); }
+  // { i, V, LE: lo que diría hoy cada pieza, L: lo que cambió, pa } o null si no hay dibujo. M y D, si ya se tienen. No acomoda nada: es instantáneo
+  function oneEstado(M, D) {
+    var o = (state.project || {}).one, LE, L, pa, si, hay = {}, mud, V, kk, de = {}, re; if (!riserEntero() || !o || !o.kk || oneSinPaneles()) return null;
+    D = D || oneDonde(); if (!D) return null;
+    M = M || oneModelo(); LE = RISER.letras(M, o.g); V = D.V; kk = o.kk; mud = oneMudas(V, LE, kk);
+    // (se compara una copia con la clave nueva: las piezas de la hoja no se tocan hasta ponerlo al día)
+    if (mud) { V = V.map(function (v) { return { c: v.c, e: Object.assign({}, v.e, RISER.muda(v.e, mud)) }; }); kk = kk.map(function (k) { return RISER.mudaK(k, mud); }); Object.keys(mud).forEach(function (k) { de[mud[k]] = k; }); }
+    L = RISER.cambios(V, LE, kk).filter(function (c) { return !(mud && c.q === 'ckt' && de[c.k.replace(/^t:f:/, '')]); }); pa = onePadres(M); si = oneSitios(M);
+    Object.keys(de).forEach(function (id) { var c = psPanel(id.slice(0, id.lastIndexOf('_'))), n = +id.slice(id.lastIndexOf('_') + 1); L.push({ k: 'e:' + id, q: 'mud', era: de[id], es: numsDeBreaker({ poles: c && psPolosDe(c.circuits, n) || 1 }, n).join('-') }); });
+    V.forEach(function (v) { hay[v.e.one.k] = 1; });
+    Object.keys(pa).forEach(function (id) {
+      var k = hay['p:' + id] ? 'p:' + id : hay['e:' + id] ? 'e:' + id : '', i0 = de[id] || id; if (!k) return;
+      if (o.pa && typeof o.pa[i0] === 'string' && o.pa[i0] !== pa[id]) { L = L.filter(function (c) { return !(c.k === k && c.q === 'de'); }); L.push({ k: k, q: 'padre', era: o.pa[i0], es: pa[id] }); }      // (su letrero FED FROM dice lo mismo, y no es el id de nadie)
+      if (o.si) [['', k], ['d:', 'd:' + id], ['a:', 'a:' + id]].forEach(function (z) { var a = o.si[z[0] + i0] || '|', b = si[z[0] + id] || '|'; if (a !== b && hay[z[1]]) L.push({ k: z[1], q: 'si', era: a, es: b }); });
+    });
+    if (o.re) { re = oneResp(M); if (o.re.casa !== re.casa) L.push({ k: 'casa', q: 're', era: String(o.re.casa), es: String(re.casa) }); if (o.re.cu !== re.cu) L.push({ k: 'cu', q: 're', era: o.re.cu, es: re.cu });
+      // (si pasó de casa a edificio, eso ya lo dice todo. Y una obra que no lo traía no sale vieja)
+      ['ne', 'qu', 'f'].forEach(function (c) { if (o.re[c] != null && o.re[c] !== re[c] && o.re.casa === re.casa) L.push({ k: c, q: 're', era: o.re[c], es: re[c] }); });
+      if (o.re.ru != null && o.re.ru !== '-' && re.ru !== '-' && o.re.ru !== re.ru) L.push({ k: 'ru', q: 're', era: o.re.ru, es: re.ru }); }
+    // el feeder, la acometida o el tramo del medidor que ahora es existente, o ya no: cambia su nota, y no una letra de las que se comparan. (Un tubo en varios pedazos lo dice en el primero, que es el de su clave)
+    re = RISER.tubosEx(M); V.forEach(function (v) { var k = v.e.one.k, d = v.e.rd || {}; if (v.c === 'areas' && d.t === 'tubo' && d.va && LE[k] && !!d.xf !== !!re[k]) L.push({ k: k, q: 'xf', era: re[k] ? '' : '1', es: re[k] ? '1' : '', cl: d.cl }); });
+    // lo que él le escribió a una pieza sin número (el medidor que solo decía su nombre): su nota sale cuando tenga uno. Y RISER NOTES o la tabla, si no están: sin ellas los números no dicen nada
+    V.forEach(function (v) { if (oneSinNumero(v, hay, kk)) L.push({ k: v.e.one.k, q: 'num', era: '', es: '1' }); });
+    ['rnotas', 'tabla'].forEach(function (k) { if (o.f && kk.indexOf(k) >= 0 && !hay[k]) L.push({ k: k, q: 'falta', era: '1', es: '1' }); });
+    return { i: D.i, V: V, LE: LE, L: L, pa: pa, kk: kk, mud: mud };
+  }
+  // el nombre de cada equipo, por su id, y el de cada medidor ('m:1', 'm:banco'): el de hoy, o el que tenía si ya no está
+  function oneNombres(E) {
+    var N = {}, pon = function (k, a) { if (/^[pe]:/.test(k) && a && a.nom) N[k.slice(2)] = a.nom; else if (/^m:/.test(k) && a && a.nom) N[k] = a.nom; };
+    var no = ((state.project || {}).one || {}).no || {}; Object.keys(no).forEach(function (id) { N[id] = no[id]; });      // (de uno que él borró del dibujo queda el nombre que tenía)
+    E.V.forEach(function (v) { pon(v.e.one.k, v.e.one.a); }); Object.keys(E.LE).forEach(function (k) { pon(k, E.LE[k]); });
+    return function (id) { return N[id] || (/^m:/.test(id) ? 'el medidor' : /_\d+$/.test(id) ? 'un equipo que ya no está' : 'un panel que ya no está'); };
+  }
+  // cómo se llama cada letrero, por la clave de su pieza y su campo (RISER.CAMPOS). En los feeders, por el tubo que es: tf, el de un panel; tsv, la acometida; td, del medidor al
+  // desconectivo; ts, el secundario; tas, la salida del ATS; tg, el del generador
+  var ONE_FALLA = { falla: 'corriente de falla', spd: 'protector', rol: 'qué hace', est: 'existente', ng: 'neutro y tierra', nota: 'lo de más' }, ONE_FILA = { bk: 'breaker', ckt: 'circuito', hilo: 'hilo', tubo: 'tubo', nota: 'lo de más' };
+  var ONE_QUE = { p: Object.assign({ main: 'main', volts: 'voltaje', extra: 'espacios', aic: 'AIC', disc: 'desconectivo', trafo: 'transformador', lib: 'breakers sin usar' }, ONE_FALLA), e: { carga: 'carga', disc: 'desconectivo a la vista', extra: 'notas', est: 'existente', nota: 'lo de más' },
+    d: Object.assign({ t: 'desconectivo', donde: 'dónde va el desconectivo', nom: 'desconectivo', tip: 'cuántos iguales' }, ONE_FALLA), l: { t: 'desconectivo a la vista' }, x: { kva: 'transformador', volts: 'transformador', tierra: 'tierra del transformador' }, a: Object.assign({ t: 'ATS', donde: 'dónde va el ATS' }, ONE_FALLA), g: { kw: 'generador' },
+    m: Object.assign({ t: 'medidores', disc: 'desconectivo', tip: 'cuántos iguales', main: 'main del banco', volts: 'voltaje', ct: 'CT cabinet' }, ONE_FALLA), c: { nota: 'tubo e hilo del medidor al CT cabinet' }, util: { volts: 'voltaje', acom: 'llega' }, tierra: { gec: 'GEC', ele: 'electrodos' }, k: { nom: 'módulo de cargas', extra: 'qué maneja el módulo', nota: 'hilo de control del módulo' }, gut: { nom: 'gutter', carga: 'medida del gutter', nota: 'qué lleva el gutter' }, notas: { nema: 'NEMA de lo que va afuera', mat: 'si el hilo es de cobre o de aluminio', ruta: 'por dónde va el tubo del generador', pisos: 'en qué piso va cada cosa' },
+    tf: ONE_FILA, tsv: { hilo: 'conductores', tubo: 'tubo de la acometida' }, td: { hilo: 'hilo del medidor al desconectivo', tubo: 'tubo del medidor al desconectivo', bk: 'breaker en el banco' }, ts: { hilo: 'secundario', tubo: 'tubo del secundario' },
+    tas: { hilo: 'salida del ATS', tubo: 'tubo de la salida del ATS' }, tg: { hilo: 'feeder del generador', tubo: 'tubo del generador', bk: 'breaker del generador', nota: 'hilo de control' } };
+  // lo de oneResp().f, pedazo por pedazo
+  var ONE_RESP = [{ izq: 'ahora la luz llega por la izquierda', der: 'ahora la luz llega por la derecha' }, { 0: 'ahora la subterránea entra por abajo, al medidor', 1: 'ahora la subterránea sube por la pared' }, { 0: 'el poste ya no lleva transformador', 1: 'el poste ahora lleva transformador' },
+    { 0: 'ya no los une un gutter', 1: 'ahora los une un gutter' }, { bloque: 'la pared ahora es de bloque', lisa: 'la pared ahora es lisa' }];
+  // «MAIN: (VERIFY)» → «(VERIFY)»; dos renglones, en uno
+  function oneCorto(v) { return String(v || 'nada').replace(/\n/g, ', ').replace(/^(MAIN|VOLTAGE|AIC|FEEDER|WIRE|KVA|KW|GEC|ELECTRODES|SPD|DISC\.|SDS GND|SECONDARY|LOAD SIDE|RATING|BRKR|LOCATION|CT CABINET|AVAILABLE FAULT CURRENT|DISC\. IN SIGHT|CKT|GEN\. BRKR|CONTROL WIRING|SIZE|BUILDING DISCONNECT|SERVICE (TYPE|COND\.|DISC\.)): |^CKT /, ''); }
+  // de la clave de una pieza: { pre, id }. 't:f:ab12' es el feeder (tf) de ab12; lo del servicio no lleva id
+  function oneClave(k) { var t = /^t:/.test(k), s = t ? k.slice(2) : k.replace(/^tierra:b:/, 'tierra:'), i = s.indexOf(':'), pre = i < 0 ? s : s.slice(0, i), id = i < 0 ? '' : s.slice(i + 1); return { pre: t ? 't' + pre : pre, id: /^(sv|w)$/.test(pre) ? '' : id }; }
+  // lo existente que cambió: «ahora es existente», y si es su desconectivo, «su desconectivo ya no es existente». pre: qué pieza es (d: el del servicio; e: un equipo, con el suyo a la vista)
+  function oneExDice(pre, era, es) {
+    var dos = /^BOTH /, q = function (t) { return (t ? 'ahora' : 'ya no') + ' es existente'; }; if (pre === 'd') return 'su desconectivo ' + q(es);
+    return pre === 'e' && era && es ? 'su desconectivo ' + q(dos.test(es)) : q(es) + (es && dos.test(es) ? ', con su desconectivo' : '');
+  }
+  // de lo de oneSitios: { p: el piso, e: '1' afuera, '0' adentro, b: el edificio aparte y, del que lo abre, n: su nombre, l: el lado, g: su tierra }
+  function onePisoDice(v) { var q = v.split('|'), m = /^([^,]*)(?:,(.*),(izq|der),(var|zap|))?$/.exec(q[2] || '') || []; return { p: q[0] === 'ROOF' ? 'en el techo' : q[0] ? 'en el piso ' + q[0] : '', e: q[1], b: m[1] || '', n: m[2] || '', l: m[3] ? m[3] === 'izq' ? 'a la izquierda' : 'a la derecha' : '' }; }
+  /* LO QUE CAMBIÓ, como se lo diría a él: [{ de: de quién es, t: la frase }]. Un panel nuevo, o uno que ya no está, es un renglón, no ocho */
+  function oneDice(E) {
+    var nom = oneNombres(E), G = {}, orden = [], F = [], NG = [], va = function (de, t) { F.push({ de: de, t: t }); }, sinNum = function (t) { return t + ': lo que le escribiste todavía no sale en las notas'; };
+    // (un panel que no decía de dónde viene sale también como equipo de ese circuito: al decirlo, o al quitarlo, eso va en la misma frase)
+    var mud9 = {}; E.L.forEach(function (c) { if (c.q === 'padre') mud9[clavePanel(nom(c.k.slice(2)))] = 1; }); E.L.filter(function (c) { return !(/^e:/.test(c.k) && !c.q && mud9[clavePanel(nom(c.k.slice(2)))]); }).forEach(function (c) { var q = oneClave(c.k), g = /^[mc]$/.test(q.pre) ? 'm:' + q.id : 'n:' + q.id; if (!G[g]) { G[g] = { id: q.id, L: [] }; orden.push(g); } G[g].L.push({ pre: q.pre, q: c.q, era: c.era, es: c.es, rot: c.rot, cl: c.cl }); });
+    orden.forEach(function (g) {
+      var id = G[g].id, L = G[g].L, n0 = F.length, cajas = L.filter(function (c) { return !c.q && /^[pe]$/.test(c.pre); }), caja = cajas[0], quien, hay = {}, sat;
+      if (g.charAt(0) === 'm') {
+        quien = nom(g); L.forEach(function (c) { if (c.q === 'ng') NG.push(quien); else va(quien, c.q === 'num' ? sinNum(c.pre === 'c' ? 'CT CABINET' : quien) : !c.q ? c.pre === 'c' ? 'El medidor: ' + (c.es ? 'ahora' : 'ya no') + ' lleva CT cabinet' : (c.es ? 'Nuevo: ' : 'Ya no está: ') + (c.es || c.era) : c.q === 'nom' ? c.era + ' ahora se llama ' + c.es : c.q === 'est' ? quien + ': ' + oneExDice('m', c.era, c.es) : quien + ': ' + (ONE_QUE.m[c.q] || 'letrero') + ' ' + oneCorto(c.era) + ' → ' + oneCorto(c.es)); }); return;
+      }
+      if (!id) {
+        L = L.filter(function (c) { if (c.q === 'falta') va(c.pre === 'tabla' ? 'la tabla' : 'las notas', c.pre === 'tabla' ? 'Falta la tabla de los feeders: sin ella sus números no dicen nada' : 'Faltan las notas numeradas (RISER NOTES): sin ellas los números no dicen nada'); else if (c.q === 'num') va('el servicio', sinNum('Servicio')); return !/^(falta|num)$/.test(c.q); });
+        sat = L.filter(function (c) { return c.pre === 'util' && !c.q; })[0]; if (sat) { va('el servicio', sat.es ? 'Nuevo: el servicio' : 'Ya no está: el servicio. Ningún panel dice que sale de él'); return; }
+        L.forEach(function (c) { if (c.pre === 'f' && c.q === 're') { sat = c.era.split('|'); c.es.split('|').forEach(function (v, i) { if (v !== sat[i]) va('el servicio', 'Servicio: ' + ONE_RESP[i][v]); }); } });
+        if (L.some(function (c) { return c.pre === 'f'; })) L = L.filter(function (c) { return !(/^(f|caja|gut)$/.test(c.pre) && (c.q === 're' || !c.q)); });      // (la caja de la compañía y el gutter que nacen o se van ya están dichos)
+        L = L.filter(function (c) { if (c.q === 'xf') va('el servicio', 'Servicio: la acometida ' + (c.es ? 'ahora es existente' : 'ya no es existente')); return c.q !== 'xf'; });
+        L.forEach(function (c) { if (c.pre === 'ru') { va('el generador', 'Generador: ' + (c.es ? 'su tubo ahora va por ' + c.es : 'ya no dice por dónde va su tubo')); return; } va('el servicio', c.q === 're' ? c.pre === 'ne' ? 'Servicio: ' + (c.es ? 'las cajas de afuera ahora son NEMA ' + c.es : 'ya no dice de qué NEMA son las cajas de afuera') : c.pre === 'qu' ? 'Servicio: ' + (c.es ? 'ahora se quita ' + c.es : 'ya no dice que se quita ' + c.era) : c.pre === 'casa' ? 'Servicio: ahora sale como ' + (c.es === '1' ? 'casa, no como edificio' : 'edificio, no como casa') : 'Servicio: ' + (c.es ? 'ahora dice que todo el hilo es ' + c.es : 'ya no dice que todo el hilo es ' + c.era) : !c.q && /^t/.test(c.pre) ? 'Ya no está: el tubo de la acometida' : 'Servicio: ' + ((ONE_QUE[c.pre] || {})[c.q || 't'] || 'letreros') + ' ' + oneCorto(c.era) + ' → ' + oneCorto(c.es)); }); return;
+      }
+      quien = nom(id);
+      if (cajas.length > 1) { va(quien, cajas.filter(function (c) { return c.era; }).concat(caja)[0].era + ' ahora es ' + quien); return; }
+      if (caja) { va(quien, (caja.es ? 'Nuevo: ' : 'Ya no está: ') + quien); return; }
+      // lo que queda de uno que él ya había borrado del dibujo (su feeder, o su desconectivo), y que hoy tampoco está en los paneles
+      if (!E.LE['p:' + id] && !E.LE['e:' + id]) { sat = L.filter(function (c) { return c.rot; })[0]; va(quien, 'Ya no está: ' + (sat && /^un (equipo|panel)/.test(quien) ? 'el feeder «' + sat.era + '»' : quien)); return; }
+      sat = L.filter(function (c) { return c.q === 'mud'; })[0]; if (sat) { va(quien, quien + ': ahora sale del ' + sat.es); L = L.filter(function (c) { return c !== sat; }); if (!L.length) return; }
+      L.forEach(function (c) { if (!c.q) hay[c.pre] = c.es ? 'ahora lleva ' : 'ya no lleva '; });
+      // el ATS y el generador que se van (o llegan) son una sola cosa, con su módulo y lo que cambia de letrero el panel; dónde está ahora el desconectivo, sí
+      if (hay.a) L = L.filter(function (c) { return !(/^(a|g|k|tg|tas)$/.test(c.pre) && c.q || c.pre === 'p' && /^(rol|falla|spd|ng)$/.test(c.q)); }); if (/^ya/.test(hay.a)) delete hay.k;
+      // el ATS pasó a ser el desconectivo del servicio (o ya no): una frase, y no las seis letras que cambian con eso. Y si cambió de sitio, lo que hace ya va dicho; con el edificio, su desconectivo
+      sat = L.filter(function (c) { return c.pre === 'a' && c.q === 'rol' && !c.era !== !c.es; })[0];
+      if (sat) { va(quien, quien + ': su ATS ' + (sat.es ? 'ahora es' : 'ya no es') + ' el desconectivo del servicio'); L = L.filter(function (c) { return !(/^[ap]$/.test(c.pre) && /^(rol|falla|spd|ng|disc)$/.test(c.q)); }); }
+      if (L.some(function (c) { return c.pre === 'a' && c.q === 'si'; })) L = L.filter(function (c) { return !(c.pre === 'a' && /^(donde|rol)$/.test(c.q)); });
+      if (L.some(function (c) { return c.pre === 'p' && c.q === 'si' && onePisoDice(c.era).b !== onePisoDice(c.es).b; })) L = L.filter(function (c) { return !(c.pre === 'p' && c.q === 'disc'); });
+      L.forEach(function (c) {
+        var a, b;
+        if (c.q === 'de') va(quien, quien + ': ' + (c.es ? 'ya no se sabe de dónde viene' : 'ya se sabe de dónde viene'));      // (su letrero FED FROM, en un dibujo que no guardó de quién colgaba)
+        else if (c.q === 'num') va(quien, sinNum(quien)); else if (c.q === 'xf') va(quien, quien + ': ' + (c.cl === 'tramo' ? 'el hilo que le llega del medidor' : 'su feeder') + (c.es ? ' ahora es existente' : ' ya no es existente'));
+        else if (c.q === 'padre') va(quien, quien + ': ' + (c.es === '' ? 'ya no se sabe de dónde viene' : 'ahora sale ' + (c.es.charAt(0) === '@' ? 'del servicio, medidor ' + c.es.slice(1) : 'de ' + nom(c.es))));
+        else if (c.q === 'donde') va(quien, quien + ': ' + (c.es ? 'ya no dice dónde va su desconectivo' : 'ahora dice dónde va su desconectivo'));
+        else if (c.q === 'si' && c.pre === 'd') { if (!L.some(function (z) { return z.q === 'donde'; })) va(quien, quien + ': su desconectivo ahora va ' + (onePisoDice(c.es).e === '1' ? 'afuera' : 'adentro')); }
+        else if (c.q === 'si' && c.pre === 'a') { b = onePisoDice(c.es).e; va(quien, quien + ': su ATS ' + (b ? 'ahora va ' + (b === '1' ? 'afuera' : 'adentro') : 'ya no dice dónde va')); }
+        else if (c.q === 'si') { a = onePisoDice(c.era); b = onePisoDice(c.es);
+          if (a.b !== b.b) va(quien, quien + ': ' + (b.b === '@casa' ? 'ahora va en la casa' : !b.b ? a.b === '@casa' ? 'ya no dice que va en la casa' : 'ya no va en un edificio aparte' : b.l ? 'ahora va en un edificio aparte, ' + b.l : 'ahora va en el edificio aparte de ' + nom(b.b)));
+          else if (b.l) { if (a.n !== b.n) va(quien, quien + ': su edificio ahora se llama ' + b.n); if (a.l !== b.l) va(quien, quien + ': su edificio ahora queda ' + b.l); }
+          if (a.p !== b.p && !(b.b && !b.p)) va(quien, quien + ': ' + (b.p ? 'ahora va ' + b.p : 'ya no dice en qué piso va')); if (a.e !== b.e) va(quien, quien + ': ' + (b.e === '1' ? 'ahora va afuera' : 'ya no va afuera')); }
+        else if (c.q === 'nom' && /^[pe]$/.test(c.pre)) va(quien, c.era + ' ahora se llama ' + c.es);
+      });
+      [['d', 'desconectivo aparte'], ['x', 'transformador'], ['a', 'ATS y generador'], ['k', 'módulo de cargas'], ['l', 'desconectivo a la vista']].forEach(function (q) { if (hay[q[0]]) va(quien, quien + ': ' + hay[q[0]] + q[1]); });
+      L.forEach(function (c) {
+        if (c.q === 'ng') { NG.push(quien); return; } var que = (ONE_QUE[c.pre] || {})[c.q], disc = /SERVICE DISC/.test(c.era + c.es); if (!c.q || que === undefined || disc && hay.d || c.q === 'donde' || c.pre === 'd' && c.q === 'nom' || c.pre === 'tf' && c.q === 'bk' && L.some(function (z) { return z.pre === 'd' && z.q === 't'; })) return;      // (sus amperes salen dos veces: en su letrero y en la fila del feeder)
+        va(quien, quien + ': ' + (c.q === 'est' ? oneExDice(c.pre, c.era, c.es) : (disc ? 'desconectivo' : que) + ' ' + oneCorto(c.era) + ' → ' + oneCorto(c.es)));
+      });
+      if (F.length === n0 && !L.every(function (c) { return c.q === 'ng'; })) va(quien, quien + ': cambió ' + listaY(sinRepetir(L.map(function (c) { return (ONE_QUE[c.pre] || {})[c.q] || 'de sitio'; }))));
+    });
+    // dónde se unen el neutro y la tierra sale de todo lo de arriba: al final, y una sola vez
+    NG = sinRepetir(NG); if (NG.length) va(NG[0], 'Neutro y tierra (N-G): su nota cambia en ' + cortaLista(NG)); return F;
+  }
+  // lo que él tocó: qué movió (sin contar lo que se fue solo detrás de un equipo, ni el dibujo entero corrido), qué letreros cambió, qué borró, y qué escribió en algo que hoy ya no va (ida: se
+  // pierde al ponerlo al día, y se le dice antes)
+  function oneSuyo(E) {
+    var q = { mov: 0, esc: 0, bor: 0 }, hay = {}, D = RISER.corrido(E.V);
+    E.V.forEach(function (v) {
+      var k = v.e.one.k, S = RISER.escritas(v); hay[k] = 1; if (/^([tepldxagkmc]:|gut$|caja$|util$|tierra)/.test(k) && !/^t:w:/.test(k) && !E.LE[/^t:/.test(k) ? 't:' + RISER.idTubo(k) : k]) { if (S.length) (q.ida = q.ida || []).push({ k: k, t: S.map(function (c) { return (v.e.le || {})[c]; }).filter(Boolean) }); return; }
+      if (RISER.movida(v, v.c === 'areas' ? v.e.pts : [[v.e.x, v.e.y]], D)) q.mov++; q.esc += S.length;
+    });
+    /* (un equipo borrado es una cosa, con todo lo que se llevó: sus tubos, su número, su desconectivo; y un tubo, otra, con su número) */
+    var K = {}, pa = state.project.one.pa || {}, falta = function (k) { return !hay[k] && E.kk.indexOf(k) >= 0; }, eq = function (id) { return falta('e:' + id) || falta('p:' + id) ? 'eq:' + id : ''; };
+    // (el número de un equipo es de su equipo; el corte y los tubos agrupados se van con lo último que tenían; y un edificio aparte, con su panel)
+    E.kk.forEach(function (k) {
+      if (hay[k] || /^(rnotas|tabla)$/.test(k)) return; k = k.replace(/^n:/, '').replace(/^(ed|piso|tierra):b:/, 'p:').replace(/^h:gec:p:/, 'p:'); if (hay[k]) k = 'x'; var t = /^[tb]:/.test(k), i = (t ? RISER.idTubo(k) : k).replace(/^[^:]*:/, '');
+      K[/^[ep]:/.test(k) ? 'eq:' + i : /^(x$|mufa|tierra|h:|cor:|rk:)/.test(k) ? 'x' : (t || /^[lkdxagc]:/.test(k)) && (eq(i) || pa[i] && eq(pa[i])) || (t ? 't:' + RISER.idTubo(k) : k)] = 1;
+    });
+    if (K.x && Object.keys(K).length > 1) delete K.x; q.bor = Object.keys(K).length; return q;
+  }
+  /* LO QUE ÉL ESCRIBIÓ Y YA NO SALE, porque ese tubo o ese equipo ya no va. I: [{ k, t: [sus letreros] }] · nom: oneNombres · ya: ya pasó. Una frase por cada uno, y no más de tres */
+  var ONE_IDA = { tf: 'el feeder de ', tg: 'el tubo del generador de ', ts: 'el secundario de ', tas: 'la salida del ATS de ', td: 'el tubo del desconectivo de ', tsv: 'la acometida', d: 'el desconectivo de ', x: 'el transformador de ', a: 'el ATS de ', g: 'el generador de ', k: 'el módulo de cargas de ', tierra: 'la tierra', gut: 'el gutter', caja: 'la caja de la compañía', util: 'la compañía' };
+  function oneIdaC(T) { var t = T.join(', '); return '«' + (t.length > 70 ? t.slice(0, 67).trim() + '…' : t) + '»'; }
+  function oneIdaT(I, nom, ya) {
+    var T = I.map(function (d) {
+      var q = oneClave(d.k), n = q.pre === 'm' || q.pre === 'c' ? nom('m:' + q.id) : q.id ? nom(q.id) : '', de = ONE_IDA[q.pre] || '', que = (de + (/^tsv$/.test(q.pre) || !n ? '' : (de && !/ $/.test(de) ? ' de ' : '') + n)).replace(/ de el /, ' del ');
+      return (que || 'Algo') + ' ya no va: ' + (ya ? 'se fue' : 'se va a ir') + ' lo que le escribiste' + (d.t.length ? ', ' + oneIdaC(d.t) : '');
+    }).map(function (t) { return t.charAt(0).toUpperCase() + t.slice(1); });
+    return T.slice(0, 3).concat(T.length > 3 ? 'Y lo de ' + (T.length - 3) + ' cosas más' : []);
+  }
+  // todo: con «Volver a acomodar todo» marcado, lo movido y lo borrado vuelven
+  function oneSuyoT(q, todo) {
+    var m = q.mov && (q.mov === 1 ? 'moviste 1 cosa' : 'moviste ' + q.mov + ' cosas'), e = q.esc && (q.esc === 1 ? 'cambiaste 1 letrero' : 'cambiaste ' + q.esc + ' letreros'), T = listaY([m, e].filter(Boolean)), una = q.mov + q.esc === 1, May = function (t) { return t.charAt(0).toUpperCase() + t.slice(1); };
+    return [!T ? '' : May(T) + (todo && m ? (e ? '. Lo movido vuelve a su sitio; lo escrito se queda' : ': vuelve a su sitio') : una ? ': se queda como l' + (m ? 'a' : 'o') + ' dejaste' : ': se quedan como l' + (m ? 'a' : 'o') + 's dejaste') + '.', !q.bor ? '' : 'Borraste ' + (q.bor === 1 ? '1 cosa' : q.bor + ' cosas') + (todo ? q.bor === 1 ? ': vuelve.' : ': vuelven.' : q.bor === 1 ? ': no vuelve.' : ': no vuelven.')].filter(Boolean).join(' ');
+  }
+  /* EL AVISO: una vez por cada cambio. deHoja: se está abriendo una hoja, y lo que ya haya en el cartel va primero (entonces se queda para la próxima).
+     oneMudo: lo va a decir la ventana, o ya se está poniendo al día */
+  var oneDicho = '', oneMudo = 0;
+  function oneFirma(E) { return E.L.length ? (state.project.id || '') + JSON.stringify(E.L) : ''; }
+  function oneAvisa(deHoja) {
+    var E = null, D, f, s; if (oneMudo) return;
+    try { E = oneEstado(); } catch (e) { }      // (corre al abrir la obra y al cambiar de hoja: por un aviso no se frena nada)
+    if (!E) return;
+    f = oneFirma(E); if (!f || f === oneDicho) { oneDicho = f; return; }
+    if (drawing || deHoja && cartelAviso) return;
+    D = oneDice(E); s = D[0].t + (D.length > 1 ? ', y ' + (D.length - 1) + ' más' : ''); oneDicho = f;
+    setHint('⚠ El one-line quedó viejo · ' + s + '. Ponlo al día en Panel Sch. → One-line'); ponAviso({ cls: 'ojo', largo: 1, t: 'El one-line quedó viejo', s: s, b: ['oneDia', 'Ver qué cambió'], dura: 12000 });
+  }
+  // el renglón de Imprimir y PDF, si la hoja del dibujo es una de las que salen
+  function pintaOneViejo() {
+    var el = $('#salOne'), E = null, Q, ep = $('#salOnePap'), S = null; if (!el) return;
+    if (ep) { try { S = oneSale(); } catch (e) { } ep.hidden = !S; ep.firstChild.textContent = !S ? '' : S.pasa ? '⚠ Lo que escribiste en el riser de ' + notasHojaNom(S.i) + ' no cabe abajo: la letra sale de ' + S.mm.toFixed(1) + ' mm. Ponlo al día en Panel Sch. → One-line y se acomoda. ' : S.sola ? '⚠ El riser de ' + notasHojaNom(S.i) + ' está hecho para ' + PAPELES[S.papel].nom + ': en ' + PAPELES[papelActual()].nom + ' la letra sale de ' + S.mm.toFixed(1) + ' mm. ' : '⚠ En esta hoja la letra del riser sale de ' + S.mm.toFixed(1) + ' mm: con el plano al lado no cabe más grande. En una hoja sola sale bien. ';
+      Q = $('#salOneUsa'); Q.hidden = !S || !S.sola || S.pasa; if (S) { Q.dataset.v = S.papel; Q.textContent = 'Usar ' + PAPELES[S.papel].nom; } }
+    try { E = oneEstado(); } catch (e) { }
+    if (E && (!E.L.length || hojasQueSalen().indexOf(E.i) < 0)) E = null;
+    el.hidden = !E; if (!E) { el.textContent = ''; return; }
+    S = E.L.filter(function (c) { return c.q === 'falta'; }).map(function (c) { return c.k === 'tabla' ? 'la tabla de los feeders' : 'las notas numeradas (RISER NOTES)'; }); E.L = E.L.filter(function (c) { return c.q !== 'falta'; });
+    Q = !E.L.length ? [] : oneDice(E).map(function (d) { return d.de; }).filter(function (t, i, A) { return A.indexOf(t) === i; });
+    el.textContent = '⚠ ' + [S.length && 'Al one-line de ' + notasHojaNom(E.i) + ' le ' + (S.length > 1 || /^las/.test(S[0]) ? 'faltan ' : 'falta ') + listaY(S), Q.length && 'El one-line de ' + notasHojaNom(E.i) + ' es viejo: ' + (Q.length > 1 ? 'cambiaron ' : 'cambió ') + cortaLista(Q)].filter(Boolean).join('. ') + '. Ponlo al día en Panel Sch. → One-line.';
+  }
+  /* PONERLO AL DÍA SIN QUITARLE LO SUYO (RISER.junta). Con el mismo acomodo, congelado en project.one.g: así un nombre que cambia no mueve nada, y un panel nuevo solo corre a sus
+     vecinos. Si con ese acomodo ya no cabe, se busca otro y se dice. todo: «Volver a acomodar todo», con el papel de hoy y cada cosa a su sitio; sus letreros se quedan también ahí.
+     Un solo paso de Ctrl+Z. fin(R): al terminar, o null. solo: es para darle su número a algo que acaba de escribir (oneNumera): va en ese mismo paso, sin cartel y sin soltar lo que tiene escogido */
+  function oneAlDia(todo, fin, solo) {
+    var D = oneDonde(), otra, M, E, F, suyo; fin = fin || function () { }; if (!D) { fin(null); return; }
+    otra = D.i !== state.curSheet; if (otra) { oneMudo++; try { switchSheet(D.i); } finally { oneMudo--; } }
+    M = oneModelo(); E = oneEstado(M); if (!E) { fin(null); return; }
+    if (!E.L.length && !todo && !onePasa(E.V, true)) { setHint('✔ El one-line de ' + notasHojaNom(E.i) + ' ya está al día'); fin(null); return; }
+    F = oneDice(E); suyo = oneSuyo(E); M.suyo = oneLoSuyo(E.V); var n = oneNombres(E), g = ((state.project || {}).one || {}).g, R0 = !todo && g ? RISER.arma(M, g) : null;
+    function pon(R, B) {      // B: solo si se buscó otro acomodo
+      var o = state.project.one, S, t, q, ojo; if (!R || !o || !o.kk) return null;
+      if (!solo) pushUndo(); oneFijaMed();
+      if (E.mud) {      // los que cambiaron de circuito: su clave nueva en sus piezas, y lo contestado con su número nuevo
+        onePiezas(state).forEach(function (v) { Object.assign(v.e, RISER.muda(v.e, E.mud)); });
+        Object.keys(E.mud).forEach(function (k) { var P = psPanel(k.slice(0, k.lastIndexOf('_'))), n9 = +E.mud[k].slice(E.mud[k].lastIndexOf('_') + 1), z = P && oneEqi(P, n9); if (z) onePonEqi(P, n9, 'n', z.n); });
+      }
+      q = RISER.junta(onePiezas(state), R, { b: o.b, esc: o.esc || 1, kk: E.kk, todo: todo, otro: !!B }); oneReparte(q, R);
+      state.project.one = Object.assign({}, state.project.one, { v: 2, b: q.b, g: RISER.congela(R), kk: q.kk, f: q.f, no: oneNoms(R), pa: onePadres(M), si: oneSitios(M), re: oneResp(M) });
+      oneDicho = ''; if (solo) { refresh(); scheduleAutosave(); return R; }
+      sel = null; selGroup = null; refresh(); if (otra || B) zoomFit(); scheduleAutosave();
+      t = 'One-line al día' + (F.length ? ': ' + (F.length === 1 ? '1 cambio' : F.length + ' cambios') : ''); S = oneTapadas(); S = S.length ? ['No se ve entero: en Capas, enciende ' + listaY(S)] : [];
+      ojo = (B ? oneApuros(B, o.esc || 1) : []).concat(oneDudasT(q.dudas, n), q.sueltas.length ? cortaLista(q.sueltas) + (q.sueltas.length > 1 ? ' ya no van. Los habías tocado tú: dejé su dibujo, sin número ni nota. Bórralos si sobran' : ' ya no está en los paneles. Lo habías tocado tú: dejé su dibujo, sin número ni nota. Bórralo si sobra') + q.idas.filter(function (d) { return d.sue; }).slice(0, 2).map(function (d) { return '. Le habías escrito ' + oneIdaC(d.t); }).join('') : [], oneIdaT(q.idas.filter(function (d) { return !d.sue; }), n, true), q.corridos && oneNombraNota(onePiezas(state)) ? ONE_CORRIDOS : [], q.pasa ? 'Lo de abajo se sale del papel: súbelo con el dedo, o marca «Volver a acomodar todo»' : []);
+      S = S.concat(ojo, B && !todo ? 'Lo volví a acomodar: no cabía como estaba' + (q.movidas > q.vueltos ?'. Lo que moviste quedó a la misma distancia de su sitio' : '') + (q.vueltos ? '. ' + (q.vueltos > 1 ? q.vueltos + ' tramos que corriste volvieron a su sitio' : 'Un tramo que corriste volvió a su sitio') : '') : todo ? 'Cada cosa en su sitio' : oneSuyoT(suyo).replace(/\.$/, '') || 'Lo demás no se movió');
+      oneCartel(t, S, ojo.length || S.length > 1 + ojo.length, B || { papel: papelActual() }, o.esc || 1, ojo.length ? 14000 : 9000);
+      return R;
+    }
+    if (R0) fin(pon(R0, null)); else if (solo) fin(null); else oneAcomoda(M, function (B) { return pon(B.R, B); }, fin);
+  }
+  // (N40-C) las letras que cambió él, para que el acomodo les guarde sitio en las notas: { clave: { campo: lo que puso }, mas: [sus notas generales] }
+  function oneLoSuyo(V) {
+    var S = {}; V.forEach(function (v) {
+      var k = v.e.one.k, le = v.e.le || {}; if (v.c === 'texts' || /^([bn]:|(rnotas|tabla|tit)$)/.test(k)) return; if (k === 'notas') { if (le.mas) S.mas = String(le.mas).split('\n').filter(Boolean); return; }
+      RISER.escritas(v).forEach(function (c) { (S[k] = S[k] || {})[c] = String(le[c] || ''); });
+    }); return S;
+  }
+  var ONE_CORRIDOS = 'Los números se corrieron. En una nota tuya nombras otra: revísala';
+  // ¿alguna letra que escribió él nombra una nota por su número («SEE NOTE 5»)?
+  function oneNombraNota(V) { var S = oneLoSuyo(V); return /\bNOTES?\s*\d/i.test(JSON.stringify(S)); }
+  // las piezas, en el orden del dibujo de hoy (los tubos encima del edificio, los números encima de todo), en el sitio de la lista donde estaban: lo que él dibujó sigue debajo o encima
+  function oneReparte(q, R) {
+    var N = {}; R.P.forEach(function (p, i) { N[p.k] = i; });
+    ['symbols', 'areas', 'texts'].forEach(function (c) {
+      var i0 = -1, mias = [], L = [];
+      state[c].forEach(function (e) { if (!onePiezaSana(e.one)) { L.push(e); return; } if (i0 < 0) i0 = L.length; if (q.saca.indexOf(e) < 0) mias.push(e); });
+      q.mete.forEach(function (m) { if (m.c === c) mias.push(Object.assign({ id: uid() }, m.e)); }); mias.sort(function (a, b) { return N[a.one.k] - N[b.one.k]; });
+      state[c] = L.slice(0, i0 < 0 ? L.length : i0).concat(mias, i0 < 0 ? [] : L.slice(i0));
+    });
+  }
+  // un letrero que él cambió, y de lo que ahora la app diría otra cosa: se queda el suyo y se le dice una vez
+  function oneDudasT(D, nom) {
+    var T = D.map(function (d) {
+      var q = oneClave(d.k), quien = q.pre === 'm' ? nom('m:' + q.id) : q.id ? nom(q.id) : ''; if (d.k === 'notas') return 'Las notas las cambiaste tú: se quedan las tuyas';
+      return 'En ' + (/^t/.test(q.pre) ? 'el feeder' + (quien ? ' de ' + quien : ' del servicio') : quien || 'el servicio') + ' escribiste «' + oneCorto(d.suyo) + '» y ' + (q.pre === 'p' ? 'el panel dice' : 'hoy diría') + ' «' + oneCorto(d.dice) + '». Dejé lo tuyo';
+    });
+    return T.slice(0, 2).concat(T.length > 2 ? 'Y ' + (T.length - 2) + ' letreros tuyos más' : []);
+  }
+  /* MOVER: LOS TUBOS SIGUEN A SU EQUIPO (RISER.sigue), con su número y su rótulo. Aquí llega todo lo que se mueve: T = [{ e: la pieza, dx, dy, k: cuánto creció }…], ya movido y
+     dentro del mismo paso de Ctrl+Z. Una pieza suelta (sin `one`) no arrastra nada */
+  function oneMovido(q) {      // de lo que lleva un arrastre
+    var a = q.orig, b = q.e; if (!b) return { e: null }; return b.pts ? { e: b, dx: b.pts[0][0] - a.pts[0][0], dy: b.pts[0][1] - a.pts[0][1] } : b.x == null ? { e: b } : { e: b, dx: b.x - a.x, dy: b.y - a.y };
+  }
+  function oneSigueA(T) {
+    T = T.filter(function (t) { return t.e && t.e.one && (t.dx || t.dy || t.k && t.k !== 1); }); if (!T.length || !riserEntero()) return;
+    if (RISER.sigue(onePiezas(state), T)) { renderAreas(); renderSymbols(); renderAnnot(); renderSel(); }
+  }
+  /* un tubo del dibujo no se arrastra entero: sus puntas son de sus equipos. Se corre el tramo que se toca, de lado, y los vecinos se estiran. i: por el rombo; sin él, el
+     tramo que está debajo. Devuelve el arrastre, o null si no es un tubo del dibujo. La copia suelta de un tubo sí se lleva entera */
+  function oneTramo(e, p, i) {
+    var V, L, b = null, k; if (!e || !e.rd || !e.one || e.rd.t === 'ed' || !riserEntero()) return null;
+    L = RISER.tramos(e); if (i == null) L.forEach(function (t) { var a = e.pts[t.i], c = e.pts[t.i + 1], d = distToSeg(p[0], p[1], a[0], a[1], c[0], c[1]).d; if (!b || d < b.d) b = { t: t, d: d }; });
+    if (b && b.d <= RISER.tocaLinea(e, p) + 0.5 * oneAnchoT(e) + 0.1) i = b.t.i;
+    V = onePiezas(state); k = e.one.k.slice(2); return { mode: 'oneTramo', e: e, i: i == null ? -1 : i, hay: L.length, start: p, snap: snapshot(), moved: false, P: e.pts.map(function (q) { return q.slice(); }), V: V,
+      van: V.filter(function (v) { return v.c !== 'areas' && /^[bn]:/.test(v.e.one.k); }).map(function (v) { return { e: v.e, x: v.e.x, y: v.e.y, rd: v.e.rd, g: v.e.one.g }; }), k: k };
+  }
+  function oneAnchoT(e) { var s = e.rd.s || 1; return ((e.rd.d || 1) * s + (s - 1) * (e.rd.sp || 3)) * (e.rd.k || 1) * 2 / 3; }
+  function oneTramoVa(d, p) {
+    if (d.i < 0) { if (!d.dicho) setHint(d.e.rd.t === 'tubo' ? 'Ese tramo llega a su equipo: mueve el equipo y el tubo va con él' + (d.hay ? '. Los otros tramos se corren por su rombo' : '') : 'Va con su equipo: mueve el equipo y se va con él'); d.dicho = 1; return; }
+    var dx = p[0] - d.start[0], dy = p[1] - d.start[1]; if (!d.moved && Math.hypot(dx, dy) * view.z < 3) return;
+    d.van.forEach(function (v) { v.e.x = v.x; v.e.y = v.y; if (v.rd) v.e.rd = v.rd; v.e.one.g = v.g; }); d.moved = true; d.e.pts = RISER.corre(d.e, d.P, d.i, dx, dy, d.V); RISER.alTubo(d.V, d.e.one.k, d.P, d.e.pts); renderAreas(); renderSymbols(); renderAnnot(); renderSel();
+  }
+  // el plano de la hoja cambió de escala (reencajaAlFondo): el dibujo que está a su lado crece con él, entero y sin dejar de ser de la app
+  function oneReencaja(X, Y, k) {
+    var o = (state.project || {}).one, V = onePiezas(state); if (!V.length) return;
+    V.forEach(function (v) {
+      var e = v.e; e.one.g = e.one.g.map(function (q) { return [X(q[0]), Y(q[1])]; });
+      if (v.c === 'symbols') e.scale = (e.scale || 1) * k; else if (v.c === 'texts') { e.size = (e.size || 9) * k; if (e.one.a.s) e.one.a.s *= k; } else if (e.rd) e.rd = Object.assign({}, e.rd, { k: (e.rd.k || 1) * k });
+    });
+    if (o && o.kk) state.project.one = Object.assign({}, o, { b: [X(o.b[0]), Y(o.b[1])], esc: (o.esc || 1) * k });
+  }
+  // (Propiedades) cómo se llama una línea del dibujo: «Feeder 5 · de MSB a HP-1»
+  function oneLineaT(e) {
+    var V = e.one ? onePiezas(state) : [], de = function (k) { return (V.filter(function (v) { return v.e.one.k === k; })[0] || {}).e; };
+    var nom = function (k) { var s = de(k), q; if (!s) return ''; q = (s.le || {}).nom; if (q) return q; q = k.charAt(0) === 'l' && de('e:' + k.slice(2)); return q && (q.le || {}).nom ? 'el desconectivo de ' + q.le.nom : ((SYMBOLS[s.key] || {}).name || '').toLowerCase(); };
+    var t = e.rd.t, id = e.one ? e.one.k.slice(2) : '', a, b, n; if (t === 'ed') return 'Edificio del riser'; a = nom(e.rd.de); b = nom(e.rd.a); if (t === 'hilo') return 'Hilo a tierra' + (a ? ' · baja de ' + a : ''); if (t === 'caida') return 'Cables de la compañía'; if (t === 'rack') return 'Tubos agrupados' + (a ? ' · salen de ' + a : '');
+    n = ((de('b:' + id) || de('b:' + id.replace(/:\d+$/, '')) || {}).le || {}).n; return (n ? 'Feeder ' + n : 'Tubo') + (a && b ? (' · de ' + a + ' a ' + b).replace(' de el ', ' del ').replace(' a el ', ' al ') : '');
+  }
+  /* (Propiedades) LA TABLA DE FEEDERS Y RISER NOTES, FILA POR FILA: la que se tocó, con sus casillas y dos flechas para pasar a la de al lado. oneRen: cuál, y de qué pieza */
+  var oneRen = { id: '', i: 0 }, ONE_COLS = { no: 'Número', de: 'De', a: 'A', bk: 'Breaker o fusible', ckt: 'Circuito', hilo: 'Conductores', tubo: 'Tubo' };
+  function oneConFilas(e) { return !!e && /^rd_(tabla|rnotas)$/.test(e.key) && !!esRd(SYMBOLS[e.key], e); }
+  function oneTocaFila(e, p) { if (!oneConFilas(e)) return; var k = (e.scale || 1) * 2 / 3; oneRen = { id: e.id, i: RISER.fila(e.key, e.rd, e.le || {}, (p[0] - e.x) / k, (p[1] - e.y) / k) }; }
+  function oneFilaI(e) { var n = (e.rd.f || []).length; return oneRen.id === e.id ? Math.max(0, Math.min(n - 1, oneRen.i)) : 0; }
+  /* DE QUIÉN SON LAS LETRAS de lo que tocó: de un número, de una fila y de cualquier pedazo de un tubo, la pieza que las guarda. → { e, k: su clave, key: sus casillas (RISER.CAMPOS), n: su número }
+     o null: un hilo, el edificio, o un dibujo suelto, que lleva sus letras escritas. El desconectivo a la vista, su tubo y los cortitos del módulo y del CT cabinet no llevan número: lo suyo lo dice
+     la nota de su equipo */
+  function oneDeQuien(e) {
+    var k = e && e.one && e.one.k, V, q, no, w; if (!k || !riserEntero()) return null; V = onePiezas(state);
+    if (oneConFilas(e)) k = String((e.rd.f || [])[oneFilaI(e)] || '').split('|')[0]; else if (/^n:/.test(k)) k = k.slice(2); else if (/^[tb]:/.test(k)) k = 't:' + RISER.idTubo(k);
+    if (/^(l:|t:w:)/.test(k)) { w = k.replace(/^(l|t:w):/, ''); w = ['e:' + w, 'k:' + w.slice(1), 'c:' + w.slice(1)].filter(function (z, i) { return (!i || w.charAt(0) === 'km'.charAt(i - 1)) && V.some(function (v) { return v.e.one.k === z; }); })[0]; if (w) k = w; }
+    q = V.filter(function (v) { return v.e.one.k === k; })[0]; if (!q || q.c === 'texts' || q.c === 'areas' && q.e.rd.t !== 'tubo') return null;
+    no = V.filter(function (v) { return v.e.one.k === (q.c === 'areas' ? 'b:' + k.slice(2) : 'n:' + k); })[0]; return { e: q.e, k: k, key: q.c === 'areas' ? 'tubo' : q.e.key, n: no ? (no.e.le || {}).n : '' };
+  }
+  function oneNumero(e) { return !!e && e.key === 'rd_bur' && !!e.one && /^[bn]:/.test(e.one.k); }
+  // el título de un número en Propiedades: «Número de HOUSE PANEL», o el del feeder que lleva a él
+  function oneNumDe(e) {
+    var d = oneNumero(e) && oneDeQuien(e), va, a; if (!d) return ''; if (d.key !== 'tubo') return 'Número de ' + ((d.e.le || {}).nom || 'la tierra');
+    va = (d.e.rd || {}).va || []; a = onePiezas(state).filter(function (v) { return v.e.one.k === va[1]; })[0]; a = a && (a.e.le || {}).nom; return 'Número del tubo' + (a ? ' que va a ' + a : '');
+  }
+  // (Supr) un número no se borra solo: lleva los datos de su equipo o de su tubo. '' si se puede borrar. E: todo lo que se va con él. Ni una nota ni una fila de la tabla: se iban todas, y los números se
+  // quedaban sin decir nada. RISER NOTES y la tabla solo se van con el dibujo entero
+  function oneNoSeBorra(e, E) {
+    var d; if (oneConFilas(e) && e.one) {
+      if (E && E.length > 1) return E.filter(function (o) { return o && onePiezaSana(o.one); }).length >= onePiezas(state).length ? '' : (e.key === 'rd_tabla' ? 'La tabla se queda: lleva' : 'Las notas se quedan: llevan') + ' los datos de lo que sigue en el dibujo';
+      d = oneDeQuien(e); d = d ? { n: d.key === 'tubo' ? 'ese tubo' : (d.e.le || {}).nom || (d.key === 'rd_tierra' ? 'la tierra' : 'su equipo'), q: { tubo: 'el tubo', rd_panel: 'el panel', rd_tierra: 'la tierra' }[d.key] || 'el equipo' } : { n: 'su equipo', q: 'el equipo' };
+      return (e.key === 'rd_tabla' ? 'Esa fila' : 'Esa nota') + ' lleva los datos de ' + d.n + '. Para quitarla, borra ' + d.q + ' en el dibujo';
+    }
+    d = oneNumero(e) && oneDeQuien(e); if (!d || (E || []).some(function (o) { return o && o.one && (o === d.e || d.key === 'tubo' && /^t:/.test(o.one.k) && RISER.idTubo(o.one.k) === d.k.slice(2)); })) return '';
+    return 'El número lleva los datos de ' + (d.key === 'tubo' ? 'su tubo' : (d.e.le || {}).nom || 'su equipo') + '. Córrelo, o borra ' + (d.key === 'tubo' ? 'el tubo' : 'el equipo');
+  }
+  // y por qué no se borró: abajo y en el cartel (en el iPad de pie la barra lo cortaba a la mitad)
+  function oneNoBorra(t) { var i = t.indexOf('. '); setHint(t); if (!drawing) ponAviso({ cls: 'ojo', largo: 1, t: i < 0 ? t : t.slice(0, i), s: i < 0 ? '' : t.slice(i + 2), dura: 7000 }); }
+  function oneCasilla(k, t, v, n) { return '<div class="row"><label>' + esc(t) + '</label><input class="prLe" data-k="' + esc(k) + '" maxlength="' + n + '" value="' + esc(v || '') + '"></div>'; }
+  function oneFilaHtml(e) {
+    var F = (e.rd || {}).f || [], i = oneFilaI(e), k = String(F[i] || '').split('|')[0], tb = e.key === 'rd_tabla', le = e.le || {}, d = oneDeQuien(e), q, p, P, t = '', n, J = d && !tb ? oneJuntos(F[i]) : []; if (!k) return '';
+    q = oneClave(k); if (d && q.pre === 'tf') { n = q.id.lastIndexOf('_'); p = psPanel(q.id); P = p ? psPadre(p) : n > 0 && psPanel(q.id.slice(0, n)); t = 'El breaker y el circuito salen del panel '; } else if (d && q.pre === 'p' && !J.length) { P = psPanel(q.id); t = 'Sale del panel '; }
+    return '<div class="row"><button type="button" class="prFila" data-i="' + (i - 1) + '"' + (i ? '' : ' disabled') + ' aria-label="La de arriba">‹</button><b style="flex:1;text-align:center">' + (tb ? 'Fila ' : 'Nota ') + (tb ? i + 1 + ' de ' + F.length : d ? (d.n || '') + (J.length ? ' · ' + J.length + ' paneles iguales' : d.key !== 'tubo' && (d.e.le || {}).nom ? ' · ' + esc(d.e.le.nom) : '') : i + (e.rd.n || 1)) + '</b><button type="button" class="prFila" data-i="' + (i + 1) + '"' + (i < F.length - 1 ? '' : ' disabled') + ' aria-label="La de abajo">›</button></div>' +
+      (P ? '<div class="muted small">' + esc(t + psNombre(P)) + '.</div><button type="button" id="prFilaVa" data-id="' + esc(P.id) + '" style="width:100%;margin:4px 0 6px">Abrir ' + esc(psNombre(P)) + '</button>' : '') +
+      (J.length ? '<div class="muted small">Dicen lo mismo y comparten número. Toca uno para ver lo suyo:</div><div class="prJuntos">' + J.map(function (v) { return '<button type="button" class="prUno" data-id="' + esc(v.id) + '">' + esc((v.le || {}).nom || 'PANEL') + '</button>'; }).join('') + '</div>'
+        : d && !tb ? oneCasillas(d, d.k + '.') : tb ? RISER.COLS.filter(function (c) { return !d || c[0] !== 'no'; }).map(function (c) { return oneCasilla(k + '.' + c[0], ONE_COLS[c[0]], le[k + '.' + c[0]], 120); }).join('')
+        : '<textarea class="prLe" data-k="' + esc(k) + '" rows="4" maxlength="2400" style="width:100%;box-sizing:border-box;font:inherit;font-size:12px">' + esc(le[k] || '') + '</textarea>');
+  }
+  // los paneles que comparten la nota `f` («p:a|p:b|p:c»), si son varios
+  function oneJuntos(f) { var K = String(f || '').split('|'); return K.length < 2 ? [] : onePiezas(state).filter(function (v) { return v.c === 'symbols' && K.indexOf(v.e.one.k) >= 0; }).map(function (v) { return v.e; }); }
+  // las casillas de la pieza que guarda las letras. pre: su clave y un punto, si lo que se tocó es otra
+  function oneCasillas(d, pre) { return RISER.CAMPOS[d.key].filter(function (c) { return d.key !== 'tubo' || !/^(de|a)$/.test(c[0]); }).map(function (c) { return oneCasilla((pre || '') + c[0], c[1], (d.e.le || {})[c[0]], RISER.largo(d.key, c[0])); }).join(''); }
+  function oneEnganchaTabla() {
+    $$('#propsBody .prFila').forEach(function (b) { b.addEventListener('click', function () { var e = findSel(); if (!e) return; oneRen = { id: e.id, i: +b.dataset.i }; renderSel(); showProps(); }); });
+    $$('#propsBody .prUno').forEach(function (b) { b.addEventListener('click', function () { sel = { kind: 'symbol', id: b.dataset.id }; selGroup = null; renderSel(); showProps(); }); });
+    var v = $('#prFilaVa'); if (v) v.addEventListener('click', function () { psId = v.dataset.id; $('#btnPanel').click(); });
+  }
+  // (Propiedades) de dónde sale lo escrito en una pieza del dibujo, y a dónde se va a cambiarlo de verdad
+  function onePropsHtml(e) {
+    var d = oneNumero(e) || e.pts ? oneDeQuien(e) : null, q = oneClave(d ? d.k : e.one ? e.one.k : ''), p = null, n, t, i, b;
+    if (!e.one) return '<div class="muted small">Es un dibujo suelto: no cambia con los paneles.</div>';
+    if (/^[el]$/.test(q.pre)) { i = q.id.lastIndexOf('_'); n = +q.id.slice(i + 1); p = psPanel(q.id.slice(0, i)); t = p && 'Sale del circuito #' + n + ' del panel ' + psNombre(p); }
+    else if (q.pre === 'p') { p = psPanel(q.id); t = p && 'Sale del panel ' + psNombre(p); }
+    else if (q.pre === 'tf' && (i = psPanel(q.id) ? psPadre(psPanel(q.id)) : q.id.lastIndexOf('_') > 0 && psPanel(q.id.slice(0, q.id.lastIndexOf('_'))))) { p = i; t = 'El breaker y el circuito salen del panel ' + psNombre(p); }
+    else t = q.pre === 'tit' || q.pre === 'notas' ? 'Lo escribe la app' : /^(tabla|rnotas)$/.test(q.pre) ? 'Sale de los paneles y de la ventana del one-line' : 'Sale de lo que contestaste en la ventana del one-line';
+    b = !t ? '' : '<button type="button" id="prOneVa" data-a="' + (p ? 'panel' : 'one') + '" data-id="' + esc(p ? p.id : '') + '" style="width:100%;margin:4px 0 6px">' + (p ? 'Abrir el panel' : 'Abrir One-line…') + '</button>';
+    return '<div class="muted small">' + esc(t || 'Su panel ya no está en la lista') + '. Lo que escribas aquí se queda aquí.</div>' + b;
+  }
+  // (Propiedades) las letras de una pieza, con el nombre de cada una (RISER.CAMPOS). También las vacías: ahí se escribe lo que falte
+  function oneLetrasHtml(e) {
+    var C, d, le = e.le || {}, caja = function (k, v, n) { return '<textarea class="prLe" data-k="' + k + '" rows="5" maxlength="' + n + '" style="width:100%;box-sizing:border-box;font:inherit;font-size:12px">' + esc(v || '') + '</textarea>'; }, t = function (s) { return '<div class="muted small" style="margin-top:6px"><b>' + esc(s) + '</b></div>'; };
+    if (!riserEntero()) return '';
+    // un número, un equipo y un tubo abren lo mismo: «Nota 6 · HOUSE PANEL»
+    if (!oneConFilas(e) && e.key !== 'rd_notas' && (d = oneDeQuien(e))) return !(C = oneCasillas(d, d.e === e ? '' : d.k + '.')) ? '' : t((d.n ? 'Nota ' + d.n + (d.key !== 'tubo' && (d.e.le || {}).nom ? ' · ' + d.e.le.nom : '') + ' · ' : '') + 'Lo que dice en el papel') + C;
+    C = !e.pts && RISER.CAMPOS[e.key] || []; if (!C.length) return '';
+    if (e.key === 'rd_notas') return t('Notas tuyas, una por renglón') + caja('mas', le.mas, 2000) + t('Las que escribe la app') + (e.one ? '<div class="muted small" style="white-space:pre-line">' + esc(le.t || '') + '</div>' : caja('t', le.t, 2000));
+    return t('Lo que dice en el papel') + C.map(function (c) { return oneCasilla(c[0], c[1], le[c[0]], RISER.largo(e.key, c[0])); }).join('') + (oneConFilas(e) ? oneFilaHtml(e) : '');
+  }
+  // k: una casilla de la pieza escogida ('main') o, si lo que tocó es un número, una fila o una nota, la de quien guarda las letras ('p:ab.main'). De ahí salen las vistas, en el mismo paso de Ctrl+Z
+  function oneEscribeLe(k, v) {
+    var e = findSel(), m = e && e.one && /^(.+)\.(\w+)$/.exec(k), d = m ? (onePiezas(state).filter(function (q) { return q.e.one.k === m[1]; })[0] || {}).e : e, c = m ? m[2] : k, key, r; if (!d || !d.rd || !riserEntero()) return; key = d.pts ? 'tubo' : d.key;
+    v = key === 'rd_notas' ? String(v).slice(0, 2000) : key === 'rd_rnotas' && c !== 'tit' ? String(v).trim().toUpperCase().slice(0, 2400) : oneKa(String(v).trim().toUpperCase()).slice(0, RISER.largo(key, c));
+    v = oneConNombre(key, c, v, ((d.one || {}).a || {})[c] || (d.le || {})[c]).slice(0, RISER.largo(key, c));
+    pushUndo(); d.le = Object.assign({}, d.le); if (v) d.le[c] = v; else delete d.le[c]; if (!Object.keys(d.le).length && d.pts) delete d.le; r = e.one ? oneVistas() : null;
+    if (!e.one && c === 'est') RISER.rayas([{ c: 'symbols', e: d }]);      // (vaciar «Existente» quita también las rayas. Las de una pieza del dibujo, en las vistas)
+    renderSymbols(); renderAnnot(); renderSel(); scheduleAutosave();
+    if (r && r.pasa && onePasa(onePiezas(state), true)) { setHint('⚠ Lo que escribiste no cabe abajo. Ponlo al día y se acomoda'); if (!drawing) ponAviso({ cls: 'ojo', largo: 1, t: 'Lo que escribiste no cabe abajo', s: 'Ponlo al día y se acomoda', b: ['oneCabe', 'Ponerlo al día'], dura: 14000 }); }
+    else if (e.one) oneNumera();
+  }
+  /* LE ESCRIBIÓ A ALGO QUE NO LLEVABA NÚMERO (el medidor, si solo decía su nombre; el CT cabinet): sin número no sale en las notas. Se le pone ahí mismo, en el mismo paso de Ctrl+Z, si es lo único que
+     falta y cabe; si no, se le dice, con el botón */
+  function oneNumera() {
+    var E = oneEstado(), L = E ? E.L.filter(function (c) { return c.q === 'num'; }) : [], R = null, no; if (!L.length) return;
+    if (L.length === E.L.length) oneAlDia(false, function (r) { R = r; }, 1);
+    if (R) { no = (onePiezas(state).filter(function (v) { return v.e.one.k === 'n:' + L[0].k; })[0] || {}).e; setHint('✔ Sale en RISER NOTES' + (no ? ' con el número ' + no.le.n : '') + (oneNombraNota(onePiezas(state)) ? '. ' + ONE_CORRIDOS : '')); return; }
+    setHint('⚠ Lo que escribiste todavía no sale en el papel. Ponlo al día y sale en las notas'); if (!drawing) ponAviso({ cls: 'ojo', largo: 1, t: 'Lo que escribiste todavía no sale en el papel', s: 'Ponlo al día y sale en las notas', b: ['oneCabe', 'Ponerlo al día'], dura: 14000 });
+  }
+
+  /* ---- la ventana ---- */
+  /* oneVe, lo que no se guarda: { fdr: { id: su corrida, vuelta casilla }, gen: «Con ATS» sin panel todavía, gen0 y se0: lo contestado del generador antes de quitarlo o de cambiarlo de panel, donde, no, todo: volver a acomodarlo todo, D: el dibujo
+     que hay, ab: { grupo: abierto }, sel: { id: tocado para ponerle el piso } } */
+  var oneSnap0 = null, oneVe = {};
+  function oneAbierta() { return !!oneSnap0 && !$('#oneModal').hidden; }
+  function ventanaPaneles() { return psAbierta() || oneAbierta(); }      // con una de las dos abierta no se trae la versión de la nube: se llevaría lo escrito
+  function abreOne() {
+    if (!riserEntero()) { uiAlert('Falta parte de la app (el riser no cargó entero).\nRecarga la página con internet.'); return; }
+    if (psAbierta()) { oneMudo++; try { psCerrar(); } finally { oneMudo--; } }      // (lo que quedó viejo lo dice esta ventana)
+    if (cartelAviso && cartelAviso.b && cartelAviso.b[0] === 'oneDia') quitaAviso();
+    saneaPaneles(); oneVe = { fdr: {}, sel: {}, donde: oneHojaVacia() ? 'aqui' : 'nueva', no: oneNoNuevo() };
+    pintaOne(); oneSnap0 = snapshot(); $('#oneModal').hidden = false; $('#oneModal .modalBox').scrollTop = 0;
+  }
+  // cerrar guarda, con un solo paso de Ctrl+Z si algo cambió (como psCerrar)
+  function cierraOne() {
+    onePara(); onePapPara();
+    if (oneSnap0 && snapshot() !== oneSnap0) { pushUndo(oneSnap0); scheduleAutosave(); }
+    oneSnap0 = null; $('#oneModal').hidden = true;
+    if (nubePanel) { nubePanel = false; setTimeout(function () { revisaNube('panel'); }, 300); }
+  }
+  function onePon(p, k, v) { var o = Object.assign({}, p.one); if (v === '' || v == null) delete o[k]; else o[k] = v; if (Object.keys(o).length) p.one = o; else delete p.one; }
+  function onePonServ(k, v) {
+    var P = state.project, o = Object.assign({ v: 1 }, P.one), s = Object.assign({}, o.serv); if (v) s[k] = v; else delete s[k];
+    if (Object.keys(s).length) o.serv = s; else delete o.serv;
+    if (o.serv || o.kk || o.aire) P.one = o; else delete P.one;
+  }
+  // cada casilla dice qué es en data-k: «med|id del panel», «s.cond»…
+  function oneSel(k, L, v, tip) { return '<select data-k="' + esc(k) + '"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + psOpciones(L, String(v == null ? '' : v)) + '</select>'; }
+  function oneCas(k, v, ph, mas) { return '<input type="text" data-k="' + esc(k) + '" value="' + esc(v || '') + '" placeholder="' + esc(ph || '') + '" maxlength="' + (/^edi\.n/.test(k) ? 40 : 120) + '" autocomplete="off" autocorrect="off" spellcheck="false"' + (mas || '') + '>'; }
+  var ONE_DISC_T = [['', 'No lo sé'], ['main', 'Es su main'], ['aparte', 'Aparte'], ['combo', 'Meter-main combo']];
+  // con el main en el banco no se pregunta por el servicio (es ese main): solo dónde protege a la unidad
+  var ONE_DISC_B = [['', 'No lo sé'], ['combo', 'Su breaker en el banco'], ['main', 'Es su main'], ['aparte', 'Aparte']];
+  function oneFila(p, M, hayMed) {
+    var x = p.one || {}, P = psPadre(p), med = oneMed(p), cm = !P && med && oneConMain(), d = !P && med ? oneDisc(p) : '', solo = oneMMSolo(p), T9 = cm ? ONE_DISC_B : ONE_DISC_T, n = P ? parseInt(p.viene.num, 10) : 0, r = M.fdr[p.id], X = P && psTrafo(p, P), L = [['0', 'No lo sé']], i, f = '—', de, dc = '—';
+    for (i = 1; i <= Math.min(99, hayMed + 1); i++) L.push([String(i), 'Del servicio, medidor ' + i]);
+    de = P ? '<span title="Se cambia en la ventana del panel: tócale el nombre">' + esc(psNombre(P)) + ', ' + (n > 0 ? 'ckt ' + numsDeBreaker({ poles: psPolosDe(P.circuits, n) || 1 }, n).join('-') : 'sin circuito') + '</span>' : oneSel('med|' + p.id, L, med, 'Si sale de otro panel, tócale el nombre y escógelo en «Viene de»');
+    // (N40-C) el meter-main que es un panel: con un solo medidor, o si ya lo había dicho. Por su nombre sale escogido solo
+    if (solo) T9 = [['', 'Es el meter-main (auto)']].concat(T9.slice(1)); if (M.medidores === 1 || x.disc === 'mm') T9 = T9.concat([['mm', 'Este panel es el meter-main']]);
+    if (d === 'se') dc = '<span class="oneEsATS" title="Se cambia abajo, en GENERADOR">Es el ATS</span>'; else if (!P && med) dc = oneSel('disc|' + p.id, T9, x.disc, cm ? 'El desconectivo del servicio es el main del banco. Aquí, qué protege el feeder de esta unidad' : 'Dónde está el desconectivo del servicio') + (d === 'aparte' || d === 'combo' ? oneCas('discT|' + p.id, x.discT, 'ej: 200A/2P', ' class="corta" aria-label="Amperes del desconectivo"') : '');
+    if (P || d === 'aparte' || d === 'combo' || cm && !d) {
+      if (r && !x.fdr && !oneVe.fdr[p.id]) f = '<button type="button" class="oneCorr" data-a="fdr" data-id="' + esc(p.id) + '" title="Sale de la corrida dibujada en ' + esc(listaY(r.hojas.map(notasHojaNom))) + '. Tócalo para escribir otra cosa">' + esc(r.r.L.join(', ')) + ' <i>· ' + esc(listaY(r.hojas.map(notasHojaNom))) + '</i></button>';
+      else f = oneCas('fdr|' + p.id, x.fdr || (r ? r.r.L.join(', ') : ''), 'ej: 4#1 + #6 G, 1-1/2" EMT', ' aria-label="Feeder de ' + esc(psNombre(p)) + '"') + (x.fdr || r ? '<button type="button" class="oneX" data-a="fdrQuita" data-id="' + esc(p.id) + '" title="Quitar lo escrito. Si hay corrida dibujada, vuelve la suya" aria-label="Quitar lo escrito">×</button>' : '');
+    }
+    var cel = function (t, h, c) { return '<div class="oneC ' + c + (h === '—' ? ' nada' : '') + '"><span class="oneL">' + t + '</span>' + h + '</div>'; };
+    // lo del desconectivo del servicio: con qué protege, dónde está, y el hilo que le llega del medidor
+    var ds = !d || d === 'mm' || cm && d === 'combo' ? '' : '<div class="oneDcl"><span>└ ' + (d === 'se' ? 'del medidor al ATS:' : d === 'main' ? (cm ? 'del banco' : 'del medidor') + ' a su main:' : 'desconectivo:') + '</span>' + (d === 'main' || d === 'se' ? '' : oneSel('discC|' + p.id, [['', '¿Fusibles o breaker?'], ['fus', 'Con fusibles'], ['brk', 'Con breaker']], oneDiscC(x))) +
+      (d === 'aparte' ? oneSel('discE|' + p.id, [['', '¿Afuera o adentro?'], ['fuera', 'Afuera'], ['dentro', 'Adentro']], x.discE) : '') +
+      (d === 'combo' ? '' : '<span class="oneSec">' + (d === 'main' || d === 'se' ? '' : cm ? 'del banco a él ' : 'del medidor a él ') + oneCas('scond|' + p.id, x.scond, 'ej: 3#4/0 AL, 2" RMC', ' aria-label="Hilo y tubo del medidor al desconectivo"') + '</span>') + (cm ? '<span>su breaker en el banco</span>' + oneCas('bkb|' + p.id, x.bkb, '100A/2P', ' class="corta" aria-label="Breaker de ' + esc(psNombre(p)) + ' en el banco"') : '') + '</div>';
+    /* lo existente se dice pieza por pieza, y ninguna depende de otra: en un cambio de servicio el panel está y el desconectivo es nuevo; al cambiar solo el panel, al revés (28/12/2026: sin marcar el panel no salían
+       estas casillas, y el papel daba por nuevo lo que se quedaba) */
+    var ya = function (k, t) { return '<label class="oneOp"><input type="checkbox" data-k="' + k + '|' + esc(p.id) + '"' + (x[k] ? ' checked' : '') + '> ' + t + '</label>'; };
+    var yaT = (d === 'aparte' ? ya('discEx', 'su desconectivo') : '') + (oneConFeeder(p, d) ? ya('fdrEx', 'su feeder') : '') + (oneConTramo(p, d) ? ya('scondEx', cm ? 'el hilo que le llega del banco' : 'el hilo que le llega del medidor') : '');
+    if (yaT) ds += '<div class="oneDcl oneYaEx" title="Lo que marques sale como existente. Lo demás, nuevo"><span>└ ya está y se queda:</span>' + yaT + '</div>';
+    return '<div class="oneFila' + (P ? ' hija' : '') + '">' + cel('Panel', '<button type="button" class="oneNom" data-a="panel" data-id="' + esc(p.id) + '" title="Abrir este panel en el Panel Schedule">' + esc(psNombre(p)) + '</button>', 'nom') +
+      cel('Viene de', de, 'de') + cel('Desconectivo', dc, 'dc') + cel('Feeder', f, 'fd') +
+      cel('Existente', '<input type="checkbox" data-k="ex|' + esc(p.id) + '"' + (x.ex ? ' checked' : '') + ' aria-label="' + esc(psNombre(p)) + ' es existente" title="El panel ya está y se queda. Su desconectivo y su feeder se marcan debajo, cada uno aparte' + (X ? '. Su transformador sale sin marcar' : '') + '">', 'ex') +
+      cel('Iguales', '<input type="text" inputmode="numeric" data-k="tip|' + esc(p.id) + '" value="' + (x.tip || 1) + '" maxlength="3" aria-label="Cuántos iguales a ' + esc(psNombre(p)) + '" title="Un panel por tipo: 16 sale como TYPICAL OF 16">', 'tp') + ds +
+      (X ? '<div class="oneXf"><span>└ transformador' + (X.duda ? ', si lleva' : '') + ':</span>' + oneCas('kva|' + p.id, x.kva, '45', ' class="corta" aria-label="KVA del transformador"') + '<span>KVA</span><span class="oneSec">secundario ' + oneCas('sec|' + p.id, x.sec, 'ej: 4#1/0 + #6 G, 2" EMT', ' aria-label="Conductores del secundario"') + '</span><span>su tierra</span>' + oneCas('xg|' + p.id, x.xg, '#4 CU', ' class="corta" aria-label="Hilo a tierra del transformador"') + '</div>' : '') + '</div>';
+  }
+  function oneDondeHtml() {
+    var vacia = oneHojaVacia(), cabe = oneCabeAqui(), aqui = vacia ? 'En esta hoja (' + esc(notasHojaNom(state.curSheet)) + '), que está vacía' : cabe ? 'En esta hoja (' + esc(notasHojaNom(state.curSheet)) + '), al lado de lo dibujado' : 'En esta hoja no: su plano no tiene escala';
+    if (!cabe) oneVe.donde = 'nueva';
+    var op = function (v, h, off) { return '<label class="oneOp' + (off ? ' apagada' : '') + '"><input type="radio" name="oneDonde" data-k="donde" value="' + v + '"' + (oneVe.donde === v ? ' checked' : '') + (off ? ' disabled' : '') + '> ' + h + '</label>'; };
+    var N = '<span class="oneNueva">' + op('nueva', 'Hoja nueva') + oneCas('no', oneVe.no, 'E-5', ' class="corta" aria-label="Número de la hoja nueva"') + '</span>', A = op('aqui', aqui, !cabe);
+    return '<h4>DÓNDE</h4><div class="oneDonde">' + (vacia ? A + N : N + A) + '</div>';
+  }
+  /* LOS GRUPOS: cada uno con su nombre, lo ya contestado en una línea, y cuántas cosas siguen sin contestar. Al abrir la ventana sale abierto el primero que tenga
+     algo pendiente (con el dibujo ya hecho, ninguno); los demás, con un toque */
+  var ONE_GRUPOS = [['serv', 'SERVICIO'], ['tierra', 'TIERRA'], ['pan', 'PANELES'], ['eq', 'EQUIPOS'], ['gen', 'GENERADOR']];
+  function onePisoT(q) { return q.edi ? 'en ' + q.edi + (q.ext ? ', afuera' : '') : (q.casa && !q.piso ? 'en la casa' + (q.ext != null ? ', ' : '') : '') + (q.piso === 'ROOF' ? 'Techo' : q.piso ? 'Piso ' + q.piso : '') + (q.ext ? (q.piso ? ', ' : '') + 'afuera' : q.ext === 0 ? (q.piso ? ', ' : '') + 'adentro' : ''); }
+  function oneGenDe() { return state.panels.filter(function (p) { return p.one && p.one.ats; })[0]; }
+  // los que llevan piso: { pan: los paneles, eq: los equipos marcados }, cada uno { id, nom, piso, ext, edi: el edificio aparte donde va } · lib: los SPARE marcados, que no llevan ni piso ni
+  // desconectivo. casa: si se dibuja como casa (en un edificio, lo del aparte se guarda y no sale)
+  function oneConPiso(casa) {
+    var R = { pan: [], eq: [], lib: [] };
+    state.panels.forEach(function (p) {
+      var x = p.one || {}, b = casa ? oneEdiDe(p) : null; R.pan.push({ id: p.id, p: p, nom: psNombre(p), piso: x.piso, ext: x.ext, edi: b ? b.n : '', casa: casa && !b && x.casa ? 1 : 0 });
+      oneEquipos(p).forEach(function (e) { var q = oneEqi(p, e.n) || {}; if (e.on && e.lib) R.lib.push(e.desc); else if (e.on) R.eq.push({ id: p.id + '_' + e.n, p: p, n: e.n, nom: e.desc || '#' + e.n + ' de ' + psNombre(p), piso: q.piso, ext: q.ext, d: q.d, a: q.a, h: q.h, ex: q.ex, exd: q.exd, tr: e.tr, po: e.po }); });
+    });
+    return R;
+  }
+  // de cada grupo, { r: lo contestado, f: cuántas cosas faltan }
+  function oneCabezas(M) {
+    var s = (state.project.one || {}).serv || {}, T = state.panels, Q = oneConPiso(), G = {}, A = oneGenDe(), f, casa = RISER.casa(M), pisos = [], cm = oneConMain(), junta = function (L) { return L.filter(Boolean).join(' · '); }, cuenta = function (L) { return L.filter(Boolean).length; };
+    G.serv = { r: junta([{ casa: 'Casa', com: 'Edificio' }[M.edificio], { aereo: 'Aéreo', sub: 'Subterráneo' }[s.acom], casa && s.lado === 'der' && 'por la derecha', /VERIFY/.test(M.serv.volts) ? '' : M.serv.volts, s.cond, s.ct === 'si' && 'con CT cabinet', M.serv.falla && 'falla ' + M.serv.falla, { 1: 'SPD tipo 1', 2: 'SPD tipo 2', s: 'con SPD', no: 'sin SPD' }[s.spd],
+      M.medidores > 1 && s.bco && 'banco ' + (s.bco === 'sin' ? 'sin main' : 'con main' + (s.bcoA ? ' de ' + oneConUnidad(s.bcoA, 'A') : '')), s.cu === 'si' && 'CU THWN-2', s.nema && 'afuera NEMA ' + s.nema, s.medEx && 'medidor existente', s.condEx && 'acometida existente', s.quita && 'se quita ' + s.quita]),
+      f: cuenta([!M.edificio, !s.acom, /VERIFY/.test(M.serv.volts), !s.cond, !s.falla, !s.spd, !s.cu, RISER.afuera(M) && !s.nema, M.serv.ctPide && !s.ct, M.medidores > 1 && (!s.bco || s.bco === 'main' && !s.bcoA)]) };
+    G.tierra = { r: junta([s.gec && 'GEC ' + M.serv.gec, { 0: 'sin varillas', 1: '1 varilla', 2: '2 varillas' }[s['var']], s.agua && 'tubería de agua', s.acero && 'acero', s.zap && 'zapata']), f: cuenta([!s.gec, s['var'] === undefined && !s.agua && !s.acero && !s.zap, +s['var'] > 0 && !s.varT]) };
+    f = 0; T.forEach(function (p) {
+      var x = p.one || {}, P = psPadre(p), med = oneMed(p), d = !P && med ? oneDisc(p) : '', X = P && psTrafo(p, P), sep = d === 'aparte' || d === 'combo';
+      f += cuenta([!P && !med, !P && med && !d, sep && !x.discT, sep && !(cm && d === 'combo') && !oneDiscC(x), d === 'aparte' && !x.discE, d && !/^(combo|mm)$/.test(d) && !x.scond, cm && d && d !== 'combo' && !x.bkb, (P || sep) && !x.fdr && !M.fdr[p.id], X && !x.kva, X && (!X.duda || x.kva) && !x.sec, X && (!X.duda || x.kva) && !x.xg]);
+    });
+    Q.pan.concat(Q.eq).forEach(function (q) { var t = q.piso === 'ROOF' ? 'techo' : q.piso && String(q.piso); if (t && pisos.indexOf(t) < 0) pisos.push(t); }); pisos.sort(function (a, b) { return (+a || 999) - (+b || 999); });
+    if (!pisos.length && M.edificio !== 'casa' && Q.pan.length + Q.eq.length > 1) f++;      // (en una casa el piso casi nunca hace falta)
+    var ED = casa ? oneEdis() : []; ED.forEach(function (b) { f += cuenta([!b.g, !b.gt, oneEdiMLO(b.b) && !b.d]); });
+    G.pan = { r: junta([T.length === 1 ? psNombre(T[0]) : T.length + ' paneles', pisos.length && (pisos.length > 1 ? 'pisos ' : 'piso ') + listaY(pisos), ED.length && 'aparte: ' + listaY(ED.map(function (b) { return b.n; })), A && oneSE(A) && 'el desconectivo es el ATS', M.metros.length === 1 && M.metros[0].hijos.length === 1 && M.metros[0].hijos[0].disc && ({ main: 'el desconectivo es su main', combo: 'meter-main', mm: 'meter-main', aparte: 'desconectivo aparte' }[M.metros[0].hijos[0].disc.modo])]), f: f };
+    var PM = [].concat.apply([], T.map(oneEquipos)).filter(function (q) { return !q.on && !q.lib; }).map(function (q) { return q.desc || '#' + q.n; });      // (los que no salen solos: un A/C de 40 A no se veía que se podía marcar)
+    G.eq = { r: cortaLista(Q.eq.map(function (q) { return q.nom; }).concat(Q.lib)) || 'Ninguno' + (PM.length ? ' · puedes marcar ' + cortaLista(PM) : ''), f: cuenta(Q.eq.map(function (q) { return !q.d || /^(fus|nf)$/.test(q.d) && !q.a; }).concat(Q.eq.map(function (q) { return !q.h && !M.fdr[q.id]; }))) };
+    var g9 = A ? A.one.ats : {}; G.gen = { r: A ? junta(['ATS antes de ' + psNombre(A), g9.t, { 1: 'afuera', 0: 'adentro' }[g9.ext], g9.gen, M.serv.gut && 'con gutter', casa && g9.lm && 'con módulo de cargas']) : oneVe.gen ? 'Con ATS' : 'No hay',
+      f: A ? cuenta([!g9.t, !g9.gen, !g9.gb, !g9.gf, !g9.sf, !g9.ctl, !g9.ruta, g9.ext == null, oneATSServ(A) && g9.se == null, M.serv.gut && !s.gutT]) : oneVe.gen ? 1 : 0 };
+    return G;
+  }
+  function onePintaCab(G) {      // con cada tecla: el resumen y lo que falta, sin tocar las casillas
+    ONE_GRUPOS.forEach(function (g) {
+      var c = $('#oneG_' + g[0]), q = G[g[0]]; if (!c) return; c.querySelector('.oneGR').textContent = q.r; c.querySelector('.oneGF').textContent = q.f ? q.f + ' sin contestar' : '';
+    });
+  }
+  function oneAbreGrupo(k, si) {
+    var c = $('#oneG_' + k); if (!c) return; oneVe.ab[k] = si; c.classList.toggle('abierto', si); c.querySelector('.oneGC').hidden = !si; c.querySelector('.oneGT').setAttribute('aria-expanded', si ? 'true' : 'false');
+  }
+  /* LOS PISOS, a varios de una vez: se tocan los que van juntos y sale dónde ponerlos. Al ponerlos se sueltan, para seguir con los del otro piso */
+  function onePisosHtml(L, g, casa) {      // casa: con «Edificio aparte» y los que ya hay. Solo en los paneles: un equipo va con el suyo
+    var hay = L.some(function (q) { return oneVe.sel[q.id]; }), mx = 2, i, B = [], bot = function (v, t) { return '<button type="button" data-a="piso" data-g="' + g + '" data-v="' + v + '">' + t + '</button>'; };
+    state.panels.forEach(function (p) { var x = p.one || {}, e = x.eqi || {}; mx = Math.max.apply(null, [mx, +x.piso || 0].concat(Object.keys(e).map(function (k) { return +e[k].piso || 0; }))); });
+    for (i = 1; i <= Math.min(99, mx + 1); i++) B.push(bot(i, 'Piso ' + i));
+    // (en una casa se dice todo lo que se puede escoger: si no, nadie adivina que el garaje aparte se pone tocando su panel)
+    var donde = casa ? ': en qué piso, afuera o en un edificio aparte?' : '', no = casa ? L.filter(oneAparteDuda) : [], vuelve = casa && L.some(function (q) { return oneVe.sel[q.id] && q.p && !q.n && oneCasaVale(q.p); });
+    return '<div class="onePisos"><span class="oneL">' + (L.length > 1 ? (donde ? '¿Dónde va cada uno' + donde : '¿En qué piso va cada uno?') + ' ' + (hay ? 'Ahora, dónde:' : 'Toca los que van en el mismo sitio.') : (donde ? '¿Dónde va' + donde : '¿En qué piso va?') + ' ' + (hay ? '' : 'Tócalo.')) + '</span><div class="oneChips">' + L.map(function (q) {
+      var si = !!oneVe.sel[q.id], t = onePisoT(q); return '<button type="button" class="oneChip' + (si ? ' on' : '') + '" data-a="chip" data-id="' + esc(q.id) + '" aria-pressed="' + si + '">' + esc(q.nom) + (t ? ' <i>' + t + '</i>' : '') + '</button>';
+    }).join('') + (L.length > 2 ? '<button type="button" class="oneTodos" data-a="chips" data-g="' + g + '">' + (hay ? 'Ninguno' : 'Todos') + '</button>' : '') + '</div>' + (hay ? '<div class="onePoner">' + B.join('') + bot('ROOF', 'Techo') + bot('fuera', 'Va afuera') + bot('dentro', 'Va adentro') + (vuelve ? bot('casa', 'En la casa') : '') + (casa ? bot('edi', 'Edificio aparte') + oneEdis().map(function (b) { return bot('edi:' + esc(b.b), 'Con ' + esc(b.n)); }).join('') : '') + bot('', 'No lo sé') + '</div>' : '') + no.map(function (q) {
+      var b = q.edi && oneEdiDe(q.p), bo = function (v, t) { return ' <button type="button" data-a="aparte" data-id="' + esc(q.id) + '" data-v="' + esc(v) + '">' + t + '</button>'; };
+      return '<div class="oneNota oneAparte">' + esc(q.nom) + (b ? ': ¿dónde va?' + bo('edi:' + b.b, 'Con ' + esc(b.n)) + bo('edi', 'En otro edificio aparte') + bo('casa', 'En la casa') : ': ¿va en un edificio aparte?' + bo('edi', 'Sí') + bo('casa', 'No, en la casa')) + '</div>';
+    }).join('') + '</div>';
+  }
+  /* un panel que por su nombre puede ir aparte (el del garaje, el de la piscina, el del cobertizo) y del que él no ha dicho nada. El que cuelga de uno que ya va aparte sale con él: si por su nombre es otro edificio (el
+     del cobertizo, que sale del garaje), se le sigue preguntando, con los dos sitios. (Salía en el garaje, con su feeder sin enterrar y sin su tierra, y nadie lo decía) */
+  function oneAparteQue(t) { t = oneMayus(t); return /\b(GARAGE|GARAJE)\b/.test(t) ? 'g' : /\b(POOL|PISCINA)\b/.test(t) ? 'p' : /\bSHED\b/.test(t) ? 's' : ''; }
+  function oneAparteDuda(q) { var x = q.p.one || {}, k = oneAparteQue(q.p.name), b; if (!k || x.edi && q.edi || x.casa || x.piso || x.ext || !oneEdiVale(q.p)) return false; b = q.edi && oneEdiDe(q.p); return !b || oneAparteQue(b.n) !== k && oneAparteQue(b.p.name) !== k; }
+  // de cada edificio aparte, un renglón: cómo se llama, de qué lado queda y su tierra
+  function oneEdisHtml() {
+    return oneEdis().map(function (b) {
+      var k = '|' + b.b, van = state.panels.filter(function (p) { return ((p.one || {}).edi || {}).b === b.b; }).map(psNombre);
+      return '<div class="oneEdi"><span class="oneL">Edificio aparte, con ' + esc(listaY(van)) + ':</span><div class="oneServ"><label><span>Se llama</span>' + oneCas('edi.n' + k, b.n, 'DETACHED BUILDING') + '</label><label><span>Viendo la casa de frente, queda a</span>' + oneSel('edi.l' + k, [['izq', 'La izquierda'], ['der', 'La derecha']], b.l) + '</label><label><span>Su tierra</span>' +
+        oneSel('edi.g' + k, [['', 'No lo sé'], ['var', 'Varillas'], ['zap', 'Zapata (Ufer)']], b.g) + '</label><label><span>Su hilo a tierra</span>' + oneCas('edi.gt' + k, b.p.one.edi.gt, 'ej: #6 CU') + '</label>' + (oneEdiMLO(b.b) || b.p.one.edi.d ? '<label title="Su panel dice MLO: ¿con qué se apaga el edificio? Sale en su nota: BUILDING DISCONNECT"><span>Su desconectivo</span>' + oneCas('edi.d' + k, b.p.one.edi.d, 'ej: 100A/2P') + '</label>' : '') + '</div></div>';
+    }).join('');
+  }
+  function onePonPiso(g, v) {
+    var L = oneConPiso()[g].filter(function (q) { return oneVe.sel[q.id]; }); L.forEach(function (q) { delete oneVe.sel[q.id]; });
+    if (/^edi/.test(v)) { if (L.length) oneEdiPon(L.map(function (q) { return q.p; }), v.slice(4)); return; }
+    L.forEach(function (q) {
+      if (!q.n && v !== 'fuera') { oneEdiDeja(q.p); onePon(q.p, 'casa', v && (v === 'casa' || oneCasaVale(q.p)) ? 1 : ''); }      // («Va afuera» es afuera de ese edificio; cualquier otro sitio lo saca de él, aunque de ahí le llegue la luz)
+      var pon = function (k, w) { if (q.n) onePonEqi(q.p, q.n, k, w); else onePon(q.p, k, w); };
+      if (v === 'casa') return; if (v === 'fuera') pon('ext', 1); else if (v === 'dentro') pon('ext', q.n ? 0 : ''); else if (!v) { pon('piso', ''); pon('ext', ''); } else pon('piso', onePiso(v));
+    });
+  }
+  function oneServHtml(M, s) {
+    var au = !s.ed && M.edificio, casa = RISER.casa(M), lb = function (t, h, c) { return '<label' + (c ? ' class="' + c + '"' : '') + '><span>' + t + '</span>' + h + '</label>'; }, ck = function (k, t) { return '<label class="oneOp"><input type="checkbox" data-k="s.' + k + '"' + (s[k] ? ' checked' : '') + '> ' + t + '</label>'; };
+    // (N40-C) las casillas: el poste con transformador, si llega aéreo; y lo existente: el medidor, si es una caja aparte (el de un meter-main es su panel, y se marca en Paneles), y la acometida. Cortas: en el iPad de pie van en un renglón con lo que se quita
+    var cks = (s.acom === 'aereo' ? ck('ptx', 'El poste lleva transformador') : '') + (M.metros.length ? '<span class="oneL">Existente:</span>' + (M.metros.some(function (m) { return m.hijos.some(function (n) { return (n.disc || {}).modo === 'mm'; }); }) ? '' : ck('medEx', M.medidores > 1 ? 'los medidores' : 'el medidor')) + ck('condEx', 'la acometida') : '');
+    // el protector: dónde va si no lo dice (oneSpdEq), y los demás sitios. Se pregunta si hay más de uno
+    var RS = state.panels.filter(function (p) { return !psPadre(p) && oneMed(p); }), DS = sinRepetir(RS.map(function (p) { var d = oneDisc(p); return oneSpdEq(p, d, M.medidores) ? { aparte: 'el desconectivo', se: 'el ATS' }[d] || 'el meter-main' : ''; })), cm = oneConMain(),
+      spdL = [['', DS.length === 1 && DS[0] ? DS[0] + (RS.length > 1 ? ' de cada panel' : ' del servicio') : DS.length > 1 ? 'cada equipo del servicio' : RS.length === 1 ? psNombre(RS[0]) : 'cada panel del servicio']].concat(cm ? [['serv', 'el main del banco']] : [], state.panels.filter(function (p) { return !(DS.length === 1 && !DS[0] && RS.length === 1 && p === RS[0]); }).map(function (p) { return [p.id, psNombre(p)]; }));
+    return '<div class="oneServ">' + lb('Es', oneSel('s.ed', [['', au ? (au === 'casa' ? 'Casa' : 'Edificio') + ' (auto)' : 'No lo sé'], ['casa', 'Casa'], ['com', 'Edificio o comercio']], s.ed)) +
+      lb('Llega', oneSel('s.acom', [['', 'No lo sé'], ['aereo', 'Aéreo'], ['sub', 'Subterráneo']], s.acom)) +
+      (casa ? lb('Viendo la casa de frente, la luz llega por', oneSel('s.lado', [['izq', 'La izquierda'], ['der', 'La derecha']], s.lado || 'izq')) + (s.acom === 'sub' ? lb('La subterránea entra', oneSel('s.sube', [['', 'Por abajo, al medidor'], ['1', 'Sube por la pared, a la caja de la compañía']], s.sube || '')) : '') +
+        lb('La pared', oneSel('s.pared', [['', 'De bloque'], ['lisa', 'Lisa']], s.pared)) : '') +
+      (RISER.afuera(M) ? lb('Las cajas de afuera son', oneSel('s.nema', [['', 'No lo sé'], ['3R', 'NEMA 3R'], ['4X', 'NEMA 4X']], s.nema, 'El panel que diga otra cosa en su «Montaje» lleva la suya')) : '') + lb('Voltaje', oneCas('s.volts', s.volts, M.volts || 'no lo sé')) +
+      lb('Conductores que llegan', oneCas('s.cond', s.cond, 'ej: 3#4/0 AL, 2" PVC')) + (M.serv.ctPide || s.ct ? lb('¿El medidor lleva CT cabinet?', oneSel('s.ct', [['', 'No lo sé'], ['si', 'Sí'], ['no', 'No']], s.ct, 'La caja de los transformadores de corriente, junto al medidor. Lo dice la compañía de luz')) : '') + lb('Corriente de falla', oneCas('s.falla', s.falla, 'ej: 22 kA', ' title="La que da la compañía de luz en el servicio. En el papel: AVAILABLE FAULT CURRENT"')) +
+      lb('Protector de sobretensión', oneSel('s.spd', [['', 'No lo sé'], ['no', 'No lleva'], ['1', 'Tipo 1'], ['2', 'Tipo 2'], ['s', 'Lleva, no sé el tipo']], s.spd)) +
+      (s.spd && s.spd !== 'no' && spdL.length > 1 ? lb('El protector va en', oneSel('s.spdEn', spdL, psPanel(s.spdEn) || cm && s.spdEn === 'serv' ? s.spdEn : '')) : '') +
+      (M.medidores > 1 ? lb('Banco de ' + M.medidores + ' medidores', oneSel('s.bco', [['', 'No lo sé'], ['main', 'Lleva main'], ['sin', 'Sin main']], s.bco)) + (s.bco === 'main' ? lb('Main del banco', oneCas('s.bcoA', s.bcoA, 'ej: 800A')) : '') : '') +
+      lb('¿Todo el hilo es CU THWN-2?', oneSel('s.cu', [['', 'No lo sé'], ['si', 'Sí'], ['no', 'No']], s.cu)) + '</div><div class="oneElec">' + cks + '<label class="oneQuita"><span>Equipo que se quita</span>' + oneCas('s.quita', s.quita, 'ej: OLD PANEL AND DISCONNECT', ' title="Sale en las notas: EXISTING … TO BE REMOVED. No se dibuja"') + '</label></div>' +
+      (s.spd === 'no' && M.edificio === 'casa' ? '<div class="oneNota">En una vivienda, el NEC 230.67 pide protector si el servicio es nuevo o se cambia.</div>' : '');
+  }
+  function oneTierraHtml(s) {
+    var ck = function (k, t) { return '<label class="oneOp"><input type="checkbox" data-k="s.' + k + '"' + (s[k] ? ' checked' : '') + '> ' + t + '</label>'; };
+    return '<div class="oneServ"><label><span>GEC, el hilo a tierra</span>' + oneCas('s.gec', s.gec, 'ej: #4 CU', ' title="El conductor al electrodo de tierra"') + '</label><label><span>Varillas</span>' + oneSel('s.var', [['', 'No lo sé'], ['0', 'No lleva'], ['1', '1'], ['2', '2']], s['var']) + '</label>' +
+      (+s['var'] > 0 ? '<label><span>Medida de la varilla</span>' + oneCas('s.varT', s.varT, 'ej: 5/8" x 10\'') + '</label>' : '') + '</div><div class="oneElec"><span class="oneL">También va a:</span>' + ck('agua', 'Tubería de agua') + ck('acero', 'Acero del edificio') + ck('zap', 'Zapata (Ufer)') + '</div>';
+  }
+  function oneEqHtml(Q, M) {
+    var h = '';
+    state.panels.forEach(function (p) {
+      var L = oneEquipos(p); if (!L.length) return;
+      h += '<div class="oneEq"><b>' + esc(psNombre(p)) + ':</b> ' + L.map(function (q) { return '<label><input type="checkbox" data-k="eq|' + esc(p.id) + '|' + q.n + '"' + (q.on ? ' checked' : '') + '> ' + esc(q.desc || 'ckt ' + q.n) + ' <i>' + esc(q.cuanto) + '</i></label>'; }).join('') + '</div>';
+    });
+    if (!h) return '<div class="oneNota">No hay circuitos de ' + ONE_LISTA + ' A o más de 2 o 3 polos en los paneles.</div>';
+    if (oneAireVale() && oneEsCasa()) h += '<div class="oneNota">En una casa, el A/C y lo de la piscina salen marcados. Quita el que no vaya.</div>';
+    if (Q.eq.length) h += '<div class="oneL oneDsT">De cada equipo, el desconectivo que se ve desde él y su hilo:</div><div class="oneDs">' + Q.eq.map(function (q) {
+      var k = '|' + q.p.id + '|' + q.n, r = M.fdr[q.id]; return '<div class="oneD1"><b>' + esc(q.nom) + '</b>' + oneSel('q.d' + k, [['', 'No lo sé'], ['fus', 'Con fusibles'], ['nf', 'Sin fusibles'], ['int', 'Viene en el equipo'], ['no', 'No lleva: se ve su breaker']], q.d) + (/^(fus|nf)$/.test(q.d) ? oneCas('q.a' + k, q.a, 'ej: ' + (q.tr > 0 ? q.tr + 'A' : '60A'), ' class="corta" aria-label="Amperes del desconectivo de ' + esc(q.nom) + '"') : '') +
+        '<label class="oneOp" title="El equipo ya está y se queda"><input type="checkbox" data-k="q.ex' + k + '"' + (q.ex ? ' checked' : '') + '> Existente</label>' + (q.ex && /^(fus|nf)$/.test(q.d) ? '<label class="oneOp"><input type="checkbox" data-k="q.exd' + k + '"' + (q.exd ? ' checked' : '') + '> su desconectivo también</label>' : '') + oneCas('q.h' + k, q.h, r ? r.r.L.join(', ') : 'hilo, ej: 3#6 + #10 G, 1" EMT', ' class="hilo" aria-label="Hilo y tubo de ' + esc(q.nom) + '" title="' + (r ? 'Sale de su corrida, en ' + esc(listaY(r.hojas.map(notasHojaNom))) + '. Lo que escribas aquí manda' : 'Si dibujas su corrida en planta, sale solo') + '"') + '</div>';
+    }).join('') + '</div>' + onePisosHtml(Q.eq, 'eq');
+    return h + '<div class="oneNota">Salen como los escribiste en el panel. El papel va en inglés.</div>';
+  }
+  function oneGenHtml(A, s, casa) {
+    var a = A ? A.one.ats : {}, si = function (k, L) { return oneSel(k, [['', 'No lo sé']].concat(L), a[k.slice(4)]); };
+    return '<div class="psHeader oneGen"><label>' + oneSel('gen', [['', 'No hay'], ['ats', 'Con ATS']], A || oneVe.gen ? 'ats' : '') + '</label>' + (A || oneVe.gen ? '<label>antes de ' + oneSel('gen.de', (A ? [] : [['', 'Escoge…']]).concat(state.panels.map(function (p) { return [p.id, psNombre(p)]; })), A ? A.id : '') + '</label>' : '') +
+      (A ? '<label>ATS ' + oneCas('ats.t', A.one.ats.t, 'ej: 100A, 3P', ' class="corta"') + '</label><label>Generador ' + oneCas('ats.gen', A.one.ats.gen, 'ej: 60 KW', ' class="corta"') + '</label><label>su breaker ' + oneCas('ats.gb', A.one.ats.gb, 'ej: 100A/3P', ' class="corta"') + '</label>' : '') + '</div>' +
+      (A ? '<div class="oneServ oneGenH">' + (oneATSServ(A) ? '<label><span>¿El ATS es el desconectivo del servicio (SE rated)?</span>' + si('ats.se', [['1', 'Sí'], ['0', 'No']]) + '</label>' : '') + '<label><span>¿Dónde va el ATS?</span>' + si('ats.ext', [['1', 'Afuera'], ['0', 'Adentro']]) + '</label>' +
+        '<label><span>Hilo del generador al ATS</span>' + oneCas('ats.gf', a.gf, 'ej: 4#3 + #8 G, 1-1/4" EMT') + '</label><label><span>Hilo del ATS a ' + esc(psNombre(A)) + '</span>' + oneCas('ats.sf', a.sf, 'ej: 4#3 + #8 G, 1-1/4" EMT') + '</label><label><span>Hilo del control</span>' + oneCas('ats.ctl', a.ctl, 'ej: 6#16 CU, 3/4" PVC') + '</label><label><span>Por dónde va el tubo del generador</span>' + oneCas('ats.ruta', a.ruta, 'ej: UNDERGROUND, NORTH SIDE OF HOUSE', ' title="Sale en las notas: GENERATOR CONDUIT ROUTING"') + '</label>' +
+        (casa ? '<label><span>Módulo de cargas: qué maneja</span>' + oneCas('ats.lm', a.lm, 'vacío: no lleva. Ej: 40A, RANGE') + '</label>' : '') +
+        (casa && oneGutVale(A) ? '<label><span>¿Un gutter une el medidor, el ATS y el panel?</span>' + oneSel('s.gut', [['', 'No'], ['1', 'Sí']], s.gut || '') + '</label>' + (s.gut ? '<label><span>Medida del gutter</span>' + oneCas('s.gutT', s.gutT, 'ej: 6" x 6" x 48"') + '</label>' : '') : '') + '</div>' : '');
+  }
+  function pintaOne() {
+    var C = $('#oneCuerpo'), f = document.activeElement, fk = f && C.contains(f) ? f.dataset.k : '', hoja = oneVe.hoja = oneHoja(), sin = oneSinPaneles(), h = '', M, S0, hayMed = 0, A, N, G, H, Q, casa;
+    $('#oneDibuja').hidden = hoja >= 0 || sin;
+    if (sin) {
+      N = []; state.areas.forEach(function (a) { var t = a && a.open && a.circ && a.circ.num && !a.propuesta ? String(a.circ.panel || '').trim() : ''; if (t && !N.some(function (q) { return clavePanel(q) === clavePanel(t); })) N.push(t); });
+      A = N.length ? [] : oneCorridas().filter(function (q) { return q.c.num; });      // las de otra hoja se llevan desde ella: el botón solo lee la abierta
+      if (A.length) { S0 = A[0].hoja; A.forEach(function (q) { var t = String(q.c.panel || '').trim(); if (q.hoja === S0 && !N.some(function (z) { return clavePanel(z) === q.k; })) N.push(t); }); }
+      C.innerHTML = '<p class="oneNada">Todavía no hay paneles. Escríbelos en Panel Sch.</p>' + (A.length ? '<p class="oneNada">Hay corridas de ' + esc(cortaLista(N)) + ' en ' + esc(notasHojaNom(S0)) + '. Abre esa hoja y vuelve aquí para llevarlas.</p>'
+        : N.length ? '<p class="oneNada">En esta hoja hay corridas de ' + esc(cortaLista(N)) + '. <button type="button" data-a="lleva">Llevarlos al Panel Schedule</button></p>' : '');
+      $('#oneOjo').hidden = $('#oneRev').hidden = $('#oneFal').hidden = true; $('#onePie').textContent = ''; return;
+    }
+    M = oneModelo(); S0 = (state.project.one || {}).serv || {}; G = oneCabezas(M); casa = !!RISER.casa(M); Q = oneConPiso(casa);
+    if (!oneVe.ab) { oneVe.ab = {}; if (hoja < 0) ONE_GRUPOS.some(function (g) { return G[g[0]].f && (oneVe.ab[g[0]] = true); }); }
+    state.panels.forEach(function (p) { hayMed = Math.max(hayMed, oneMed(p)); });
+    oneVe.D = hoja >= 0 ? oneDonde() : null; if (hoja >= 0) h += '<div id="oneYa" class="oneYa"></div>';
+    H = { serv: oneServHtml(M, S0), tierra: oneTierraHtml(S0), eq: oneEqHtml(Q, M), gen: oneGenHtml(oneGenDe(), S0, casa) };
+    H.pan = onePisosHtml(Q.pan, 'pan', casa) + (casa ? oneEdisHtml() : '') + '<div class="oneT"><div class="oneFila cab"><div>Panel</div><div>Viene de</div><div>Desconectivo</div><div>Feeder</div><div>Existente</div><div>Iguales</div></div>' + state.panels.map(function (p) { return oneFila(p, M, hayMed); }).join('') + '</div>' +
+      (state.panels.some(function (p) { return !psPadre(p) && !oneMed(p); }) ? '<div class="oneNota">Si un panel sale de otro, tócale el nombre y escoge «Viene de».</div>' : '');
+    ONE_GRUPOS.forEach(function (g) {
+      var si = !!oneVe.ab[g[0]]; h += '<section class="oneG' + (si ? ' abierto' : '') + '" id="oneG_' + g[0] + '"><button type="button" class="oneGT" data-a="grupo" data-g="' + g[0] + '" aria-expanded="' + si + '"><b>' + g[1] + '</b><span class="oneGR"></span><span class="oneGF"></span></button><div class="oneGC"' + (si ? '' : ' hidden') + '>' + H[g[0]] + '</div></section>';
+    });
+    if (hoja < 0) h += oneDondeHtml();
+    C.innerHTML = h; onePie(M, G);
+    if (fk) { f = [].filter.call(C.querySelectorAll('[data-k]'), function (q) { return q.dataset.k === fk && (q.type !== 'radio' || q.checked); })[0]; if (f) f.focus(); }
+  }
+  // (con el dibujo ya hecho) lo que quedó viejo, lo que él tocó, y ponerlo al día. Va en su sitio, aparte: se rehace con cada tecla sin tocar la casilla donde escribe
+  function oneYaPinta(M) {
+    var c = $('#oneYa'), nom = esc(notasHojaNom(oneVe.hoja)), verlo = '<button type="button" data-a="verlo">Verlo</button>', E, F, S, h, pasa; if (!c) return;
+    E = oneEstado(M, oneVe.D);
+    if (!E) h = '<div class="oneYaT">El one-line ya está dibujado en <b>' + nom + '</b>. Para hacerlo de nuevo, borra antes el que hay.</div><div class="oneYaB">' + verlo + '</div>';
+    else {
+      F = oneDice(E); S = oneSuyo(E); S = oneIdaT(S.ida || [], oneNombres(E)).map(function (t) { return '⚠ ' + t + '.'; }).concat(oneSuyoT(S, oneVe.todo) || []).map(esc).join('<br>'); oneDicho = oneFirma(E); pasa = !F.length && onePasa(E.V, true);
+      h = '<div class="oneYaT">' + (F.length ? (E.L.every(function (c) { return /^(falta|num)$/.test(c.q); }) ? '<b>Al de ' + nom + ' le falta algo:</b>' : '<b>El de ' + nom + ' quedó viejo:</b> ' + (F.length === 1 ? 'cambió 1 cosa.' : 'cambiaron ' + F.length + ' cosas.')) + '<ul>' + F.slice(0, 8).map(function (q) { return '<li>' + esc(q.t) + '</li>'; }).join('') + (F.length > 8 ? '<li>y ' + (F.length - 8) + ' más</li>' : '') + '</ul>' : 'El one-line de <b>' + nom + '</b> está al día con los paneles.' + (pasa ? ' Pero lo que escribiste no cabe abajo: ponlo al día y se acomoda.' : '')) +
+        (S ? '<div>' + S + '</div>' : '') +
+        '<label class="oneOp" title="Con el papel de hoy: cada cosa a su sitio, y vuelve lo que borraste. Lo que escribiste se queda"><input type="checkbox" data-k="todo"' + (oneVe.todo ? ' checked' : '') + '> Volver a acomodar todo</label></div>' +
+        '<div class="oneYaB"><button type="button" class="oneAlDia" data-a="aldia"' + (F.length || oneVe.todo || pasa ? '' : ' disabled') + '>Ponerlo al día</button>' + verlo + '</div>';
+    }
+    if (c._h !== h) { c.innerHTML = h; c._h = h; } c.classList.toggle('vieja', !!E && F.length > 0);
+  }
+  // los datos que faltan. Con el dibujo hecho, sin los que él ya escribió ahí a mano (o quitó): en el papel no hay ningún (VERIFY)
+  function oneFaltan(M) {
+    var F = RISER.faltan(M), D = oneVe.D, kk = ((state.project || {}).one || {}).kk, I = {}; if (!D || !kk) return F; D.V.forEach(function (v) { I[v.e.one.k] = v.e; });
+    var falta = function (suyo, app) { return String(suyo || '') === String(app || '') || /\(VERIFY\)/.test(suyo || ''); };      // (lo que él no tocó, cuenta; lo que escribió, solo si sigue diciendo (VERIFY))
+    return F.filter(function (f) {
+      // (de las notas generales: el material, si algún hilo de los que hay no lo dice; la ruta, si el generador sigue en el dibujo)
+      if (f.k === 'notas' && f.q === 'mat') return D.V.some(function (v) { var t = (v.e.le || {}).hilo; return /^t:/.test(v.e.one.k) && /#/.test(t || '') && !/\b(AL|CU)\b/.test(t); });
+      if (f.k === 'notas' && f.q === 'ruta') return D.V.some(function (v) { return /^g:/.test(v.e.one.k); }) || !kk.some(function (k) { return /^g:/.test(k); });
+      var e = I[f.k], w = function (o) { return (f.q === 'hilo' ? ['hilo', 'tubo'] : [f.q]).map(function (c) { return o && o[c] || ''; }).join(' '); };      // (el hilo y su tubo son un solo dato)
+      return e ? falta(w(e.le), w(e.one.a)) : kk.indexOf(f.k) < 0;
+    });
+  }
+  // cuáles son los que salen (VERIFY), por su nombre: «AIC (4, en el panel), GEC, feeder (2)». Los del Panel Schedule no se preguntan aquí, y se dice
+  function oneHuecos(F) {
+    var N = {}, L = [], P = {};
+    F.forEach(function (f) {
+      var c = oneClave(f.k), pre = c.pre, t = f.t, raiz = pre === 'tf' && psPanel(c.id) && !psPadre(psPanel(c.id)), n = raiz && f.q === 'bk' && oneConMain() ? 'breaker en el banco' : pre === 'tf' && f.q === 'hilo' && /_\d+$/.test(f.k) ? 'hilo de un equipo' : /SERVICE DISC/.test(t) ? 'dónde está el desconectivo' : f.q === 'disc' && /^MAIN:/.test(t) ? 'main del meter-main' : f.q === 'disc' && /^BUILDING/.test(t) ? 'desconectivo del edificio aparte' : pre === 'tierra' && c.id ? (f.q === 'gec' ? 'hilo a tierra' : 'electrodos') + ' del edificio aparte' : f.q === 'trafo' ? 'si lleva transformador' : f.q === 'de' ? 'de dónde viene un panel' : (ONE_QUE[pre] || {})[f.q] || 'nombre'; if (!N[n]) L.push(n); N[n] = (N[n] || 0) + 1;
+      if (pre === 'p' && /^(nom|main|volts|aic)$/.test(f.q) || pre === 'tf' && !raiz && /^(bk|ckt)$/.test(f.q)) P[n] = 1;
+    });
+    return L.map(function (n) { var q = [N[n] > 1 ? N[n] : '', P[n] ? 'en el panel' : ''].filter(Boolean).join(', '); return n + (q ? ' (' + q + ')' : ''); }).join(', ');
+  }
+  // lo de abajo: los avisos, cuántos datos faltan y para qué papel va. Con cada tecla; lo de arriba no se repinta, que se perdería el sitio donde escribe
+  function onePie(M, G) {
+    onePara('Cambiaste algo: toca Dibujar otra vez'); M = M || oneModelo(); onePintaCab(G || oneCabezas(M));
+    var F = oneFaltan(M), n = F.length, oj = $('#oneOjo'), hoja = oneVe.hoja, no = hoja >= 0 ? '' : oneNoSePuede(oneVe.donde, oneVe.no, hoja), W = oneAvisosHilo(M), O = M.ojo.concat(W.A), rv = $('#oneRev');
+    rv.hidden = !W.R.length; rv.textContent = W.R.length ? 'No se revisó: ' + W.R.join('; ') + '.' : '';
+    oj.hidden = !O.length; oj.innerHTML = O.map(function (x) { return '<div>⚠ ' + esc(x) + '</div>'; }).join('');
+    $('#onePie').textContent = (n ? (n === 1 ? 'Falta 1 dato: sale' : 'Faltan ' + n + ' datos: salen') + ' como ' + ONE_V + '.' : 'No falta ningún dato.') + (no ? ' ⚠ ' + no + '.' : '');
+    $('#oneDibuja').disabled = !!no; $('#oneFal').hidden = !n; $('#oneFal').textContent = n ? (n === 1 ? 'Es: ' : 'Son: ') + oneHuecos(F) + '.' : '';
+    onePapPinta(M, hoja); if (hoja >= 0) oneYaPinta(M);
+  }
+  /* EL RENGLÓN DEL PAPEL: si cabe en el que está puesto, o para cuál va. Hay que acomodarlo para saberlo, así que se calcula medio segundo después de la última tecla, a
+     pedacitos; con la cuenta ya hecha, sale al momento */
+  var onePap = null;      // lo que se está calculando: { reloj, cuenta }
+  function onePapPara() { if (!onePap) return; clearTimeout(onePap.reloj); if (onePap.cuenta) onePap.cuenta.para = true; onePap = null; }
+  function onePapPinta(M, hoja) {
+    var c = $('#onePap'), pn = PAPELES[papelActual()].nom, o, pinta = function (B) {
+      onePap = null; if (!B.R) { c.textContent = ''; return; }
+      var L = oneApuros(B, 1), otro = B.papel !== papelActual();
+      c.innerHTML = (L.length ? '⚠ ' + esc(L.join('. ')) + '. ' : 'Cabe en ' + esc(pn) + '. ') + 'La letra sale de ' + (B.R.letra * 25.4 / 72).toFixed(1) + ' mm.' + (otro ? ' <button type="button" data-a="papel" data-v="' + B.papel + '">Usar ' + esc(PAPELES[B.papel].nom) + '</button>' : '');
+    };
+    onePapPara(); c.hidden = hoja >= 0; if (hoja >= 0) return;
+    if (oneVe.donde === 'aqui' && state.bg) { c.textContent = 'La letra sale de 3/32" a la escala de este plano. Con el riser al lado la hoja crece: si no cabe en el papel a esa escala, sale más chica, y al imprimir se dice.'; return; }
+    if (oneHecha && oneHecha.id === JSON.stringify([onePapeles(), M])) { pinta(oneHecha.B); return; }
+    c.textContent = 'Calculando el papel…'; o = onePap = {}; o.reloj = setTimeout(function () { o.cuenta = oneCuenta(M, function (B) { if (onePap === o) pinta(B); }); }, 500);
+  }
+  // lo que se escribe o se escoge, en el acto. Devuelve si hay que repintar la ventana
+  function oneEscribe(k, v, on) {
+    var a = k.split('|'), p = a[1] ? psPanel(a[1]) : null, A, n, L;
+    if (k === 's.sube' || k === 's.gut') { onePonServ(k.slice(2), v ? 1 : ''); return true; }
+    if (/^s\./.test(k) && ONE_UNO.test(k.slice(2))) { onePonServ(k.slice(2), on ? 1 : ''); return true; }
+    if (/^s\./.test(k)) { onePonServ(k.slice(2), v.trim() ? v : ''); return /^s\.(acom|ed|spd|spdEn|bco|cu|var|ct|lado|pared|nema)$/.test(k); }
+    if (k === 'donde') { oneVe.donde = v; return true; }
+    if (k === 'todo') { oneVe.todo = !!on; return true; }
+    if (k === 'no') { oneVe.no = v; oneVe.donde = 'nueva'; $$('#oneCuerpo [name="oneDonde"]').forEach(function (r) { r.checked = r.value === 'nueva'; }); return false; }
+    A = state.panels.filter(function (q) { return q.one && q.one.ats; })[0];
+    /* (quitar el generador, o ponerlo en otro panel, se lleva lo contestado de él, o que era el desconectivo y su gutter. Si fue un toque por error y vuelve, vuelve también: oneVe.gen0 y
+       oneVe.se0, mientras la ventana esté abierta) */
+    n = { id: A && A.id, ats: A && A.one.ats, gut: ((state.project.one || {}).serv || {}).gut };
+    if (k === 'gen') {
+      if (A) oneVe.gen0 = n; oneVe.gen = v === 'ats'; onePonServ('gut', ''); state.panels.forEach(function (q) { if (q.one && q.one.ats) onePon(q, 'ats', ''); }); if (v !== 'ats') return true;
+      n = oneVe.gen0; p = n && psPanel(n.id); if (p) { onePon(p, 'ats', n.ats); oneSinSE(p); if (n.gut && oneGutVale(p)) onePonServ('gut', 1); } else if (state.panels.length === 1) onePon(state.panels[0], 'ats', { t: '', gen: '' }); return true;
+    }
+    if (k === 'gen.de') {
+      if (A && A.one.ats.se != null) oneVe.se0 = n; if (A) onePon(A, 'ats', ''); p = psPanel(v); if (!p) return true; onePon(p, 'ats', n.ats || { t: '', gen: '' }); oneSinSE(p);
+      n = oneVe.se0; if (n && n.id === p.id && p.one.ats.se == null && oneATSServ(p)) { onePon(p, 'ats', Object.assign({}, p.one.ats, { se: n.ats.se })); if (n.gut && oneGutVale(p)) onePonServ('gut', 1); } return true;
+    }
+    if (/^ats\.(se|ext)$/.test(k)) { if (A) { n = Object.assign({}, A.one.ats); if (v === '') delete n[k.slice(4)]; else n[k.slice(4)] = +v; onePon(A, 'ats', n); } return true; }
+    if (/^ats\.(t|gen|gb|gf|sf|ctl|lm|ruta)$/.test(k)) { if (A) { n = Object.assign({}, A.one.ats); if (v.trim() || k === 'ats.t' || k === 'ats.gen') n[k.slice(4)] = v; else delete n[k.slice(4)]; onePon(A, 'ats', n); } return false; }
+    if (!p) return false;
+    if (/^edi\./.test(a[0])) { n = Object.assign({}, (p.one || {}).edi); if (n.b !== p.id) return true; L = a[0].slice(4); if (v.trim()) n[L] = L === 'n' ? v.slice(0, 40) : v; else delete n[L]; onePon(p, 'edi', n); return /^[lg]$/.test(L); }
+    if (a[0] === 'med') { onePon(p, 'med', +v || 0); return true; }
+    if (a[0] === 'disc' || a[0] === 'discE') { onePon(p, a[0], v); return true; }
+    if (a[0] === 'discC') { onePon(p, 'discC', v); if (oneDiscC({ discT: (p.one || {}).discT })) onePon(p, 'discT', p.one.discT.replace(/[\s,]*\b(NON-?\s*)?(FUSED|FUSIBLES?|FUS|MCB|BREAKER|BRKR)\b/ig, '').trim()); return true; }      // (si lo había escrito en los amperes, manda lo que escoge)
+    if (a[0] === 'q.d') { onePonEqi(p, +a[2], 'd', v); if (!/^(fus|nf)$/.test(v)) onePonEqi(p, +a[2], 'a', ''); return true; }
+    if (a[0] === 'q.a' || a[0] === 'q.h') { onePonEqi(p, +a[2], a[0].slice(2), v.trim() ? v : ''); return false; }
+    if (/^(ex|discEx|fdrEx|scondEx)$/.test(a[0])) { onePon(p, a[0], on ? 1 : ''); return true; }
+    if (a[0] === 'q.ex' || a[0] === 'q.exd') { onePonEqi(p, +a[2], a[0].slice(2), on ? 1 : ''); return true; }
+    if (a[0] === 'tip') { n = parseInt(v, 10); onePon(p, 'tip', n > 1 ? Math.min(999, n) : ''); return false; }
+    if (a[0] === 'eq') { n = +a[2]; L = oneEquipos(p).filter(function (q) { return q.n === n; })[0]; if (L) onePonEqi(p, n, 'va', !!on === L.solo ? '' : on ? 1 : 0); return true; }      // (lo que ya sale solo no se apunta)
+    if (a[0] === 'fdr') oneVe.fdr[p.id] = 1;
+    onePon(p, a[0], v.trim() ? v : ''); return false;
+  }
+  $('#oneCuerpo').addEventListener('input', function (ev) { var i = ev.target; if (i.type === 'text' && i.dataset.k) { oneEscribe(i.dataset.k, i.value); onePie(); } });
+  $('#oneCuerpo').addEventListener('change', function (ev) { var i = ev.target; if (i.type !== 'text' && i.dataset.k && oneEscribe(i.dataset.k, i.value, i.checked)) pintaOne(); });
+  $('#oneCuerpo').addEventListener('click', function (ev) {
+    var b = ev.target.closest && ev.target.closest('button[data-a]'), a = b && b.dataset.a, id = b && b.dataset.id, i; if (!a) return;
+    if (a === 'panel') { cierraOne(); psId = id; $('#btnPanel').click(); }
+    else if (a === 'grupo') oneAbreGrupo(b.dataset.g, !oneVe.ab[b.dataset.g]);
+    else if (a === 'chip') { if (oneVe.sel[id]) delete oneVe.sel[id]; else oneVe.sel[id] = 1; pintaOne(); }
+    else if (a === 'chips') { i = oneConPiso()[b.dataset.g]; if (i.some(function (q) { return oneVe.sel[q.id]; })) i.forEach(function (q) { delete oneVe.sel[q.id]; }); else i.forEach(function (q) { oneVe.sel[q.id] = 1; }); pintaOne(); }
+    else if (a === 'piso') { onePonPiso(b.dataset.g, b.dataset.v); pintaOne(); }
+    else if (a === 'aparte') { oneVe.sel = {}; oneVe.sel[id] = 1; onePonPiso('pan', b.dataset.v); pintaOne(); }
+    else if (a === 'verlo') { i = oneHoja(); cierraOne(); if (i >= 0) { switchSheet(i); zoomFit(); } }
+    else if (a === 'aldia') { i = !!oneVe.todo; cierraOne(); oneAlDia(i); }
+    else if (a === 'fdr') { oneVe.fdr[id] = 1; pintaOne(); i = [].filter.call($$('#oneCuerpo input'), function (q) { return q.dataset.k === 'fdr|' + id; })[0]; if (i) i.focus(); }
+    else if (a === 'fdrQuita') { delete oneVe.fdr[id]; if (psPanel(id)) onePon(psPanel(id), 'fdr', ''); pintaOne(); }
+    else if (a === 'lleva') { i = circuitosAlPanel(); saneaPaneles(); pintaOne(); setHint('📋 ' + i + ' circuito(s) llevados al Panel Schedule'); }
+  });
+  $('#psOneLine').addEventListener('click', abreOne);
+  $('#oneClose').addEventListener('click', cierraOne);
+  // la ventana se queda abierta mientras se acomoda, y se cierra al dibujar: así «Cancelar» la deja como estaba
+  $('#oneDibuja').addEventListener('click', function () { var d = oneVe.donde, no = oneVe.no; if (oneTarea) return; if (oneNoSePuede(d, no)) { onePie(); return; } onePapPara(); oneDibuja(d, no); });
+  $('#oneCancela').addEventListener('click', function () { onePara('El riser se quedó sin dibujar. La obra está como estaba'); onePie(); });
+  $('#onePap').addEventListener('click', function (ev) { var b = ev.target.closest && ev.target.closest('button[data-a="papel"]'); if (b) { oneUsaPapel(b.dataset.v); onePie(); } });
+  window.__oneDbg = { modelo: oneModelo, rotulo: oneRotulo, papel: onePapel, papeles: onePapeles, hoja: oneHoja, abre: abreOne, cierra: cierraOne, para: onePara, ocupada: function () { return !!oneTarea; }, piezas: function () { return onePiezas(state); }, nts: esHojaNTS, sanea: saneaOne,
+    busca: function (vueltas) { var B = RISER.busca(oneModelo(), { papeles: onePapeles(), vueltas: vueltas }); B.paso(); return B; }, dibuja: function (d, no) { return new Promise(function (ok) { oneDibuja(d, no, ok); }); }, alDia: function (todo) { return new Promise(function (ok) { oneAlDia(todo, ok); }); },
+    estado: function () { var E = oneEstado(); return E && { hoja: E.i, dice: oneDice(E).map(function (q) { return q.t; }), suyo: oneSuyo(E), L: E.L }; }, avisa: oneAvisa, hilo: function () { return oneAvisosHilo(oneModelo()); } };      // gancho de pruebas
 
   /* ---------------- buscador de propiedad / lote ---------------- */
   var FL_COUNTIES = [
@@ -49548,8 +51192,9 @@
         // primero cierra cualquier modal abierto (Panel Schedule, Lot…)
         var askM = document.getElementById('askModal');
         if (askM && !askM.hidden) { askClose(askEsc); break; }   // (robustez 03/09) el foco pudo salir del input
+        if (onePara('El riser se quedó sin dibujar. La obra está como estaba')) break;      // (N40) mientras se acomoda, Esc es «Cancelar»
         var openMod = $$('.modal').find(function (m) { return !m.hidden && m.id !== 'askModal'; });
-        if (openMod) { if (openMod.id === 'panelModal') psCerrar(); else openMod.hidden = true; break; }      // (N30) el Panel Schedule se cerraba sin guardar lo escrito
+        if (openMod) { if (openMod.id === 'panelModal') psCerrar(); else if (openMod.id === 'oneModal') cierraOne(); else openMod.hidden = true; break; }      // (N30, N40) estas dos se cerraban sin guardar lo escrito
         // pedido de Edgar: Escape SIEMPRE cancela lo que este a medias y
         // devuelve a Select — como en un CAD de verdad
         zonaPausa = vistaPausa = false;      // (N5) también moviendo el plano a medio marcar una zona, o un detalle (N29)
@@ -51607,6 +53252,7 @@
     });
     // el molde de cada símbolo (la muestra en la leyenda) está en coordenadas del plano
     catsCount().forEach(function (c) { if (c.moldeRect && (c.moldeHoja == null || c.moldeHoja === state.curSheet)) { var r = c.moldeRect; c.moldeRect = { x0: X(r.x0), y0: Y(r.y0), x1: X(r.x1), y1: Y(r.y1) }; } });
+    oneReencaja(X, Y, sx);      // (N40) el one-line de al lado crece entero: sus letras salen del mismo tamaño en el papel
     // (N5) los recuadros de zona encierran un pedazo del plano: van con él (no suman en «lo dibujado»)
     zonaRectsHoja().forEach(function (r) { r.x0 = X(r.x0); r.y0 = Y(r.y0); r.x1 = X(r.x1); r.y1 = Y(r.y1); });
     // el overlay va pegado al base

@@ -668,6 +668,8 @@ svg.tool-trim { cursor: crosshair; }
   padding: 4px; box-shadow: 0 8px 26px rgba(7,26,46,.45);
 }
 #propFlot[hidden] { display: none !important; }
+/* (N40) con una pieza escogida, en el iPad la barrita salía encima de la ventana del panel, y ahora se abre desde Propiedades */
+body:has(:is(#panelModal, #oneModal):not([hidden])) #propFlot { display: none !important; }
 #propFlot button {
   width: 44px; height: 44px; border-radius: 10px; border: 1px solid rgba(255,255,255,.12);
   background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.03));
@@ -794,6 +796,130 @@ body.sumandoSel #btnSumar { background: rgba(140,240,106,.18); color: var(--mp-l
 body.touch .psHeader2 :is(select, button, input), body.touch .psAviso :is(select, button) { min-height: 44px; }
 body.touch .psHeader2 button, body.touch .psAviso button { padding: 6px 14px; font-size: 14px; }
 body.touch .psGrid.conFase input[data-f="va"] { min-width: 63px; }      /* (con la letra de 16 px, seis cifras: a «125000» se le cortaba la última) */
+/* (N40) la ventana del one-line: cada panel es un renglón de seis casillas; en el iPad de pie y en el teléfono, una tarjeta con sus nombres */
+#oneModal .modalHead { position: sticky; top: -14px; z-index: 2; margin: -14px -18px 8px; padding: 14px 18px 10px; background: var(--mp-card); border-radius: 16px 16px 0 0; border-bottom: 1px solid var(--mp-line); }
+#oneModal .oneSub { font-weight: 400; color: var(--mp-ink-2); }
+#oneModal .mbtns { display: flex; align-items: center; }
+#oneModal h4 { margin: 16px 0 6px; }
+#oneModal :is(input[type=text], select) { border: 1px solid var(--mp-line); border-radius: 6px; padding: 4px 6px; font: inherit; font-size: 12px; background: var(--mp-card); color: var(--mp-ink); box-sizing: border-box; min-width: 0; max-width: 100%; }
+#oneModal input::placeholder { color: var(--mp-ink-2); opacity: .65; }
+#oneCuerpo button { border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); border-radius: 6px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+#oneDibuja { background: var(--mp-deep); color: #fff; border-color: var(--mp-deep); font-weight: 600; }
+#oneDibuja[hidden] { display: none; }
+#oneDibuja:disabled { opacity: .45; cursor: default; }
+/* los grupos (27/12): el nombre, lo ya contestado en una línea y cuánto falta; se abren con un toque */
+.oneG { border: 1px solid var(--mp-line); border-radius: 10px; margin: 8px 0; }
+#oneCuerpo .oneGT { display: flex; align-items: center; gap: 4px 12px; width: 100%; min-height: 40px; text-align: left; border: 0; background: none; padding: 8px 12px; font-size: 12.5px; border-radius: 10px; }
+.oneGT::after { content: '▾'; flex: none; color: var(--mp-ink-2); }
+.oneG.abierto .oneGT::after { content: '▴'; }
+.oneGT b { flex: none; font-size: 12px; letter-spacing: .4px; }
+.oneGR { flex: 1 1 auto; min-width: 0; color: var(--mp-ink-2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.oneGF { flex: none; font-size: 11.5px; font-weight: 600; color: #a85f00; }
+.oneGC { padding: 2px 12px 12px; }
+.oneGC[hidden] { display: none; }
+.oneServ { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; font-size: 12px; }
+.oneServ label { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.oneServ label > span { color: var(--mp-ink-2); font-size: 11.5px; }
+.oneServ label > :is(input, select) { width: 100%; }
+.oneElec { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-top: 10px; font-size: 12px; }
+.oneQuita { display: flex; align-items: center; gap: 8px; flex: 1 1 280px; min-width: 0; }      /* (N40-C) lo que se quita, al lado de las casillas: en el grupo pedía otro renglón */
+.oneQuita span { flex: none; font-size: 11.5px; color: var(--mp-ink-2); }
+#oneModal .oneQuita input { flex: 1; }
+.oneL { font-size: 11.5px; color: var(--mp-ink-2); }
+.oneDsT { margin: 10px 0 4px; }
+.oneDs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); gap: 6px 20px; font-size: 12px; }
+.oneD1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.oneD1 b { flex: 1 1 90px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+#oneModal .oneD1 select { flex: 0 1 190px; }
+body.touch #oneModal .oneD1 select { flex: 2 1 165px; }
+#oneModal .oneD1 input.corta { flex: 0 0 74px; width: 74px; }
+.oneD1 { flex-wrap: wrap; }
+.oneD1 .oneOp { flex: none; }
+#oneModal .oneD1 input.hilo { flex: 1 0 100%; }      /* el hilo de cada equipo, debajo de su desconectivo */
+.oneGenH { margin-top: 10px; }
+.onePisos { margin: 0 0 12px; }
+.oneDs + .onePisos { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--mp-line); }
+.oneChips, .onePoner { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; }
+#oneCuerpo .oneChip { border-radius: 999px; padding: 5px 12px; }
+#oneCuerpo .oneChip i { font-style: normal; color: var(--mp-ink-2); }
+#oneCuerpo .oneChip.on, #oneCuerpo .oneChip.on i { background: var(--mp-deep); color: #fff; border-color: var(--mp-deep); }
+#oneCuerpo .oneTodos { border-style: dashed; border-radius: 999px; }
+.onePoner { padding: 8px; border-radius: 8px; background: var(--mp-sky-2); }
+.oneEdi { margin: 0 0 12px; padding: 8px 10px 10px; border: 1px solid var(--mp-line); border-radius: 8px; }      /* (N40-C) lo de cada edificio aparte */
+.oneEdi .oneServ { margin-top: 6px; }
+.oneEsATS { color: var(--mp-ink-2); }
+.oneT { font-size: 12px; }
+.oneFila { display: grid; grid-template-columns: minmax(72px, .8fr) minmax(150px, 1.35fr) minmax(150px, 1.7fr) minmax(170px, 2.2fr) 58px 48px; gap: 4px 10px; align-items: center; padding: 6px 2px; border-top: 1px solid var(--mp-line); }
+.oneFila.cab { border-top: none; padding: 0 2px 4px; font-size: 11px; color: var(--mp-ink-2); }
+.oneC { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.oneC .oneL { display: none; }
+.oneC > :is(select, input[type=text]):not(.corta) { flex: 1 1 auto; width: 100%; }
+#oneModal input.corta { width: 110px; flex: 1 1 110px; }
+.oneC.dc { flex-wrap: wrap; }
+.oneC.dc select:not(.corta) { flex: 1 1 158px; }      /* («Meter-main combo» y «Su breaker en el banco», enteros: si no caben al lado de los amperes, estos bajan) */
+#oneModal .oneGen input.corta { flex: none; }
+.oneC.ex, .oneC.tp { justify-content: center; }
+.oneC.tp input { text-align: center; }
+#oneCuerpo .oneNom { font-weight: 650; border-color: transparent; padding-left: 4px; text-align: left; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+#oneCuerpo .oneCorr { width: 100%; text-align: left; border-style: dashed; font-variant-numeric: tabular-nums; }
+.oneCorr i, .oneEq i { font-style: normal; color: var(--mp-ink-2); }
+#oneCuerpo .oneX { flex: none; width: 28px; padding: 4px 0; }
+.oneXf, .oneDcl { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--mp-ink-2); }
+:is(.oneXf, .oneDcl) .oneSec { display: flex; align-items: center; gap: 6px; flex: 1 1 240px; min-width: 0; }
+:is(.oneXf, .oneDcl) .oneSec input { flex: 1; min-width: 0; }
+#oneModal :is(.oneXf, .oneDcl) input.corta { width: 64px; flex: none; }
+#oneModal .oneDcl input.corta { width: 78px; } body.touch #oneModal .oneDcl input.corta { width: 100px; } body.touch #oneModal .oneXf input.corta { width: 80px; }
+.oneNota, .oneNada { font-size: 12px; line-height: 1.4; color: var(--mp-ink-2); margin: 6px 0; }
+.oneNada { font-size: 14px; color: var(--mp-ink); }
+.oneEq { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; font-size: 12px; margin: 4px 0; }
+.oneEq label, .oneOp { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.oneDonde { display: flex; flex-wrap: wrap; gap: 6px 26px; align-items: center; font-size: 12px; }
+.oneNueva { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+#oneModal .oneNueva input.corta { width: 76px; flex: none; }
+.oneOp.apagada { opacity: .55; cursor: default; }
+.oneYa { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; font-size: 12.5px; line-height: 1.45; background: var(--mp-sky-2); border: 1px solid var(--mp-line); border-radius: 8px; padding: 9px 12px; }
+.oneYa.vieja { border-left: 4px solid #d98200; }
+.oneYaT { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.oneYaT ul { margin: 3px 0 5px; padding-left: 18px; }
+.oneYaT .oneOp { display: flex; width: fit-content; max-width: 100%; margin-top: 6px; }      /* en su renglón, no pegada a la frase de arriba */
+.oneAparte { margin: 8px 0 0; } .oneAparte button { margin: 2px 0 2px 4px; }
+.oneYaB { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; flex: none; }
+#oneCuerpo .oneAlDia { background: var(--mp-deep); color: #fff; border-color: var(--mp-deep); font-weight: 600; }
+#oneCuerpo .oneAlDia:disabled { opacity: .45; cursor: default; }
+#oneModal .psOjo { margin: 14px 0 0; }
+.onePie { font-size: 12.5px; line-height: 1.45; font-weight: 600; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--mp-line); }
+.onePie:empty { display: none; }
+.onePap { font-size: 12.5px; line-height: 1.45; margin-top: 4px; }
+.onePap:empty { display: none; }
+.onePap button { margin-left: 4px; }
+body.touch #oneModal :is(button, select, input[type=text]) { min-height: 44px; }
+body.touch #oneModal button { font-size: 14px; }
+body.touch #oneModal .oneX { width: 44px; }
+body.touch .oneFila { grid-template-columns: minmax(64px, .7fr) 214px minmax(190px, 1.5fr) minmax(170px, 1.9fr) 56px 50px; }
+body.touch #oneModal .mbtns button { padding: 6px 16px; }
+body.touch #oneModal :is(.oneServ, .oneElec, .oneDs, .oneGR) { font-size: 14px; }
+body.touch #oneModal :is(.oneServ label > span, .oneQuita span, .oneL, .oneGF) { font-size: 12.5px; }
+body.touch #oneModal :is(.oneEq label, .oneOp, .oneC.ex) { min-height: 44px; }
+body.touch #oneModal :is(.oneT, .oneEq, .oneDonde, .oneNota, .oneYa) { font-size: 14px; }
+body.touch #oneModal .oneC.ex input { margin: 10px; }
+@media (max-width: 1000px) {
+  .oneFila.cab, .oneC.nada { display: none; }
+  .oneFila, body.touch .oneFila { grid-template-columns: repeat(4, 1fr); gap: 8px 14px; padding: 10px 2px; align-items: start; }
+  .oneC { flex-wrap: wrap; }
+  .oneC .oneL { display: block; flex: 0 0 100%; font-size: 11.5px; color: var(--mp-ink-2); }
+  .oneC.nom, .oneC.de, .oneC.dc { grid-column: span 2; }
+  .oneC.nom .oneL { display: none; }
+  .oneC.nom { order: 1; } .oneC.ex { order: 2; } .oneC.tp { order: 3; } .oneC.de { order: 4; } .oneC.dc { order: 5; }
+  .oneC.fd { order: 6; grid-column: 1 / -1; } .oneXf, .oneDcl { order: 7; grid-column: 1 / -1; }
+  /* un subpanel no tiene qué escoger arriba: de dónde viene va al lado de su nombre, y su feeder debajo. Con varios, la mitad de alto */
+  body .oneFila.hija { align-items: center; }
+  .oneFila.hija :is(.oneC.nom, .oneC.de) { grid-column: span 1; } .oneFila.hija .oneC.de { order: 1; } .oneFila.hija :is(.oneC.de, .oneC.fd) > .oneL { display: none; }
+  .oneC.ex, .oneC.tp { justify-content: flex-end; align-items: center; flex-wrap: nowrap; }
+  .oneC.ex .oneL, .oneC.tp .oneL { flex: none; }
+  .oneC.fd > :is(input[type=text], .oneCorr) { flex: 1 1 0; }
+  #oneModal .oneC.tp input { width: 64px; flex: none; }
+}
+@media (max-width: 560px) { .oneC.nom, .oneC.de, .oneC.dc { grid-column: 1 / -1; } .oneC.ex, .oneC.tp { grid-column: span 2; } }
 .modalBox h4 { margin: 12px 0 6px; font-size: 12px; letter-spacing: .5px; }
 .modalBox h4 button.small { font-size: 10.5px; padding: 2px 8px; margin-left: 8px; border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); border-radius: 6px; cursor: pointer; }
 .psLoadsT { width: 100%; border-collapse: collapse; font-size: 11.5px; }
@@ -2056,6 +2182,12 @@ body.touch .escLista .escBtns button { min-height: 40px; padding: 4px 12px; font
 /* (F81) una hoja con plano y sin escala: un renglón, y los botones siguen donde estaban */
 .salSinEsc { font-size: 13px; font-weight: 650; color: #7a4b00; line-height: 18px; margin: 4px 0 0; overflow-wrap: anywhere; }
 .salSinEsc[hidden], #salidaModal.listo .salSinEsc { display: none; }
+/* (N40-C) una nota del riser que comparten varios paneles: sus nombres, en Propiedades */
+.prJuntos { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+body.touch .prJuntos button { min-height: 44px; }
+#salOneUsa { font: inherit; font-size: 13px; font-weight: 600; padding: 4px 12px; margin: 2px 0; border: 1.5px solid var(--mp-blue); border-radius: 8px; background: var(--mp-card); color: var(--mp-ink); cursor: pointer; }      /* (N40) «Usar 11×17», junto al aviso de la letra del riser */
+#salOneUsa[hidden] { display: none; }
+body.touch #salOneUsa { min-height: 44px; padding: 6px 14px; font-size: 14px; }
 #salidaModal #salYa { width: 100%; min-height: 44px; margin-top: 8px; padding: 8px 12px; border: 1.5px solid var(--mp-blue); background: var(--mp-card); color: var(--mp-ink); border-radius: 10px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 #salidaModal #salYa[hidden] { display: none; }
 .salBtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }

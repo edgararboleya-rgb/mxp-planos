@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#071A2E">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=v37.A">
+<link rel="stylesheet" href="css/app.css?v=v37.B">
 </head>
 <body>
 <div id="app">
@@ -725,6 +725,7 @@
       <label>Cálculo <select id="psMetodo" title="Qué cuenta se hace con la carga"></select></label>
       <span class="psPar"><label>Viene de <select id="psDe" title="Qué panel lo alimenta. Su carga sube a ese panel, por fase"></select></label>
       <label>en el ckt <input id="psDeNum" class="num" inputmode="numeric" style="width:48px" title="El circuito de ese panel de donde sale. Si está vacío, pongo ahí el breaker"></label></span>
+      <button id="psOneLine" class="small" title="Dibuja el riser del servicio, los paneles y los feeders con lo que ya escribiste. No se cuenta">One-line…</button>
     </div>
     <div class="psGrid"><table id="psTable"></table></div>
     <div id="psTotals" class="psTotals"></div>
@@ -735,6 +736,26 @@
     <div id="psListaNota" class="psNota" hidden></div>
     <table id="psClases" class="psLoadsT" hidden></table>
     <div id="psCalc" class="psCalc"></div>
+  </div>
+</div>
+
+<!-- ======= N40 (27/12/2026): EL ONE-LINE QUE SALE DE LOS PANELES — las preguntas de lo que la app no sabe. Lo llena pintaOne ======= -->
+<div id="oneModal" class="modal" hidden>
+  <div class="modalBox" role="dialog" aria-modal="true" aria-labelledby="oneTit">
+    <div class="modalHead">
+      <b id="oneTit">ONE-LINE <span class="oneSub">sale de los paneles</span></b>
+      <div class="mbtns">
+        <button type="button" id="oneDibuja">Dibujar</button>
+        <button type="button" id="oneCancela" hidden>Cancelar</button>
+        <button type="button" id="oneClose" data-ico="close">Cerrar</button>
+      </div>
+    </div>
+    <div id="oneCuerpo"></div>
+    <div id="oneOjo" class="psOjo" role="status" hidden></div>
+    <div id="oneRev" class="oneNota" hidden></div>
+    <div id="onePie" class="onePie" role="status"></div>
+    <div id="onePap" class="onePap" role="status" hidden></div>
+    <div id="oneFal" class="oneNota" hidden></div>
   </div>
 </div>
 
@@ -836,6 +857,10 @@
     <!-- (F81, 24/12) una hoja con plano y sin escala: sus medidas no son de verdad. En un set dice cuáles -->
     <div class="salSinEsc" id="salSinEscala" role="status" hidden></div>
     <div class="salSinEsc" id="salCapas" role="status" hidden></div>
+    <!-- N40: el one-line que sale ya no dice lo que dicen los paneles -->
+    <div class="salSinEsc" id="salOne" role="status" hidden></div>
+    <!-- N40: el riser va a salir con la letra muy chica: está hecho para un papel más grande -->
+    <div class="salSinEsc" id="salOnePap" role="status" hidden><span></span><button type="button" id="salOneUsa"></button></div>
     <!-- (D11, 24/12) las medidas que salen de menos de 1.6 mm: el renglón guarda su sitio, para que los botones no se muevan al llegar la cuenta -->
     <div class="salChicas" id="salChicas" role="status" hidden></div>
     <div class="salAviso" id="salAviso" hidden></div>
@@ -944,14 +969,18 @@
 <!-- ======= HOJA DE IMPRESIÓN ======= -->
 <div id="printSheet" hidden></div>
 
-<script src="js/icons.js?v=v37.A"></script>
-<script src="js/vendor/pdf.min.js?v=v37.A"></script>
-<script src="js/logo.js?v=v37.A"></script>
-<script src="js/config.js?v=v37.A"></script>
-<script src="js/symbols.js?v=v37.A"></script>
-<script src="js/takeoff-lib.js?v=v37.A"></script>
-  <script src="js/nec.js?v=v37.A"></script>
-  <script src="js/dxf.js?v=v37.A"></script>
-<script src="js/app.js?v=v37.A"></script>
+<script src="js/icons.js?v=v37.B"></script>
+<script src="js/vendor/pdf.min.js?v=v37.B"></script>
+<script src="js/logo.js?v=v37.B"></script>
+<script src="js/config.js?v=v37.B"></script>
+<script src="js/symbols.js?v=v37.B"></script>
+<script src="js/takeoff-lib.js?v=v37.B"></script>
+  <script src="js/nec.js?v=v37.B"></script>
+  <script src="js/dxf.js?v=v37.B"></script>
+  <script src="js/riser-equipos.js?v=v37.B"></script>
+  <script src="js/riser.js?v=v37.B"></script>
+  <script src="js/riser-notas.js?v=v37.B"></script>
+  <script src="js/riser-casa.js?v=v37.B"></script>
+<script src="js/app.js?v=v37.B"></script>
 </body>
 </html>
