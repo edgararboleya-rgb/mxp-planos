@@ -302,18 +302,81 @@
    * devices. Un panel puesto sobre el plano de la casa tiene que ocupar los
    * 14½" que ocupa en la pared.
    * =============================================================== */
-  function rotuloCaja(txt, alto, ancho, dentro) {
-    var tam = Math.max(3.2, Math.min(ancho * 0.26, alto * 0.16, 7));
-    // en una caja estrecha el rótulo no cabe dentro: se pone debajo
-    return dentro === false || ancho < tam * txt.length * 0.62
-      ? T(0, alto / 2 + tam * 1.35, tam, txt, { bold: true })
-      : T(0, alto / 2 - alto * 0.09, tam, txt, { bold: true });
+  /* ================= LA MANO DEL RISER (27/12/2026) =================
+     Edgar: «me gusta más cuando se parecen a los equipos realmente, que se asemeje más algo arquitectónico y no tan eléctrico… que parezca un meter
+     de verdad, no que sea un círculo, igual que los paneles, los main distribution panel y en general». Cada equipo se dibuja VISTO DE FRENTE, dentro
+     de la misma caja de siempre: la clave, el nombre, el corto, w, h, bx y by no cambian (de ahí salen el tamaño, los imanes, el takeoff y los alias).
+     · Todo va por ancho y alto: el dibujo se ajusta a la medida del modelo que él compra, no a una típica.
+     · El PRIMER <rect> es el cajón, a su medida: con él se pinta el fondo (cuerpoSym, en app.js).
+     · Nada se rellena de blanco: los eléctricos siguen calados, como siempre, así que una pieza no se dibuja encima de otra.
+     · Tres gruesos: el contorno (el del símbolo, `lw`), el detalle y el detalle fino. Cada grueso es UN solo trazo, y lo lleno otro: un panel de 42 pesa
+       en la pantalla lo mismo que uno de 8.
+     · Los letreros que ya se leían siguen todos, con su misma letra. Donde él los quitó (weatherhead, mástil, gutters) no hay.
+     · El weatherhead, el mástil y el signo de tierra se quedan TAL CUAL. docs/RISER-PALETA.md · tools/prueba-riser-equipos.js */
+  var PANEL_ABIERTO = false;      // false: los paneles con su puerta cerrada, como los pidió el dueño (27/12) · true: sin tapa, con los breakers a la vista. Cambia todos de una vez
+  var PLUMA_M = 0.24, PLUMA_F = 0.14;      // el contorno es 0.4 (lw del riser)
+  function nR(v) { return String(+v.toFixed(2)); }
+  function Mano(ox, oy) { this.ox = ox || 0; this.oy = oy || 0; this.q = { g: '', m: '', f: '', n: '' }; }      // ox, oy: dónde cae su 0,0
+  Mano.prototype = {
+    l: function (x1, y1, x2, y2, g) { x1 += this.ox; x2 += this.ox; y1 += this.oy; y2 += this.oy; this.q[g || 'f'] += 'M' + nR(x1) + ' ' + nR(y1) + (y1 === y2 ? 'H' + nR(x2) : x1 === x2 ? 'V' + nR(y2) : 'L' + nR(x2) + ' ' + nR(y2)); },
+    r: function (x, y, w, h, g, rx) {
+      var k = rx ? Math.min(rx, w / 2, h / 2) : 0, a = k ? 'a' + nR(k) + ' ' + nR(k) + ' 0 0 1 ' : ''; x += this.ox; y += this.oy;
+      this.q[g || 'f'] += !k ? 'M' + nR(x) + ' ' + nR(y) + 'h' + nR(w) + 'v' + nR(h) + 'h' + nR(-w) + 'z' : 'M' + nR(x + k) + ' ' + nR(y) + 'h' + nR(w - 2 * k) + a + nR(k) + ' ' + nR(k) + 'v' + nR(h - 2 * k) + a + nR(-k) + ' ' + nR(k) + 'h' + nR(2 * k - w) + a + nR(-k) + ' ' + nR(-k) + 'v' + nR(2 * k - h) + a + nR(k) + ' ' + nR(-k) + 'z';
+    },
+    c: function (x, y, r, g) { var a = 'a' + nR(r) + ' ' + nR(r) + ' 0 1 1 '; this.q[g || 'f'] += 'M' + nR(x + this.ox - r) + ' ' + nR(y + this.oy) + a + nR(2 * r) + ' 0' + a + nR(-2 * r) + ' 0z'; },
+    // un trazo suelto: ['M', x, y, 'L', x, y, 'q', …]. Las mayúsculas van desde el 0,0 de la mano (M, L, C, Q); las minúsculas, desde donde está
+    d: function (p, g) {
+      var t = '', c = '', k = 0, i, v;
+      for (i = 0; i < p.length; i++) {
+        v = p[i]; if (typeof v !== 'number') { t += v; c = v; k = 0; continue; }
+        if (/[MLCQ]/.test(c)) v += k % 2 ? this.oy : this.ox;
+        t += (k ? ' ' : '') + nR(v); k++;
+      }
+      this.q[g || 'f'] += t;
+    },
+    s: function () {
+      // (el discontinuo de «existente» y «futuro» es del borde, como él lo pidió: con el detalle también a rayas no se entendía lo que era)
+      var q = this.q, D = ' stroke-dasharray="none"/>';
+      return (q.g ? '<path d="' + q.g + '"/>' : '') + (q.m ? '<path d="' + q.m + '" stroke-width="' + PLUMA_M + '"' + D : '') + (q.f ? '<path d="' + q.f + '" stroke-width="' + PLUMA_F + '"' + D : '') + (q.n ? '<path d="' + q.n + '" fill="#14161a" stroke="none"/>' : '');
+    }
+  };
+  /* ---- piezas, que se repiten de un equipo a otro ---- */
+  function tornillos(p, x, y, w, h, m, r) { [[m, m], [w - m, m], [m, h - m], [w - m, h - m]].forEach(function (q) { p.c(x + q[0], y + q[1], r || 0.28, 'n'); }); }
+  function bisagras(p, x, y, h, n) { for (var i = 0; i < n; i++) p.r(x - 0.45, y + h * (n === 1 ? 0.5 : 0.13 + 0.74 * i / (n - 1)) - 1.1, 0.9, 2.2, 'f'); }
+  function manilla(p, x, y, l) { p.r(x - 0.6, y - l / 2, 1.2, l, 'f', 0.5); p.r(x - 0.28, y - l * 0.32, 0.56, l * 0.4, 'n'); }
+  function placa(p, x, y, w, h, n) { p.r(x, y, w, h, 'f'); for (var i = 1; i <= (n || 0); i++) p.l(x + w * 0.14, y + h * i / (n + 1), x + w * (i === n && n > 1 ? 0.62 : 0.86), y + h * i / (n + 1), 'f'); }
+  function rejilla(p, x, y, w, h, paso, g) { for (var c = Math.max(1, Math.round(h / paso)), i = 0; i < c; i++) p.l(x, y + h * (i + 0.5) / c, x + w, y + h * (i + 0.5) / c, g || 'f'); }
+  function aletas(p, x, y, w, h, paso, g) { for (var c = Math.max(1, Math.round(w / paso)), i = 1; i < c; i++) p.l(x + w * i / c, y, x + w * i / c, y + h, g || 'f'); }
+  // el triángulo de alto voltaje, con su rayo
+  function peligro(p, cx, cy, t) {
+    p.d(['M', cx, cy - t * 0.58, 'L', cx + t * 0.6, cy + t * 0.46, 'L', cx - t * 0.6, cy + t * 0.46, 'z'], 'm');
+    p.d(['M', cx + t * 0.06, cy - t * 0.3, 'L', cx - t * 0.16, cy + t * 0.12, 'L', cx - t * 0.01, cy + t * 0.1, 'L', cx - t * 0.07, cy + t * 0.38, 'L', cx + t * 0.17, cy - t * 0.03, 'L', cx + t * 0.02, cy - t * 0.02, 'z'], 'n');
   }
-  function equipo(clave, nombre, corto, alto, ancho, dentro, extra) {
-    var svg = R(-ancho / 2, -alto / 2, ancho, alto) + (extra || '') +
-      (corto ? rotuloCaja(corto, alto, ancho, dentro) : '');
-    S[clave] = { name: nombre, short: corto, cat: 'riser', layer: 'electrical',
-      w: ancho + 6, h: alto + 12, svg: svg };
+  // por donde entra el tubo, encima del cajón: `y` es el tope del cajón
+  function hub(p, cx, y, d) { p.r(cx - d * 0.62, y - 1.5, d * 1.24, 1, 'm'); p.r(cx - d * 0.85, y - 0.5, d * 1.7, 0.5, 'm'); }
+  /* EL MEDIDOR, con su aro, su vidrio, su pantalla y su sello. `r` es el aro. De lejos se lee por el aro grueso y la pantalla llena; el kWh va en su
+     carátula, como estaba. Devuelve sus letras */
+  function caratula(p, cx, cy, r) {
+    p.c(cx, cy, r, 'g'); p.c(cx, cy, r * 0.8, 'f');
+    p.r(cx - r * 0.54, cy - r * 0.46, r * 1.08, r * 0.44, 'm');
+    for (var i = 0; i < 5; i++) p.r(cx - r * 0.41 + i * r * 0.18, cy - r * 0.36, r * 0.1, r * 0.24, 'n');
+    p.r(cx - r * 0.13, cy + r + 0.1, r * 0.26, r * 0.18, 'n');
+    return T(nR(cx), nR(cy + r * 0.45), nR(r * 0.46), 'kWh');
+  }
+  // un breaker suelto, con su palanca. v: la palanca de arriba abajo; si no, de lado
+  function breaker(p, x, y, w, h, v) {
+    var a = v ? w : h, b = v ? h : w, cx = x + w / 2, cy = y + h / 2, caja = function (A, B, dx, g) { p.r(cx - (v ? A : B) / 2 + (v ? 0 : dx), cy - (v ? B : A) / 2 + (v ? dx : 0), v ? A : B, v ? B : A, g); };
+    p.r(x, y, w, h, 'm'); caja(a * 0.46, b * 0.5, 0, 'f'); caja(a * 0.3, b * 0.2, -b * 0.13, 'n');
+  }
+  /* los breakers de un panel, en dos columnas: `N` espacios, de `paso` cada uno. tri: de tres polos (los de 480 V). Un trazo por raya y uno por palanca */
+  function filasBrk(p, cx, y, an, hueco, N, paso, tri) {
+    var F = Math.ceil(N / 2), j = tri ? 3 : 1, pw = Math.min(1.1, an * 0.24), ph = tri ? paso * 1.3 : paso * 0.44;
+    [-1, 1].forEach(function (l) {
+      var x = l < 0 ? cx - hueco / 2 - an : cx + hueco / 2, xp = l < 0 ? cx - hueco / 2 - 0.5 - pw : cx + hueco / 2 + 0.5, i;
+      p.r(x, y, an, F * paso, 'm');
+      for (i = j; i < F; i += j) p.l(x, y + i * paso, x + an, y + i * paso, tri ? 'm' : 'f');
+      for (i = 0; i < F; i += j) p.r(xp, y + (i + j / 2) * paso - ph / 2, pw, ph, 'n');
+    });
   }
 
   /* ---- medición y acometida ---- */
@@ -323,13 +386,12 @@
        Meter combo MC4040 SECW (40/40) ....... 32¼" x 21" */
   // (D24) `sub`: segundo renglón, más chico. «METER 320A» en uno solo cruzaba la caja
   function meterCan(alto, ancho, rotulo, sub) {
-    var r = Math.min(ancho, alto) * 0.30;
-    if (sub) return R(-ancho / 2, -alto / 2, ancho, alto) + C(0, -3, 4.8) + C(0, -3, 3.6) + T(0, -1.9, 2.8, 'kWh') +
-      T(0, 6, 3.2, rotulo, { bold: true }) + T(0, 9.2, 2.6, sub);
-    return R(-ancho / 2, -alto / 2, ancho, alto) +
-      C(0, -alto * 0.12, r) + C(0, -alto * 0.12, r * 0.74) +
-      T(0, -alto * 0.12 + r * 0.28, r * 0.62, 'kWh') +
-      T(0, alto / 2 - alto * 0.10, Math.min(ancho * 0.26, 5), rotulo, { bold: true });
+    var p = new Mano(), t = -alto / 2, r = sub ? 5.3 : 4.4, cy = t + r + (sub ? 1.1 : 0.7), kwh;
+    hub(p, 0, t, ancho * 0.2); kwh = caratula(p, 0, cy, r);
+    p.l(-ancho / 2, cy + r + 1.3, ancho / 2, cy + r + 1.3, 'f');                                  // la tapa, que se quita por abajo
+    if (!sub) p.r(-1, alto / 2 - 0.9, 2, 0.5, 'n');
+    return R(-ancho / 2, t, ancho, alto, 0.5) + p.s() + kwh +
+      (sub ? T(0, 6, 3.2, rotulo, { bold: true }) + T(0, 9.2, 2.6, sub) : T(0, alto / 2 - alto * 0.10, Math.min(ancho * 0.235, 5), rotulo, { bold: true }));
   }
   S.riser_meter = { name: 'Meter Can 200A — Siemens UAT417 (15"×12")', short: 'Meter Can',
     cat: 'riser', layer: 'electrical', w: 18, h: 24, svg: meterCan(15, 12, 'METER') };
@@ -337,20 +399,25 @@
   S.riser_meter_320 = { name: 'Meter Can 320A/400A (21"×15", oficio)', short: 'Meter 320A',
     cat: 'riser', layer: 'electrical', w: 21, h: 27, svg: meterCan(21, 15, 'METER', '320A') };
 
-  // combo = socket arriba + load center abajo, con su main
+  // combo = socket arriba + load center abajo, con su main y sus breakers. El de 40/40 es más ancho: el medidor a la izquierda y los breakers a la derecha
   function meterCombo(alto, ancho, rotulo, sub) {
-    var yDiv = -alto * 0.14;
-    var r = ancho * 0.20;
-    return R(-ancho / 2, -alto / 2, ancho, alto) +
-      C(0, (-alto / 2 + yDiv) / 2, r) + C(0, (-alto / 2 + yDiv) / 2, r * 0.74) +
-      T(0, (-alto / 2 + yDiv) / 2 + r * 0.28, r * 0.60, 'kWh') +
-      L(-ancho / 2, yDiv, ancho / 2, yDiv) +
-      L(-ancho * 0.22, yDiv + alto * 0.18, ancho * 0.22, yDiv + alto * 0.18, 0.7) +
-      L(-ancho * 0.10, yDiv + alto * 0.18, ancho * 0.13, yDiv + alto * 0.12, 0.7) +
-      C(-ancho * 0.10, yDiv + alto * 0.18, ancho * 0.045, ' fill="#14161a"') +
-      C(ancho * 0.13, yDiv + alto * 0.12, ancho * 0.045, ' fill="#14161a"') +
-      (sub ? T(0, alto / 2 - 5, 3.6, rotulo, { bold: true }) + T(0, alto / 2 - 1.8, 2.6, sub)
-        : T(0, alto / 2 - alto * 0.07, Math.min(ancho * 0.20, 4.6), rotulo, { bold: true }));
+    var p = new Mano(), hx = ancho / 2, hy = alto / 2, kwh;
+    if (sub) {
+      var xd = -0.3, xm = (xd - hx) / 2, xb = (xd + hx) / 2;
+      hub(p, xm, -hy, 2.9); kwh = caratula(p, xm, -hy + 5.6, 4.5);
+      p.l(xd, -hy, xd, hy, 'm'); p.l(-hx, -hy + 11.8, xd, -hy + 11.8, 'm');
+      p.r(-hx + 0.9, -hy + 12.8, xd + hx - 1.8, alto - 13.8, 'f'); p.r(xm - 1, hy - 2.6, 2, 0.6, 'n');
+      p.r(xd + 0.9, -hy + 1, hx - xd - 1.8, alto - 2, 'f');
+      if (PANEL_ABIERTO) { breaker(p, xb - 2.4, -hy + 2, 4.8, 3.6, true); filasBrk(p, xb, -hy + 6.6, 3.5, 0.9, 40, 1.17); }
+      else { bisagras(p, hx - 0.9, -hy + 1, alto - 2, 3); manilla(p, xd + 2, 1, 3.4); placa(p, xb - 2.6, -hy + 3.4, 5.6, 4.4, 2); }      // su puerta, cerrada
+      return R(-hx, -hy, ancho, alto, 0.5) + p.s() + kwh + T(nR(xm), 4.6, 3, rotulo, { bold: true }) + T(nR(xm), 8.2, 2.6, sub);
+    }
+    var yd = -hy + 10.2;
+    hub(p, 0, -hy, 2.6); kwh = caratula(p, 0, -hy + 4.8, 4.1);
+    p.l(-hx, yd, hx, yd, 'm'); p.r(-hx + 1.2, yd + 0.9, ancho - 2.4, hy - yd - 1.8, 'f');
+    if (PANEL_ABIERTO) { breaker(p, -2.4, yd + 1.5, 4.8, 2.7, true); filasBrk(p, 0, yd + 4.7, 3.6, 0.9, 8, 1.25); }
+    else { bisagras(p, -hx + 1.2, yd + 0.9, hy - yd - 1.8, 2); manilla(p, hx - 2.8, yd + 5, 3); placa(p, -4.4, yd + 2.4, 6.4, 3.6, 2); }      // su puerta, cerrada
+    return R(-hx, -hy, ancho, alto, 0.5) + p.s() + kwh + T(0, hy - 1.8, Math.min(ancho * 0.175, 4.6), rotulo, { bold: true });
   }
   S.riser_meter_main = { name: 'Meter Combo 200A 8/16 — Siemens MC0816 (24½"×16½")', short: 'Meter Combo',
     cat: 'riser', layer: 'electrical', w: 22, h: 34, svg: meterCombo(24.5, 16.5, 'MAIN') };
@@ -360,7 +427,12 @@
 
   S.riser_ct = { name: 'CT Cabinet 36"×36" (oficio)', short: 'CT Cabinet',
     cat: 'riser', layer: 'electrical', w: 42, h: 48,
-    svg: R(-18, -18, 36, 36) + T(0, 2, 7, 'CT', { bold: true }) };
+    svg: (function () {
+      var p = new Mano();
+      p.r(-16.3, -16.3, 32.6, 32.6, 'm'); bisagras(p, -16.3, -16.3, 32.6, 3); manilla(p, 14, 2, 5);
+      [-8.4, 0, 8.4].forEach(function (x) { p.c(x, -4, 3.3, 'm'); p.c(x, -4, 1, 'n'); p.l(x, -12.4, x, -7.3, 'm'); p.l(x, -0.7, x, 4.4, 'm'); });      // los tres CT, cada uno en su barra
+      return R(-18, -18, 36, 36) + p.s() + T(0, 11.6, 5.4, 'CT', { bold: true });
+    })() };
 
   /* WEATHERHEAD (Edgar, 31/08). Se probo redibujarlo como tuberia rigida a
      doble linea, con campana y service drop, y NO le gusto: "me gusta mas
@@ -388,30 +460,51 @@
        200A 20/40 3R ...... 28.6" x 14.4"
        200A 30/40 3R ...... 36.6" x 14.4"
        400A 42/20 3R ...... 47"   x 20"     */
-  function loadCenter(alto, ancho, rotulo, sub) {
-    var tam = Math.min(ancho * 0.24, 4.4);
-    return R(-ancho / 2, -alto / 2, ancho, alto) +
-      L(0, -alto * 0.36, 0, -alto * 0.12, 0.8) +           // la barra del main
-      T(0, alto / 2 - alto * (sub ? 0.17 : 0.10), tam, rotulo, { bold: true }) +
-      (sub ? T(0, alto / 2 - alto * 0.06, tam * 0.78, sub) : '');
+  /* o.esp: sus espacios · o.v480: panelboard de 480 V, con su marco, breakers de tres polos y el triángulo de alto voltaje · o.intlk, o.smart: el que trae
+     el interlock del generador y el inteligente. Los dos renglones van abajo, y los breakers llegan hasta ellos */
+  function loadCenter(alto, ancho, rotulo, sub, o) {
+    var p = new Mano(), hx = ancho / 2, hy = alto / 2, tam = Math.min(ancho * 0.19, 3.4), t2 = Math.min(ancho * 0.185, o.v480 ? 2.9 : 3.4), m = o.v480 ? 1.6 : 0.9;
+    var y2 = hy - (o.v480 ? 2.9 : 1.9), y1 = sub ? y2 - t2 * 0.72 - 1.2 : hy - 2, y0 = -hy + m + 1, yf = y1 - tam * 0.72 - 1.4 - (o.intlk ? 3.4 : 0), F = Math.ceil(o.esp / 2), an = ancho * 0.25, mh, mw = ancho * (o.v480 ? 0.32 : 0.34), sep, paso, h, x, y;
+    var letras = (o.intlk ? T(0, nR(y1 - tam * 0.72 - 1.2), nR(tam), 'INTLK', { bold: true }) : '') + T(0, nR(y1), nR(tam), rotulo, { bold: true }) + (sub ? T(0, nR(y2), nR(t2), sub) : '');
+    if (o.v480) { p.r(-hx + m, -hy + m, ancho - 2 * m, alto - 2 * m, 'm'); tornillos(p, -hx, -hy, ancho, alto, 0.8); }      // el marco, atornillado
+    else tornillos(p, -hx, -hy, ancho, alto, 0.8);
+    if (!PANEL_ABIERTO) {
+      h = yf + 0.4 - y0;      // la puerta termina encima de los letreros
+      p.r(-hx + m + 0.9, y0, ancho - 2 * m - 1.8, h, 'm'); bisagras(p, -hx + m + 0.9, y0, h, alto > 40 ? 3 : 2); manilla(p, hx - m - 2.4, y0 + h * 0.6, Math.min(3.4, h * 0.34));
+      placa(p, -ancho * 0.2, y0 + h * 0.1, ancho * 0.36, Math.min(5, h * 0.18), 2); if (o.v480) peligro(p, 0, y0 + h * 0.42, 5);
+      if (o.smart) { y = y0 + h * 0.5; p.c(0, y, 0.45, 'n'); [1.2, 2.2, 3.2].forEach(function (a) { p.d(['M', -a, y - a * 0.75, 'q', a, -a * 0.7, 2 * a, 0], 'm'); }); }      // el inteligente, con su wifi en la puerta
+      return R(-hx, -hy, ancho, alto) + p.s() + letras;
+    }
+    if (o.smart) {      // arriba, su pantallita con el wifi
+      p.r(-ancho * 0.3, y0, ancho * 0.6, 3.6, 'm', 0.4); p.c(ancho * 0.15, y0 + 2.75, 0.4, 'n'); p.l(-ancho * 0.24, y0 + 1.8, -ancho * 0.05, y0 + 1.8, 'm');
+      [1, 1.9].forEach(function (a) { p.d(['M', ancho * 0.15 - a, y0 + 2.75 - a * 0.75, 'q', a, -a * 0.7, 2 * a, 0], 'm'); }); y0 += 4.6;
+    }
+    mh = Math.min(alto * 0.13, o.v480 ? 7 : 5.4); sep = o.intlk ? 3 : Math.min(1.2, alto * 0.03); paso = Math.min(o.v480 ? 2 : 1.5, (yf - y0 - mh - sep) / F); h = mh + sep + F * paso; y = y0 + (yf - y0 - h) * 0.4;
+    x = an + 0.45 + (o.v480 ? 1.2 : 0.7);
+    p.r(-x, y - 0.7, 2 * x, h + 1.4, 'f'); breaker(p, -mw / 2, y, mw, mh, true);                         // el chasis y el main
+    if (o.intlk) { p.r(-an * 0.95, y + mh + 0.6, an * 1.9, sep - 1.2, 'm', 0.3); p.r(-an * 0.6, y + mh + 1.2, an * 0.5, sep - 2.4, 'n'); p.r(an * 0.1, y + mh + 1.2, an * 0.5, sep - 2.4, 'n'); }      // la chapa que corre: o el main, o el generador
+    filasBrk(p, 0, y + mh + sep, an, 0.9, o.esp, paso, o.v480);
+    if (hx - x > 2.4) [-1, 1].forEach(function (l) { p.r(l * (hx - m + x) / 2 - 0.4, y + mh + sep, 0.8, Math.min(F * paso, 20), 'f'); });      // neutro y tierra
+    if (o.v480 && yf - y - h > 5) peligro(p, 0, (yf + y + h + 0.7) / 2, 3.6);
+    return R(-hx, -hy, ancho, alto) + p.s() + letras;
   }
   S.riser_panel_125 = { name: 'Panel 125A 8/16 — Siemens PL 3R (14¾"×12⅛")', short: 'Panel 125A',
-    cat: 'riser', layer: 'electrical', w: 14, h: 17, svg: loadCenter(14.75, 12.125, 'PANEL') };
+    cat: 'riser', layer: 'electrical', w: 14, h: 17, svg: loadCenter(14.75, 12.125, 'PANEL', '', { esp: 8 }) };
 
   S.riser_subpanel = { name: 'Subpanel 100A 12/24 — Siemens PL Tipo 1 (18"×14⅜")', short: 'Sub (riser)',
-    cat: 'riser', layer: 'electrical', w: 20, h: 28, svg: loadCenter(18, 14.375, 'SUB') };
+    cat: 'riser', layer: 'electrical', w: 20, h: 28, svg: loadCenter(18, 14.375, 'SUB', '', { esp: 12 }) };
 
   S.riser_panel_100 = { name: 'Panel 100A 12/24 — Siemens PL 3R (23"×14¼")', short: 'Panel 100A',
-    cat: 'riser', layer: 'electrical', w: 20, h: 33, svg: loadCenter(23, 14.25, 'PANEL', '100A') };
+    cat: 'riser', layer: 'electrical', w: 20, h: 33, svg: loadCenter(23, 14.25, 'PANEL', '100A', { esp: 12 }) };
 
   S.riser_panel = { name: 'Panel 200A 20/40 — Siemens PL 3R (28.6"×14.4")', short: 'Panel 200A',
-    cat: 'riser', layer: 'electrical', w: 20, h: 39, svg: loadCenter(28.6, 14.4, 'PANEL', '120/240V') };
+    cat: 'riser', layer: 'electrical', w: 20, h: 39, svg: loadCenter(28.6, 14.4, 'PANEL', '120/240V', { esp: 20 }) };
 
   S.riser_panel_200_30 = { name: 'Panel 200A 30/40 — Siemens PL 3R (36.6"×14.4")', short: 'Panel 200A 30sp',
-    cat: 'riser', layer: 'electrical', w: 20, h: 47, svg: loadCenter(36.6, 14.4, 'PANEL', '200A 30sp') };
+    cat: 'riser', layer: 'electrical', w: 20, h: 47, svg: loadCenter(36.6, 14.4, 'PANEL', '200A 30sp', { esp: 30 }) };
 
   S.riser_panel_400 = { name: 'Panel 400A 42/20 — Siemens PL 3R (47"×20")', short: 'Panel 400A',
-    cat: 'riser', layer: 'electrical', w: 26, h: 58, svg: loadCenter(47, 20, 'PANEL', '400A') };
+    cat: 'riser', layer: 'electrical', w: 26, h: 58, svg: loadCenter(47, 20, 'PANEL', '400A', { esp: 42 }) };
 
   /* GUTTER / WIREWAY en las dos posiciones (Edgar, 30/08: "gutter hazme uno
      vertical y uno horizontal"). En obra va de las dos maneras: vertical
@@ -419,14 +512,12 @@
      fila de disconnects. Girar el símbolo también valdría, pero teniéndolos
      los dos no hay que acordarse. Las rayas son las juntas de los tramos. */
   function wireway(largo, lado, vertical) {
-    var an = vertical ? lado : largo, al = vertical ? largo : lado;
-    var out = R(-an / 2, -al / 2, an, al);
-    // juntas cada tercio
-    for (var i = 1; i <= 2; i++) {
-      var t = -largo / 2 + largo * (i / 3);
-      out += vertical ? L(-lado / 2, t, lado / 2, t, 0.4) : L(t, -lado / 2, t, lado / 2, 0.4);
-    }
-    return out;   // sin rotulo: el nombre estorbaba al armar el riser
+    var an = vertical ? lado : largo, al = vertical ? largo : lado, p = new Mano(), l = largo / 2, a = lado / 2, i, t;
+    var raya = function (u1, v1, u2, v2, g) { if (vertical) p.l(v1, u1, v2, u2, g); else p.l(u1, v1, u2, v2, g); }, punto = function (u) { p.c(vertical ? 0 : u, vertical ? u : 0, 0.4, 'n'); };
+    raya(-l, -a + 0.9, l, -a + 0.9); raya(-l, a - 0.9, l, a - 0.9);      // la pestaña de la tapa
+    for (i = 1; i <= 2; i++) { t = -l + largo * (i / 3); raya(t, -a, t, a, 'm'); }      // juntas cada tercio
+    for (i = 0; i < 3; i++) { punto(-l + largo * (i + 0.16) / 3); punto(-l + largo * (i + 0.84) / 3); }
+    return R(-an / 2, -al / 2, an, al) + p.s();   // sin rotulo: el nombre estorbaba al armar el riser
   }
   S.riser_gutter = { name: 'Gutter / Wireway 6×6×36 — VERTICAL (oficio)', short: 'Gutter vert.',
     cat: 'riser', layer: 'electrical', w: 10, h: 40, svg: wireway(36, 6, true) };
@@ -436,20 +527,25 @@
 
   S.riser_jbox = { name: 'Junction Box 12×12 (oficio)', short: 'J-Box (riser)',
     cat: 'riser', layer: 'electrical', w: 14.5, h: 20, bx: 0, by: 3,
-    svg: R(-6, -6, 12, 12) + L(-6, -6, 6, 6, 0.4) + L(6, -6, -6, 6, 0.4) +
-      T(0, 11, 4, 'J-BOX', { bold: true }) };
+    svg: (function () { var p = new Mano(); p.r(-5.1, -5.1, 10.2, 10.2, 'm', 0.3); tornillos(p, -5.1, -5.1, 10.2, 10.2, 1.3, 0.42); p.c(0, 0, 1.9, 'f'); return R(-6, -6, 12, 12) + p.s(); })() +
+      T(0, 10.2, 3.4, 'J-BOX', { bold: true }) };
 
   /* ---- desconectivos: el tamaño ES el amperaje ---- */
-  function safetySwitch(alto, ancho) {
-    var hx = ancho / 2, hy = alto / 2;
-    var m = Math.min(ancho, alto);
-    var bx = ancho * 0.26, by = alto * 0.16;
-    var cy = -alto * 0.10;
-    var r = Math.max(0.45, m * 0.045);
-    return R(-hx, -hy, ancho, alto) +
-      L(-bx, cy, bx * 0.75, cy - by, Math.max(0.35, m * 0.030)) +
-      C(-bx, cy, r, ' fill="#14161a"') + C(bx, cy - by, r, ' fill="#14161a"') +
-      rotuloCaja('DISC', alto, ancho, true);
+  // la puerta con su mirilla (se ven las tres cuchillas), su etiqueta y, al lado, la palanca arriba: ON
+  function safetySwitch(alto, ancho, pv) {
+    var p = new Mano(), hx = ancho / 2, hy = alto / 2, i = Math.max(0.65, ancho * 0.06), g = Math.max(0.75, Math.min(1.45, ancho * 0.066)), q = Math.max(3, alto * 0.24), yp = -alto * 0.02, dw = ancho - 2 * i, k;
+    // el rótulo, adentro; en el chico no cabe y se pone debajo
+    var tam = Math.max(3.2, Math.min(ancho * 0.26, 4.6)), dentro = ancho > 8, yl = hy - i - Math.max(2, alto * 0.055);
+    if (dentro) tam = Math.min(tam, (dw - 0.9) / 2.39);
+    p.r(-hx + i, -hy + i, dw, alto - 2 * i, 'm', 0.3);
+    p.r(hx, yp - g * 0.4, g * 1.5, g * 2.6, 'm'); p.r(hx + g * 0.5, yp - q * 0.55, g * 0.55, q * 0.55 - g * 0.4, 'n'); p.r(hx + g * 0.2, yp - q, g * 1.15, q * 0.5, 'n', g * 0.4);
+    if (ancho > 8) {
+      p.r(-ancho * 0.25, -hy + alto * 0.12, ancho * 0.5, alto * 0.2, 'm', 0.3);
+      for (k = -1; k <= 1; k++) p.l(k * ancho * 0.13, -hy + alto * 0.15, k * ancho * 0.13, -hy + alto * 0.29, 'm');
+      if (!pv) placa(p, -ancho * 0.25, -hy + alto * 0.4, ancho * 0.5, alto * 0.13, 2); if (ancho > 10) bisagras(p, -hx + i, -hy + i, (alto - 2 * i) * 0.8, alto > 40 ? 3 : 2);
+      p.r(-ancho * 0.06, hy - i - Math.max(1.1, alto * 0.026), ancho * 0.12, Math.max(0.5, alto * 0.012), 'n');      // el pestillo del candado
+    } else { placa(p, -ancho * 0.24, -hy + alto * 0.2, ancho * 0.48, alto * 0.22, 1); p.r(-0.5, hy - i - 1.1, 1, 0.5, 'n'); }
+    return R(-hx, -hy, ancho, alto) + p.s() + (pv ? T(0, nR(yl - tam - 0.6), nR(tam), 'PV', { bold: true }) : '') + T(0, nR(dentro ? yl : hy + tam * 1.35), nR(tam), 'DISC', { bold: true });
   }
   function disc(clave, nombre, corto, alto, ancho) {
     S[clave] = { name: nombre, short: corto, cat: 'riser', layer: 'electrical',
@@ -468,15 +564,15 @@
        RXSW100A3 / 150A3 / 200A3 ..... 30" x 13½"  (mismo cajón los tres)
        RTSW400A3 ..................... 48" x 21.8"  */
   function atsCaja(alto, ancho, rotulo) {
-    var r = ancho * 0.045;
-    var yb = alto * 0.06;
-    return R(-ancho / 2, -alto / 2, ancho, alto) +
-      T(0, -alto * 0.14, Math.min(ancho * 0.30, 6), 'ATS', { bold: true }) +
-      L(-ancho * 0.26, yb, 0, yb + alto * 0.10, 0.65) +
-      L(0, yb + alto * 0.10, ancho * 0.26, yb, 0.65) +
-      C(-ancho * 0.26, yb, r, ' fill="#14161a"') + C(ancho * 0.26, yb, r, ' fill="#14161a"') +
-      C(0, yb + alto * 0.10, r, ' fill="#14161a"') +
-      T(0, alto / 2 - alto * 0.06, Math.min(ancho * 0.20, 4.2), rotulo, { bold: true });
+    var p = new Mano(), hx = ancho / 2, hy = alto / 2, k = ancho / 13.5, i = 0.9 * k, y = -hy + 2.6 * k, tam = Math.min(ancho * 0.27, 4.8), t2 = Math.min(ancho * 0.20, 4.2), j;
+    p.r(-hx + i, -hy + i, ancho - 2 * i, alto - 2 * i, 'm', 0.4); bisagras(p, -hx + i, -hy + i, alto - 2 * i, 2);
+    p.r(-3.9 * k, y, 7.8 * k, 4.6 * k, 'm', 0.4); p.r(-3.1 * k, y + 0.8 * k, 3.9 * k, 3 * k, 'f'); p.l(-2.5 * k, y + 1.8 * k, 0.2 * k, y + 1.8 * k); p.l(-2.5 * k, y + 2.8 * k, -0.6 * k, y + 2.8 * k);      // el control, con su pantalla
+    for (j = 0; j < 2; j++) p.r(1.6 * k, y + (0.9 + j * 1.6) * k, 1.6 * k, 1.1 * k, 'f');
+    for (j = -1; j <= 1; j++) p.c(j * 2.5 * k, y + 6.4 * k, 0.55 * k, j < 0 ? 'n' : 'f');      // las luces: normal, emergencia
+    y = -alto * 0.14 + 2.2 * k + tam * 0.72;
+    p.c(0, y + 3.3 * k, 2.3 * k, 'm'); p.d(['M', -1.4 * k, y + 4.4 * k, 'L', 1.1 * k, y + 1.9 * k, 'L', 1.6 * k, y + 2.4 * k, 'L', -0.9 * k, y + 4.9 * k, 'z'], 'n');      // el selector
+    manilla(p, hx - i - 1.5 * k, alto * 0.06, 3.4 * k);
+    return R(-hx, -hy, ancho, alto) + p.s() + T(0, nR(-alto * 0.14 + tam * 0.72 + 0.6 * k), nR(tam), 'ATS', { bold: true }) + T(0, nR(hy - i - 1.1 * k), nR(t2), rotulo, { bold: true });
   }
   S.riser_ats = { name: 'ATS 100–200A — Generac RXSW (30"×13½")', short: 'ATS 200A',
     cat: 'riser', layer: 'electrical', w: 19, h: 40, svg: atsCaja(30, 13.5, '200A') };
@@ -486,20 +582,34 @@
 
   S.riser_gen = { name: 'Standby Generator 22kW (planta 48"×25", oficio)', short: 'Generator',
     cat: 'riser', layer: 'electrical', w: 54, h: 40,
-    svg: R(-24, -12.5, 48, 25, 2) + C(0, -1, 7) + T(0, 2.4, 8, 'G', { bold: true }) +
-      T(0, 18, 5, 'GENERATOR', { bold: true }) };
+    svg: (function () {      // la cabina, de frente: la tapa, la toma de aire, la puerta y la salida con su escape
+      var p = new Mano();
+      p.l(-24, -8.4, 24, -8.4, 'm'); p.r(-1.6, -9, 3.2, 1.2, 'n'); p.l(-24, 10.3, 24, 10.3, 'm');
+      p.l(-8.6, -8.4, -8.6, 10.3, 'm'); p.l(8.6, -8.4, 8.6, 10.3, 'm');
+      rejilla(p, -21.6, -6.4, 10.6, 14.6, 2.1, 'm'); p.r(11.2, -6.2, 10.4, 7.4, 'm'); aletas(p, 11.2, -6.2, 10.4, 7.4, 1.75); p.c(16.4, 5.4, 2, 'm'); p.c(16.4, 5.4, 0.9, 'n');
+      p.c(0, -0.6, 4.4, 'm'); placa(p, -4.6, 5.4, 9.2, 2.8, 1);
+      return R(-24, -12.5, 48, 25, 2) + p.s() + T(0, 1.5, 5.8, 'G', { bold: true });
+    })() + T(0, 17.2, 4.2, 'GENERATOR', { bold: true }) };
 
   S.riser_bat = { name: 'Battery / ESS (45"×29", oficio)', short: 'Battery ESS',
     cat: 'riser', layer: 'electrical', w: 35, h: 58,
-    svg: R(-14.5, -22.5, 29, 45, 1.5) +
-      L(-7, -6, 7, -6, 0.8) + L(-4, -2, 4, -2, 0.8) + L(-7, 3, 7, 3, 0.8) + L(-4, 7, 4, 7, 0.8) +
-      T(0, 18, 4.6, 'ESS', { bold: true }) };
+    svg: (function () {      // el control arriba y dos módulos, cada uno con su batería
+      var p = new Mano();
+      p.l(-14.5, -15.4, 14.5, -15.4, 'm'); p.r(-11.6, -20.4, 9, 3, 'f'); p.c(7.4, -18.9, 0.7, 'n'); p.c(10.6, -18.9, 0.7, 'f');
+      [-15.4, -0.9].forEach(function (y) { p.l(-14.5, y + 14.5, 14.5, y + 14.5, 'm'); p.r(-8.4, y + 3.4, 15, 7.6, 'm', 0.5); p.r(6.8, y + 5.4, 1.4, 3.6, 'n'); p.l(-5.4, y + 7.2, -2, y + 7.2, 'm'); p.l(-3.7, y + 5.5, -3.7, y + 8.9, 'm'); p.l(0.6, y + 7.2, 4, y + 7.2, 'm'); });
+      return R(-14.5, -22.5, 29, 45, 1.5) + p.s() + T(0, 19.9, 4.6, 'ESS', { bold: true });
+    })() };
 
   S.riser_pv = { name: 'Solar Inverter PV (26"×17", oficio)', short: 'PV Inverter',
     cat: 'riser', layer: 'electrical', w: 23, h: 38,
-    svg: R(-8.5, -13, 17, 26) +
-      '<path d="M-5,-4 L-1,-4 L-3,3 L5,-5 L1,-5 L4,-11" fill="none" stroke-width="0.6"/>' +
-      T(0, 8, 4, 'PV INV', { bold: true }) };
+    svg: (function () {      // la pantalla con la curva del día, sus luces y, abajo, el desconectivo de DC y las prensas
+      var p = new Mano(), i;
+      p.r(-5.6, -10.8, 11.2, 7, 'm', 0.5); p.l(-4.4, -5.2, 4.4, -5.2); p.d(['M', -4.2, -5.3, 'Q', 0, -14, 4.2, -5.3], 'm');
+      for (i = -1; i <= 1; i++) { p.c(i * 2.6, -1.8, 0.5, i ? 'f' : 'n'); }
+      p.l(-8.5, 6.4, 8.5, 6.4, 'm'); p.c(-4.6, 9.7, 1.8, 'm'); p.l(-4.6, 8.4, -4.6, 11, 'm'); p.r(0, 8.2, 5.8, 3, 'f');
+      for (i = 0; i < 4; i++) p.r(-5.7 + i * 3.2, 13, 1.7, 1.5, 'f');
+      return R(-8.5, -13, 17, 26, 1) + p.s() + T(0, 4.2, 4, 'PV INV', { bold: true });
+    })() };
 
   /* ---- otros ---- */
   S.riser_xfmr = { name: 'Transformer 75kVA (30"×24", oficio)', short: 'Transformer',
@@ -514,19 +624,23 @@
      simbología de wiring diagram. Las medidas son las típicas del oficio
      (marcadas 'oficio'): confírmalas contra la hoja del fabricante antes de
      dimensionar un cuarto eléctrico. */
+  // seco, de piso: la tapa, las rejillas de arriba, el aviso con su placa y, abajo, lo suyo
   function xfmrBox(alto, ancho, kva) {
-    var r = Math.min(ancho * 0.19, 7), tam = Math.min(ancho * 0.21, 4.4);
-    return R(-ancho / 2, -alto / 2, ancho, alto) +
-      C(0, -alto * 0.26, r) + C(0, -alto * 0.26 + r * 1.3, r) +
-      T(0, alto / 2 - alto * 0.17, tam, 'XFMR', { bold: true }) +
-      T(0, alto / 2 - alto * 0.06, tam * 0.78, kva);
+    var p = new Mano(), hx = ancho / 2, hy = alto / 2, tam = Math.min(ancho * 0.17, 4), t2 = Math.min(ancho * 0.165, 3.43), y1 = hy - 2.2 - t2 * 0.72 - 1.2, ya = y1 - tam * 0.72 - 1.3, yr = -hy + 3.2, m = ancho * 0.09, rw = (ancho - 3 * m) / 2, t = Math.min(5.4, alto * 0.14), rh = ya - t - 1.8 - yr, x;
+    p.l(-hx, -hy + 1.6, hx, -hy + 1.6, 'm'); p.l(-hx, hy - 1.1, hx, hy - 1.1, 'f');
+    for (x = 0; x < 2; x++) rejilla(p, -hx + m + x * (rw + m), yr, rw, rh, 1.9, 'm');
+    p.l(-hx, yr + rh + 0.9, hx, yr + rh + 0.9, 'f'); p.l(-hx, ya + 0.3, hx, ya + 0.3, 'f');
+    peligro(p, -ancho * 0.25, ya - t / 2 - 0.2, t * 0.86); placa(p, -ancho * 0.08, ya - t * 0.9, ancho * 0.42, t * 0.72, 2);
+    return R(-hx, -hy, ancho, alto) + p.s() + T(0, nR(y1), nR(tam), 'XFMR', { bold: true }) + T(0, nR(hy - 2.2), nR(t2), kva);
   }
+  // el variador: por donde respira, el teclado con su pantalla y su placa
   function vfdBox(alto, ancho, hp) {
-    var tam = Math.min(ancho * 0.24, 4.2);
-    return R(-ancho / 2, -alto / 2, ancho, alto) +
-      L(-ancho / 2 + 1.5, -alto * 0.08, ancho / 2 - 1.5, -alto / 2 + 1.5) +   // la diagonal del variador
-      T(0, alto / 2 - alto * 0.20, tam, 'VFD', { bold: true }) +
-      T(0, alto / 2 - alto * 0.06, tam * 0.78, hp);
+    var p = new Mano(), hx = ancho / 2, hy = alto / 2, tam = Math.min(ancho * 0.24, 4.2), y2 = hy - 1.3 - ancho * 0.03, y1 = y2 - tam * 0.78 * 0.72 - 0.9, ya = y1 - tam * 0.72 - 0.9, k = ancho / 10, yk = -hy + 2.6 * k, kh = Math.min(6 * k, ya - yk), j;
+    rejilla(p, -hx + 1.3 * k, -hy + 0.3, ancho - 2.6 * k, 2 * k, 1.05 * k, 'f'); p.l(-hx, ya + 0.1, hx, ya + 0.1, 'f');
+    p.r(-3 * k, yk, 6 * k, kh - 0.8, 'm', 0.4); p.r(-2.3 * k, yk + 0.6 * k, 4.6 * k, kh * 0.4, 'f');
+    p.d(['M', -1.7 * k, yk + 0.6 * k + kh * 0.2, 'q', 0.85 * k, -kh * 0.3, 1.7 * k, 0, 'q', 0.85 * k, kh * 0.3, 1.7 * k, 0], 'm');
+    for (j = -1; j <= 1; j++) p.c(j * 1.7 * k, yk + kh * 0.72, 0.42 * k, j ? 'f' : 'n');
+    return R(-hx, -hy, ancho, alto, 0.4) + p.s() + T(0, nR(y1), nR(tam), 'VFD', { bold: true }) + T(0, nR(y2), nR(tam * 0.78), hp);
   }
   // transformadores secos 480 → 208Y/120 (medidas típicas de uso general)
   S.riser_xfmr_30_480 = { name: 'Transformer 30kVA 480→208Y/120 (30"×22", oficio)', short: 'XFMR 30kVA',
@@ -539,13 +653,13 @@
     cat: 'riser', layer: 'electrical', w: 38, h: 57, svg: xfmrBox(46, 32, '112kVA 480V') };
   // panelboards de 277/480 V, 3 fases 4 hilos (cajón de 20" salvo el de 600A)
   S.riser_panel_480_100 = { name: 'Panelboard 100A 277/480V 18ckt (50"×20", oficio)', short: 'Panel 100A 480V',
-    cat: 'riser', layer: 'electrical', w: 26, h: 61, svg: loadCenter(50, 20, 'PANEL', '100A 480V') };
+    cat: 'riser', layer: 'electrical', w: 26, h: 61, svg: loadCenter(50, 20, 'PANEL', '100A 480V', { esp: 18, v480: 1 }) };
   S.riser_panel_480_225 = { name: 'Panelboard 225A 277/480V 30ckt (62"×20", oficio)', short: 'Panel 225A 480V',
-    cat: 'riser', layer: 'electrical', w: 26, h: 73, svg: loadCenter(62, 20, 'PANEL', '225A 480V') };
+    cat: 'riser', layer: 'electrical', w: 26, h: 73, svg: loadCenter(62, 20, 'PANEL', '225A 480V', { esp: 30, v480: 1 }) };
   S.riser_panel_480_400 = { name: 'Panelboard 400A 277/480V 42ckt (74"×20", oficio)', short: 'Panel 400A 480V',
-    cat: 'riser', layer: 'electrical', w: 26, h: 85, svg: loadCenter(74, 20, 'PANEL', '400A 480V') };
+    cat: 'riser', layer: 'electrical', w: 26, h: 85, svg: loadCenter(74, 20, 'PANEL', '400A 480V', { esp: 42, v480: 1 }) };
   S.riser_panel_480_600 = { name: 'Panelboard 600A 277/480V 42ckt MCB (86"×24", oficio)', short: 'Panel 600A 480V',
-    cat: 'riser', layer: 'electrical', w: 30, h: 97, svg: loadCenter(86, 24, 'PANEL', '600A 480V') };
+    cat: 'riser', layer: 'electrical', w: 30, h: 97, svg: loadCenter(86, 24, 'PANEL', '600A 480V', { esp: 42, v480: 1 }) };
   // variadores de frecuencia, NEMA 1 de pared (por caballaje a 480 V)
   S.riser_vfd_10 = { name: 'VFD hasta 10HP 480V (18"×10", oficio)', short: 'VFD 10HP',
     cat: 'riser', layer: 'electrical', w: 16, h: 29, svg: vfdBox(18, 10, '≤10 HP') };
@@ -555,24 +669,56 @@
     cat: 'riser', layer: 'electrical', w: 22, h: 45, svg: vfdBox(34, 16, '≤50 HP') };
 
   S.riser_padmount = { name: 'Pad-mount Transformer (planta 60"×48", utility)', short: 'Pad-mount',
-    cat: 'riser', layer: 'electrical', w: 62, h: 59, bx: 0, by: 4.5,
-    svg: R(-30, -24, 60, 48, 2) + C(-9, 0, 8) + C(9, 0, 8) +
-      T(0, 32, 6, 'PAD-MOUNT XFMR', { bold: true }) };
+    cat: 'riser', layer: 'electrical', w: 62, h: 59, bx: 0, by: 4.5, ajeno: 1,      // lo pone la compañía (27/12): no se cobra
+    svg: (function () {      // el cajón verde de la compañía, de frente: la tapa, las dos puertas con su aviso y el candado
+      var p = new Mano();
+      p.l(-30, -19.4, 30, -19.4, 'm'); p.l(-30, 21, 30, 21, 'm');
+      p.r(-27.8, -16.8, 27.3, 35.4, 'm'); p.r(0.5, -16.8, 27.3, 35.4, 'm'); bisagras(p, -27.8, -16.8, 35.4, 3); bisagras(p, 27.8, -16.8, 35.4, 3);
+      peligro(p, -14, -4.6, 9); peligro(p, 14, -4.6, 9); placa(p, 8.4, 4.6, 11.2, 5.6, 2); manilla(p, 3.4, 1, 6); p.r(2.2, 5.6, 2.4, 2.6, 'n', 0.4);
+      return R(-30, -24, 60, 48, 2) + p.s();
+    })() + T(0, 30.2, 5, 'PAD-MOUNT XFMR', { bold: true }) };
 
   S.riser_ev = { name: 'EV Charger (14"×8", oficio)', short: 'EV',
     cat: 'riser', layer: 'electrical', w: 14, h: 24,
-    svg: R(-4, -7, 8, 14) + rayoEV(0, 0, 0.95) +
-      T(0, 11, 3.6, 'EV', { bold: true }) };
+    svg: (function () {      // el cargador con su cable y su pistola colgada
+      var p = new Mano();
+      p.r(-2.6, -5.6, 5.2, 2.6, 'm', 0.5); p.c(0, 1.9, 2.9, 'm');
+      p.d(['M', 2.9, 7, 'C', 2.9, 9, 5.9, 9, 5.9, 6.4, 'L', 5.9, 2.1], 'g'); p.d(['M', 5.1, 2.1, 'L', 4.9, -0.8, 'L', 4.6, -2.6, 'L', 6.8, -2.6, 'L', 6.8, -0.6, 'L', 6.6, 2.1, 'z'], 'm');
+      return R(-4, -7, 8, 14, 1.4) + p.s();
+    })() + rayoEV(0, 1.9, 0.46) + T(0, 11, 3.6, 'EV', { bold: true }) };
 
   S.riser_pool = { name: 'Pool Panel / Time Clock (20"×12", oficio)', short: 'Pool Panel',
     cat: 'riser', layer: 'electrical', w: 18, h: 32,
-    svg: R(-6, -10, 12, 20) + C(0, -4, 3.4) + L(0, -4, 0, -6.6, 0.45) + L(0, -4, 2, -4, 0.45) +
-      T(0, 6, 3.4, 'POOL', { bold: true }) };
+    svg: (function () {      // el reloj arriba y sus breakers abajo
+      var p = new Mano(), i;
+      p.r(-5.1, -9.1, 10.2, 8.8, 'm', 0.3); p.c(0, -4.7, 3.5, 'm'); p.l(0, -4.7, 0, -7.2, 'm'); p.l(0, -4.7, 1.8, -4.7, 'm'); p.c(0, -4.7, 0.4, 'n');
+      p.r(-5.1, 4, 10.2, 5.1, 'f'); for (i = 0; i < 4; i++) { p.r(-4.4 + i * 2.25, 4.8, 2, 3.5, 'm'); p.r(-3.8 + i * 2.25, 5.6, 0.8, 1.3, 'n'); }
+      return R(-6, -10, 12, 20) + p.s();
+    })() + T(0, 2.9, 3.4, 'POOL', { bold: true }) };
 
   S.riser_spd = { name: 'Surge Protector SPD (7"×4½", oficio)', short: 'SPD',
     cat: 'riser', layer: 'electrical', w: 12, h: 18,
-    svg: R(-2.25, -3.5, 4.5, 7) + T(0, 8, 3.6, 'SPD', { bold: true }) };
+    svg: (function () { var p = new Mano(), i; p.r(-0.7, -4.6, 1.4, 1.1, 'm'); for (i = -1; i <= 1; i++) p.c(i * 1.2, -2.2, 0.42, i ? 'f' : 'n'); return R(-2.25, -3.5, 4.5, 7, 0.4) + p.s(); })() +
+      rayoEV(0, 0.9, 0.42) + T(0, 8, 3.6, 'SPD', { bold: true }) };
 
+  /* una varilla, cortada (son de 10 pies): de `y0` a `yb`, con el corte en `ym`. Va con el contorno y no llena: lo lleno no tiene línea, y en una «existente» salía
+     entera con su cable a rayas. Cada lado es su raya, desde arriba, para que las dos caigan parejas */
+  function varilla(p, c, a, y0, ym, corte, yb, punta) {
+    [[y0, ym - corte], [ym + corte, yb - punta]].forEach(function (t) { p.l(c - a, t[0], c + a, t[0], 'g'); p.l(c - a, t[0], c - a, t[1], 'g'); p.l(c + a, t[0], c + a, t[1], 'g'); });
+    p.l(c - a, ym - corte, c + a, ym - corte, 'g'); p.d(['M', c - a, yb - punta, 'L', c, yb, 'L', c + a, yb - punta], 'g');
+  }
+  /* dos varillas clavadas, a `x` del centro: el suelo en `ys` con su rayado, hasta `yb`; cada una con su conector, y el cable de una a la otra. `k`: su
+     tamaño */
+  function varillas(p, x, ys, yb, k, orilla) {
+    var yc = ys + 3.2 * k, a = 0.5 * k, ym = yc + (yb - yc) * 0.52, i;
+    p.l(-orilla, ys, orilla, ys, 'm');
+    for (i = -1; i <= 1; i++) [0, 1.1, 2.2].forEach(function (d) { p.l(i * x * 0.55 + (d + 0.6) * k, ys, i * x * 0.55 + (d - 0.7) * k, ys + 1.5 * k, 'f'); });
+    [-x, x].forEach(function (c) {
+      varilla(p, c, a, ys + 1.2 * k, ym, 0.5 * k, yb, 1.4 * k);
+      p.r(c - 1.4 * k, yc - 1 * k, 2.8 * k, 2 * k, 'm');
+    });
+    p.d(['M', -x + 1.4 * k, yc, 'Q', 0, yc + 1.8 * k, x - 1.4 * k, yc], 'g');
+  }
   /* GROUND RODS (Edgar, 31/08: "revisa lo del ground que esta exageradamente
      grande"). Tenia razon: estaba dibujado a ESCALA — 6'-0" de separacion son
      72" reales, casi tres veces el ancho de un panel de 200A, y en la hoja se
@@ -583,16 +729,11 @@
   S.riser_ground = { name: 'Ground Rods (2) — esquemático, 6\'-0" anotado', short: 'Ground Rods',
     cat: 'riser', layer: 'electrical', w: 31, h: 27, bx: 0, by: -6.5,
     svg: (function () {
-      function rod(x) {
-        return L(x, -9, x, 1, 0.55) +
-          L(x - 3.4, 1, x + 3.4, 1, 0.7) + L(x - 2.2, 3.6, x + 2.2, 3.6, 0.55) +
-          L(x - 1, 6.2, x + 1, 6.2, 0.45);
-      }
       // la cota de los 6'-0" con sus dos ticks, igual que en una cota de plano.
       // El rotulo va ENCIMA de la linea: en el hueco no cabia y se montaba.
-      var y = -12;
-      return rod(-11) + rod(11) + L(-11, -9, 11, -9, 0.45) +
-        L(-11, y - 2, -11, y + 2, 0.4) + L(11, y - 2, 11, y + 2, 0.4) +
+      var y = -12, p = new Mano();
+      varillas(p, 11, -8, 6.4, 1, 15);
+      return p.s() + L(-11, y - 2, -11, y + 2, 0.4) + L(11, y - 2, 11, y + 2, 0.4) +
         L(-11, y, 11, y, 0.4) +
         T(0, y - 3, 4, "6'-0\" MIN.", { bold: true });
     })() };
@@ -601,13 +742,7 @@
      site y los 6'-0" tienen que medir 6'-0" de verdad. */
   S.riser_ground_esc = { name: 'Ground Rods (2) — A ESCALA 6\'-0" real (site plan)', short: 'Ground Rods esc.',
     cat: 'riser', layer: 'electrical', w: 84, h: 35.5, bx: 0, by: -6,
-    svg: (function () {
-      function rod(x) {
-        return L(x, -14, x, 3, 0.55) +
-          L(x - 5, 3, x + 5, 3, 0.7) + L(x - 3.4, 7, x + 3.4, 7, 0.55) + L(x - 1.6, 11, x + 1.6, 11, 0.45);
-      }
-      return rod(-36) + rod(36) + L(-36, -14, 36, -14, 0.45) + T(0, -17.5, 5, "6'-0\" MIN.", { bold: true });
-    })() };
+    svg: (function () { var p = new Mano(); varillas(p, 36, -13, 11, 1.5, 41); return p.s() + T(0, -17.5, 5, "6'-0\" MIN.", { bold: true }); })() };
 
   S.riser_gnd_sym = { name: 'Ground Symbol', short: 'Ground',
     cat: 'riser', layer: 'electrical', w: 18, h: 22,
@@ -949,8 +1084,8 @@
   // TORRE lavadora/secadora apilada (Edgar, 08/30): en planta ocupa lo mismo
   // que una sola (27" de ancho), pero son DOS aparatos — en el plano se marca
   // con las esquinas dobladas y el rótulo W/D para que el inspector sepa que
-  // ahí van las dos cargas. Es lo que va en los laundry chicos como el de
-  // Caroline (7'5" x 14'3").
+  // ahí van las dos cargas. Es lo que va en los laundry chicos
+  // (7'5" x 14'3").
   S.washer_dryer_torre = { name: 'Washer/Dryer Torre (apilada)', short: 'W/D Torre',
     cat: 'plumbing', layer: 'furniture', w: 29, h: 31,
     svg: R(-13.5, -15, 27, 30) +
@@ -2764,10 +2899,8 @@
     e('ctl_vac', 'CEILING VACANCY SENSOR', 'Vac. Sensor', LU, 16, 16, C(0, 0, 6.5) + T(0, 2.4, 6.5, 'VS', B), 'sensor vacante ausencia techo control de luces');
 
     /* ---- riser: cajones a su medida, como sus vecinos ---- */
-    e('riser_interlock', 'Panel 200A w/ Generator Interlock (28.6"×14.4")', 'Panel Interlock', 'riser', 20, 39, R(-7.2, -14.3, 14.4, 28.6) + L(0, -11, 0, -5, 0.8) + R(-4.6, -4, 9.2, 3.2) + L(-2.2, -3.2, -2.2, -1.6, 0.6) + L(2.2, -3.2, 2.2, -1.6, 0.6) +
-      T(0, 3.8, 3, 'INTLK', B) + T(0, 9.6, 3.4, 'PANEL', B) + T(0, 12.8, 2.5, '200A'), 'interlock kit tablero breakers generador portatil enclavamiento manual huracan');
-    e('riser_smart', 'Smart Panel 200A (40"×14½", oficio)', 'Smart Panel', 'riser', 20, 50, R(-7.25, -20, 14.5, 40) + L(0, -16.5, 0, -7.5, 0.8) + P('M-2,-0.96 A2.8,2.8 0 0 1 2,-0.96 M-3.6,-2.47 A5,5 0 0 1 3.6,-2.47', ' stroke-width="0.4"') + C(0, 1, 0.6, PUN) +
-      T(0, 12.8, 3.4, 'SMART', B) + T(0, 16.6, 2.8, '200A'), 'tablero breakers inteligente cargas wifi panel');
+    e('riser_interlock', 'Panel 200A w/ Generator Interlock (28.6"×14.4")', 'Panel Interlock', 'riser', 20, 39, loadCenter(28.6, 14.4, 'PANEL', '200A', { esp: 16, intlk: 1 }), 'interlock kit tablero breakers generador portatil enclavamiento manual huracan');
+    e('riser_smart', 'Smart Panel 200A (40"×14½", oficio)', 'Smart Panel', 'riser', 20, 50, loadCenter(40, 14.5, 'SMART', '200A', { esp: 24, smart: 1 }), 'tablero breakers inteligente cargas wifi panel');
     // el transformador, con su cajón, como los de 480: el de antes eran las dos bobinas sueltas
     e('riser_xfmr75', 'Transformer 75kVA (30"×24" cabinet, oficio)', 'Transformer', 'riser', 30, 41, xfmrBox(30, 24, '75kVA'), 'transformador seco 75 kva');
 
@@ -2840,6 +2973,252 @@
     Object.keys(DICE).forEach(function (k) { if (S[k] && !S[k].busca) S[k].busca = DICE[k].trim(); });
   })();
 
+  /* ============ LOS QUE FALTABAN EN EL RISER, Y SUS GRUPOS (27/12/2026) ============
+     Edgar: «no sé si te hacen falta más logos o mejorar los que tienes, modernizarlos». Las dos cosas: aquí van los que faltaban, con la misma mano, en
+     pulgadas reales (medidas típicas, «typ.»: confírmalas con la hoja del fabricante) y sin precio.
+     · El que él compra cuenta como los demás del riser: su renglón propio, SIN MAPEAR hasta que él le ponga precio.
+     · `ajeno: 1`: lo pone otro (la compañía o el mecánico). Es dibujo: no entra en el takeoff ni en lo que cuenta Materiales; sale al final, en «No se
+       cobra» (noSeCobra, en app.js). Los de PLANTA que ya había (A/C, RTU, AHU, motor…) siguen contando como siempre.
+     · `nodos`: de dónde sale el tubo, en el borde del cajón. · `equipo`: ahí llega una corrida. · `tubo`: es parte del tubo, no una caja
+     docs/RISER-PALETA.md · tools/prueba-riser-equipos.js */
+  (function () {
+    var B = { bold: true };
+    // el fondo de uno que no es un cajón: sus pedazos, [x, y, ancho, alto] o [x, y, radio]. Todos giran para el mismo lado, y donde se pisan no queda hueco
+    function tapa(L) { return L.map(function (q) { var a = 'a' + nR(q[2]) + ' ' + nR(q[2]) + ' 0 0 1 '; return q.length > 3 ? 'M' + nR(q[0]) + ' ' + nR(q[1]) + 'h' + nR(q[2]) + 'v' + nR(q[3]) + 'h' + nR(-q[2]) + 'z' : 'M' + nR(q[0] - q[2]) + ' ' + nR(q[1]) + a + nR(2 * q[2]) + ' 0' + a + nR(-2 * q[2]) + ' 0z'; }).join(''); }
+    // los puntos del imán en el borde de un cajón de w × h, con su esquina en x, y: uno a cada lado, n arriba y n abajo
+    function bordes(x, y, w, h, n) { var L = [[x, y + h / 2], [x + w, y + h / 2]], i, u; for (i = 0; i < n; i++) { u = +(x + w * (i + 0.5) / n).toFixed(2); L.push([u, y], [u, y + h]); } return L; }
+    // q(clave, nombre, corto, grupos, [x0, y0, x1, y1] de lo que dibuja, dibujo, palabras para buscar, lo demás)
+    function q(k, nombre, corto, sub, c, svg, busca, mas) {
+      S[k] = Object.assign({ name: nombre, short: corto, cat: 'riser', layer: 'electrical', sub: 'todos ' + sub, w: +(c[2] - c[0] + 1).toFixed(2), h: +(c[3] - c[1] + 1).toFixed(2), bx: +((c[0] + c[2]) / 2).toFixed(2), by: +((c[1] + c[3]) / 2).toFixed(2), svg: svg, busca: busca }, mas || {});
+    }
+    // el cajón de w × h centrado, y una mano con el 0,0 en su esquina de arriba a la izquierda
+    function caja(w, h, rx) { return R(-w / 2, -h / 2, w, h, rx); }
+    function de(w, h) { return new Mano(-w / 2, -h / 2); }
+    // el suelo: su raya y su rayado, salvo donde sale un tubo (`salta`)
+    function suelo(p, x0, x1, y, paso) { p.l(x0, y, x1, y, 'm'); for (var x = x0 + paso * 0.4; x + 5 < x1; x += paso) [0, 1.6, 3.2].forEach(function (d) { p.l(x + d + 2, y, x + d, y + 2.2, 'f'); }); }
+    var ME = 'medidores', PA = 'paneles', DS = 'desconectivos', GE = 'solar', TX = 'trafos', TU = 'tubo', EQ = 'equipos';
+
+    /* ---- bancos de medidores: el main a la izquierda y los medidores en columnas, cada uno con su breaker ---- */
+    function banco(n, w, h) {
+      var fil = n > 4 ? 3 : n, col = Math.ceil(n / fil), M = 24, A = 15.5, P = 14.5, p = de(w, h), c, f, x, y;
+      p.l(M, 0, M, h, 'g'); p.r(1.6, 1.6, M - 3.2, h - 3.2, 'm'); breaker(p, M / 2 - 4.4, Math.max(6, h * 0.2), 8.8, Math.min(16, h * 0.36), true); manilla(p, M - 3.4, h * 0.7, 4.4); bisagras(p, 1.6, 1.6, h - 3.2, 2);
+      for (c = 0; c < col; c++) {
+        x = M + c * A; if (c) p.l(x, 0, x, h, 'm');
+        p.l(x, 2.5, x + A, 2.5, 'f'); p.l(x, h - 2.5, x + A, h - 2.5, 'f');
+        for (f = 0; f < fil; f++) { y = 2.5 + f * P; if (f) p.l(x, y, x + A, y, 'f'); caratula(p, x + 5.4, y + P / 2 - 0.6, 4.4); breaker(p, x + 10.8, y + P / 2 - 2.8, 3.4, 4.6, true); }
+      }
+      return caja(w, h) + p.s() + T(nR(M / 2 - w / 2), nR(h / 2 - 4.4), 3.4, 'MAIN', B);
+    }
+    [[2, 39.5, 34, '39½"×34"', 'dos'], [3, 39.5, 48.5, '39½"×48½"', 'tres'], [4, 39.5, 63, '39½"×63"', 'cuatro'], [6, 55, 48.5, '55"×48½"', 'seis']].forEach(function (b) {
+      q('riser_meter_bank' + b[0], 'Meter Bank, ' + b[0] + ' Meters w/ Main (' + b[3] + ', typ.)', 'Meter Bank ' + b[0], ME, [-b[1] / 2, -b[2] / 2, b[1] / 2, b[2] / 2], banco(b[0], b[1], b[2]),
+        'banco de medidores contadores apartamentos ' + b[4] + ' modular duplex townhouse', { nodos: bordes(-b[1] / 2, -b[2] / 2, b[1], b[2], b[0] > 4 ? 3 : 2) });
+    });
+
+    /* ---- tableros: los breakers de lado, en dos columnas; lo que sobra, con su tapa ciega ---- */
+    function feeders(p, x, y, w, h, L) {
+      var g = 1.4, cw = (w - g) / 2, lado = [y, y], k, a;
+      L.forEach(function (A) { k = lado[0] <= lado[1] ? 0 : 1; a = A >= 400 ? 9 : A >= 225 ? 6.6 : 4.8; if (lado[k] + a > y + h) return; breaker(p, x + k * (cw + g), lado[k] + 0.4, cw, a - 0.8, false); lado[k] += a; });
+      for (k = 0; k < 2; k++) while (y + h - lado[k] > 3) { a = Math.min(y + h - lado[k], 6.6); p.r(x + k * (cw + g), lado[k] + 0.4, cw, a - 0.8, 'f'); lado[k] += a; }
+    }
+    q('riser_mdp', 'Main Distribution Panel, MDP (36"×74", typ.)', 'MDP', PA, [-18, -37, 18, 37], (function () {
+      var p = de(36, 74); p.r(1.6, 7, 32.8, 65.4, 'm'); tornillos(p, 0, 0, 36, 74, 1, 0.4); breaker(p, 12.4, 9.6, 11.2, 17, true); p.l(1.6, 29.4, 34.4, 29.4, 'm'); feeders(p, 4.4, 31, 27.2, 39.6, [225, 225, 225, 225, 100, 100, 100, 100]);
+      return caja(36, 74) + p.s() + T(0, -31.8, 4, 'MDP', B);
+    })(), 'tablero principal de distribucion main distribution panelboard caja de breakers', { nodos: bordes(-18, -37, 36, 74, 3) });
+    // la primera sección lleva la medición y el main; las demás, los alimentadores
+    [1, 2, 3].forEach(function (n) {
+      var W = 36, w = n * W, h = 90, p = de(w, h), s, x;
+      for (s = 0; s < n; s++) {
+        x = s * W; if (s) p.l(x, 0, x, h, 'g');
+        p.l(x, 8.4, x + W, 8.4, 'm'); p.l(x, h - 4, x + W, h - 4, 'm'); tornillos(p, x, 8.4, W, h - 12.4, 1.2, 0.4);
+        if (s) { rejilla(p, x + 7, 2, W - 14, 5, 1.7); p.r(x + 2.6, 10.8, W - 5.2, h - 17.2, 'f'); feeders(p, x + 4.6, 12.4, W - 9.2, h - 20.4, s === 1 ? [400, 400, 225, 225, 225, 225, 225, 225, 100, 100, 100, 100] : [225, 225, 225, 225, 225, 225, 100, 100, 100, 100, 100, 100, 100, 100]); continue; }
+        p.r(4, 11, 9, 9, 'm'); p.r(5.4, 12.4, 6.2, 3.6, 'f'); [0, 1, 2].forEach(function (i) { p.c(6.3 + i * 2.2, 18, 0.55, i ? 'f' : 'n'); }); placa(p, 17, 12, 14, 3.4, 1); peligro(p, 24, 18.8, 3.8); p.l(0, 23, W, 23, 'm');
+        if (n > 1) { breaker(p, 10, 28, 16, 26, true); p.l(0, 59, W, 59, 'm'); rejilla(p, 8, 65, W - 16, 14, 2.4); }
+        else { breaker(p, 12, 25.2, 12, 16.6, true); p.l(0, 44, W, 44, 'm'); feeders(p, 4, 45.6, W - 8, 39, [225, 225, 225, 225, 100, 100, 100, 100]); }
+      }
+      p.r(-4, h, w + 8, 4, 'm');      // la losa
+      q('riser_swbd' + n, 'Switchboard, ' + n + ' Section' + (n > 1 ? 's' : '') + ' (' + w + '"×90", typ.)', 'Switchboard ' + n + ' sec', PA, [-w / 2 - 4, -h / 2, w / 2 + 4, h / 2 + 4], caja(w, h) + p.s() + T(nR(18 - w / 2), -39.4, 3.6, 'SWITCHBOARD', B),
+        'tablero de distribucion grande gabinete de piso secciones msb main switchboard breakers', { nodos: bordes(-w / 2, -h / 2, w, h, n * 2) });
+    });
+    q('riser_mcb', 'Main Breaker, Enclosed (10"×20", typ.)', 'Main CB (box)', PA + ' ' + DS, [-5, -10, 5, 10], (function () {
+      var p = de(10, 20); hub(p, 5, 0, 2); p.r(0.8, 0.8, 8.4, 18.4, 'm', 0.3); breaker(p, 2.5, 3, 5, 9.4, true); placa(p, 2.4, 13.2, 5.2, 1.6, 0);
+      return caja(10, 20) + p.s() + T(0, 8.1, 2.6, 'MAIN', B);
+    })(), 'breaker principal en su caja enclosed circuit breaker disyuntor desconexion de servicio', { equipo: 1, by: -0.75, h: 22.5, nodos: bordes(-5, -10, 10, 20, 1) });
+    q('riser_fpc', 'Fire Pump Controller (32"×66", typ.)', 'Fire Pump Control', PA, [-16, -33, 18.6, 33], (function () {
+      var p = de(32, 66), i;
+      [[2, 4.8], [27.2, 30]].forEach(function (a) { p.l(a[0], 56, a[0], 66, 'm'); p.l(a[1], 56, a[1], 66, 'm'); p.l(a[0] - 1.2, 66, a[1] + 1.2, 66, 'g'); });      // las patas
+      p.r(32, 21, 1.6, 4.4, 'm'); p.r(32.7, 14.4, 0.8, 6.6, 'n'); p.r(32.3, 7.4, 1.8, 7.6, 'n', 0.6);                      // la palanca
+      p.r(1.8, 1.8, 28.4, 52.4, 'm', 0.3); bisagras(p, 1.8, 1.8, 52.4, 3);
+      p.r(5, 6, 12.4, 8, 'm', 0.4); p.l(6.8, 8.7, 15.4, 8.7); p.l(6.8, 11.3, 12.6, 11.3); p.c(23.4, 10, 3.8, 'm'); p.l(23.4, 10, 25.4, 7.8, 'm');      // la pantalla y la presión
+      for (i = 0; i < 4; i++) p.c(7 + i * 5.6, 18.8, 0.9, i ? 'f' : 'n');
+      p.c(9, 25.6, 2.1, 'm'); p.c(16, 25.6, 2.1, 'n'); placa(p, 20.8, 23.2, 7, 4.8, 2);                                        // arrancar y parar
+      p.r(7.4, 32, 17.2, 9.6, 'f'); p.c(16, 36.8, 3.1, 'm'); p.r(15, 33.2, 2, 7.2, 'n', 0.6);                                   // el arranque de emergencia, a mano
+      return caja(32, 56).replace('y="-28"', 'y="-33"') + p.s() + T(0, 16.6, 4, 'FIRE PUMP', B);
+    })(), 'controlador bomba de incendio fuego contra incendios', { ajeno: 1, equipo: 1, nodos: bordes(-16, -33, 32, 56, 2) });      // lo pone el de los sprinklers (27/12): no se cobra
+
+    /* ---- desconectivos y transferencia, solar y batería ---- */
+    q('riser_bat_gw', 'Battery / Generator Transfer Equipment (20"×28", typ.)', 'Backup Gateway', DS + ' ' + GE, [-10, -14, 10, 14], (function () {
+      var p = de(20, 28);
+      p.r(1.2, 1.2, 17.6, 25.6, 'm', 1); p.r(6, 3.4, 8, 1.2, 'n', 0.6); p.c(10, 10.6, 3.4, 'm');                       // su luz, y la red
+      p.l(10, 14, 10, 16.4, 'm'); p.l(5.4, 16.4, 14.6, 16.4, 'm'); p.l(5.4, 16.4, 5.4, 18, 'm'); p.l(14.6, 16.4, 14.6, 18, 'm');
+      p.r(3, 18, 4.8, 3.2, 'm', 0.3); p.r(7.9, 18.9, 0.6, 1.4, 'n'); p.d(['M', 12, 21.4, 'L', 12, 19, 'L', 14.6, 17.1, 'L', 17.2, 19, 'L', 17.2, 21.4, 'z'], 'm');      // la batería y la casa
+      return caja(20, 28, 1.6) + p.s() + rayoEV(0, -3.4, 0.5) + T(0, 11.4, 2.8, 'GATEWAY', B);
+    })(), 'transferencia bateria generador respaldo gateway controlador de sistema casa solar isla', { equipo: 1, nodos: bordes(-10, -14, 20, 28, 1) });
+    q('riser_pv_disc', 'Solar (PV) AC Disconnect (10"×20", typ.)', 'PV Disconnect', DS + ' ' + GE, [-5, -10, 6.2, 10], safetySwitch(20, 10, true), 'desconectivo solar desconector paneles solares pv inversor desconectador', { equipo: 1, nodos: bordes(-5, -10, 10, 20, 1) });
+    q('riser_evems', 'EV Load Management Controller, EVEMS (10"×12", typ.)', 'EV Load Control', DS + ' ' + EQ, [-5, -6, 5, 6], (function () {
+      var p = de(10, 12); p.r(1.3, 1.3, 7.4, 3.8, 'm', 0.4); p.l(2.2, 3.9, 4, 3.9, 'm'); p.l(4.4, 3.2, 6.2, 3.2, 'm'); p.l(6.6, 2.5, 7.8, 2.5, 'm'); p.c(2, 7, 0.45, 'n'); p.c(3.6, 7, 0.45, 'f');
+      return caja(10, 12, 0.8) + p.s() + rayoEV(2.6, 1.2, 0.34) + T(0, 4.8, 2.3, 'EVEMS', B);
+    })(), 'control de carga cargador de carro electrico manejo energia ev tesla balance', { equipo: 1, nodos: bordes(-5, -6, 10, 12, 1) });
+    q('riser_gen_com', 'Standby Generator, Commercial w/ Enclosure (124"×84", typ.)', 'Generator (comm.)', GE, [-67, -56.4, 67, 48], (function () {
+      var p = de(124, 84), i, x;
+      p.r(-5, 84, 134, 6, 'm');
+      p.d(['M', 90, 0, 'l', 0, -9, 'q', 0, -4, 4, -4, 'l', 3, 0, 'l', 0, 4.4, 'l', -1.6, 0, 'q', -1, 0, -1, 1, 'l', 0, 7.6], 'm'); p.l(98, -14.2, 98, -7.4, 'g');      // el escape
+      p.l(0, 4.4, 124, 4.4, 'm'); p.l(0, 62, 124, 62, 'g'); p.l(27, 4.4, 27, 62, 'm'); p.l(99, 4.4, 99, 62, 'm');
+      p.r(3.6, 9, 19.8, 47, 'm'); rejilla(p, 5.6, 10, 15.8, 45, 4, 'm'); p.r(102.6, 9, 17.8, 47, 'm'); aletas(p, 102.6, 9, 17.8, 47, 3);
+      for (i = 0; i < 3; i++) {
+        x = 28.6 + i * 23.4; p.r(x, 7.4, 22, 51.6, 'm'); bisagras(p, x, 7.4, 51.6, 2); manilla(p, x + 19, 34, 6);
+        if (i) { rejilla(p, x + 4.5, 45, 13, 10, 3); continue; }
+        p.r(x + 4, 13, 13, 11, 'm', 0.6); p.r(x + 6, 15, 6, 4, 'f'); [0, 1, 2].forEach(function (j) { p.c(x + 7 + j * 2.4, 21.6, 0.6, j ? 'f' : 'n'); }); p.c(x + 6, 30, 1.7, 'n');
+      }
+      p.r(12, 69, 12, 5, 'f'); p.c(112, 72, 3, 'f'); p.l(112, 72, 113.8, 70.2, 'f');
+      return caja(124, 84) + p.s() + T(0, 34, 6.4, 'GENERATOR', B);
+    })(), 'generador comercial planta electrica diesel emergencia cabina grande respaldo', { equipo: 1, nodos: [[-62, 32], [62, 32], [-22, 48], [22, 48]] });
+
+    /* ---- la compañía ---- */
+    q('riser_pad_1ph', 'Utility Pad-Mount Transformer, 1-Phase (34"×32", typ.)', 'Utility XFMR 1PH', TX, [-21, -16, 21, 22.4], (function () {
+      var p = de(34, 32);
+      p.r(-3, 32, 40, 4, 'm'); suelo(p, -4, 38, 36, 14);
+      p.l(0, 7, 34, 7, 'm'); p.r(1.8, 9.2, 30.4, 21, 'f'); peligro(p, 9, 15.4, 6.6); placa(p, 16.4, 12.2, 13, 6, 3); p.r(15.2, 24.8, 3.6, 3.4, 'm'); p.c(17, 26.5, 0.75, 'n');
+      return caja(34, 32, 1.6) + p.s() + T(-8.8, 12.3, 2.7, 'UTILITY', B);
+    })(), 'transformador de piso de la compania electrica fpl casa monofasico pad mount', { ajeno: 1, equipo: 1, nodos: [[-9, 20], [9, 20]] });
+    q('riser_pole_xfmr', 'Utility Pole w/ Transformer (30 ft pole, cut)', 'Utility Pole', ME + ' ' + TX, [-24, -56, 42, 56.4], (function () {
+      var p = new Mano(0, -56), i;
+      // el palo, cortado donde lo cruza la cruceta y donde se salta un pedazo
+      p.d(['M', -4.2, 11, 'L', -4, 2, 'L', 4, 2, 'L', 4.2, 11], 'g'); p.d(['M', -4.3, 15.4, 'L', -4.8, 78, 'M', 4.3, 15.4, 'L', 4.8, 78, 'M', -4.8, 83.4, 'L', -5.2, 108, 'M', 4.8, 83.4, 'L', 5.2, 108], 'g');
+      [78, 83.4].forEach(function (y) { p.d(['M', -7, y, 'c', 5, -3, 9, 3, 14, 0], 'f'); });
+      suelo(p, -22, 24, 108, 16); p.r(-23.4, 11, 47, 4.4, 'm'); p.l(-15, 15.4, -4.4, 27, 'f'); p.l(15, 15.4, 4.4, 27, 'f');
+      [-19.5, -10, 19.5].forEach(function (x) { p.l(x, 7.4, x, 11, 'm'); p.d(['M', x - 2.2, 7.4, 'L', x + 2.2, 7.4, 'L', x + 1.4, 5.2, 'L', x + 1.8, 3.4, 'L', x - 1.8, 3.4, 'L', x - 1.4, 5.2, 'z'], 'm'); });
+      // el transformador colgado, su boquilla y la bajada
+      p.r(4.5, 41, 3.5, 3, 'f'); p.r(4.6, 57, 3.4, 3, 'f'); p.r(8, 36, 17, 29, 'g', 1); p.r(7.4, 33.4, 18.2, 2.6, 'm', 0.6); p.r(11, 27, 1.8, 6.4, 'f'); p.r(10, 28.6, 3.8, 1, 'f'); p.r(10, 31, 3.8, 1, 'f'); p.d(['M', 11.9, 27, 'C', 11.9, 20, 19.5, 22, 19.5, 11], 'f');
+      p.l(8, 60.6, 25, 60.6, 'f');
+      for (i = 0; i < 3; i++) { p.c(12 + i * 4.5, 45, 0.8, 'f'); p.d(['M', 12 + i * 4.5, 45.8, 'C', 12 + i * 4.5, 54 - i * 2, 29, 54 - i * 2, 41.4, 67 - i * 2], 'm'); }
+      p.d(['M', -2.6, 86, 'L', -2.7, 108], 'f');
+      return p.s();
+    })(), 'poste de la compania electrica fpl transformador colgado palo de luz acometida aerea', { ajeno: 1, equipo: 1, bg: 'none', nodos: [[41.4, 9], [0, 52]] });
+
+    /* ---- tubo, cajas y tierra ---- */
+    // la mufa, de perfil: la boca mira a la izquierda. Por el techo, con su bota, sus abrazaderas y la acometida amarrada a su aislador
+    q('riser_wh_det', 'Weatherhead and Mast Through Roof, Detail (2" RMC)', 'Weatherhead det.', ME + ' ' + TU, [-31.4, -42, 13.4, 42], (function () {
+      var p = new Mano(0, -42), a = 1.19, i, yr = 48, tr = function (y0, y1) { p.l(-a, y0, -a, y1, 'g'); p.l(a, y0, a, y1, 'g'); };
+      tr(8.8, 20.4); tr(22.6, yr - 6.2); tr(yr + 3, 63.4); tr(65, 77.4); tr(79, 84);
+      p.d(['M', -1.5, 8.8, 'L', -1.5, 7.4, 'L', -5, 4.6, 'L', -4.4, 2.9, 'C', -2.6, 0.2, 2.4, 0.3, 1.5, 5.2, 'L', 1.5, 8.8, 'z'], 'g'); p.l(-1.5, 7.4, 1.5, 7.4, 'f');
+      p.r(-2, 20.4, 4, 2.2, 'm'); p.l(-2, 21.5, -3.4, 21.5, 'm'); p.c(-4.6, 21.5, 1.2, 'm'); p.l(-5.8, 21.1, -31, 13, 'm');      // el aislador y el mensajero
+      for (i = 0; i < 2; i++) p.d(['M', -3.6 + i * 1.3, 5.9 + i * 1, 'C', -4.4, 13 + i * 2.4, -9 - i * 0.6, 19 + i * 1.6, -13 - i * 3, 17 - i * 1.4, 'L', -31, 11.2 - i * 1.7], 'm');
+      p.d(['M', -31, yr + 12, 'L', -4.6, yr + 1.9, 'M', 4.6, yr - 1.6, 'L', 13, yr - 4.8], 'g'); p.d(['M', -31, yr + 15, 'L', -a, yr + 3.6, 'M', a, yr + 2.7, 'L', 13, yr - 1.8], 'f');      // el techo, en corte
+      p.d(['M', -1.7, yr - 6.2, 'L', 1.7, yr - 6.2, 'L', 4.6, yr - 1.6, 'L', -4.6, yr + 1.9, 'z'], 'm');
+      [64.2, 78.2].forEach(function (y) { p.r(-3.2, y - 0.8, 6.4, 1.6, 'm'); p.c(-2.3, y, 0.35, 'n'); p.c(2.3, y, 0.35, 'n'); });
+      return p.s();
+    })(), 'mufa mastil techo detalle acometida aerea bajante tubo rigido weather head', { tubo: 1, bg: 'none', nodos: [[0, 42], [-31, -29]] });
+    // 2" RMC, como el mástil: el tubo mide 2.375 por fuera
+    q('riser_codo90', '90° Elbow 2" RMC (9½" radius)', 'Elbow 90° RMC', TU, [-7.3, -7.3, 7.3, 7.3], (function () {
+      var p = new Mano(-5.6, -5.6), a = 1.19, r = 9.5;      // el centro de la curva, abajo a la derecha del codo
+      p.d(['M', -a, 12.4, 'L', -a, r, 'C', -a, 3.6, 3.6, -a, r, -a, 'L', 12.4, -a, 'M', a, 12.4, 'L', a, r, 'C', a, 4.9, 4.9, a, r, a, 'L', 12.4, a], 'g');
+      p.r(-1.7, 10, 3.4, 1.7, 'm'); p.r(10, -1.7, 1.7, 3.4, 'm');
+      return p.s().replace('<path d', '<path stroke-width="0.55" d');
+    })(), 'codo noventa grados tubo rigido curva sweep conduit elbow', { tubo: 1, bg: 'none', nodos: [[-5.6, 6.8], [6.8, -5.6]] });
+    q('riser_lb', 'LB Conduit Body 2"', 'LB', TU, [-5, -8.4, 2.6, 6.4], (function () {
+      var p = new Mano(), a = 1.19;
+      p.l(-a, -8.4, -a, -6.6, 'g'); p.l(a, -8.4, a, -6.6, 'g'); p.r(-1.8, -6.6, 3.6, 1.9, 'm');                               // el tubo de arriba y su boca
+      p.d(['M', -1.9, -4.7, 'L', 2, -4.7, 'L', 2, 4.4, 'Q', 2, 6, 0.4, 6, 'L', -1.9, 6, 'z'], 'g'); p.r(2, -3.8, 0.6, 8, 'm');      // el cuerpo y su tapa, a un lado
+      p.r(-3.4, 1.4, 1.5, 3.6, 'm'); p.l(-5, 3.2 - a, -3.4, 3.2 - a, 'g'); p.l(-5, 3.2 + a, -3.4, 3.2 + a, 'g');                 // la salida de atrás, a la pared
+      return p.s() + T(0.05, 0.6, 2.4, 'LB', B);
+    })(), 'ele be conduleta caja registro tubo rigido condulet conduit body', { fondo: tapa([[-1.19, -8.4, 2.38, 1.8], [-1.8, -6.6, 3.6, 1.9], [-1.9, -4.7, 3.9, 10.7], [2, -3.8, 0.6, 8], [-3.4, 1.4, 1.5, 3.6], [-5, 2.01, 1.6, 2.38]]), nodos: [[0, -8.4], [-5, 3.2]] });
+    q('riser_strap', 'Conduit Strap 2", Two-Hole', 'Conduit Strap', TU, [-3.6, -1, 3.6, 1], (function () {
+      var p = new Mano(); p.l(-1.45, -0.95, -1.45, 0.95, 'm'); p.l(1.45, -0.95, 1.45, 0.95, 'm'); p.c(-2.5, 0, 0.42, 'n'); p.c(2.5, 0, 0.42, 'n'); return R(-3.5, -0.95, 7, 1.9, 0.4) + p.s();
+    })(), 'abrazadera grapa de tubo strap soporte pata', { tubo: 1, nodos: [[0, 0]] });
+    q('riser_gnd_bar', 'Ground Bar 1/4"×4"×20"', 'Ground Bar', TU, [-10, -2, 10, 2], (function () {
+      var p = de(20, 4), i, x; p.r(1, 0.9, 1.5, 2.2, 'm'); p.r(17.5, 0.9, 1.5, 2.2, 'm'); for (i = 0; i < 7; i++) { x = 4.3 + i * 1.9; p.c(x, 1.15, 0.42, 'n'); p.c(x, 2.85, 0.42, 'n'); } return caja(20, 4) + p.s();
+    })(), 'barra de tierra cobre aterrizaje grounding busbar', { equipo: 1, nodos: bordes(-10, -2, 20, 4, 5) });
+    q('riser_gnd_rod', 'Ground Rod 5/8"×10\'-0" (1), cut', 'Ground Rod (1)', TU, [-9, -15, 9, 15], (function () {
+      var p = new Mano(0, -15); suelo(p, -9, 9, 6, 7); varilla(p, 0, 0.62, 8, 18, 0.6, 29.6, 1.6);
+      p.r(-1.7, 10, 3.4, 2.6, 'm'); p.d(['M', -5, 0, 'L', -5, 8.4, 'Q', -5, 11.3, -2.4, 11.3, 'L', -1.7, 11.3], 'g');
+      return p.s();
+    })(), 'varilla de tierra electrodo una sola jabalina copperweld', { bg: 'none', nodos: [[-5, -15]] });
+
+    /* ---- equipos que alimenta y no pone: el mecánico, el plomero ---- */
+    var AJ = function (nodos, mas) { return Object.assign({ ajeno: 1, equipo: 1, nodos: nodos }, mas || {}); };
+    q('riser_eq_cond', 'A/C Condensing Unit, front view (35"×36", by others)', 'Condenser (front)', EQ, [-20, -20.4, 20, 21], (function () {
+      var p = de(35, 36);
+      p.d(['M', 4, 0, 'Q', 17.5, -4.4, 31, 0], 'm'); p.d(['M', 10, 0, 'Q', 17.5, -2.4, 25, 0], 'f'); p.r(-2, 36, 39, 3, 'm');
+      p.l(0, 3.4, 35, 3.4, 'm'); p.l(0, 33, 35, 33, 'm'); p.l(10.6, 3.4, 10.6, 33, 'm'); rejilla(p, 12, 4.4, 21.4, 27.6, 2.2); p.r(2, 16, 6.6, 5.6, 'f'); p.c(3.4, 27, 0.8, 'm'); p.c(7, 27, 1.1, 'm');
+      return caja(35, 36, 0.6) + p.s() + T(-12.2, -5.6, 3.6, 'A/C', B);
+    })(), 'condensador aire acondicionado compresor afuera de frente mecanico', AJ([[-17.5, 1], [17.5, 1], [0, -18]]));
+    q('riser_eq_rtu', 'Rooftop Unit (RTU), front view (88"×48", by others)', 'RTU (front)', EQ, [-50, -29, 58, 38], (function () {
+      var p = de(88, 48), i;
+      p.l(-6, 62, 102, 62, 'g'); p.l(4, 48, 4, 62, 'm'); p.l(84, 48, 84, 62, 'm'); p.l(4, 51, 84, 51, 'f');                          // el techo y su base
+      for (i = 0; i < 2; i++) { p.r(23 + i * 18, -2.4, 18, 2.4, 'm'); p.d(['M', 24.6 + i * 18, -2.4, 'Q', 32 + i * 18, -6.6, 39.4 + i * 18, -2.4], 'f'); }
+      p.d(['M', 88, 8, 'L', 101, 20, 'L', 101, 25, 'L', 88, 25], 'g'); p.l(88, 22, 101, 22, 'f');                                   // la toma de aire
+      p.l(0, 45.6, 88, 45.6, 'm'); p.l(22, 0, 22, 45.6, 'm'); p.l(61, 0, 61, 45.6, 'm');
+      p.r(3, 4, 16, 38, 'm'); manilla(p, 15.8, 20, 5); placa(p, 5, 7.6, 8, 5, 2); peligro(p, 10.6, 31, 6); p.r(24.6, 4, 34, 38, 'm'); aletas(p, 24.6, 4, 34, 38, 2.8); p.r(64, 4, 21, 38, 'm'); manilla(p, 81.6, 20, 5); rejilla(p, 68, 30, 13, 9, 2.4);
+      return caja(88, 48) + p.s() + T(29, -8.6, 6, 'RTU', B);
+    })(), 'unidad de techo aire acondicionado paquete rooftop de frente mecanico', AJ([[-44, 12], [-32, -24], [-20, 38], [20, 38]]));
+    q('riser_eq_chiller', 'Air-Cooled Chiller, front view (144"×92", by others)', 'Chiller', EQ, [-77, -48.4, 77, 51], (function () {
+      var p = de(144, 92), i, x;
+      p.r(-4, 92, 152, 5, 'm');
+      for (i = 0; i < 4; i++) { x = 25 + i * 29.8; p.r(x, 3, 27, 7, 'm'); p.d(['M', x + 3, 3, 'Q', x + 13.5, -5, x + 24, 3], 'f'); }
+      p.d(['M', 22, 10, 'L', 144, 10, 'L', 144, 56, 'L', 22, 56, 'M', 0, 87, 'L', 0, 10, 'L', 22, 10, 'L', 22, 87], 'g');
+      for (i = 0; i < 4; i++) { x = 23.8 + i * 30.1; p.r(x, 12, 28.3, 42, 'm'); aletas(p, x, 12, 28.3, 42, 3.6); }
+      p.l(26, 56, 26, 87, 'm'); p.l(140, 56, 140, 87, 'm'); p.l(144, 56, 144, 87, 'm');
+      for (i = 0; i < 2; i++) p.r(48 + i * 46, 59, 22, 9, 'm', 4); p.r(32, 71, 102, 12.4, 'm', 3); p.l(39, 71, 39, 83.4, 'f'); p.l(127, 71, 127, 83.4, 'f');      // compresores y evaporador
+      p.r(2, 13, 18, 34, 'm'); p.r(2, 49, 18, 35, 'm'); p.r(5.6, 18, 10.8, 7.4, 'm', 0.4); manilla(p, 16.6, 34, 6); manilla(p, 16.6, 66, 6); peligro(p, 9, 58, 6.4);
+      p.r(-1, 87, 146, 5, 'g');
+      return p.s() + T(11, 33.6, 7, 'CHILLER', B);
+    })(), 'enfriador de agua aire acondicionado grande chiller mecanico', AJ([[-72, 20], [-61, 51]], { fondo: tapa([[-72, -36, 144, 77], [-73, 41, 146, 5], [-76, 46, 152, 5]].concat([0, 1, 2, 3].map(function (i) { return [-47 + i * 29.8, -43, 27, 7]; }))) }));
+    q('riser_eq_ahu', 'Air Handler (AHU), front view (24"×58", by others)', 'AHU (front)', EQ, [-12, -36, 19, 35], (function () {
+      var p = de(24, 58);
+      p.l(3.4, 0, 3.4, -6, 'm'); p.l(20.6, 0, 20.6, -6, 'm'); p.d(['M', 1.8, -6, 'c', 6, -2.4, 14.4, 2.4, 20.4, 0], 'f'); p.r(1, 58, 22, 6, 'm'); rejilla(p, 3.4, 58.8, 17.2, 4.4, 1.5);      // el ducto y la base
+      p.l(24, 39.2, 31, 39.2, 'm'); p.l(24, 40.8, 31, 40.8, 'm'); p.l(24, 44, 31, 44, 'm'); p.d(['M', 24, 50, 'l', 3, 0, 'l', 0, 4.4, 'l', 3.8, 0], 'm');      // el refrigerante y el drenaje
+      p.l(0, 27, 24, 27, 'm'); p.l(0, 51, 24, 51, 'm'); p.c(12, 16, 7.4, 'f'); p.c(12, 16, 2, 'f'); p.r(17, 2, 5, 3.4, 'f'); p.r(18.8, 2.9, 1.6, 1.5, 'n'); p.r(3, 52.8, 18, 3.4, 'f');
+      p.d(['M', 4, 48.6, 'L', 12, 38.6, 'L', 20, 48.6], 'f'); tornillos(p, 0, 0, 24, 27, 1.1); tornillos(p, 0, 27, 24, 24, 1.1);
+      return caja(24, 58) + p.s() + T(0, 6, 4.4, 'AHU', B);
+    })(), 'manejadora de aire air handler evaporador de frente mecanico', AJ([[-12, -23], [12, -23]]));
+    q('riser_eq_heater', 'Electric Water Heater, front view (20"×58", by others)', 'Water Heater (fr.)', EQ, [-12, -37, 14, 30.4], (function () {
+      var p = de(20, 58);
+      [5, 13.6].forEach(function (x) { p.r(x, -8, 1.4, 8, 'm'); p.r(x - 0.4, -4, 2.2, 1.6, 'f'); });      // la fría y la caliente
+      p.r(20, 6.2, 2, 2.8, 'f'); p.d(['M', 22, 7.6, 'l', 1.4, 0, 'l', 0, 46], 'm'); p.d(['M', -2, 56.6, 'L', -1.4, 59.2, 'L', 21.4, 59.2, 'L', 22, 56.6], 'm');      // la válvula con su tubo, y la bandeja
+      p.l(0, 3.4, 20, 3.4, 'f'); p.l(0, 54, 20, 54, 'f'); p.r(7.4, 9, 5.2, 8, 'm', 0.5); p.r(7.4, 36, 5.2, 8, 'm', 0.5); placa(p, 5.4, 46.4, 9.2, 5, 2); p.r(9.1, 19.4, 1.8, 1.8, 'n');
+      return caja(20, 58, 2.6) + p.s() + T(0, 1.6, 5, 'W/H', B);
+    })(), 'calentador de agua boiler tanque electrico de frente plomero', AJ([[0, -29], [-10, -14]]));
+    // el motor de perfil, con el eje a la izquierda: (x, y) es el centro del eje en su cara
+    function motor(p, x, y, L, D) {
+      var r = D / 2, a = x + L * 0.1, w = L * 0.68, z = a + w;
+      p.r(x - 4.4, y - 0.9, 4.4, 1.8, 'm'); p.d(['M', a, y - r, 'L', x, y - r * 0.8, 'L', x, y + r * 0.8, 'L', a, y + r], 'm'); p.r(a, y - r, w, D, 'g'); rejilla(p, a, y - r, w, D, 2);
+      p.d(['M', z, y - r, 'L', x + L * 0.95, y - r, 'Q', x + L, y - r, x + L, y - r * 0.8, 'L', x + L, y + r * 0.8, 'Q', x + L, y + r, x + L * 0.95, y + r, 'L', z, y + r], 'm'); p.r(a + w * 0.3, y - r - D * 0.2, w * 0.4, D * 0.2, 'm');
+    }
+    q('riser_eq_pump', 'Pump w/ Motor, side view (54"×27", by others)', 'Pump', EQ, [-28.5, -16.8, 28.5, 16.5], (function () {
+      var p = de(54, 27), y = 14.6;
+      p.r(-1.5, 27, 57, 3, 'm'); p.r(1, 24.4, 52, 2.6, 'g'); motor(p, 27, y, 25, 14); p.l(30.6, 21.6, 30.6, 24.4, 'm'); p.l(46, 21.6, 46, 24.4, 'm');
+      p.c(11.8, y, 7.2, 'g'); p.c(11.8, y, 4.4, 'f'); p.c(11.8, y, 1.3, 'n'); p.l(7.2, 20.2, 6.4, 24.4, 'm'); p.l(16.4, 20.2, 17.2, 24.4, 'm');
+      p.d(['M', 9.2, 7.9, 'L', 9.2, 0, 'M', 14.6, 7.9, 'L', 14.6, 0], 'm'); p.r(7, -1.7, 9.8, 1.7, 'm'); p.r(7, -3.3, 9.8, 1.6, 'm'); p.r(1.8, y - 2.6, 2.8, 5.2, 'm'); p.r(0, y - 4.4, 1.8, 8.8, 'm'); p.l(19, y - 1, 22.6, y - 1, 'm'); p.l(19, y + 1, 22.6, y + 1, 'm');
+      return p.s();
+    })(), 'bomba de agua motor booster de frente mecanico', AJ([[10.9, -8.7], [25, 1.1]], { fondo: tapa([[-15.2, 1.1, 7.2], [-17.8, -13.5, 5.4, 9], [-20, -16.8, 9.8, 3.3], [-27, -3.3, 1.8, 8.8], [-25.2, -1.5, 3, 5.2], [-8, 0.1, 8, 2], [0, -4.5, 2.5, 11.2], [2.5, -5.9, 22.5, 14], [7.6, -8.7, 6.8, 2.8], [-19.9, 6.7, 9.4, 4.2], [3.6, 8.1, 15.4, 2.8], [-26, 10.9, 52, 2.6], [-28.5, 13.5, 57, 3]]) }));
+    q('riser_eq_motor', 'Motor, side view (30"×20", by others)', 'Motor (side)', EQ, [-15, -10, 15, 10], (function () {
+      var p = de(30, 20); motor(p, 4.4, 10, 25.4, 13.6); p.r(7.6, 18, 16, 2, 'm'); p.l(9.4, 16.8, 9.4, 18, 'm'); p.l(21.6, 16.8, 21.6, 18, 'm'); return p.s();
+    })(), 'motor electrico hp trifasico de lado mecanico', AJ([[1.1, -9.5]], { fondo: tapa([[-15, -0.9, 4.4, 1.8], [-10.6, -5.44, 2.54, 10.88], [-8.06, -6.8, 22.86, 13.6], [-2.88, -9.52, 6.91, 2.72], [-7.4, 6.8, 16, 3.2]]) }));
+
+    /* ---- los grupos de la pestaña (SUBS, en app.js), para los que ya estaban. Uno puede salir en dos. «Todos» es el de siempre: los de siempre, en su
+       puesto, y los nuevos detrás ---- */
+    var GR = {
+      medidores: 'riser_meter riser_meter_320 riser_meter_main riser_meter_main40 riser_ct riser_wh riser_mast',
+      paneles: 'riser_panel_125 riser_subpanel riser_panel_100 riser_panel riser_panel_200_30 riser_panel_400 riser_panel_480_100 riser_panel_480_225 riser_panel_480_400 riser_panel_480_600 riser_interlock riser_smart riser_pool',
+      desconectivos: 'riser_disc60 riser_disc100 riser_disc riser_disc400 riser_disc600 riser_ats riser_ats400 riser_spd riser_interlock',
+      solar: 'riser_gen riser_bat riser_pv riser_ats riser_ats400',
+      trafos: 'riser_xfmr riser_xfmr75 riser_xfmr_30_480 riser_xfmr_45_480 riser_xfmr_75_480 riser_xfmr_112_480 riser_vfd_10 riser_vfd_25 riser_vfd_50 riser_padmount',
+      tubo: 'riser_wh riser_mast riser_gutter riser_gutter_h riser_jbox riser_ground riser_ground_esc riser_gnd_sym',
+      equipos: 'riser_ev'
+    };
+    Object.keys(GR).forEach(function (g) { GR[g].split(' ').forEach(function (k) { S[k].sub = (S[k].sub || 'todos') + ' ' + g; }); });
+  })();
+
   /* GROSOR DE LÍNEA POR FAMILIA (Edgar, 30/08, con foto del meter: "¿puede
      ser que las líneas del meter y de todos en general sean más finitas?").
      Tenía razón y era consecuencia directa de haberlos puesto a medida real:
@@ -2878,7 +3257,7 @@
   Object.keys(S).forEach(function (k) {
     var d = S[k];
     if (d.lw != null) return;                      // el que ya trae el suyo, se respeta
-    if (d.cat === 'riser') d.lw = 0.4;             // cajas chicas a medida real
+    if (d.cat === 'riser') { d.lw = 0.4; if (d.svg.indexOf('stroke-width="' + PLUMA_M + '"') > 0) d.fino = 1; }      // cajas chicas a medida real. fino: lleva detalle fino, y en la miniatura sube con el contorno
     else if (d.cat === 'siteplan') d.lw = 0.6;     // site plan: tamano real, trazo fino
     else if (d.layer === 'furniture') d.lw = 0.7;  // muebles y equipo grande
   });

@@ -402,6 +402,9 @@ body.touch .pbody .cotaFmt .cotaNum button { flex: 1 1 36px; min-width: 36px; pa
 #hojaPrevia .hpNom span { font-weight: 400; color: var(--mp-ink-2); }
 @media print { #hojaPrevia { display: none !important; } }
 #sheetTabs .stab.add { font-weight: 650; padding: 4px 9px; }
+/* (F95, 27/12) un set de muchas hojas: con 100, en el iPad acostado las pestañas subían hasta tapar la barra de arriba (Abrir, Guardar, Imprimir) */
+#sheetTabs.muchas { max-height: min(38%, 260px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 3px 3px 3px 0; box-sizing: border-box; scrollbar-width: thin; }
+#sheetTabs.muchas .stab { touch-action: pan-y; }
 
 /* ===== Layout ===== */
 #main { display: flex; flex: 1; min-height: 0; }
@@ -474,6 +477,7 @@ body.touch .pbody .cotaFmt .cotaNum button { flex: 1 1 36px; min-width: 36px; pa
 #visorCuerpo.arrastra { cursor: grabbing; }
 #visorImg { position: absolute; left: 0; top: 0; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; max-width: none; }
 #visorVacio { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; text-align: center; font-size: 13px; color: var(--mp-ink-2, #555); }
+#visorNota { position: absolute; left: 6px; right: 6px; bottom: 6px; background: #FFF7E0; border: 1px solid #F0DCA0; border-radius: 8px; padding: 4px 8px; font-size: 11.5px; line-height: 1.35; color: var(--mp-ink-2, #555); pointer-events: none; }
 body.touch #visor { min-width: 220px; }
 @media print { #visor { display: none !important; } }
 /* SELECCION DE TEXTO NATIVA: APAGADA EN EL LIENZO (Edgar, 31/08: "cuando toco
@@ -760,6 +764,36 @@ body.sumandoSel #btnSumar { background: rgba(140,240,106,.18); color: var(--mp-l
 .psGrid input.num { text-align: right; }
 .psGrid col.desc { width: 26%; }
 .psTotals { font-size: 12px; margin: 8px 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* (F90) el voltaje del panel no es 120/240 de una fase (ojo), o no se entendió (discreto) */
+.psAviso { font-size: 11.5px; line-height: 1.4; margin: -4px 0 8px; color: var(--mp-ink-2); }
+.psAviso.ojo { font-size: 12px; font-weight: 600; color: #5C4200; background: #FFF3D1; border: 1px solid #E8C35A; border-radius: 8px; padding: 6px 10px; margin: 0 0 8px; }
+.psAviso[hidden] { display: none; }
+/* (N30) la fila de los paneles, los avisos de la cuenta y la columna de la fase */
+.psHeader2 { padding-top: 8px; border-top: 1px solid var(--mp-line); }
+.psHeader select { border: 1px solid var(--mp-line); border-radius: 6px; padding: 3px 5px; font-size: 11.5px; background: var(--mp-card); color: var(--mp-ink); max-width: 100%; }
+.psHeader2 button, .psAviso button { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 11.5px; padding: 4px 10px; border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); border-radius: 6px; cursor: pointer; }
+.psHeader select:disabled, .psHeader input:disabled, .psHeader2 button:disabled, .psAviso button:disabled { opacity: .5; cursor: default; }
+#psSel, #psDe { max-width: 190px; }
+.psHeader2 .psPar { display: flex; gap: 14px; }      /* (juntos: «en el ckt» se iba solo al renglón de abajo) */
+#psTotals { white-space: pre-line; }
+.psGrid td.fa { width: 20px; text-align: center; font-weight: 700; font-size: 10.5px; }
+.psGrid.conFase td.ck { width: 26px; }
+.psGrid input[readonly] { opacity: .55; }
+.psOjo { font-size: 13px; line-height: 1.4; color: #5C4200; background: #FFF3D1; border: 1px solid #E8C35A; border-radius: 8px; padding: 6px 10px; margin: 0 0 8px; }
+.psOjo[hidden] { display: none; }
+.psOjo div + div { margin-top: 3px; }
+.psAviso button { margin: 2px 0 2px 6px; }
+.psAviso br + button { margin-left: 0; }
+.psAviso .psPasaL { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 6px; }
+.psAviso .psPasaL label { display: flex; align-items: center; gap: 4px; }
+.psAviso .psPasaL button { margin: 0; }
+.psAviso select { border: 1px solid var(--mp-line); border-radius: 6px; padding: 3px 5px; font-size: 11.5px; background: var(--mp-card); color: var(--mp-ink); max-width: 100%; }
+.psAviso .psDos { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.psAviso .psDos span { white-space: pre-line; }
+.psAviso.pasa { font-size: 12px; color: var(--mp-ink); background: var(--mp-sky-2); border: 1px solid var(--mp-line); border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; }
+body.touch .psHeader2 :is(select, button, input), body.touch .psAviso :is(select, button) { min-height: 44px; }
+body.touch .psHeader2 button, body.touch .psAviso button { padding: 6px 14px; font-size: 14px; }
+body.touch .psGrid.conFase input[data-f="va"] { min-width: 63px; }      /* (con la letra de 16 px, seis cifras: a «125000» se le cortaba la última) */
 .modalBox h4 { margin: 12px 0 6px; font-size: 12px; letter-spacing: .5px; }
 .modalBox h4 button.small { font-size: 10.5px; padding: 2px 8px; margin-left: 8px; border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); border-radius: 6px; cursor: pointer; }
 .psLoadsT { width: 100%; border-collapse: collapse; font-size: 11.5px; }
@@ -767,6 +801,19 @@ body.sumandoSel #btnSumar { background: rgba(140,240,106,.18); color: var(--mp-l
 .psLoadsT input[type=text] { width: 100%; border: none; padding: 3px 5px; font-size: 11.5px; box-sizing: border-box; }
 .psLoadsT input.num { width: 90px; text-align: right; border: none; padding: 3px 5px; font-size: 11.5px; }
 .psLoadsT td.cb { text-align: center; width: 70px; font-size: 10px; color: var(--mp-ink-2); white-space: nowrap; padding: 0 4px; }
+.psLoadsT select { width: 100%; border: none; background: transparent; color: var(--mp-ink); font-size: 11.5px; padding: 3px 2px; box-sizing: border-box; }
+.psLoadsT td.cb.tipo { width: 92px; padding: 0 2px; }
+body.touch .psLoadsT select { min-height: 44px; }
+/* (N30) lo que va debajo de la lista de cargas, y la lista corta de tipos del comercial */
+.psNota { font-size: 13px; line-height: 1.4; color: var(--mp-ink-2); margin: 6px 0; }
+.psNota[hidden], #psClases tr[hidden] { display: none; }
+.psNota button { font-size: 11.5px; padding: 4px 10px; border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); border-radius: 6px; cursor: pointer; }
+body.touch .psNota button { min-height: 44px; padding: 6px 14px; font-size: 14px; }
+#psClases th { background: var(--mp-deep); color: #E8F3FA; padding: 3px 5px; font-size: 9.5px; font-weight: 600; text-align: left; }
+#psClases td { padding: 0 5px; }
+#psClases td.ck { background: var(--mp-sky-3); text-align: center; font-weight: 600; }
+#psClases td.n, #psClases th:nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; }
+#psClases td.ay { padding: 5px 6px; font-size: 12px; line-height: 1.4; color: var(--mp-ink-2); }
 .psLoadsT button.del { border: none; background: none; color: var(--mp-danger); cursor: pointer; font-size: 12px; }
 .psCalc { margin-top: 8px; font-size: 12px; line-height: 1.7; background: var(--mp-sky-2); border-radius: 10px; padding: 8px 12px; }
 .psCalc b.amp { color: var(--mp-danger); }
@@ -850,6 +897,10 @@ body.sumandoSel #btnSumar { background: rgba(140,240,106,.18); color: var(--mp-l
 #printSheet table.e2 td { border: 1px solid #444; padding: 1.5px 4px; }
 #printSheet table.e2 td.ck { background: #eee; text-align: center; font-weight: 700; }
 #printSheet table.e2 td.n { text-align: right; }
+#printSheet table.e2 td.fa { text-align: center; width: 16px; font-weight: 700; }
+#printSheet table.e2 td.v { text-align: right; white-space: nowrap; }
+#printSheet .e2Area.parte table.e2 :is(td, th) { white-space: normal; overflow-wrap: anywhere; }      /* (N30) la tabla se salía de la hoja: panelAlPapel */
+#printSheet .e2chico { font-size: 7.5px; color: #333; margin-top: 3px; line-height: 1.5; }
 #printSheet .e2hdr { display: flex; gap: 18px; font-size: 8.5px; padding: 3px 2px; }
 #printSheet .e2hdr b { font-size: 9px; }
 #printSheet .e2foot { font-size: 8.5px; margin-top: 4px; line-height: 1.6; }
@@ -1096,6 +1147,9 @@ body.touch .symBtn svg { width: 68px; height: 52px; }
 body.touch .symBtn .nm { font-size: 11px; }
 body.touch .symBtn .favstar { font-size: 17px; top: 4px; right: 7px; }
 body.touch #symSub .subCat { font-size: 13px; padding: 10px 12px; min-height: 44px; }
+/* (Riser, 27/12/2026) con más de seis, en una fila que se corre con el dedo: si no, se comían la lista (pintaSubs) */
+body.touch #symSub.enFila { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; flex: none; }
+body.touch #symSub.enFila .subCat { flex: none; }
 body.touch #catTabs .cat { font-size: 13.5px; padding: 11px 14px; min-height: 44px; }
 /* dedo con guantes: 44 px de alto en todo lo que se toca (guía §6) */
 body.touch #symSearch { min-height: 44px; font-size: 16px; }
@@ -1466,20 +1520,20 @@ body.touch #notasCab button { width: 34px; height: 34px; }
 body.touch #cuentaCab button { width: 34px; height: 34px; }
 
 /* ESTIMADO DESDE SCOPE (E10): misma ventana que la leyenda, un poco más ancha */
-#scopeBox, #cuadreBox, #docBox, #chkBox {
+#scopeBox, #cuadreBox, #docBox, #chkBox, #indBox {
   position: fixed; right: 276px; top: 78px; z-index: 61; width: 460px; max-width: calc(100vw - 16px);
   background: var(--mp-card); border: 1px solid var(--mp-line); border-radius: 14px;
   box-shadow: 0 2px 6px rgba(7,26,46,.05), 0 20px 44px -14px rgba(7,26,46,.35); overflow: hidden;
 }
-#scopeBox.oculto, #cuadreBox.oculto, #docBox.oculto, #chkBox.oculto { display: none; }
-#scopeCab, #cuadreCab, #docCab, #chkCab { display: flex; align-items: center; gap: 8px; padding: 7px 9px; background: var(--mp-sky-2); border-bottom: 1px solid var(--mp-line); cursor: move; touch-action: none; user-select: none; }
-#scopeTit, #cuadreTit, #docTit, #chkTit { font-weight: 600; font-size: 12px; flex: 1; letter-spacing: .1em; color: var(--mp-ink); }
-#scopeCab button, #cuadreCab button, #docCab button, #chkCab button { border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); border-radius: 7px; width: 26px; height: 26px; cursor: pointer; padding: 0; display: flex; align-items: center; justify-content: center; }
-#scopeCuerpo, #cuadreCuerpo, #docCuerpo, #chkCuerpo { padding: 8px 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; max-height: calc(100vh - 120px); overflow: auto; }
-#scopeCuerpo .bMuted, #cuadreCuerpo .bMuted, #docCuerpo .bMuted, #chkCuerpo .bMuted { color: var(--mp-ink-2); line-height: 1.5; }
-#scopeCuerpo textarea, #cuadreCuerpo textarea, #docCuerpo textarea, #chkCuerpo textarea { width: 100%; box-sizing: border-box; min-height: 150px; font: inherit; font-size: 12px; padding: 7px 9px; border: 1.5px solid var(--mp-line); border-radius: 9px; resize: vertical; }
-#scopeCuerpo button, #cuadreCuerpo button, #docCuerpo button, #chkCuerpo button { padding: 6px 9px; border: 1px solid rgba(27,60,140,.18); border-radius: 9px; background: linear-gradient(180deg, #FFFFFF 0%, #F2F9FD 100%); color: var(--mp-navy); font-size: 12px; font-weight: 600; cursor: pointer; }
-#scopeCuerpo button.pri, #cuadreCuerpo button.pri, #docCuerpo button.pri, #chkCuerpo button.pri { background: linear-gradient(180deg, #2A5BD7 0%, #1B3C8C 100%); color: #fff; border-color: transparent; }
+#scopeBox.oculto, #cuadreBox.oculto, #docBox.oculto, #chkBox.oculto, #indBox.oculto { display: none; }
+#scopeCab, #cuadreCab, #docCab, #chkCab, #indCab { display: flex; align-items: center; gap: 8px; padding: 7px 9px; background: var(--mp-sky-2); border-bottom: 1px solid var(--mp-line); cursor: move; touch-action: none; user-select: none; }
+#scopeTit, #cuadreTit, #docTit, #chkTit, #indTit { font-weight: 600; font-size: 12px; flex: 1; letter-spacing: .1em; color: var(--mp-ink); }
+#scopeCab button, #cuadreCab button, #docCab button, #chkCab button, #indCab button { border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); border-radius: 7px; width: 26px; height: 26px; cursor: pointer; padding: 0; display: flex; align-items: center; justify-content: center; }
+#scopeCuerpo, #cuadreCuerpo, #docCuerpo, #chkCuerpo, #indCuerpo { padding: 8px 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; max-height: calc(100vh - 120px); overflow: auto; }
+#scopeCuerpo .bMuted, #cuadreCuerpo .bMuted, #docCuerpo .bMuted, #chkCuerpo .bMuted, #indCuerpo .bMuted { color: var(--mp-ink-2); line-height: 1.5; }
+#scopeCuerpo textarea, #cuadreCuerpo textarea, #docCuerpo textarea, #chkCuerpo textarea, #indCuerpo textarea { width: 100%; box-sizing: border-box; min-height: 150px; font: inherit; font-size: 12px; padding: 7px 9px; border: 1.5px solid var(--mp-line); border-radius: 9px; resize: vertical; }
+#scopeCuerpo button, #cuadreCuerpo button, #docCuerpo button, #chkCuerpo button, #indCuerpo button { padding: 6px 9px; border: 1px solid rgba(27,60,140,.18); border-radius: 9px; background: linear-gradient(180deg, #FFFFFF 0%, #F2F9FD 100%); color: var(--mp-navy); font-size: 12px; font-weight: 600; cursor: pointer; }
+#scopeCuerpo button.pri, #cuadreCuerpo button.pri, #docCuerpo button.pri, #chkCuerpo button.pri, #indCuerpo button.pri { background: linear-gradient(180deg, #2A5BD7 0%, #1B3C8C 100%); color: #fff; border-color: transparent; }
 #scopeCuerpo button[disabled] { opacity: .45; cursor: default; }
 /* (v35.J) checklist del set con IA: más ancho, se lee como un documento */
 #chkBox { width: 640px; }
@@ -1488,6 +1542,34 @@ body.touch #cuentaCab button { width: 34px; height: 34px; }
 #chkCuerpo .chkAviso { background: var(--mp-sky-2); border: 1px solid var(--mp-line); border-radius: 9px; padding: 7px 9px; line-height: 1.45; }
 #chkCuerpo .chkAviso.err { background: #FDECEC; border-color: #F2B8B8; color: #8A1C1C; }
 #chkTexto { line-height: 1.5; color: var(--mp-ink); user-select: text; }
+/* N37 (27/12): el índice de la carátula contra las hojas. La misma lista va en la ventana y dentro del cuadro del set */
+#indBox { width: 520px; }
+body.touch #indBox { right: 8px; }
+body.touch #indCab button { width: 34px; height: 34px; }
+.indCabeza { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.indCabeza b { flex: 1 1 200px; color: var(--mp-ink); }
+.indSec { border-top: 1px solid var(--mp-line); padding-top: 5px; margin-top: 3px; }
+.indH { font-weight: 700; color: var(--mp-ink); }
+.indH.ojo { color: #7A4B00; }
+.indGr { font-size: 11px; font-weight: 650; color: var(--mp-ink-2); margin-top: 3px; }
+.indFila { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.indFila > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--mp-ink); }
+.indFila > label { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--mp-ink-2); cursor: pointer; }
+.indFila > button { flex: none; }
+#indCuerpo button.indIr { background: none; border: none; padding: 2px 0; text-align: left; text-decoration: underline; flex: 1 1 auto; font-weight: 500; }
+.indPor { font-size: 11px; color: var(--mp-ink-2); line-height: 1.4; margin-bottom: 4px; }
+.indCaja details > summary, #indCuerpo details > summary { cursor: pointer; font-weight: 650; color: var(--mp-ink); padding: 3px 0; }
+.indBots { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.setIndice { border: 1px solid var(--mp-line); background: var(--mp-sky-2); border-radius: 10px; padding: 7px 10px; margin: 8px 0 0; line-height: 1.45; font-size: 12.5px; }
+.setIndice.ojo { background: #FFF7E0; border-color: #F0DCA0; }
+.setIndice .indDice button { margin-left: 6px; }
+.setIndice .indCaja { max-height: 30vh; overflow-y: auto; margin-top: 6px; font-size: 12px; }
+.setIndice textarea { width: 100%; box-sizing: border-box; min-height: 120px; font: inherit; padding: 7px 9px; border: 1.5px solid var(--mp-line); border-radius: 9px; background: #fff; }
+body.touch .indFila { min-height: 44px; }
+body.touch .indFila > label { min-height: 44px; font-size: 13px; }
+body.touch .indFila > label input { width: 24px; height: 24px; }
+body.touch #indCuerpo button, body.touch .setIndice button { min-height: 44px; font-size: 13px; }
+body.touch .indCaja details > summary, body.touch #indCuerpo details > summary { padding: 14px 0; }
 #chkTexto h3, #chkTexto h4, #chkTexto h5, #chkTexto h6 { margin: 12px 0 4px; color: var(--mp-navy); }
 #chkTexto h3 { font-size: 15px; } #chkTexto h4 { font-size: 13.5px; } #chkTexto h5, #chkTexto h6 { font-size: 12.5px; }
 #chkTexto p { margin: 4px 0; }
@@ -1716,6 +1798,8 @@ td.pmAcc button.danger { color: var(--mp-danger); border-color: rgba(179,56,59,.
 .setFila .sfNum { font-weight: 700; min-width: 5.5rem; width: 6.5rem; font: inherit; font-weight: 700;
   padding: 3px 5px; border: 1px solid var(--line, #c9c9c3); border-radius: 6px; background: #fff; color: inherit; }
 .setFila .sfNum:focus { outline: 2px solid #0b84ff; outline-offset: -1px; border-color: #0b84ff; }
+/* (N37) la regla general de los campos lo ponía al ancho de la fila, y tapaba el papel y lo que se dice de cada hoja */
+#setLista .sfNum { width: 11rem; flex: 0 1 auto; }
 .setFila .sfPapel { color: var(--mp-muted); font-size: 12px; min-width: 5rem; }
 .setFila .sfArch { color: var(--mp-muted); font-size: 12px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .setFila.sfGrande .sfPapel { color: var(--mp-ink); font-weight: 600; }
@@ -1806,6 +1890,13 @@ table.iaCR tr.iaTot td { font-weight: 700; border-bottom: 0; }
 #matBarra button.pri { background: linear-gradient(180deg, #2A5BD7 0%, #1B3C8C 100%); color: #fff; border-color: transparent; }
 #matBarra button svg.ico { width: 14px; height: 14px; }
 body.touch #matBarra button { min-height: 40px; padding: 7px 11px; font-size: 12px; }
+/* (N37) «Índice del set» va en el renglón del título, a la derecha: detrás de «Zonas» no cabía, abría otra fila y bajaba «Al estimador» y lo demás. Es bajito para no agrandar ese renglón; con el dedo se toca también alrededor (::after) */
+#matBarra .mbTit.conBot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#matBarra #btnInd { position: relative; flex: none; min-height: 0; height: 17px; margin: -3px 0; padding: 0 7px; font-size: 10.5px; line-height: 1; letter-spacing: 0; text-transform: none; white-space: nowrap; }
+#matBarra #btnInd svg.ico { width: 11px; height: 11px; }
+#matBarra #btnInd::after { content: ''; position: absolute; inset: -4px -2px -3px; }
+body.touch #matBarra #btnInd { height: 23px; margin: -4px 0; padding: 0 9px; font-size: 12px; }
+body.touch #matBarra #btnInd::after { inset: -12px -6px -8px -10px; }
 /* (v35.N) la fila de la biblioteca es un botón: se toca y se cuenta */
 #tlibLista .tlFila.tlElige, #tlibLista .tlFila.tlElige.ya { cursor: pointer; color: inherit; }
 #tlibLista .tlFila.tlElige.ya .cntChip { opacity: 1; }
@@ -1845,6 +1936,13 @@ details.rpGrupo > summary { text-transform: none; letter-spacing: 0; font-size: 
 details.rpGrupo > summary .rpRes { font-size: 11px; }
 details.rpGrupo > summary { white-space: nowrap; overflow: hidden; }
 details.rpGrupo > summary .rpRes { flex: 1 1 auto; max-width: none; text-align: right; }
+/* N38 (27/12): las capas del PDF del ingeniero, al final de «Capas». La lista lleva su propia barra: un AutoCAD trae cientos */
+.pdfCapasLista { max-height: 40vh; overflow-y: auto; border: 1px solid var(--mp-line); border-radius: 8px; padding: 2px 8px; margin: 4px 0; }
+.pdfCapasLista .lay { min-width: 0; }
+.pdfCapasLista .lay span { min-width: 0; overflow-wrap: anywhere; }
+#pdfCapasN { text-transform: none; letter-spacing: 0; font-weight: 500; white-space: nowrap; }
+#pdfCapasBusca { width: 100%; box-sizing: border-box; padding: 6px 9px; border: 1.5px solid var(--mp-line); border-radius: 9px; font-size: 12px; background: #fff; margin-top: 4px; }
+#pdfCapasNota:empty { display: none; }
 .nubeBadge.codigo { color: var(--mp-danger); font-weight: 600; }
 
 /* N11 (09/12): la nota de la copia de todo: ámbar si no hay nube y la copia es vieja o no hay */
@@ -1879,8 +1977,11 @@ svg.mxp:not(.tool-select):not(.tool-pan) #gLinks .hojaLink { fill: rgba(46, 98, 
    falta: los botones de abajo quedan a la vista sin bajar (y si ni así caben, el cuadro tiene su barra, como siempre) */
 #salidaModal .salBox.conHojas { display: flex; flex-direction: column; }
 #salidaModal .salBox.conHojas > * { flex: none; }
-#salidaModal .salBox.conHojas .salFila { margin: 5px 0; }
-#salidaModal .salBox.conHojas .salHojas { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 220px; margin: 3px 0 7px 60px; }
+#salidaModal .salBox.conHojas .salFila { margin: 3px 0; }
+#salidaModal .salBox.conHojas .modalHead { margin-bottom: 4px; }      /* (N4) apretado: con la fila «Marcas», en la PC y en el iPad acostado tiene que caber sin bajar */
+#salidaModal .salBox.conHojas .salBtns { margin-top: 6px; }
+#salidaModal .salBox.conHojas .salAnot { margin-top: 2px; }
+#salidaModal .salBox.conHojas .salHojas { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 212px; margin: 2px 0 4px 60px; }
 .salHojas[hidden], #salidaModal.listo .salBox .salHojas { display: none !important; }
 .salHojasTop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
 #salidaModal .salHojasTop button { min-height: 44px; padding: 8px 12px; border: 1.5px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); border-radius: 10px; font: inherit; font-size: 14px; cursor: pointer; }
@@ -1904,6 +2005,31 @@ body.touch .salHojaFila { min-height: 44px; }
 .salCalTxt.ojo { color: #7a4b00; background: #fff4dc; border: 1px solid #ecc36f; border-radius: 10px; padding: 6px 10px; }
 #salidaModal.listo .salCalTxt { display: none; }
 .salNota { font-size: 12px; color: var(--mp-ink-2); line-height: 1.45; margin: 10px 0 2px; }
+/* (N4, 27/12/2026) «Marcas: Fijas / Para contestar». Los dos textos de la línea, y la nota y las clases, están uno encima del otro en la misma casilla: el
+   cuadro mide siempre lo que el más alto, y al pasar de uno a otro ningún botón se corre debajo del dedo. Lo que no es de ese archivo se apaga en su sitio */
+.salDoble { display: grid; }
+#salidaModal.listo .salDoble { min-height: 0 !important; }      /* (pintaAnot le guarda el alto a la línea mientras se escoge) */
+.salDoble > * { grid-area: 1 / 1; min-width: 0; }
+.salDoble .salNota { margin-bottom: 0; }
+.salOtro { visibility: hidden; }
+.salAnot { margin: 6px 0 0; visibility: hidden; }
+.salAnot[hidden], #salidaModal.listo .salAnot { display: none; }
+.conAnot .salAnot { visibility: visible; }
+.conAnot .salNota, .conAnot #salAviso, .conAnot #salChicas, .conAnot #salSinEscala, .conAnot #salCapas { visibility: hidden; }
+#salidaModal .conAnot #salPapel button, #salidaModal .conAnot #salCal button, #salidaModal .conAnot #salParte { opacity: .5; cursor: default; }
+#salidaModal .conAnot > .salEsc { opacity: .5; cursor: default; }
+#salidaModal .conAnot #salOk { white-space: normal; line-height: 1.15; padding: 4px 8px; }
+#salidaModal #salMar button { flex: 1 1 200px; }      /* la escogida va en negrita: así no le roba ancho a la otra */
+/* las cinco en una fila, sin su letrero: cada renglón de aquí es un hueco en «Fijas» */
+#salidaModal #salClases { gap: 5px; }
+#salidaModal #salClases button { padding: 8px 6px; font-size: 12.5px; }
+#salidaModal #salClases button::after { content: attr(data-t); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 650; }      /* cada una mide lo que mide en negrita: al apagarla, las de al lado no se corren */
+.salQuien { display: flex; flex-wrap: wrap; align-items: center; column-gap: 14px; margin-top: 6px; }
+.salAutor { display: flex; align-items: center; gap: 8px; font-size: 13px; flex: 0 1 200px; }
+#salidaModal #salAutor { flex: 1 1 auto; width: 100px; min-width: 0; min-height: 40px; box-sizing: border-box; padding: 6px 10px; border: 1.5px solid var(--mp-line); border-radius: 10px; background: var(--mp-card); color: var(--mp-ink); font: inherit; font-size: 14px; }
+.salPesos { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.3; min-height: 40px; flex: 1 1 260px; cursor: pointer; }
+.salPesos[hidden] { display: none; }
+.salPesos input { width: 18px; height: 18px; flex: none; }
 /* (F36) la casilla de la capa 📷 del escaneo en Imprimir / Exportar PDF */
 .salEsc { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 10px 0 0; min-height: 36px; cursor: pointer; }
 .salEsc[hidden], #salidaModal.listo .salEsc { display: none; }
@@ -1933,6 +2059,9 @@ body.touch .escLista .escBtns button { min-height: 40px; padding: 4px 12px; font
 #salidaModal #salYa { width: 100%; min-height: 44px; margin-top: 8px; padding: 8px 12px; border: 1.5px solid var(--mp-blue); background: var(--mp-card); color: var(--mp-ink); border-radius: 10px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 #salidaModal #salYa[hidden] { display: none; }
 .salBtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+/* (N4) con la fila «Marcas» el cuadro creció, y en el teléfono (o con la lista de hojas) el botón de exportar quedaba debajo del borde: se queda pegado abajo, en el
+   mismo sitio que tiene cuando todo cabe. La sombra tapa lo que pasa por detrás */
+#salidaModal .salBtns { position: sticky; bottom: 0; z-index: 1; background: var(--mp-card); box-shadow: 0 18px 0 var(--mp-card), 0 -6px 0 var(--mp-card); }
 #salidaModal .salBtns button { min-height: 44px; padding: 8px 16px; border-radius: 10px; font: inherit; font-size: 14px; cursor: pointer; }
 #salCancel { border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); }
 #salOk { border: none; background: var(--mp-deep); color: #fff; font-weight: 700; min-width: 150px; }
@@ -2047,12 +2176,180 @@ body.touch #zonasFila { flex-wrap: nowrap; max-height: none; -webkit-overflow-sc
 #zonasFila button { flex: none; display: inline-flex; align-items: center; font: inherit; font-size: 12px; font-weight: 600; max-width: 180px; padding: 4px 10px; min-height: 28px; border: 1px solid var(--mp-line); border-radius: 14px; background: #fff; color: var(--mp-ink); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #zonasFila button.on { background: var(--mp-deep); color: #fff; border-color: var(--mp-deep); }
 body.touch #zonasFila button { min-height: 44px; font-size: 14px; padding: 6px 14px; border-radius: 22px; }
+/* ===== N32 (27/12/2026): SÍMBOLOS DEL DXF =====
+   El mismo panel que «Cuéntame los devices». Solo se desliza la lista: el botón de contar se queda siempre a la vista. En el iPad va
+   abajo del plano, encima de las pestañas de las hojas (dxfColoca), como el de Zonas. Marcando un recuadro se queda en su tira */
+#dxfBox {
+  position: fixed; right: 276px; top: 78px; z-index: 61; width: 380px; max-width: calc(100vw - 16px); max-height: calc(100vh - 128px);
+  display: flex; flex-direction: column;
+  background: var(--mp-card); border: 1px solid var(--mp-line); border-radius: 14px;
+  box-shadow: 0 2px 6px rgba(7,26,46,.05), 0 20px 44px -14px rgba(7,26,46,.35); overflow: hidden;
+}
+#dxfBox.oculto { display: none; }
+#dxfCab { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 9px; background: var(--mp-sky-2); border-bottom: 1px solid var(--mp-line); cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; }
+#dxfTit { font-weight: 600; font-size: 12px; flex: 1; letter-spacing: .1em; color: var(--mp-ink); }
+#dxfCab button { border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); border-radius: 7px; width: 26px; height: 26px; cursor: pointer; padding: 0; display: flex; align-items: center; justify-content: center; }
+#dxfCuerpo { flex: 1 1 auto; min-height: 0; overflow: hidden auto; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--mp-ink); }
+#dxfCuerpo > * { flex: none; }
+#dxfCuerpo > .dxMedio { flex: 0 1 auto; min-height: 72px; overflow: hidden auto; display: flex; flex-direction: column; gap: 6px; -webkit-overflow-scrolling: touch; }   /* el paso 1: se desliza él, y los botones se quedan */
+#dxfCuerpo > .dxMedio > * { flex: none; }
+#dxfCuerpo button { font: inherit; font-weight: 600; padding: 6px 9px; border: 1px solid rgba(27,60,140,.18); border-radius: 9px; background: linear-gradient(180deg, #FFFFFF 0%, #F2F9FD 100%); color: var(--mp-navy); cursor: pointer; }
+#dxfCuerpo button.pri { background: linear-gradient(180deg, #2A5BD7 0%, #1B3C8C 100%); color: #fff; border-color: transparent; }
+#dxfCuerpo button[disabled] { opacity: .5; cursor: default; }
+#dxfCuerpo button.dxChico { padding: 2px 8px; font-size: 11.5px; }
+#dxfCuerpo select, #dxfCuerpo input[type=text] { font: inherit; padding: 5px 7px; border: 1px solid var(--mp-line); border-radius: 8px; background: #fff; color: var(--mp-ink); min-width: 0; }
+.dxTit { font-weight: 600; overflow-wrap: anywhere; line-height: 1.35; }
+.dxNota { font-size: 11.5px; line-height: 1.4; color: var(--mp-ink-2); }
+.dxOjo { font-size: 12px; line-height: 1.4; color: #a33; }
+.dxLinea { display: flex; align-items: center; gap: 8px; }
+.dxLinea select { flex: 1; }
+.dxOp { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border: 1px solid var(--mp-line); border-radius: 9px; cursor: pointer; line-height: 1.35; }
+.dxOp.on { border-color: var(--mp-blue); background: var(--mp-sky-1); }
+.dxOp.gris { opacity: .6; cursor: default; }
+.dxOp small { display: block; font-size: 11.5px; color: var(--mp-ink-2); }
+.dxOp input { flex: none; margin: 2px 0 0; }
+.dxBots { display: flex; flex-wrap: wrap; gap: 6px; }
+.dxBots button { flex: 1 1 auto; }
+.dxAvisos { display: flex; flex-direction: column; gap: 4px; padding: 7px 8px; border-bottom: 1px solid var(--mp-line); }
+#dxfCuerpo > .dxLista { flex: 1 1 auto; min-height: 96px; max-height: 58vh; overflow: auto; border: 1px solid var(--mp-line); border-radius: 9px; }
+.dxFila { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--mp-line); }
+.dxFila:last-child { border-bottom: 0; }
+.dxFila.cur { background: var(--mp-sky-2); }
+.dxMini { flex: none; width: 34px; height: 34px; margin-top: 2px; border: 1px solid var(--mp-line); border-radius: 6px; background: #fff; }
+.dxTxt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.dxCab { display: flex; align-items: flex-start; gap: 6px; }
+#dxfCuerpo .dxNom { flex: 1; min-width: 0; padding: 1px 0; border: 0; background: none; text-align: left; color: var(--mp-ink); overflow-wrap: anywhere; line-height: 1.3; }
+#dxfCuerpo .dxNom:hover { color: var(--mp-blue); }
+.dxN { flex: none; max-width: 46%; text-align: right; font-variant-numeric: tabular-nums; line-height: 1.3; padding-top: 1px; }
+.dxN small { color: var(--mp-ink-2); }
+#dxfCuerpo .dxMas { flex: none; width: 24px; height: 24px; padding: 0; line-height: 1; border-radius: 6px; }
+#dxfCuerpo .dxSel { width: 100%; box-sizing: border-box; }
+.dxDet { font-size: 11.5px; line-height: 1.35; color: var(--mp-ink-2); overflow-wrap: anywhere; }
+.dxYa { font-size: 12.5px; font-weight: 600; color: var(--mp-teal-text); line-height: 1.35; }
+.dxAbre { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 6px 8px; border-radius: 8px; background: var(--mp-sky-1); font-size: 12px; }
+.dxAbre label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+#dxfCuerpo .dxGrupo { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; border-bottom: 1px solid var(--mp-line); background: var(--mp-sky-1); color: var(--mp-ink); padding: 7px 8px; }
+.dxRect { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.dxRect span { flex: 1; }
+.dxRects { max-height: 15vh; overflow: auto; }
+#dxfCuerpo .dxX { width: 24px; height: 24px; padding: 0; line-height: 1; border-radius: 6px; }
+#dxfCuerpo #dxCuenta { width: 100%; padding: 9px; font-size: 13.5px; }
+.dxMarca { display: none; }
+#dxfBox.marcando #dxfCuerpo > *:not(.dxMarca) { display: none; }
+#dxfBox.marcando .dxMarca { display: block; }
+svg.tool-dxfRect { cursor: crosshair; }
+body.touch #dxfBox { position: absolute; left: 50%; right: auto; top: auto; transform: translateX(-50%); width: min(660px, calc(100% - 16px)); max-width: none; }
+body.touch #dxfCab { cursor: default; padding: 4px 6px 4px 12px; }
+body.touch #dxfCab button { width: 44px; height: 40px; }
+body.touch #dxfCuerpo { font-size: 14px; }
+body.touch #dxfCuerpo button, body.touch #dxfCuerpo select, body.touch #dxfCuerpo input[type=text] { min-height: 44px; font-size: 14px; }
+body.touch .dxOp, body.touch .dxAbre label { min-height: 44px; box-sizing: border-box; }
+body.touch .dxOp input, body.touch .dxAbre input { width: 20px; height: 20px; }
+body.touch .dxNota, body.touch .dxDet { font-size: 12.5px; }
+body.touch .dxOjo { font-size: 13px; }
+body.touch .dxFila { padding: 8px; min-height: 44px; box-sizing: border-box; }
+body.touch #dxfCuerpo .dxMas, body.touch #dxfCuerpo .dxX { width: 34px; height: 34px; min-height: 34px; }
+body.touch #dxfCuerpo .dxNom { min-height: 34px; }
+body.touch #dxfCuerpo button.dxChico { min-height: 34px; padding: 4px 12px; }
+body.touch .dxLista { -webkit-overflow-scrolling: touch; }
+/* ===== N36 (27/12/2026): MARCAS DEL PDF =====
+   Hermano del de símbolos del DXF: solo se desliza la lista, y abajo se quedan la casilla de esconder y el botón de traer. En el iPad va abajo del plano
+   (marColoca) y «Ver» lo encoge a su cabecera, para que se vea la marca; tocarla lo abre */
+#marPdfBox {
+  position: fixed; right: 276px; top: 78px; z-index: 61; width: 480px; max-width: calc(100vw - 16px); max-height: calc(100vh - 128px);
+  display: flex; flex-direction: column;
+  background: var(--mp-card); border: 1px solid var(--mp-line); border-radius: 14px;
+  box-shadow: 0 2px 6px rgba(7,26,46,.05), 0 20px 44px -14px rgba(7,26,46,.35); overflow: hidden;
+}
+#marPdfBox.oculto { display: none; }
+#marCab { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 9px; background: var(--mp-sky-2); border-bottom: 1px solid var(--mp-line); cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; }
+#marTit { font-weight: 600; font-size: 12px; flex: 1; letter-spacing: .1em; color: var(--mp-ink); }
+#marCab button { border: 1px solid var(--mp-line); background: var(--mp-card); color: var(--mp-ink); border-radius: 7px; width: 26px; height: 26px; cursor: pointer; padding: 0; display: flex; align-items: center; justify-content: center; }
+#marCab #marSigue { display: none; width: auto; padding: 0 12px; font: inherit; font-weight: 600; }
+#marPdfBox.chico #marSigue { display: flex; }
+#marPdfBox.chico #marCuerpo { display: none; }
+#marCuerpo { flex: 1 1 auto; min-height: 0; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--mp-ink); }
+#marCuerpo > * { flex: none; }
+#marCuerpo button { font: inherit; font-weight: 600; padding: 7px 14px; border: 1px solid rgba(27,60,140,.18); border-radius: 9px; background: linear-gradient(180deg, #FFFFFF 0%, #F2F9FD 100%); color: var(--mp-navy); cursor: pointer; }
+#marCuerpo button.pri { background: linear-gradient(180deg, #2A5BD7 0%, #1B3C8C 100%); color: #fff; border-color: transparent; }
+#marCuerpo button[disabled] { opacity: .5; cursor: default; }
+#marCuerpo button.dxChico { padding: 2px 8px; font-size: 11.5px; white-space: nowrap; }
+#marCuerpo select { font: inherit; padding: 5px 7px; border: 1px solid var(--mp-line); border-radius: 8px; background: #fff; color: var(--mp-ink); min-width: 0; }
+.marDe { display: flex; align-items: center; gap: 8px; }
+.marQue { flex: 1; min-width: 0; font-size: 11.5px; line-height: 1.35; color: var(--mp-ink-2); overflow-wrap: anywhere; }
+.marMsg { padding: 10px 4px; line-height: 1.45; }
+#marCuerpo > .marLista { flex: 1 1 auto; min-height: 90px; max-height: 62vh; overflow: auto; border: 1px solid var(--mp-line); border-radius: 9px; }
+.marGrupo { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px; background: var(--mp-sky-1); border-bottom: 1px solid var(--mp-line); }
+.marGrupo b { flex: 1; font-size: 11px; letter-spacing: .08em; }
+.marFila { display: flex; align-items: flex-start; border-bottom: 1px solid var(--mp-line); }
+.marFila.on { background: #F3FAF6; }
+.marFila.cur { background: var(--mp-sky-2); }
+.marSi { flex: none; display: flex; align-items: flex-start; justify-content: center; width: 32px; padding: 9px 0 6px; align-self: stretch; cursor: pointer; }
+.marSi input { width: 16px; height: 16px; margin: 0; cursor: inherit; }
+.marTxt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 6px 8px 7px 0; }
+.marCab { display: flex; align-items: center; gap: 7px; }
+.marIco { flex: none; width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(7,26,46,.18); }
+.marIco.raya { width: 15px; height: 4px; border-radius: 2px; }
+.marIco.caja { border: 2px solid; border-radius: 3px; }
+.marNom { flex: 1; min-width: 0; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.marN { flex: none; font-variant-numeric: tabular-nums; }
+.marVa { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+#marCuerpo .marSel { flex: 1 1 200px; }
+.marOjoFila, .marPag, .marLin { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; padding: 6px 8px; border-bottom: 1px solid var(--mp-line); line-height: 1.4; }
+.marOjoFila { color: #a33; font-size: 12px; }
+.marPag > span, .marLin > span, .marLin > b { flex: 1 1 200px; min-width: 0; }
+.marLin label, .marEsc { display: flex; align-items: flex-start; gap: 7px; cursor: pointer; line-height: 1.35; }
+.marLin input, .marEsc input { flex: none; margin: 1px 0 0; }
+.marNotas { display: flex; flex-wrap: wrap; gap: 4px 6px; padding: 7px 8px; }
+.marNota { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--mp-line); border-radius: 9px; padding: 2px 3px 2px 7px; background: #fff; }
+.marNota label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.marNota input { margin: 0; }
+.marPie2 { padding: 6px 8px; font-size: 11.5px; line-height: 1.4; color: var(--mp-ink-2); border-bottom: 1px solid var(--mp-line); }
+.marResp { display: flex; align-items: center; gap: 8px; padding: 5px 8px 5px 16px; border-bottom: 1px solid var(--mp-line); line-height: 1.4; }
+.marResp > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.marRecibo { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; background: #EAF6EF; border-bottom: 1px solid var(--mp-line); line-height: 1.4; }
+.marRecibo .marCab b { flex: 1; }
+.marRecibo.mal { background: #FCEDEA; }
+.marAbajo { display: flex; flex-direction: column; gap: 7px; font-size: 12px; }
+.marBots { display: flex; align-items: center; gap: 8px; }
+.marBots .dxNota { flex: 1; }
+.marBots #marTraer { flex: 1 1 auto; margin-left: auto; max-width: 300px; }
+.setMarcas { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0; padding: 7px 10px; border: 1px solid var(--mp-line); border-radius: 9px; background: var(--mp-sky-1); line-height: 1.35; }
+.setMarcas span { flex: 1; }
+.bbDe { margin: 6px 0; padding: 6px 8px; border-radius: 8px; background: var(--mp-sky-1); font-size: 11.5px; line-height: 1.4; color: var(--mp-ink-2); overflow-wrap: anywhere; }
+body.touch #marPdfBox { position: absolute; left: 50%; right: auto; top: auto; transform: translateX(-50%); width: calc(100% - 16px); max-width: none; }
+body.touch #marCab { cursor: default; padding: 4px 6px 4px 12px; }
+body.touch #marCab button { width: 44px; height: 40px; }
+body.touch #marCab #marSigue { width: auto; font-size: 14px; }
+body.touch #marCuerpo { font-size: 14px; }
+body.touch #marCuerpo > .marLista { max-height: none; -webkit-overflow-scrolling: touch; }
+body.touch #marCuerpo button, body.touch #marCuerpo select { min-height: 44px; font-size: 14px; }
+body.touch #marCuerpo button.dxChico { min-height: 40px; min-width: 44px; padding: 4px 12px; }
+body.touch .marSi { width: 48px; padding-top: 14px; }
+body.touch .marSi input { width: 22px; height: 22px; }
+body.touch .marNota label, body.touch .marLin label, body.touch .marEsc { min-height: 40px; align-items: center; }
+body.touch .marNota input, body.touch .marLin input, body.touch .marEsc input { width: 20px; height: 20px; margin: 0; }
+body.touch .marQue, body.touch .marPie2 { font-size: 12.5px; }
+body.touch .marAbajo, body.touch .marOjoFila { font-size: 13.5px; }
+body.touch .bbDe { font-size: 13px; }
+/* en el iPad sobra ancho y falta alto: el destino va al lado del nombre, y lo de abajo en una sola línea. En un teléfono se parten solos */
+body.touch .marTxt { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 3px 12px; }
+body.touch .marTxt > * { flex: 1 1 100%; }
+body.touch .marTxt > .marCab, body.touch .marTxt > .marVa { flex: 1 1 320px; min-width: 0; }
+body.touch .marAbajo { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+body.touch .marAbajo > .marEsc, body.touch .marAbajo > .dxNota { flex: 1 1 300px; }
+body.touch .marBots { flex: 1 1 440px; }
+@media (max-width: 600px) {
+  .marBots { flex-wrap: wrap; }
+  .marBots .dxNota, .marBots .marQuita, .marBots #marTraer { flex: 1 1 100%; max-width: none; }
+  body.touch .marBots, body.touch .marAbajo > .marEsc, body.touch .marAbajo > .dxNota { flex: 1 1 100%; }
+}
 /* el punto de la zona en la pestaña de cada hoja: lleno = la hoja entera; hueco = tiene recuadros de esa zona */
 .zPuntos { display: inline-flex; gap: 3px; align-items: center; }
 .zPuntos i { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(255,255,255,.75); }
 .zPuntos i.hueco { width: 5px; height: 5px; border: 2px solid; background: #fff; }
-#gZonas text { user-select: none; -webkit-user-select: none; }
-svg.tool-zonaRect { cursor: crosshair; }
+#gZonas text, #gVistas text { user-select: none; -webkit-user-select: none; }
+svg.tool-zonaRect, svg.tool-vistaRect { cursor: crosshair; }
 /* Al estimador, con zonas */
 /* solo se desliza la lista: con 12 zonas, «Cancelar» quedaba fuera de la pantalla */
 #zonaEnvioModal .modalBox { display: flex; flex-direction: column; overflow: hidden; max-height: min(92vh, 100%); }
@@ -2146,6 +2443,9 @@ body.touch #cartel button { height: 44px; min-width: 44px; font-size: 14px; }
 #cartel.largo .cTxt { white-space: normal; max-width: 530px; }
 #cartel.largo .cTxt small { max-width: none; }
 @media print { #cartel { display: none !important; } }
+/* N31 · el puntito del botón Imanes: esta hoja trae líneas y están llamando. No ocupa sitio */
+#btnImanes { position: relative; }
+#btnImanes.plano::after { content: ''; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 2px; background: #ff3fa4; box-shadow: 0 0 0 1.5px var(--mp-deep); }
 /* una pregunta con cuidado (cambiar la escala con medidas hechas): resalta la respuesta que no toca nada. (Los botones llevan su estilo en el HTML.) */
 #askCancel.cuida { background: #1e2530 !important; border-color: #1e2530 !important; color: #fff !important; font-weight: 700; }
 #askOk.cuida { background: #fff !important; border: 1px solid #c9c9c3 !important; color: #1e2530 !important; font-weight: 400 !important; }
@@ -2158,6 +2458,10 @@ body.touch #cartel button { height: 44px; min-width: 44px; font-size: 14px; }
 #askTitle .askLinea.varios span { flex-basis: 100%; }      /* (F84) con varios botones, van juntos debajo */
 #askTitle .askLinea button { flex: none; max-width: 100%; padding: 6px 12px; border: 1px solid #1e2530; background: #fff; color: #1e2530; border-radius: 6px; cursor: pointer; font-size: 13px; }
 body.touch #askTitle .askLinea button { min-height: 44px; }
+/* (v38) con muchos renglones corre la lista, y los botones de abajo se quedan a la vista. La sombra de abajo dice que hay más; al llegar al final, se va */
+#askModal .modalBox.larga { display: flex; flex-direction: column; overflow: hidden; }
+#askModal .modalBox.larga > * { flex: none; }
+#askModal .modalBox.larga > #askTitle { flex: 0 1 auto; min-height: 0; overflow: hidden auto; -webkit-overflow-scrolling: touch; background: linear-gradient(rgba(255,255,255,0), var(--mp-card) 70%) bottom / 100% 36px no-repeat local, linear-gradient(rgba(7,26,46,0), rgba(7,26,46,.2)) bottom / 100% 12px no-repeat scroll; }
 /* (F67, 24/12/2026) «Ver qué cambia»: renglón, antes, después. Si son muchos, corre por dentro y los botones se quedan a la vista */
 #askTitle .askTabla { max-height: 42vh; overflow-y: auto; margin: 8px 0; border-top: 1px solid var(--mp-line, #ddd); border-bottom: 1px solid var(--mp-line, #ddd); white-space: normal; line-height: 1.3; }
 #askTitle .askTabla table { width: 100%; border-collapse: collapse; }
@@ -2166,6 +2470,11 @@ body.touch #askTitle .askLinea button { min-height: 44px; }
 #askTitle .askTabla th:not(:first-child), #askTitle .askTabla td:not(:first-child) { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #askTitle .askTabla td:last-child { font-weight: 700; }
 #askTitle .askTabla td.uno { font-weight: 400; }
+/* (N32) la segunda columna también es un nombre: los dos bajan de renglón, y el número se queda siempre a la vista */
+#askTitle .askTabla.nombres table { table-layout: fixed; }
+#askTitle .askTabla.nombres th:nth-child(2), #askTitle .askTabla.nombres td:nth-child(2) { width: 40%; text-align: left; white-space: normal; }
+#askTitle .askTabla.nombres th:nth-child(3) { width: 62px; }
+#askTitle .askTabla.nombres td { overflow-wrap: anywhere; }
 #askTitle .askTabla small { display: block; font-size: 11.5px; color: #5b6472; }
 #askTitle .askPie { font-size: 12.5px; line-height: 1.4; color: #3c4553; }
 /* y en Propiedades, la corrida que todavía no está al día */
@@ -2176,6 +2485,8 @@ body.touch .viejaProp button { min-height: 44px; font-size: 14px; }
 /* (F82) «Separar este pedazo»: debajo de «Partida en 2», a todo el ancho */
 .pedazos button { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; margin: 6px 0; }
 body.touch .pedazos button { font-size: 14px !important; }
+/* (N34) las vueltas de una corrida, al final de su texto: el botón, en su renglón */
+.vueltas button { display: block; margin: 6px 0 0; }
 
 /* 3 · la muestra del número, dibujada como va a salir */
 .mu { display: inline-flex; align-items: center; justify-content: center; background: #f5f4ef; border-radius: 5px; width: 38px; height: 26px; position: relative; font-family: Arial, sans-serif; line-height: 1; flex: none; }
@@ -2196,13 +2507,13 @@ body.touch .pbody .numDos button { min-height: 40px; }
 
 /* 4 · los menús de Medir, de Escala y de una medida («Cambiar ▾»): el nombre, y debajo para qué sirve.
    Solo esos tres: los demás menús de ▾ siguen como estaban. */
-#toolMenu:is([data-kind="measure"],[data-kind="calibrate"],[data-kind="medida"]) { max-height: 72vh; }
+#toolMenu:is([data-kind="measure"],[data-kind="calibrate"],[data-kind="vistaesc"],[data-kind="medida"]) { max-height: 72vh; }
 #toolMenu .tNom:has(> .tPor) { display: flex; flex-direction: column; font-weight: 600; line-height: 1.25; }
 #toolMenu .tPor { font-size: 11px; font-weight: 400; color: var(--mp-ink-2); }
 #toolMenu .cur .tPor { color: #A9C6DA; }
-#toolMenu:is([data-kind="measure"],[data-kind="calibrate"],[data-kind="medida"]) .tNom { flex: 1; font-weight: 600; }
-#toolMenu:is([data-kind="measure"],[data-kind="calibrate"]) .tIco { width: 26px; text-align: center; flex: none; }
-#toolMenu:is([data-kind="measure"],[data-kind="calibrate"],[data-kind="medida"]) .tmItem svg.ico { border: 0; background: none; border-radius: 0; }
+#toolMenu:is([data-kind="measure"],[data-kind="calibrate"],[data-kind="vistaesc"],[data-kind="medida"]) .tNom { flex: 1; font-weight: 600; }
+#toolMenu:is([data-kind="measure"],[data-kind="calibrate"],[data-kind="vistaesc"]) .tIco { width: 26px; text-align: center; flex: none; }
+#toolMenu:is([data-kind="measure"],[data-kind="calibrate"],[data-kind="vistaesc"],[data-kind="medida"]) .tmItem svg.ico { border: 0; background: none; border-radius: 0; }
 #toolMenu[data-kind="measure"] .cur .tIco svg.ico { color: var(--mp-cyan); }
 #toolMenu .tmItem > .tKey { margin-left: auto; font-size: 10px; opacity: .55; border: 1px solid var(--mp-line); border-radius: 4px; padding: 0 4px; min-width: 14px; text-align: center; }
 #toolMenu .tmItem.link { color: var(--mp-blue); font-weight: 600; }
@@ -2212,8 +2523,8 @@ body.touch .pbody .numDos button { min-height: 40px; }
 #toolMenu .tmSep { height: 1px; background: var(--mp-line); margin: 5px 6px; }
 #toolMenu .tmAhora { font-size: 12px; color: var(--mp-ink-2); padding: 4px 8px 6px; }
 #toolMenu .tmGrid { display: grid; grid-template-columns: 1fr 1fr; }
-#toolMenu[data-kind="calibrate"] { width: 224px; min-width: 0; }
-#toolMenu[data-kind="calibrate"] :is(.tNom,.tPor,.tmAhora) { white-space: normal; }
+#toolMenu:is([data-kind="calibrate"],[data-kind="vistaesc"]) { width: 224px; min-width: 0; }
+#toolMenu:is([data-kind="calibrate"],[data-kind="vistaesc"]) :is(.tNom,.tPor,.tmAhora) { white-space: normal; }
 #toolMenu[data-kind="medida"] { width: 336px; }
 #toolMenu .tmFila { display: flex; align-items: center; gap: 6px; padding: 5px 8px; font-size: 12.5px; }
 #toolMenu .tmFila > label { width: 62px; font-size: 11.5px; color: var(--mp-ink-2); flex: none; }
@@ -2227,13 +2538,35 @@ body.touch .pbody .numDos button { min-height: 40px; }
 #toolMenu .tmAcc { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; padding: 3px 6px; }
 #toolMenu .tmAcc button { border: 1px solid var(--mp-line); background: #fff; border-radius: 9px; padding: 6px 2px; font: inherit; font-size: 11px; font-weight: 600; color: var(--mp-navy); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 3px; line-height: 1.15; min-height: 46px; }
 #toolMenu .tmAcc svg.ico { width: 19px; height: 19px; }
-body.touch #toolMenu[data-kind="calibrate"] { width: 236px; }
+body.touch #toolMenu:is([data-kind="calibrate"],[data-kind="vistaesc"]) { width: 236px; }
 body.touch #toolMenu[data-kind="medida"] { width: 398px; }   /* los ocho colores, de 36 px, en un renglón */
 body.touch #toolMenu .tPor { font-size: 12.5px; }
 body.touch #toolMenu .tmItem:has(.tPor) { padding: 5px 10px; min-height: 46px; }
-body.touch #toolMenu:is([data-kind="measure"],[data-kind="calibrate"],[data-kind="medida"]) .tmItem { min-height: 44px; }
+body.touch #toolMenu:is([data-kind="measure"],[data-kind="calibrate"],[data-kind="vistaesc"],[data-kind="medida"]) .tmItem { min-height: 44px; }
 body.touch #toolMenu .tmFila button, body.touch #toolMenu .tmFila select { min-height: 40px; min-width: 42px; }
 body.touch #toolMenu .tmFila .sw { width: 36px; height: 36px; }
 body.touch #toolMenu .tmFila .swRow { gap: 3px; }
 body.touch #toolMenu .tmFila > label { width: 50px; }
 body.touch #toolMenu .tmAcc button { min-height: 54px; font-size: 12px; }
+
+/* ===== N35 (27/12/2026) · TAPAR LO YA CONTADO: la pastilla en el plano, y el tamaño del parche en Count ▾ ===== */
+#tapaPill {
+  position: absolute; top: 10px; right: 12px; z-index: 41;
+  display: flex; align-items: center; gap: 6px; border: 1.5px solid var(--mp-deep); background: var(--mp-deep); border-radius: 10px;
+  padding: 5px 12px; font: inherit; font-size: 11.5px; font-weight: 600; color: var(--mp-cyan); cursor: pointer;
+  box-shadow: 0 2px 8px rgba(11, 32, 54, .14);
+}
+#tapaPill[hidden] { display: none; }
+#tapaPill:hover { border-color: var(--mp-cyan); }
+body.touch #tapaPill { min-height: 44px; font-size: 14px; padding: 9px 16px; }
+#cartel:not([hidden]) ~ #tapaPill { display: none; }      /* el cartel de Medir usa ese borde */
+#canvasWrap.trazando #tapaPill { pointer-events: none; opacity: .25; }
+@media print { #tapaPill { display: none !important; } }
+#toolMenu .tapaTams { padding-left: 26px; }
+#toolMenu .tapaTams .tapaDe { color: var(--mp-ink-2); max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.touch #toolMenu .tapaTams { font-size: 15px; }
+body.touch #toolMenu .tapaTams button { min-height: 44px; font-size: 14px; padding: 6px 12px; }
+@media (max-width: 600px) {      /* en un teléfono de pie el menú es más ancho que la pantalla: el nombre arriba y los tres botones debajo, a la vista */
+  #toolMenu .tapaTams { flex-wrap: wrap; max-width: calc(100vw - 24px); }
+  #toolMenu .tapaTams .tapaDe { flex: 0 0 100%; max-width: 100%; }
+}

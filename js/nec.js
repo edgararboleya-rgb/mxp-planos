@@ -269,6 +269,179 @@
     return factorUnidad(unidadMedida, unidadCatalogo);
   }
 
+  /* ===== N30 · PANEL SCHEDULE: sistema, fases, amperes por línea, demanda y subpaneles. Puro: no mira la app. =====
+     Voltajes nominales de 220.5(A). Un breaker de 1 polo es carga de línea a neutro; de 2 polos, de línea a línea;
+     de 3 polos, trifásica pareja. Los amperes de cada línea se suman como fasores (todas las cargas con el mismo factor de potencia). */
+  var PANEL_SIS = {
+    '240-1': { vln: 120, vll: 240, ang: [0, 180], txt: '120/240V, 1\u00D8, 3W', corto: '120/240V 1\u00D8' },
+    '208-1': { vln: 120, vll: 208, ang: [0, -120], txt: '120/208V, 1\u00D8, 3W', corto: '120/208V 1\u00D8' },
+    '208-3': { vln: 120, vll: 208, ang: [0, -120, 120], txt: '208Y/120V, 3\u00D8, 4W', corto: '208Y/120V 3\u00D8' },
+    '480-3': { vln: 277, vll: 480, ang: [0, -120, 120], txt: '480Y/277V, 3\u00D8, 4W', corto: '480Y/277V 3\u00D8' }
+  };
+  var PANEL_COCINA = [1, 1, 1, 0.9, 0.8, 0.7, 0.65];      // Tabla 220.56: 1, 2, 3, 4, 5 y 6 o más equipos
+  function panelLegs(sis, num, polos) {
+    var L = PANEL_SIS[sis].ang.length, r = Math.floor((num - 1) / 2), o = [];
+    for (var i = 0; i < polos; i++) o.push((r + i) % L);
+    return o;
+  }
+  function panelPolos(c, L) { return Math.max(1, Math.min(L, parseInt(c && c.poles, 10) || 1)); }
+  /* El main se escribe de muchas maneras: «200A MCB», «200 MCB», «MCB 200», «1,200A», «100/2P», «200». Manda el número con su A; si no hay, el que va
+     junto a MCB, MLO, MAIN o MB; y si no, el que está solo. `raro`: hay algo escrito y no se entendió (no se compara, y se dice) */
+  function panelMain(txt) {
+    var t = String(txt == null ? '' : txt).toUpperCase().replace(/(\d),(?=\d{3}(?!\d))/g, '$1'), mlo = /MLO/.test(t), q;
+    var m = /(?:^|[^\d.])(\d{2,4})\s*A(?:MP(?:S|ERES?|ERIOS?)?|T)?(?![A-Z])/.exec(t);
+    if (!m) {
+      q = t.replace(/(^|\D)[1-4]\s*-?\s*P(?:OLES?|OLOS?|H)?(?![A-Z])/g, '$1 ');      // los polos no son amperes
+      m = /(?:^|[^\d.\/-])(\d{2,4})\s*-?\s*(?:MCB|MLO|MAIN|MB)(?![A-Z])/.exec(q) ||
+        /(?:^|[^A-Z])(?:MCB|MLO|MAIN|MB)\s*(?:BREAKER|BKR|CB|LUGS?)?[\s:=(-]*(\d{2,4})(?![\d.]|\s*V|\s*\/\s*\d)/.exec(q) || /^[^\dA-Z]*(\d{2,4})[^\dA-Z]*$/.exec(q);
+      if (m && (+m[1] < 15 || +m[1] > 6000)) m = null;
+    }
+    return { amps: m ? +m[1] : 0, mlo: mlo, raro: !m && /[A-Z\d]/.test(t) && (!mlo || /\d/.test(t)) };
+  }
+  function panelHijos(p, todos) {
+    return (todos || []).filter(function (q) { return q && q !== p && q.cuenta === 2 && q.viene && q.viene.de === p.id; });
+  }
+  // la lista de cargas de una vivienda: 220.82 (casa nueva o apartamento) y 220.83 (casa existente)
+  function panelLista(p) {
+    var gen = 0, frio = 0, bomba = 0, calor = 0;
+    (p.loads || []).forEach(function (l) {
+      var v = parseFloat(l && l.va) || 0; if (v <= 0) return;
+      if (!l.hvac) gen += v; else if (l.clase === 'calor') calor += v; else if (l.clase === 'bomba') bomba += v; else frio += v;
+    });
+    var nueva = p.metodo === '220.82', base = nueva ? 10000 : 8000;
+    var first = Math.min(base, gen), rem = Math.max(0, gen - base);
+    var enfria = frio + bomba, calienta = bomba + (nueva ? 0.65 : 1) * calor, hv = Math.max(enfria, calienta);
+    return { gen: gen, frio: frio, bomba: bomba, calor: calor, base: base, first: first, rem: rem, hv: hv,
+      gana: calienta > enfria ? 'calor' : 'frio', inciso: nueva ? '' : (frio + bomba + calor > 0 ? 'B' : 'A'), demanda: first + rem * 0.4 + hv };
+  }
+  /* Todas las cargas que cuelgan de p, en las fases de p: sus circuitos y, por «viene», los de sus subpaneles.
+     Devuelve { cargas:[{va, legs, clase, de, n, bulto}], hijos:[{id, name, num, va, modo}], avisos:[{t, …}] } */
+  function panelCargas(p, todos, vistos) {
+    var S = PANEL_SIS[p.sis], L = S.ang.length, out = { cargas: [], hijos: [], avisos: [] }, todas = [], i;
+    for (i = 0; i < L; i++) todas.push(i);
+    vistos = (vistos || []).concat([p.id]);
+    var hijos = panelHijos(p, todos), porNum = {};
+    hijos.forEach(function (h) { var n = parseInt(h.viene.num, 10); if (n > 0 && !porNum[n]) porNum[n] = h; });
+    Object.keys(p.circuits || {}).forEach(function (k) {
+      var c = p.circuits[k], n = parseInt(k, 10); if (!c || !(n > 0) || porNum[n]) return;
+      var va = parseFloat(c.va) || 0;
+      if (c.ocupadoPor) { if (va > 0) out.avisos.push({ t: 'vaOcupado', panel: p.name, n: n, de: c.ocupadoPor, va: va }); return; }
+      if (va <= 0) return;
+      var polos = Math.max(1, Math.min(3, parseInt(c.poles, 10) || 1));
+      if (polos > L) { out.avisos.push({ t: 'polos', panel: p.name, n: n, polos: polos }); polos = L; }
+      out.cargas.push({ va: va, legs: panelLegs(p.sis, n, polos), clase: c.clase || 'otro', de: p.id, n: n });
+    });
+    hijos.forEach(function (h) {
+      var n = parseInt(h.viene.num, 10) || 0, mio = n > 0 && porNum[n] === h, cb = mio ? (p.circuits || {})[n] : null;
+      var hi = { id: h.id, name: h.name, num: mio ? n : 0, va: 0, modo: '' };
+      out.hijos.push(hi);
+      if (vistos.indexOf(h.id) >= 0) { hi.modo = 'circulo'; out.avisos.push({ t: 'circulo', panel: p.name, hijo: h.name }); return; }
+      var HS = PANEL_SIS[h.sis]; if (!HS) { hi.modo = 'sinSis'; out.avisos.push({ t: 'hijoSinSis', panel: p.name, hijo: h.name }); return; }
+      var HL = HS.ang.length, hay = !!cb && !cb.ocupadoPor, polos = hay ? panelPolos(cb, L) : 0;
+      var legsP = polos ? panelLegs(p.sis, n, polos) : todas;
+      if (!hay) out.avisos.push({ t: 'hijoSinCkt', panel: p.name, hijo: h.name });
+      else if ((parseInt(cb.poles, 10) || 1) !== HL) out.avisos.push({ t: 'hijoPolos', panel: p.name, hijo: h.name, n: n, polos: parseInt(cb.poles, 10) || 1, pide: HL });
+      var sub;
+      if (h.metodo === '220.82' || h.metodo === '220.83') { sub = { cargas: [{ va: panelLista(h).demanda, legs: [], clase: 'otro', de: h.id, bulto: true }], avisos: [] }; hi.modo = 'lista'; }
+      else { sub = panelCargas(h, todos, vistos); hi.modo = 'fases'; }
+      var directo = hi.modo === 'fases' && HS.vln === S.vln && HS.vll === S.vll && polos === HL && (parseInt(cb.poles, 10) || 1) === HL;
+      if (hi.modo === 'fases' && !directo) hi.modo = HS.vll !== S.vll ? 'trafo' : 'parejo';
+      sub.cargas.forEach(function (x) {
+        if (!(x.va > 0)) return;
+        hi.va += x.va;
+        out.cargas.push({ va: x.va, legs: directo ? x.legs.map(function (j) { return legsP[j]; }) : legsP, clase: x.clase, de: x.de, n: x.n, bulto: x.bulto });
+      });
+      out.avisos = out.avisos.concat(sub.avisos);
+    });
+    return out;
+  }
+  // VA por fase (1 polo: todo en su fase; 2 polos: la mitad en cada una; 3: un tercio) y amperes de cada línea, con el peso `campo` ('w' o 'ws'; sin campo, 1)
+  function panelLineas(sis, cargas, campo) {
+    var S = PANEL_SIS[sis], L = S.ang.length, va = [], re = [], im = [], amps = [], i, RAD = Math.PI / 180;
+    for (i = 0; i < L; i++) { va.push(0); re.push(0); im.push(0); }
+    function pon(leg, mag, ux, uy) { re[leg] += mag * ux; im[leg] += mag * uy; }
+    cargas.forEach(function (c) {
+      var v = c.va * (campo ? c[campo] : 1), k = c.legs.length, a, b, dx, dy, d;
+      if (!(v > 0) || !k) return;
+      c.legs.forEach(function (x) { va[x] += v / k; });
+      if (k === 1) { a = S.ang[c.legs[0]] * RAD; pon(c.legs[0], v / S.vln, Math.cos(a), Math.sin(a)); }
+      else if (k === 2) {
+        a = S.ang[c.legs[0]] * RAD; b = S.ang[c.legs[1]] * RAD;
+        dx = Math.cos(a) - Math.cos(b); dy = Math.sin(a) - Math.sin(b); d = Math.sqrt(dx * dx + dy * dy);
+        pon(c.legs[0], v / S.vll, dx / d, dy / d); pon(c.legs[1], v / S.vll, -dx / d, -dy / d);
+      } else c.legs.forEach(function (x) { a = S.ang[x] * RAD; pon(x, v / (Math.sqrt(3) * S.vll), Math.cos(a), Math.sin(a)); });
+    });
+    for (i = 0; i < L; i++) amps.push(Math.sqrt(re[i] * re[i] + im[i] * im[i]));
+    return panelLaMayor(va, amps);
+  }
+  function panelLaMayor(va, amps) {
+    var mx = 0; for (var i = 1; i < amps.length; i++) if (amps[i] > amps[mx] + 1e-9) mx = i;
+    return { va: va, amps: amps, max: amps[mx], linea: 'ABC'.charAt(mx) };
+  }
+  // los amperes de un motor en el panel: con ellos se escoge el mayor (430.17)
+  function panelAmpsMotor(S, c) { var k = c.legs.length; return c.va / (k === 1 ? S.vln : k === 2 ? S.vll : Math.sqrt(3) * S.vll); }
+  /* EL 25 % DEL MOTOR MAYOR (430.24), LÍNEA POR LÍNEA: el de más amperes de los que tocan esa línea. Con uno solo para todo el panel, la línea más cargada
+     podía llevar otro motor y quedarse sin el suyo; y con dos iguales, el resultado dependía de cuál iba primero en la tabla. Con dos iguales en la misma
+     línea, el que la deje más alta. `cargas`: todavía sin ese 25 %. Solo amperes: los VA, con el mayor de todo el panel */
+  function panelAmpsConMotor(sis, cargas, campo) {
+    var S = PANEL_SIS[sis];
+    return panelLineas(sis, cargas, campo).amps.map(function (a, x) {
+      var M = cargas.filter(function (c) { return c.clase === 'motor' && !c.bulto && c.legs.indexOf(x) >= 0; }), tope = Math.max.apply(null, [0].concat(M.map(function (c) { return panelAmpsMotor(S, c); })));
+      return M.reduce(function (s, c) {
+        if (panelAmpsMotor(S, c) < tope - 1e-9) return s;
+        var w = c[campo], v; c[campo] = w * 1.25; v = panelLineas(sis, cargas, campo).amps[x]; c[campo] = w;
+        return Math.max(s, v);
+      }, a);
+    });
+  }
+  /* LA CUENTA DE UN PANEL. `todos`: la lista de paneles de la obra (para los subpaneles). Devuelve
+     { ok, sis, S, metodo, fuente:'circuitos'|'lista', conectado, con:{va[],amps[],max,linea}, demanda, dem:{…}|null, ampsDemanda, lineaDemanda,
+       minimo, min:{…}|null, ampsMinimo, partes:{…}, lista:{…}|null, hijos:[…], avisos:[…] } */
+  function panelCalc(p, todos) {
+    var S = PANEL_SIS[p && p.sis]; if (!S) return { ok: false };
+    var pc = panelCargas(p, todos || [p]), C = pc.cargas, L = S.ang.length;
+    C.forEach(function (c) { if (!c.legs.length) { c.legs = []; for (var i = 0; i < L; i++) c.legs.push(i); } c.w = 1; c.ws = 1; });
+    var r = { ok: true, sis: p.sis, S: S, metodo: p.metodo || 'conectado', hijos: pc.hijos, avisos: pc.avisos, lista: null, partes: null, dem: null, min: null, minimo: 0, ampsMinimo: 0 };
+    r.con = panelLineas(p.sis, C); r.conectado = C.reduce(function (s, c) { return s + c.va; }, 0);
+    if (r.metodo === '220.82' || r.metodo === '220.83') {
+      r.fuente = 'lista'; r.lista = panelLista(p); r.demanda = r.lista.demanda;
+      if (L === 2) { r.ampsDemanda = r.demanda / S.vll; r.lineaDemanda = ''; }
+      else { r.ampsDemanda = 0; r.avisos.push({ t: 'casaTresFases', panel: p.name }); }
+      if (r.metodo === '220.82' && panelMain(p.main).amps && panelMain(p.main).amps < 100) r.avisos.push({ t: 'menos100', panel: p.name });
+    } else {
+      r.fuente = 'circuitos';
+      if (r.metodo === 'comercial') {
+        var P = { luz: 0, toma: 0, motor: 0, cocina: 0, cont: 0, otro: 0, bulto: 0, nCocina: 0, mayor: 0, tomaDem: 0, cocinaDem: 0, cocinaF: 1 }, K = [], gordo = null, gordoI = 0;
+        C.forEach(function (c) {
+          if (c.bulto) { P.bulto += c.va; return; }
+          var k = P.hasOwnProperty(c.clase) && c.clase !== 'bulto' ? c.clase : 'otro'; c.clase = k; P[k] += c.va;
+          if (k === 'cocina') K.push(c.va);
+          if (k === 'motor') { var cI = panelAmpsMotor(S, c); if (cI > gordoI + 1e-9) { gordo = c; gordoI = cI; } }
+        });
+        P.tomaDem = Math.min(P.toma, 10000) + 0.5 * Math.max(0, P.toma - 10000);
+        K.sort(function (a, b) { return b - a; }); P.nCocina = K.length; P.cocinaF = PANEL_COCINA[Math.min(K.length, 6)];
+        P.cocinaDem = Math.max(P.cocinaF * P.cocina, (K[0] || 0) + (K[1] || 0));
+        P.mayor = gordo ? gordo.va : 0;
+        C.forEach(function (c) {
+          if (c.bulto) return;
+          if (c.clase === 'toma' && P.toma > 0) c.w = P.tomaDem / P.toma;
+          if (c.clase === 'cocina' && P.cocina > 0) c.w = P.cocinaDem / P.cocina;
+          c.ws = c.w * (c.clase === 'luz' || c.clase === 'cont' ? 1.25 : 1);
+        });
+        r.partes = P;
+        var aD = panelAmpsConMotor(p.sis, C, 'w'), aM = panelAmpsConMotor(p.sis, C, 'ws');
+        if (gordo) gordo.w = gordo.ws = 1.25;
+      }
+      r.dem = panelLineas(p.sis, C, 'w'); if (aD) r.dem = panelLaMayor(r.dem.va, aD); r.demanda = C.reduce(function (s, c) { return s + c.va * c.w; }, 0);
+      r.ampsDemanda = r.dem.max; r.lineaDemanda = r.dem.linea;
+      if (r.metodo === 'comercial') { r.min = panelLaMayor(panelLineas(p.sis, C, 'ws').va, aM); r.minimo = C.reduce(function (s, c) { return s + c.va * c.ws; }, 0); r.ampsMinimo = r.min.max; }
+    }
+    var ma = panelMain(p.main), tope = ma.amps, pide = r.ampsMinimo || r.ampsDemanda;
+    if (tope && pide > tope + 0.05) r.avisos.push({ t: 'pasaMain', panel: p.name, amps: pide, linea: r.min ? r.min.linea : r.lineaDemanda, main: tope });
+    if (ma.raro) r.avisos.push({ t: 'mainRaro', panel: p.name, txt: String(p.main).trim() });
+    return r;
+  }
+
   var NEC = {
     CONDUCTOR: CONDUCTOR, CALIBRES: CALIBRES, CONDUCTOR_AL: CONDUCTOR_AL, CALIBRES_AL: CALIBRES_AL,
     TUBO: TUBO, TUBO_NOM: TUBO_NOM, TAMANOS: TAMANOS,
@@ -279,7 +452,8 @@
     tierraPorAmps: tierraPorAmps, tierraPorFase: tierraPorFase, ampacidad: ampacidad, TIERRA_250_122: TIERRA_250_122,
     llenadoMixto: llenadoMixto, tamanoMinimoMixto: tamanoMinimoMixto, tamanosQueCabenMixto: tamanosQueCabenMixto,
     itemConectorLT: itemConectorLT, TAMANOS: TAMANOS,
-    itemTubo: itemTubo, itemHilo: itemHilo, factorUnidad: factorUnidad, factorAlias: factorAlias
+    itemTubo: itemTubo, itemHilo: itemHilo, factorUnidad: factorUnidad, factorAlias: factorAlias,
+    PANEL_SIS: PANEL_SIS, panelCalc: panelCalc, panelLineas: panelLineas, panelLista: panelLista, panelLegs: panelLegs, panelMain: panelMain, panelHijos: panelHijos      // (N30) el Panel Schedule
   };
   raiz.NEC = NEC;
   if (typeof module !== 'undefined' && module.exports) module.exports = NEC;

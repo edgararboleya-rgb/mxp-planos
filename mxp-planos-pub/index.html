@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#071A2E">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=v36.R3">
+<link rel="stylesheet" href="css/app.css?v=v37.A">
 </head>
 <body>
 <div id="app">
@@ -45,7 +45,7 @@
 
     <div class="tgroup" id="grpAjustes">
       <button id="btnOrtho" title="ORTHO 90°: dibuja Y arrastra siempre recto, sin apretar Shift (F8). En el iPad déjalo encendido." data-ico="ortho"><label>90°</label></button>
-      <button id="btnImanes" class="active" title="IMANES: cuando están encendidos, el punto se pega a las esquinas y ejes de lo ya dibujado. Apágalos si quieres poner la línea EXACTAMENTE donde tú tocas — las guías verdes se siguen viendo como referencia." data-ico="magnet"><label>Imanes</label></button>
+      <button id="btnImanes" class="active" title="IMANES: encendidos, el punto se pega a lo ya dibujado (marca verde) y a las líneas del plano del ingeniero (marca magenta). Apágalos si quieres poner la línea EXACTAMENTE donde tú tocas; las marcas verdes se siguen viendo. Con Alt, solo por esa vez, el plano no llama." data-ico="magnet"><label>Imanes</label></button>
       <!-- D12 (23/12) · un muelle más, DENTRO de la fila 1 y dentro de este grupo: aquí va «Grupos» de fábrica, pegada a Imanes.
            Edgar, con la foto: «prefiero que esté pegada a la parte de los imanes, no me gusta ese espacio vacío». Las opciones de
            cada herramienta (D4) salen a su derecha, en #grpOpc: lo último de la fila, donde pueden crecer y menguar sin mover
@@ -97,9 +97,10 @@
     <div class="dock horiz" id="dockTop"></div>
     <input type="file" id="fileBg" accept="image/*,application/pdf,.pdf" multiple hidden>
     <input type="file" id="fileBg2" accept="image/*,application/pdf,.pdf" hidden>
-    <input type="file" id="fileOpen" accept=".json,application/json,application/pdf,.pdf,image/*" multiple hidden>
+    <input type="file" id="fileOpen" accept=".json,application/json,application/pdf,.pdf,.dxf,image/*" multiple hidden>
     <input type="file" id="fileProyectos" accept=".json,application/json" multiple hidden>
     <input type="file" id="fileDxf" accept=".dxf,text/plain" hidden>
+    <input type="file" id="fileMarcas" accept="application/pdf,.pdf" hidden>
   </header>
 
   <div id="toolMenu" hidden></div>
@@ -188,18 +189,26 @@
         <g id="world">
           <g id="gGridBase"></g>
           <g id="gBackground"></g>
+          <!-- N35 (27/12): el velo de «Tapar lo ya contado»: encima del plano del ingeniero y debajo de todo lo demás. Es de la pantalla -->
+          <g id="gTapa" pointer-events="none"></g>
           <g id="gEscaneo" pointer-events="none"></g>
           <g id="gLinks"></g>
           <g id="gZonas" pointer-events="none"></g>
+          <g id="gVistas" pointer-events="none"></g>
           <g id="gAreas"></g>
           <g id="gFurniture"></g>
           <g id="gWalls"></g>
           <!-- D15 (26/12): los techos, encima de paredes y muebles y debajo de lo eléctrico; gAreasT = las corridas que pasan por un techo -->
           <g id="gTechos"></g>
           <g id="gAreasT"></g>
+          <!-- N39 (27/12): los círculos de cobertura, encima de paredes y techos y debajo de los aparatos. Solo dibujo: no se escogen ni cuentan -->
+          <g id="gCob" pointer-events="none"></g>
           <g id="gElectrical"></g>
           <g id="gAnnot"></g>
           <g id="gCount"></g>
+          <!-- N32 (27/12): los aros de los símbolos del DXF y sus recuadros de «no contar». Son de la pantalla: no salen en el papel -->
+          <g id="gDxf" pointer-events="none"></g>
+          <g id="gMar" pointer-events="none"></g>
           <g id="gBusca"></g>
           <g id="gVisual"></g>
           <g id="gMeasure"></g>
@@ -213,6 +222,8 @@
       <button id="btnVisor" title="Al lado: ver otra hoja (o la leyenda de esta) junto al plano mientras dibujas o cuentas" data-ico="split"><label>Al lado</label></button>
       <!-- D10 (22/12): el cartel. Qué toca ahora y el número en grande. Lo pinta pintaCartel() -->
       <div id="cartel" hidden></div>
+      <!-- N35 (27/12): va detrás del cartel (con él a la vista, no sale). La pinta pintaTapaPill() -->
+      <button type="button" id="tapaPill" hidden title="En esta hoja está tapado lo que ya contaste. Toca para ver el plano completo"></button>
     </div>
     <!-- N1 (09/12): el visor de al lado (solo mirar: arrastrar para moverse, rueda o dos dedos para acercar) -->
     <div id="visor" hidden>
@@ -223,7 +234,7 @@
         <button id="visorAjusta" title="Ver la hoja entera">⤢</button>
         <button id="visorCierra" title="Cerrar el visor" data-ico="close"></button>
       </div>
-      <div id="visorCuerpo"><img id="visorImg" alt="" draggable="false"><div id="visorVacio" hidden></div></div>
+      <div id="visorCuerpo"><img id="visorImg" alt="" draggable="false"><div id="visorVacio" hidden></div><div id="visorNota" role="status" hidden></div></div>
     </div>
     <div class="dock vert" id="dockRight"></div>
     <div id="rpGrip" title="Arrastra: ensanchar o estrechar el panel · Clic: esconderlo o mostrarlo"><span class="tab"></span></div>
@@ -277,6 +288,16 @@
               <label class="lay"><input type="checkbox" data-layer="furniture" checked> Muebles y plomería</label>
               <label class="lay"><input type="checkbox" data-layer="grid" checked> Cuadrícula (solo en pantalla)</label>
               <label class="lay" title="Ceiling tile, drywall, madera, vigas… Apagada, no se ven ni salen en el papel"><input type="checkbox" data-layer="techos" checked> Techos</label>
+              <label class="lay" title="Los círculos de los detectores, el WiFi y las cámaras. Apagada, no se ven ni salen en el papel. No cuentan en materiales"><input type="checkbox" data-layer="cobertura" checked> Cobertura (detectores, WiFi y cámaras)</label>
+              <!-- N38 (27/12): las capas del PDF del ingeniero, de la hoja abierta. Solo sale si el PDF las trae -->
+              <div id="pdfCapas" hidden>
+                <div class="rpSub">Capas del PDF del ingeniero <span class="muted" id="pdfCapasN"></span></div>
+                <input type="search" id="pdfCapasBusca" placeholder="Buscar capa: FURN, DIMS…" aria-label="Buscar una capa del PDF" autocomplete="off" autocapitalize="off" spellcheck="false" hidden>
+                <div id="pdfCapasLista" class="pdfCapasLista" role="group" aria-label="Capas del PDF"></div>
+                <div class="row" id="pdfCapasBots"><button id="pdfCapasNo" style="flex:1">Apagar todas</button><button id="pdfCapasSi" style="flex:1">Encender todas</button></div>
+                <button id="pdfCapasSet" title="Pone las capas como en esta hoja en las demás hojas del set que vienen de un PDF. Va por el nombre de la capa.">Igual en las demás hojas</button>
+                <div class="muted small" id="pdfCapasNota" role="status"></div>
+              </div>
             </div>
           </details>
           <details class="prGrupo rpGrupo" id="rpgTam" data-k="tam">
@@ -315,6 +336,8 @@
               <button id="btnPlanoIA" title="El cerebro lee la imagen del plano (el fondo, o una foto que escojas) y arma los cuartos como piezas editables" data-ico="varita">IA: plano desde una imagen</button>
             </div>
           </details>
+          <!-- N37 (27/12): solo con la hoja que trae el índice. Va el último: nada se corre -->
+          <button id="btnIndAqui" title="Esta hoja trae el índice del set: lo compara con las hojas que tienes y dice cuál no vino" data-ico="lista" hidden>Comparar este índice con las hojas</button>
         </div>
       </section>
 
@@ -394,7 +417,7 @@
               <div class="row" title="DXF: el formato con el que se habla con AutoCAD y Revit sin pasar por PDF">
                 <label class="corto">DXF</label>
                 <button id="btnDxfExp" style="flex:1" title="Exportar esta hoja a DXF, en pulgadas y por capas (A-WALL, E-POWR, A-ANNO…). Sale exactamente lo que se ve." data-ico="dxf">Exportar</button>
-                <button id="btnDxfImp" style="flex:1" title="Importar un DXF del ingeniero. Entra como líneas y rótulos: un DXF ajeno no dice cuál de sus líneas es una pared." data-ico="upload">Importar</button>
+                <button id="btnDxfImp" style="flex:1" title="Importar un DXF del ingeniero: entra como plano a escala y la app cuenta sus símbolos por el nombre. También puede entrar como líneas." data-ico="upload">Importar</button>
               </div>
             </div>
           </details>
@@ -418,7 +441,7 @@
             <button id="btnMatNueva" title="Crear una categoría de conteo con tu propio nombre" data-ico="mas">Categoría nueva</button>
             <button id="btnDoc" title="Leer un conteo de un documento: pega la tabla tal cual y la app saca cada renglón con su cantidad y te propone la receta" data-ico="lista">De un documento</button>
           </div>
-          <div class="mbGrupo"><span class="mbTit">2 · Revisar</span>
+          <div class="mbGrupo"><span class="mbTit conBot"><span>2 · Revisar</span><button id="btnInd" title="Índice del set: compara el índice de la carátula con las hojas que tienes y dice cuál no vino" data-ico="lista">Índice del set</button></span>
             <button id="btnChk" title="Checklist del set con IA: el cerebro lee los PDF del proyecto enteros y arma el checklist para estimar (leyenda, demolición, circuitos, rutas, walk-thru, preguntas y alcance). Solo para ver: no cambia el takeoff" data-ico="ok">Checklist IA</button>
             <button id="btnCuadre" title="Cuadre: lo que trazaste y contaste contra lo que dice el panel schedule o el documento — circuitos por panel, breakers y conteo, con la diferencia en rojo" data-ico="ok">Cuadre</button>
             <button id="btnScope" title="Estimado desde el scope of work: el cerebro propone recetas e ítems con cantidades, el código calcula, tú apruebas fila a fila (E10)" data-ico="chat">Desde el scope</button>
@@ -480,6 +503,25 @@
     <div id="zonasCuerpo"></div>
   </div>
 
+  <!-- ======= SÍMBOLOS DEL DXF (N32, 27/12/2026): qué es cada bloque, y contarlos por su nombre ======= -->
+  <div id="dxfBox" class="oculto">
+    <div id="dxfCab">
+      <span id="dxfTit">SÍMBOLOS DEL DXF</span>
+      <button id="dxfCerrar" title="Cerrar" data-ico="close"></button>
+    </div>
+    <div id="dxfCuerpo"></div>
+  </div>
+
+  <!-- ======= MARCAS DEL PDF (N36, 27/12): los conteos, las medidas y las notas de Bluebeam que trae el PDF, a su plano ======= -->
+  <div id="marPdfBox" class="oculto">
+    <div id="marCab">
+      <span id="marTit">MARCAS DEL PDF</span>
+      <button id="marSigue" type="button" title="Ir a la siguiente"></button>
+      <button id="marCerrar" title="Cerrar" data-ico="close"></button>
+    </div>
+    <div id="marCuerpo"></div>
+  </div>
+
   <!-- ======= PROPÓN LA RUTA (E30, 20/09): paneles, circuitos y el camino del tubo ======= -->
   <div id="rutasBox" class="oculto">
     <div id="rutasCab">
@@ -514,6 +556,15 @@
       <button id="chkCerrar" title="Cerrar" data-ico="close"></button>
     </div>
     <div id="chkCuerpo"></div>
+  </div>
+
+  <!-- ======= EL ÍNDICE DE LA CARÁTULA CONTRA LAS HOJAS (N37, 27/12) ======= -->
+  <div id="indBox" class="oculto">
+    <div id="indCab">
+      <span id="indTit">ÍNDICE DEL SET</span>
+      <button id="indCerrar" title="Cerrar" data-ico="close"></button>
+    </div>
+    <div id="indCuerpo"></div>
   </div>
 
   <!-- ======= LEER UN CONTEO DE UN DOCUMENTO (17/09) ======= -->
@@ -663,13 +714,26 @@
       <label>Main <input id="psMain" style="width:90px"></label>
       <label>Montaje <input id="psMount" style="width:140px"></label>
       <label>Espacios <input id="psSpaces" type="number" min="2" max="84" step="2" style="width:56px"></label>
-      <button id="psFromPlan" class="small" title="Lee el atributo Circuito de cada símbolo del plano (A-12, 14…) y escribe en cada circuito cuántos receptáculos y luminarias cuelgan de él, con su VA (180 VA por receptáculo, 100 VA por luminaria)" data-ico="download">Traer del plano</button>
+      <button id="psFromPlan" class="small" title="Lee el atributo Circuito de cada símbolo del plano (A-12, 14…) y escribe en cada circuito cuántos receptáculos y luminarias cuelgan de él, con su VA (180 VA por receptáculo, 360 la cuádruple, 100 VA por luminaria). Lo escrito a mano no se toca." data-ico="download">Traer del plano</button>
       <label>AIC <input id="psAic" style="width:110px"></label>
+    </div>
+    <div class="psHeader psHeader2">
+      <label>Ver <select id="psSel" title="Qué panel enseña la ventana. Se guardan todos."></select></label>
+      <button id="psNuevo" class="small">+ Panel</button>
+      <button id="psBorra" class="small">Borrar panel</button>
+      <label>Sistema <select id="psSis" title="De aquí salen las fases y los amperes de cada línea"></select></label>
+      <label>Cálculo <select id="psMetodo" title="Qué cuenta se hace con la carga"></select></label>
+      <span class="psPar"><label>Viene de <select id="psDe" title="Qué panel lo alimenta. Su carga sube a ese panel, por fase"></select></label>
+      <label>en el ckt <input id="psDeNum" class="num" inputmode="numeric" style="width:48px" title="El circuito de ese panel de donde sale. Si está vacío, pongo ahí el breaker"></label></span>
     </div>
     <div class="psGrid"><table id="psTable"></table></div>
     <div id="psTotals" class="psTotals"></div>
-    <h4>LOAD CALCULATION — NEC 220.83 <button id="psAddLoad" class="small">+ Agregar carga</button></h4>
+    <div id="psAviso" class="psAviso" hidden></div>
+    <div id="psOjo" class="psOjo" hidden></div>
+    <h4><span id="psTitulo">LOAD CALCULATION — NEC 220.83</span> <button id="psAddLoad" class="small">+ Agregar carga</button></h4>
     <table id="psLoads" class="psLoadsT"></table>
+    <div id="psListaNota" class="psNota" hidden></div>
+    <table id="psClases" class="psLoadsT" hidden></table>
     <div id="psCalc" class="psCalc"></div>
   </div>
 </div>
@@ -755,17 +819,42 @@
         <button type="button" data-v="alta" title="300 puntos por pulgada: para papel">Alta</button>
       </div>
     </div>
-    <div class="salCalTxt" id="salCalTxt"></div>
+    <!-- (N4) la línea guarda el sitio de sus dos textos, el de «Fijas» y el de «Para contestar»: así, al cambiar, ningún botón se mueve -->
+    <div class="salDoble"><div class="salCalTxt" id="salCalTxt"></div><div class="salCalTxt salOtro" id="salCalOtro" aria-hidden="true"></div></div>
+    <!-- (N4, 27/12) solo en Exportar PDF: las marcas pintadas en la hoja, o como comentarios encima del PDF del ingeniero -->
+    <div class="salFila" id="salMarFila" hidden><span class="salLbl">Marcas</span>
+      <div class="salOps" id="salMar">
+        <button type="button" data-v="fijas" title="Tus marcas quedan pintadas en la hoja: para el permiso, el inspector o el papel">Fijas en la hoja</button>
+        <button type="button" data-v="anot" title="Cada marca va como un comentario del PDF: en Bluebeam o Acrobat se puede mover y contestar">Para contestar (Bluebeam)</button>
+      </div>
+    </div>
     <!-- (D11, 24/12) solo en el papel: la pantalla no cambia. Se recuerda en el aparato; sin la marca, la hoja sale como siempre -->
     <label class="salEsc" id="salArqFila" title="Solo cambia el papel, no la pantalla: la casa en gris, los aparatos y circuitos en negro, las cotas finas y negras (y las cadenas suman exacto con su total), el plano centrado y la leyenda solo con lo eléctrico. Los colores que tú pusiste se quedan. El plano del ingeniero no se toca."><input type="checkbox" id="salArq" checked> Estilo de arquitecto (casa en gris, lo eléctrico en negro)</label>
     <label class="salEsc" id="salEscFila" hidden title="La capa gris 📷 del escaneo (lo que trajo MXP Scan, tal cual). De fábrica no sale en el papel."><input type="checkbox" id="salEscaneo"> 📷 Incluir la capa del escaneo (gris)</label>
     <label class="salEsc" id="salTenueFila" hidden title="Le bajaste la opacidad al plano con el deslizador (Plano y capas → Plano del ingeniero). En el papel se respeta; quita la marca para que salga al 100 %."><input type="checkbox" id="salTenue" checked> <span id="salTenueTxt"></span></label>
+    <label class="salEsc" id="salTapaFila" hidden title="En la pantalla está tapado lo que ya contaste. De fábrica el papel sale con el plano completo."><input type="checkbox" id="salTapa"> Tapar lo ya contado también en el papel, como en la pantalla</label>
     <!-- (F81, 24/12) una hoja con plano y sin escala: sus medidas no son de verdad. En un set dice cuáles -->
     <div class="salSinEsc" id="salSinEscala" role="status" hidden></div>
+    <div class="salSinEsc" id="salCapas" role="status" hidden></div>
     <!-- (D11, 24/12) las medidas que salen de menos de 1.6 mm: el renglón guarda su sitio, para que los botones no se muevan al llegar la cuenta -->
     <div class="salChicas" id="salChicas" role="status" hidden></div>
     <div class="salAviso" id="salAviso" hidden></div>
-    <div class="salNota" id="salNota"></div>
+    <!-- (N4) y aquí, en el mismo sitio: la nota de la hoja («Fijas»), o qué marcas van y con qué nombre («Para contestar») -->
+    <div class="salDoble"><div class="salNota" id="salNota"></div>
+      <div class="salAnot" id="salAnot" hidden>
+        <div class="salOps" id="salClases" role="group" aria-label="Qué marcas van">
+          <button type="button" data-v="notas" data-t="Notas y nubes" title="Textos, notas con flecha, nubes, tinta y resaltado">Notas y nubes</button>
+          <button type="button" data-v="medidas" data-t="Medidas" title="Lo que hiciste con Medir, y las cotas">Medidas</button>
+          <button type="button" data-v="corridas" data-t="Corridas y cable" title="Homeruns, feeders, rutas de conduit y cables">Corridas y cable</button>
+          <button type="button" data-v="conteos" data-t="Conteos" title="Los puntos de Count y los paneles">Conteos</button>
+          <button type="button" data-v="dibujo" data-t="Símbolos y dibujo" title="Los símbolos, las líneas y las formas. Las paredes y los muebles van juntos, con candado">Símbolos y dibujo</button>
+        </div>
+        <div class="salQuien">
+          <label class="salAutor" title="El nombre con que salen tus marcas en la lista de comentarios. Se recuerda en este aparato.">Autor <input type="text" id="salAutor" maxlength="60" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done"></label>
+          <label class="salPesos" id="salPesosFila" hidden title="Sin la marca, esos textos no salen en el archivo"><input type="checkbox" id="salPesos"> <span id="salPesosTxt"></span></label>
+        </div>
+      </div>
+    </div>
     <div class="salEstado" id="salEstado" hidden></div>
     <!-- (F40) con señal floja, mientras baja el PDF de la nube: seguir sin esperarlo -->
     <button type="button" id="salYa" hidden></button>
@@ -809,6 +898,7 @@
         <button id="setNinguna" style="flex:1">Ninguna</button>
         <button id="setElectricas" style="flex:1" title="Las hojas cuyo número empieza por E (E-1, ED-2.2, EP-3): las eléctricas">Solo las E‑*</button>
       </div>
+      <div id="setIndice" class="setIndice" role="status" hidden></div>
       <div id="setLista" class="setLista"></div>
       <div id="setPeso" class="muted small"></div>
       <button id="setImporta" style="padding:10px;font-weight:700" hidden></button>
@@ -854,13 +944,14 @@
 <!-- ======= HOJA DE IMPRESIÓN ======= -->
 <div id="printSheet" hidden></div>
 
-<script src="js/icons.js?v=v36.R3"></script>
-<script src="js/vendor/pdf.min.js?v=v36.R3"></script>
-<script src="js/logo.js?v=v36.R3"></script>
-<script src="js/config.js?v=v36.R3"></script>
-<script src="js/symbols.js?v=v36.R3"></script>
-<script src="js/takeoff-lib.js?v=v36.R3"></script>
-  <script src="js/nec.js?v=v36.R3"></script>
-<script src="js/app.js?v=v36.R3"></script>
+<script src="js/icons.js?v=v37.A"></script>
+<script src="js/vendor/pdf.min.js?v=v37.A"></script>
+<script src="js/logo.js?v=v37.A"></script>
+<script src="js/config.js?v=v37.A"></script>
+<script src="js/symbols.js?v=v37.A"></script>
+<script src="js/takeoff-lib.js?v=v37.A"></script>
+  <script src="js/nec.js?v=v37.A"></script>
+  <script src="js/dxf.js?v=v37.A"></script>
+<script src="js/app.js?v=v37.A"></script>
 </body>
 </html>

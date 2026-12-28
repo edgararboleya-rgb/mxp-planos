@@ -1,10 +1,10 @@
 /* MXP Planos — service worker
    Estrategia: RED PRIMERO (siempre busca la versión nueva); la copia en
    caché se usa solo sin internet. Así cada actualización llega sola. */
-var CACHE = 'mxp-v122';
+var CACHE = 'mxp-v123';
 var CORE = [
   './', 'index.html', 'css/app.css', 'js/config.js', 'js/logo.js',
-  'js/symbols.js', 'js/icons.js', 'js/takeoff-lib.js', 'js/nec.js', 'js/app.js',
+  'js/symbols.js', 'js/icons.js', 'js/takeoff-lib.js', 'js/nec.js', 'js/dxf.js', 'js/app.js',
   'js/vendor/pdf.min.js', 'js/vendor/pdf.worker.min.js',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png'
 ];
@@ -19,7 +19,8 @@ self.addEventListener('install', function (e) {
 });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (ks) {
-    return Promise.all(ks.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+    // (F92) solo los de Planos: el panel vive en el mismo sitio y guarda lo suyo con otro nombre; borrárselo lo dejaba sin abrir cuando no hay señal
+    return Promise.all(ks.filter(function (k) { return /^mxp-v\d/.test(k) && k !== CACHE; }).map(function (k) { return caches.delete(k); }));
   }).then(function () { return self.clients.claim(); }));
 });
 self.addEventListener('fetch', function (e) {
