@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v37.B';
+  var APP_VERSION = 'v37.C';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -5426,6 +5426,19 @@
   var curCloudArc = 'media';
   function cloudR(a) { var c = a && CLOUD_ARCS[a.arco]; return c ? c.r : 9; }
   var curDoorType = 'door', curWinType = 'window', curDoorW = 0;   // 0 = ancho por defecto del tipo
+  var curAb = { door: null, window: null };      // (D24) el modelo puesto en Puerta y en Ventana: { type, mod, sus opciones, w (0 = el del modelo) }. null = el de fábrica
+  function modeloDe(t, o) {      // lo de una pieza (o de algo guardado) que va en curAb. null si no trae nada puesto
+    var r = { type: t }, hay = 0;
+    ['mod'].concat(AB_OPC).forEach(function (k) { if (o && o[k] != null) { r[k] = o[k]; hay = 1; } });
+    return hay ? r : null;
+  }
+  function pasaModelo(de, a) { ['mod'].concat(AB_OPC).forEach(function (k) { if (de && de[k] != null) a[k] = de[k]; else delete a[k]; }); }      // el modelo de una, a otra; sin `de`, se le quita
+  function volteaAbertura(o) { o.swing = -(o.swing || 1); o.hinge = o.hinge ? 0 : 1; }      // la misma puerta, contada desde la otra punta de su pared
+  function pasaPuerta(de, a) {      // (Soldar) el hueco `a` era esta puerta: se queda con su tipo, su modelo y para dónde abre
+    var u = entityOf({ kind: 'wall', id: de.wallId }), v = entityOf({ kind: 'wall', id: a.wallId });
+    a.type = de.type; a.swing = de.swing || 1; a.hinge = de.hinge ? 1 : 0; pasaModelo(de, a);
+    if (u && v && (u.x2 - u.x1) * (v.x2 - v.x1) + (u.y2 - u.y1) * (v.y2 - v.y1) < 0) volteaAbertura(a);
+  }
   var pendingAreaLabel = false;   // midiendo un recorrido ('rec') o un área ('area') con la polilínea o la superficie. Solo la pone setTool
 
   // ORTHO 90°: como en AutoCAD (F8) — las líneas se mantienen rectas sin apretar Shift
@@ -5897,6 +5910,7 @@
   var ultJuntas = null;
   function renderWalls() {
     invalidaOps();   // las aberturas pudieron cambiar de pared desde el último render
+    abPantalla = escAbertura();      // (D24)
     var jc = computeJoins();
     ultJuntas = { walls: state.walls, n: state.walls.length, j: jc.joins };
     var out = '';
@@ -5909,11 +5923,9 @@
     // RESPECTO A LA PARED, que es como se dibuja la mampostería en un plano.
     var hatchUsados = {};
     function hatchDe(w2) {
-      var a = Math.atan2(w2.y2 - w2.y1, w2.x2 - w2.x1) * 180 / Math.PI;
-      a = ((a % 180) + 180) % 180;                 // una pared y su opuesta son igual
-      var k = Math.round(a / 5) * 5; if (k >= 180) k -= 180;
-      hatchUsados[k] = 1;
-      return 'hb' + k;
+      var r = rayadoDe(w2);      // (D24) aparte: lo usa también lo que una puerta tapa de su pared
+      hatchUsados[r.slice(2)] = 1;
+      return r;
     }
     // EL ORDEN DE DIBUJO NO DEBE CAMBIAR EL PLANO. Antes se pintaba en el orden
     // en que el usuario dibujó, así que la misma escena salía bien o rota según
@@ -6089,131 +6101,133 @@
     G.walls.innerHTML = (defs ? '<defs>' + defs + '</defs>' : '') + out;
   }
 
-  function renderOpening(w, g, o) {
-    var t = w.t / 2;
-    var d0 = o.pos - o.w / 2, d1 = o.pos + o.w / 2;
-    var A = ptAlong(w, g, d0), B = ptAlong(w, g, d1);
-    var s = '';
-    if (o.type === 'window') {
-      // tres líneas: bordes y vidrio central
-      [t, 0, -t].forEach(function (off) {
-        s += '<line class="win-line" x1="' + (A[0] + g.nx * off) + '" y1="' + (A[1] + g.ny * off) +
-          '" x2="' + (B[0] + g.nx * off) + '" y2="' + (B[1] + g.ny * off) + '"/>';
-      });
-    } else if (o.type === 'slider') {
-      // puerta corredera de CRISTAL (plano de la cliente 08/29): cada hoja
-      // es un panel fino con su línea de vidrio, solapados en el encuentro.
-      // Dos hojas hasta 9 ft; a partir de ahí, tres (las grandes del lanai).
-      var nP = o.w >= 108 ? 3 : 2, lp = o.w / nP;
-      var TH = Math.min(1, t * 0.45);                        // media-anchura del panel
-      var paso = t - TH;                                     // hojas a ras de cara: nunca fuera de la pared
-      for (var ip = 0; ip < nP; ip++) {
-        var da = d0 + ip * lp - (ip > 0 ? 3 : 0);           // 3" de solape
-        var db = d0 + (ip + 1) * lp + (ip < nP - 1 ? 3 : 0);
-        var offP = (nP === 2 ? (ip === 0 ? 1 : -1) : (ip - 1)) * paso;
-        var Pa = ptAlong(w, g, da), Pb = ptAlong(w, g, db);
-        var c1x = Pa[0] + g.nx * (offP + TH), c1y = Pa[1] + g.ny * (offP + TH);
-        var c2x = Pb[0] + g.nx * (offP + TH), c2y = Pb[1] + g.ny * (offP + TH);
-        var c3x = Pb[0] + g.nx * (offP - TH), c3y = Pb[1] + g.ny * (offP - TH);
-        var c4x = Pa[0] + g.nx * (offP - TH), c4y = Pa[1] + g.ny * (offP - TH);
-        s += '<path class="sgd-panel" d="M' + c1x + ',' + c1y + ' L' + c2x + ',' + c2y +
-          ' L' + c3x + ',' + c3y + ' L' + c4x + ',' + c4y + ' Z"/>';
-        s += '<line class="win-line" x1="' + (Pa[0] + g.nx * offP) + '" y1="' + (Pa[1] + g.ny * offP) +
-          '" x2="' + (Pb[0] + g.nx * offP) + '" y2="' + (Pb[1] + g.ny * offP) + '"/>';
-      }
-    } else if (o.type === 'bypass') {
-      // puertas de closet que se deslizan una tras otra (bypass): dos hojas
-      // sólidas solapadas 3", sin vidrio — como en el plano de la cliente
-      var TB = Math.min(0.9, t * 0.4), pasoB = t - TB, lb = o.w / 2;
-      for (var ib = 0; ib < 2; ib++) {
-        var dba = d0 + ib * lb - (ib > 0 ? 3 : 0);
-        var dbb = d0 + (ib + 1) * lb + (ib < 1 ? 3 : 0);
-        var offB = (ib === 0 ? 1 : -1) * pasoB;
-        var Ba = ptAlong(w, g, dba), Bb = ptAlong(w, g, dbb);
-        s += '<path class="sgd-panel" d="M' + (Ba[0] + g.nx * (offB + TB)) + ',' + (Ba[1] + g.ny * (offB + TB)) +
-          ' L' + (Bb[0] + g.nx * (offB + TB)) + ',' + (Bb[1] + g.ny * (offB + TB)) +
-          ' L' + (Bb[0] + g.nx * (offB - TB)) + ',' + (Bb[1] + g.ny * (offB - TB)) +
-          ' L' + (Ba[0] + g.nx * (offB - TB)) + ',' + (Ba[1] + g.ny * (offB - TB)) + ' Z"/>';
-      }
-    } else if (o.type === 'opening') {
-      s += '<line class="door-arc" x1="' + A[0] + '" y1="' + A[1] + '" x2="' + B[0] + '" y2="' + B[1] + '"/>';
-    } else if (o.type === 'garage') {
-      // portón overhead: panel sólido EN la pared (la pared se ve completa)
-      // + riel discontinuo hacia adentro, como en los planos de verdad
-      var swg = o.swing || 1;
-      s += '<line class="door-leaf" x1="' + A[0] + '" y1="' + A[1] + '" x2="' + B[0] + '" y2="' + B[1] + '" stroke-width="2.5"/>';
-      var offg = (t + 7) * swg;
-      var gA = [A[0] + g.ux * 4 + g.nx * offg, A[1] + g.uy * 4 + g.ny * offg];
-      var gB = [B[0] - g.ux * 4 + g.nx * offg, B[1] - g.uy * 4 + g.ny * offg];
-      s += '<line class="door-arc" stroke-dasharray="6 4" x1="' + gA[0] + '" y1="' + gA[1] + '" x2="' + gB[0] + '" y2="' + gB[1] + '"/>';
-    } else if (o.type === 'double') {
-      // dos hojas con bisagra en cada jamba, arcos hacia el centro
-      var Mm = ptAlong(w, g, o.pos), sw2 = o.swing || 1, half = o.w / 2;
-      var E1 = [A[0] + g.nx * sw2 * half, A[1] + g.ny * sw2 * half];
-      var E2 = [B[0] + g.nx * sw2 * half, B[1] + g.ny * sw2 * half];
-      s += '<line class="door-leaf" x1="' + A[0] + '" y1="' + A[1] + '" x2="' + E1[0] + '" y2="' + E1[1] + '"/>';
-      s += '<line class="door-leaf" x1="' + B[0] + '" y1="' + B[1] + '" x2="' + E2[0] + '" y2="' + E2[1] + '"/>';
-      var c1 = (E1[0] - A[0]) * (Mm[1] - A[1]) - (E1[1] - A[1]) * (Mm[0] - A[0]);
-      var c2 = (E2[0] - B[0]) * (Mm[1] - B[1]) - (E2[1] - B[1]) * (Mm[0] - B[0]);
-      s += '<path class="door-arc" d="M' + E1[0] + ',' + E1[1] + ' A' + half + ',' + half + ' 0 0,' + (c1 > 0 ? 1 : 0) + ' ' + Mm[0] + ',' + Mm[1] + '"/>';
-      s += '<path class="door-arc" d="M' + E2[0] + ',' + E2[1] + ' A' + half + ',' + half + ' 0 0,' + (c2 > 0 ? 1 : 0) + ' ' + Mm[0] + ',' + Mm[1] + '"/>';
-    } else if (o.type === 'bifold') {
-      // BIFOLD (acordeon de closet). Se dibuja como en el plano de la
-      // cliente: cada juego de dos hojas plegadas hace un PICO hacia adentro
-      // del cuarto. Una puerta angosta (pantry, hasta 3 ft) lleva UN pico;
-      // una de closet de cuarto lleva DOS, uno por cada lado — el simbolo
-      // que se lee de un vistazo y no se confunde con una hoja normal.
-      var swb = o.swing || 1;
-      var juegos = o.w > 40 ? 2 : 1;
-      var lj = o.w / juegos;                  // ancho de cada juego de dos hojas
-      // el pico entra POCO al cuarto: con media hoja (lj/2) un bifold de 6 ft
-      // metia 18" y se comia el espacio (Edgar, 08/30). Tope de 9": se lee
-      // igual de claro y deja el cuarto libre, mida lo que mida la puerta.
-      var alt = Math.min(lj / 2, 9);
-      for (var jb = 0; jb < juegos; jb++) {
-        var da = d0 + jb * lj, db2 = da + lj;
-        var Pa = ptAlong(w, g, da), Pb2 = ptAlong(w, g, db2);
-        var Pico = ptAlong(w, g, da + lj / 2);
-        var px = Pico[0] + g.nx * swb * alt, py = Pico[1] + g.ny * swb * alt;
-        s += '<path class="door-leaf" d="M' + Pa[0] + ',' + Pa[1] + ' L' + px + ',' + py +
-          ' L' + Pb2[0] + ',' + Pb2[1] + '" fill="none"/>';
-        // la linea de riel discontinua, dentro del vano
-        s += '<line class="door-arc" x1="' + Pa[0] + '" y1="' + Pa[1] + '" x2="' + Pb2[0] + '" y2="' + Pb2[1] + '"/>';
-      }
-    } else if (o.type === 'pocket') {
-      // hoja medio abierta sobre la línea central + bolsillo discontinuo dentro
-      // de la pared. EL LADO SE PUEDE CAMBIAR (Edgar, 08/30: "que los pocket
-      // door puedan cambiarse el sentido, que no sean siempre en el mismo
-      // lugar"): en obra el bolsillo va donde haya pared, y de qué lado corre
-      // es lo primero que mira el que la instala.
-      var Mp = ptAlong(w, g, o.pos);
-      var Jp = o.hinge ? B : A;                       // la jamba por donde entra la hoja
-      var back = o.hinge ? Math.min(g.len, d1 + o.w / 2) : Math.max(0, d0 - o.w / 2);
-      s += '<line class="door-leaf" x1="' + Jp[0] + '" y1="' + Jp[1] + '" x2="' + Mp[0] + '" y2="' + Mp[1] + '" stroke-width="2"/>';
-      var Pb = ptAlong(w, g, back);
-      [t * 0.4, -t * 0.4].forEach(function (off) {
-        s += '<line class="door-arc" x1="' + (Pb[0] + g.nx * off) + '" y1="' + (Pb[1] + g.ny * off) +
-          '" x2="' + (Jp[0] + g.nx * off) + '" y2="' + (Jp[1] + g.ny * off) + '"/>';
-      });
-    } else { // door
-      var hingeEnd = o.hinge ? d1 : d0;
-      var H = ptAlong(w, g, hingeEnd);
-      var Jd = o.hinge ? d0 : d1;
-      var J = ptAlong(w, g, Jd);
-      var sw = o.swing || 1;
-      var E = [H[0] + g.nx * sw * o.w, H[1] + g.ny * sw * o.w];
-      s += '<line class="door-leaf" x1="' + H[0] + '" y1="' + H[1] + '" x2="' + E[0] + '" y2="' + E[1] + '"/>';
-      var cross = (E[0] - H[0]) * (J[1] - H[1]) - (E[1] - H[1]) * (J[0] - H[0]);
-      var sweep = cross > 0 ? 1 : 0;
-      s += '<path class="door-arc" d="M' + E[0] + ',' + E[1] + ' A' + o.w + ',' + o.w + ' 0 0,' + sweep + ' ' + J[0] + ',' + J[1] + '"/>';
-    }
-    // jambas
-    [d0, d1].forEach(function (dd) {
-      var P = ptAlong(w, g, dd);
-      s += '<line class="jamb" x1="' + (P[0] + g.nx * t) + '" y1="' + (P[1] + g.ny * t) +
-        '" x2="' + (P[0] - g.nx * t) + '" y2="' + (P[1] - g.ny * t) + '"/>';
+  /* ---------------- (D24, 29/12/2026) puertas y ventanas ----------------
+     El dibujo de cada una lo hace js/aberturas.js. Aquí se le dice cómo es, en qué pared va y a qué escala sale en el papel (de eso depende cuánto detalle
+     lleva), y se pinta. En la obra solo se guarda `mod` (el modelo) y sus opciones, y solo si él los escogió: sin ellos sale el de fábrica de su `type`.
+     El dinero (takeoff, CSV, leyenda) va por `type`: no mira nada de esto. */
+  var AB_OPC = ['n', 'vf', 'ang', 'ab', 'fle', 'af', 'ant', 'riel'];
+  var AB_CLASE = { fondo: 'ab-fondo', hoja: 'door-leaf', marco: 'jamb', macizo: 'ab-macizo', vidrio: 'win-line', arco: 'door-arc', bajo: 'ab-bajo', oculto: 'ab-oculto' };
+  var abHechas = {}, abCuantas = 0;      // lo ya dibujado: arrastrar una pared no vuelve a hacer las demás
+  var abPantalla = 0;                    // con qué escala se dibujaron las que están en pantalla
+  function rayadoDe(w) {      // el rayado del bloque que le toca a esta pared por su dirección (ver renderWalls)
+    var a = Math.atan2(w.y2 - w.y1, w.x2 - w.x1) * 180 / Math.PI;
+    a = ((a % 180) + 180) % 180;                 // una pared y su opuesta son igual
+    var k = Math.round(a / 5) * 5; if (k >= 180) k -= 180;
+    return 'hb' + k;
+  }
+  // mm de papel por pulgada de la obra: la escala que lleva la hoja o, si va «ajustada», 1/4"
+  function escAbertura() { var f = +state.printScale; return abPlano || (f > 0 && (PRINT_SCALES || {})[f] ? 25.4 / f : 25.4 / 48); }
+  /* Lo que va encima del PDF del ingeniero sale a la escala de SU plano, no a la de nuestra hoja: mientras `lee` toma el dibujo de la pantalla, puertas y ventanas
+     llevan el detalle que cabe ahí. Es todo seguido: no llega a verse */
+  var abPlano = 0;
+  function conEscalaDelPlano(bg, lee) {
+    var m = state.openings.length ? escalaOriginal(bg) : null, mm = m ? m.kx * m.uu / 72 * 25.4 : 0;
+    if (!(mm > 0) || Math.abs(mm / abPantalla - 1) < 0.02) return lee();
+    abPlano = mm; renderWalls();
+    try { return lee(); } finally { abPlano = 0; renderWalls(); }
+  }
+  // la pared limpia que le queda a cada lado: hasta la abertura vecina, la pared que la cruza o la punta
+  function libreAbertura(w, g, o) {
+    var a = 0, b = g.len, d0 = o.pos - o.w / 2, d1 = o.pos + o.w / 2;
+    function topa(x0, x1) { if (x1 <= d0 + 0.01) a = Math.max(a, x1); if (x0 >= d1 - 0.01) b = Math.min(b, x0); }
+    wallOpenings(w).forEach(function (q) { if (q.id !== o.id) topa(q.pos - q.w / 2, q.pos + q.w / 2); });
+    state.walls.forEach(function (v) {
+      if (v === w) return;
+      var h = wallGeom(v), det = g.ux * h.uy - g.uy * h.ux, ex = v.x1 - w.x1, ey = v.y1 - w.y1, d, q; if (Math.abs(det) < 0.2) return;
+      d = (ex * h.uy - ey * h.ux) / det; q = (ex * g.uy - ey * g.ux) / det;
+      if (q > -w.t / 2 - 1 && q < h.len + w.t / 2 + 1) topa(d - v.t / 2 / Math.abs(det), d + v.t / 2 / Math.abs(det));
     });
-    return s;
+    return [Math.max(0, d0 - a), Math.max(0, b - d1)].map(function (v) { return Math.round(v * 100) / 100; });
+  }
+  /* { piezas, caja } de una abertura. `esc`: mm de papel por pulgada (sin él, el de la pantalla). `sola`: en sus coordenadas (x de 0 a su ancho; y, 0 en
+     el medio de la pared) y no en las del plano. null si su medida no sirve */
+  function dibujoAbertura(w, g, o, esc, sola) {
+    if (!(o.w > 0) || !isFinite(o.pos) || !(g.len > 0)) return null;
+    var l = libreAbertura(w, g, o), yeso = (WALL_TYPES[w.type] || {}).dry ? 1.5 : 0, lado = w.drySide || 1, P = ptAlong(w, g, o.pos - o.w / 2), k, r;
+    var E = { type: o.type, mod: o.mod, w: o.w, t: w.t, swing: o.swing, hinge: o.hinge, fp: lado > 0 ? yeso : 0, fn: lado > 0 ? 0 : yeso, izq: l[0], der: l[1], esc: esc || escAbertura() };
+    AB_OPC.forEach(function (q) { if (o[q] != null) E[q] = o[q]; });
+    k = JSON.stringify([E, sola ? 0 : [P, g.ux, g.uy]]); r = abHechas[k];
+    if (!r) {
+      try { r = window.ABERTURAS.dibuja(E, sola ? undefined : window.ABERTURAS.matriz(P[0], P[1], g.ux, g.uy)); }
+      catch (e) { r = aberturaSencilla(w, g, o, sola); }      // sin el motor (o si falla), el hueco y su hoja: nunca se queda sin dibujar
+      if (abCuantas++ > 3000) { abHechas = {}; abCuantas = 0; }
+      abHechas[k] = r;
+    }
+    return r;
+  }
+  function aberturaSencilla(w, g, o, sola) {
+    var t = w.t / 2, s = (o.swing || 1) * o.w, P = [], xs = [], ys = [];
+    function raya(c, x1, y1, x2, y2) {
+      var q = [[x1, y1], [x2, y2]].map(function (p) { var z = sola ? p : offPt(w, g, o.pos - o.w / 2 + p[0], 1, p[1]); xs.push(z[0]); ys.push(z[1]); return z[0].toFixed(2) + ' ' + z[1].toFixed(2); });
+      P.push({ c: c, d: 'M' + q[0] + 'L' + q[1] });
+    }
+    raya('marco', 0, -t, 0, t); raya('marco', o.w, -t, o.w, t); raya(o.type === 'window' ? 'vidrio' : 'oculto', 0, 0, o.w, 0);
+    if (o.type === 'door') raya('hoja', o.hinge ? o.w : 0, 0, o.hinge ? o.w : 0, s);
+    if (o.type === 'double') { raya('hoja', 0, 0, 0, s / 2); raya('hoja', o.w, 0, o.w, s / 2); }
+    return { piezas: P, caja: [Math.min.apply(null, xs), Math.min.apply(null, ys), Math.max.apply(null, xs), Math.max.apply(null, ys)] };
+  }
+  // sus piezas en SVG. Lo que tapa (fondo, pared) va marcado: no es línea del dibujo y el DXF lo salta. `pfx`: el de los ids del clon que va al papel
+  function pintaAbertura(w, r, pfx) {
+    var bloque = String(w.type).indexOf('block') === 0;
+    return r.piezas.map(function (z) {
+      var a = ' class="' + (z.c === 'muro' ? (bloque ? 'wall-fill-block' : 'wall-fill-drywall') : z.c === 'filo' ? (bloque ? 'wall-edge' : 'wall-edge dry') : AB_CLASE[z.c]) + '"' +
+        (z.c === 'muro' && bloque ? ' style="fill:url(#' + (pfx || '') + rayadoDe(w) + ')"' : '') + (z.c === 'muro' || z.c === 'fondo' ? ' data-fondo="1"' : '');
+      return z.cir ? '<circle' + a + ' cx="' + z.cir[0] + '" cy="' + z.cir[1] + '" r="' + z.cir[2] + '"/>' : '<path' + a + ' d="' + z.d + '"/>';
+    }).join('');
+  }
+  function renderOpening(w, g, o) {
+    var r = dibujoAbertura(w, g, o);
+    return r ? '<g class="ab" data-ab="' + esc(o.id) + '"' + opAttr(o) + '>' + pintaAbertura(w, r) + '</g>' : '';
+  }
+  window.__abDbg = { pon: function (cual, m) { curAb[cual] = m; }, puesto: function () { return JSON.parse(JSON.stringify(curAb)); }, esc: function () { return escAbertura(); }, fija: function (o) { return fijaModelo(o); },
+    dibujo: function (id, mm) { var o = entityOf({ kind: 'opening', id: id }), w = o && entityOf({ kind: 'wall', id: o.wallId }); return w ? dibujoAbertura(w, wallGeom(w), o, mm) : null; } };      // gancho de pruebas
+  // en el clon que va al papel, con el detalle que cabe a la escala de verdad (`mm` de papel por pulgada). Si es la de la pantalla, ya están bien
+  function aberturasEnPapel(clone, mm) {
+    if (!(mm > 0) || Math.abs(mm / abPantalla - 1) < 0.02) return;
+    var por = {}, pfx = clone.id.replace(/canvas$/, '');
+    state.openings.forEach(function (o) { por[o.id] = o; });
+    [].slice.call(clone.querySelectorAll('g.ab')).forEach(function (n) {
+      var o = por[n.getAttribute('data-ab')], w = o && entityOf({ kind: 'wall', id: o.wallId }), r = w && dibujoAbertura(w, wallGeom(w), o, mm);
+      if (r) n.innerHTML = pintaAbertura(w, r, pfx);
+    });
+  }
+  /* (D24-2) ESCOGERLAS. Una sola puerta para el menú ▾, la paleta, Mi cofre y las pruebas: usaAbertura. `cual` es la herramienta: 'door' o 'window' (que
+     también pone la corrediza de vidrio). Los nombres y las medidas de fábrica son los de js/aberturas.js. */
+  function abMod(t, mod) {      // el modelo, o el de fábrica de ese tipo. Sin el motor, algo con qué seguir
+    var A = window.ABERTURAS; if (A) return A.modelo(t, mod);
+    return { k: '', type: t, es: OPEN_NAMES[t], corto: OPEN_NAMES[t], en: '', w: OPEN_DEFAULT[t], anchos: [OPEN_DEFAULT[t]], op: {}, dib: {}, busca: '' };
+  }
+  function abDib(o, an, al) { try { return window.ABERTURAS.muestra(o, an, al); } catch (e) { return ''; } }
+  function abCorta(w) { return fmtFtIn(w).replace("'-", "'"); }      // 2'8": cabe en un botoncito
+  function tipoPuesto(cual) { return cual === 'window' ? curWinType : curDoorType; }
+  function abPuesta(cual) { var C = curAb[cual]; return C && C.type === tipoPuesto(cual) ? C : null; }      // el modelo escogido en esa herramienta; null = el de fábrica
+  var AB_ARRIBA = { door: ['sen', 'dob', 'hue', 'ent', 'ple', 'clo', 'bol', 'cor', 'sec'], window: ['gui', 'rod', 'aba', 'fij', 'cor'] };      // las que más usa Edgar: primero en el menú y en la paleta. La doble y el hueco, a la vista sin correr la lista
+  function modPuesto(cual) { return abMod(tipoPuesto(cual), (abPuesta(cual) || {}).mod); }
+  /* EL ANCHO QUE VA A SALIR: el de la barra. En la puerta sencilla manda su lista; en las demás, el que se escogió en el menú; si no hay, el del modelo */
+  function anchoPuesto(cual) {
+    var t = tipoPuesto(cual), C = abPuesta(cual), w = 0;
+    if (cual === 'door') w = t === 'door' && parseFloat(($('#doorSize') || {}).value) || curDoorW;
+    return w || C && (+C.w || C.mod && abMod(t, C.mod).w) || OPEN_DEFAULT[t];
+  }
+  // la lista de la barra dice lo que se va a poner. Una medida que ella no trae (42", 5'-4 1/2") entra como una más: se quedaba en blanco y salía otra puerta
+  function ponDoorSize(w) {
+    var ds = $('#doorSize'), v = String(+w || 0), x; if (!ds) return;
+    x = ds.querySelector('option[data-otra]'); if (x) x.remove();
+    if (![].some.call(ds.options, function (o) { return o.value === v; })) {
+      x = document.createElement('option'); x.value = v; x.setAttribute('data-otra', '1'); x.textContent = abCorta(+v); ds.appendChild(x);      // (sin «Puerta»: en el iPad acostado la lista es angosta y se comía la medida)
+    }
+    ds.value = v;
+  }
+  // `de`: sus opciones, si las trae (Mi cofre, lo guardado). Sin `mod`, el de fábrica, y no se guarda ninguno
+  function escogeAb(cual, type, mod, w, de) {
+    w = +w > 0 ? +w : 0;
+    curAb[cual] = modeloDe(type, Object.assign({}, de, { mod: mod || null }));
+    if (cual === 'window') { curWinType = type; if (w) curAb.window = Object.assign({ type: type, w: w }, curAb.window); }
+    else { curDoorType = type; curDoorW = w; ponDoorSize(type === 'door' ? w : 0); }      // el ancho de la puerta va en curDoorW
+  }
+  function usaAbertura(cual, type, mod, w) {
+    escogeAb(cual, type, mod, w); setTool(cual);      // (se recuerda mientras la app está abierta. Al volver a abrirla, la de 3'-0" y la ventana de siempre: la de ayer salía sin que él la escogiera)
+    setHint(modPuesto(cual).es + ' de ' + fmtFtIn(anchoPuesto(cual)) + ' — ' + (document.body.classList.contains('touch') ? 'toca' : 'haz clic en') + ' una pared para ponerla');
   }
 
   /* ---------------- render: superficies / techos ---------------- */
@@ -8969,7 +8983,7 @@
           textAttrs(t) + '>' + textTspans(t, sz, t.x) + '</text></g>';
       } else {
         var anc = TEXT_ANCHOR[t.align || 'left'] || 'start';
-        s += '<text class="lbl" data-id="' + t.id + '" x="' + t.x + '" y="' + t.y + '" font-size="' + sz +
+        s += '<text class="lbl" data-id="' + t.id + (t.one ? '" data-rds="1' : '') + '" x="' + t.x + '" y="' + t.y + '" font-size="' + sz +
           '" text-anchor="' + anc + '"' + gir + textAttrs(t) + opAttr(t) + '>' + textTspans(t, sz, t.x) + '</text>';
       }
       return s;
@@ -9350,7 +9364,7 @@
       // (el contorno del piso cubre toda la hoja y apagaba todos los enlaces); su borde sí
       if (tool === 'select') {
         try {
-          var hit = hitTest(screenToWorld(ev.clientX, ev.clientY));
+          var hit = hitTest(screenToWorld(ev.clientX, ev.clientY), true);      // (D24) el giro de una puerta tampoco cuenta
           if (hit && !(hit.kind === 'area' && hit.d === 0 && hit.prio < 1 && interiorDejaPasar(hit.id, r))) return;
         } catch (e) {}
       }
@@ -9825,9 +9839,9 @@
         } else if (sel.kind === 'opening') {
           var w = state.walls.find(function (x) { return x.id === e.wallId; });
           if (w) {
-            var gg = wallGeom(w), P = ptAlong(w, gg, e.pos);
-            var half = e.w / 2 + 3, th = w.t / 2 + (e.type === 'door' ? e.w : 6);
-            s += '<circle class="sel" cx="' + P[0] + '" cy="' + P[1] + '" r="' + half + '"/>';
+            // (D24) el marco abraza lo dibujado, con su hoja y su giro, y va con la pared: antes era un círculo del ancho, y la hoja quedaba fuera
+            var gg = wallGeom(w), dL = dibujoAbertura(w, gg, e, 0, true), cS = dL && dL.caja, d00 = e.pos - e.w / 2;
+            if (cS) s += '<path class="sel" d="M' + [[cS[0] - 3, cS[1] - 3], [cS[2] + 3, cS[1] - 3], [cS[2] + 3, cS[3] + 3], [cS[0] - 3, cS[3] + 3]].map(function (q) { var z = offPt(w, gg, d00 + q[0], 1, q[1]); return z[0].toFixed(2) + ' ' + z[1].toFixed(2); }).join('L') + 'Z"/>';
             // asas en las jambas: arrástralas para agrandar o achicar la abertura
             var JA = ptAlong(w, gg, e.pos - e.w / 2), JB = ptAlong(w, gg, e.pos + e.w / 2);
             var jr = 5 / view.z + 2;
@@ -9938,7 +9952,7 @@
   /* ---------------- hit testing ---------------- */
   var layerVisible = { background: true, architecture: true, areas: true, furniture: true, electrical: true, annotation: true, count: true, grid: true, escaneo: true, techos: true, cobertura: true };
 
-  function hitTest(p) {
+  function hitTest(p, sinHoja) {      // (D24) sinHoja: sin contar la hoja ni el giro de una puerta (tocaAbertura)
     /* QUÉ AGARRA EL CLIC (Edgar, 08/30: "paso mucho trabajo para seleccionar
        un objeto cuando hay varios; que solo tome ese, y si aumento que sea
        más preciso").
@@ -10183,7 +10197,7 @@
     /* (D15) LOS TECHOS VAN DE ÚLTIMO: cubren el cuarto entero, y sin esto no se podría escoger nada de lo que hay debajo. Por dentro, solo si no hay nada
        más; por su orilla, si ahí no hay otra cosa que el interior de una superficie; por su rótulo, que se ve encima, también si debajo hay un mueble */
     var tT = tocaTecho(p, PX(4)), esElTecho = function (prio) { return { kind: 'area', id: tT.id, d: 0, prio: prio, techo: tT.parte }; };
-    if (!cand.length) return tT ? esElTecho(tT.parte === 'dentro' ? 0.05 : 5) : null;
+    if (!cand.length) return tT && tT.parte !== 'dentro' ? esElTecho(5) : !sinHoja && tocaAbertura(p, PX(4)) || (tT ? esElTecho(0.05) : null);
     // gana el más cercano; a igual distancia, el de más arriba en el dibujo.
     // El "casi igual" es medio píxel de pantalla, no una medida del plano.
     // (comprobación N23) primero la distancia más corta y, de las que están a menos de eso de ella, la de más arriba. Antes
@@ -10211,8 +10225,21 @@
     });
     // (D15) el techo se escoge por su orilla o por su rótulo. A un mueble, y a un gabinete corrido, que va pegado a esa orilla, solo le gana el rótulo
     if (tT && tT.parte !== 'dentro' && (gana.prio <= 1 && !gana.gab || tT.parte === 'rotulo' && (gana.gab || gana.kind === 'symbol' && gana.prio === 8))) return esElTecho(5);
+    // (D24) y sobre un piso, la hoja o el giro de una puerta, que se ven encima de él
     // d y prio: para saber si solo se cayó DENTRO de un área (el enlace entre hojas lo necesita)
-    return { kind: gana.kind, id: gana.id, d: gana.d, prio: gana.prio };
+    return !sinHoja && gana.prio <= 1 && !gana.gab && tocaAbertura(p, PX(4)) || { kind: gana.kind, id: gana.id, d: gana.d, prio: gana.prio };
+  }
+  /* (D24) la abertura cuya hoja, giro, vidrio o marco pasa por debajo del toque, aunque quede lejos de su pared. hitTest solo la mira si ahí no hay otra cosa, y
+     lo que sale de aquí lleva `hoja`: con eso Seleccionar abre el marco si se arrastra (selectDown), y el pincel, Recortar y los enlaces no la cuentan (sinHoja) */
+  function tocaAbertura(p, tol) {
+    var mejor = null, M = window.ABERTURAS;
+    if (M && M.lejos && layerVisible.architecture) state.openings.forEach(function (o) {
+      var w = entityOf({ kind: 'wall', id: o.wallId }), g = w && wallGeom(w), P = w && ptAlong(w, g, o.pos), r, d;
+      if (!P || !(Math.hypot(p[0] - P[0], p[1] - P[1]) < o.w * 1.6 + 30 + tol)) return;
+      r = dibujoAbertura(w, g, o); d = r ? M.lejos(r.piezas, p[0], p[1]) : Infinity;
+      if (d <= tol && (!mejor || d < mejor.d)) mejor = { kind: 'opening', id: o.id, d: d, prio: 2, hoja: 1 };
+    });
+    return mejor;
   }
 
   function nearestWall(p, maxDist) {
@@ -11034,8 +11061,8 @@
       case 'homerun': return areaDown(p, null, enP && exacto);
       case 'ruta': return areaDown(p, null, enP && exacto);
       case 'line': return twoPointDown(p, 'line');
-      case 'door': return openingDown(p, curDoorType);
-      case 'window': return openingDown(p, curWinType);
+      case 'door': return openingDown(p, 'door');
+      case 'window': return openingDown(p, 'window');
       case 'measure': case 'dim':
         // (D10) Medir y la Cota son la misma medida, con el número chico o grande: las dos escogen igual
         if (!drawing && escogeMedida(rawP, ev, pVerde)) return;
@@ -11105,8 +11132,7 @@
     else if (d.mode === 'wireBul') d.en = wireMedio(w);
     else if (d.mode === 'areaBul') d.en = medioLado(d.e, d.i);
     else if (d.mode === 'openJamb') d.en = ptAlong(d.wall, wallGeom(d.wall), d.open.pos + d.end * d.open.w / 2);
-    else if (d.kind === 'opening') { w = state.walls.find(function (x) { return x.id === d.e.wallId; }); d.en = w ? ptAlong(w, wallGeom(w), d.e.pos) : p; }
-    else if (d.mode !== 'symResize') d.en = p;
+    else if (d.mode !== 'symResize') d.en = p;      // (D24) una puerta también: corre lo que corre el dedo, y agarrada por la hoja daba un paso atrás
     d.antes = (d.items ? d.items.map(function (it) { return it.e; }) : [d.wall, d.open, d.dim, d.wire, d.e].concat((d.opsW || []).map(function (q) { return q.o; }), (d.van || []).map(function (q) { return q.e; }))).filter(Boolean).map(function (e) { return { e: e, o: JSON.stringify(e) }; });
   }
   /* (N31) Al estirar una punta con el ratón, el plano no llama hasta que la mano se aparta 4 px de donde la agarró: un clic con 1 px de temblor
@@ -11250,14 +11276,8 @@
         '" font-size="9" font-weight="bold">' + fmtFtIn(largoPrev * (drawing.vk || 1)) + '</text></g>';
     } else if ((tool === 'door' || tool === 'window') ) {
       var near = nearestWall(p);
-      if (near) {
-        var typ = tool === 'door' ? curDoorType : curWinType;
-        var g = wallGeom(near.wall), d = near.t * g.len;
-        var w = OPEN_DEFAULT[typ];
-        d = Math.max(w / 2, Math.min(g.len - w / 2, d));
-        var fake = { id: 'prev', wallId: near.wall.id, type: typ, pos: d, w: w, swing: 1, hinge: 0 };
-        G.prev.innerHTML = '<g class="preview">' + renderOpening(near.wall, g, fake) + '</g>';
-      } else G.prev.innerHTML = '';
+      var oPrev = near && aberturaNueva(tool, near);      // (D24) la misma que va a salir
+      G.prev.innerHTML = oPrev ? '<g class="preview">' + renderOpening(near.wall, wallGeom(near.wall), oPrev[0]) + '</g>' : '';
     } else if (drawing && drawing.mode === 'twopoint') {
       if (drawing.kind === 'wire') {
         G.prev.innerHTML = '<g class="preview">' + wireMarkup({ id: 'prev', x1: drawing.a[0], y1: drawing.a[1], x2: p[0], y2: p[1], style: lastWireStyle, side: 1, lw: lastWireLw, capS: lastWireCapS, capE: lastWireCapE }) + '</g>';
@@ -11327,7 +11347,15 @@
     // el circulito de giro manda: se comprueba ANTES de cualquier otra cosa
     if (selGroup && tryRotateGrab(p, selGroup)) return;
     if (sel && sel.kind !== 'opening' && findSel() && !(sel.kind === 'area' && findSel().rd) && tryRotateGrab(p, [sel])) return;
-    var h = hitTest(p);
+    var h = hitTest(p), suelta = false;
+    /* (D24) LA HOJA, EL GIRO O EL VIDRIO de una puerta, lejos de su pared, por medio del cuarto. Arrastrar desde ahí abre el marco, como siempre (la puerta se
+       iba por su pared con la mano), y un toque la escoge. Ya escogida, se mueve también por ahí. Con Shift o ＋, y encima de un piso que ya está escogido,
+       lo que hay debajo, como antes. Por el hueco de su pared, todo igual */
+    if (h && h.hoja) {
+      var bajoH = hitTest(p, true);
+      if (esSumar(ev) || bajoH && (inGroup(bajoH) || sel && mismaRef(sel, bajoH))) h = bajoH;
+      else suelta = !(sel && mismaRef(sel, h)) && !inGroup(h);
+    }
     // arrastrar cualquier pieza del grupo mueve el grupo completo…
     // …salvo que se esté SUMANDO: ahí tocar una pieza del grupo la quita, que
     // es lo que espera cualquiera que venga de AutoCAD o de Bluebeam.
@@ -11455,6 +11483,7 @@
        con el dedo se lo llevaba sin querer */
     var edH = h && h.kind === 'area' && !esSumar(ev) ? entityOf(h) : null; edH = edH && edH.rd && edH.rd.t === 'ed' ? edH : null;
     if (edH && !(sel && mismaRef(sel, h))) { ponSel([]); drag = { mode: 'marquee', start: p, cur: p, techo: { kind: 'area', id: h.id } }; return; }
+    if (suelta) { ponSel([]); drag = { mode: 'marquee', start: p, cur: p, techo: { kind: 'opening', id: h.id } }; return; }      // (D24)
     /* SUMAR A LA SELECCIÓN: con Shift (o Ctrl/⌘) en la PC, o con el modo "＋"
        encendido en el iPad, donde no hay teclado.
        VA AQUÍ A PROPÓSITO, no antes: las asas de girar, estirar y curvar se
@@ -12125,8 +12154,8 @@
       } else if (drag.kind === 'opening') {
         var w = state.walls.find(function (x) { return x.id === e.wallId; });
         if (w) {
-          var g = wallGeom(w), r = distToSeg(p[0], p[1], w.x1, w.y1, w.x2, w.y2);
-          e.pos = Math.max(e.w / 2, Math.min(g.len - e.w / 2, aP(r.t * g.len)));
+          var g = wallGeom(w);      // (D24) lo que se corrió el dedo a lo largo de la pared: agarrada por la punta de la hoja, no brinca
+          e.pos = Math.max(e.w / 2, Math.min(g.len - e.w / 2, aP(o.pos + (dx * (w.x2 - w.x1) + dy * (w.y2 - w.y1)) / (g.len || 1))));
           renderWalls(); renderSel();
         }
       } else if (drag.kind === 'dim') {
@@ -12722,41 +12751,41 @@
     toca: function (p) { var h = hitTest(p); return h && { kind: h.kind, id: h.id, techo: h.techo || '' }; }, rotulos: function () { return techoRotulos; }, tipos: function () { return JSON.parse(JSON.stringify(TECHOS)); } };      // gancho de pruebas
 
   /* --- puertas y ventanas --- */
-  function openingDown(p, type) {
-    var near = nearestWall(p);
-    if (!near) { setHint('Acércate a una pared para colocar la ' + OPEN_NAMES[type].toLowerCase()); return; }
-    if (esEcoDeDobleClic('op:' + type, p[0], p[1])) return;
-    // el ancho SIEMPRE sale de lo que se ve en la barra: si el selector marca
-    // una medida, esa manda; 'auto' usa la de fábrica del tipo. Antes el
-    // tamaño elegido en el menú se quedaba pegado invisible y todas las
-    // puertas salían iguales sin que nada lo dijera (Edgar, 08/30).
-    var selW = 0;
-    try { selW = parseInt(($('#doorSize') || {}).value, 10) || 0; } catch (e0) {}
-    // el ancho elegido vale para la puerta sencilla Y para el garage (16'/9'/
-    // 6' golf cart): antes solo miraba 'door', asi que los garages chicos
-    // colocaban siempre el porton de 16 pies (auditoria 08/30)
-    var g = wallGeom(near.wall), ajust = false;
-    // de donde sale el ancho, por orden: el selector visible manda en la
-    // puerta sencilla; el menu de la flechita manda en los demas tipos (ahi
-    // viven los garages de 16', 9' y 6' golf cart); si no, el de fabrica
-    var w = OPEN_DEFAULT[type];
-    if (type === 'door' && selW) w = selW;
-    else if (type === curDoorType && curDoorW) w = curDoorW;
+  /* (D24) la abertura que se pondría en ese punto de esa pared, con lo que está escogido. Una sola cuenta para la vista previa y para ponerla: la vista previa
+     enseñaba siempre el ancho de fábrica. Devuelve [la abertura (sin su id), si hubo que achicarla]; null: la pared no da ni para una chica.
+     El ancho SIEMPRE sale de lo que se ve en la barra (Edgar, 08/30: todas salían iguales sin que nada lo dijera): anchoPuesto. `cual`: 'door' o 'window' */
+  function aberturaNueva(cual, near) {
+    var type = tipoPuesto(cual), g = wallGeom(near.wall), C = abPuesta(cual), w = anchoPuesto(cual), ajust = false, o;
     // pared corta (las de ángulo del escaneo lo son casi siempre): en vez de
     // negarse, la abertura se achica a lo que cabe — luego se afina el Ancho
-    if (g.len < w + 4) {
-      if (g.len < 20) { setHint('Esa pared mide ' + fmtFtIn(g.len) + ' — muy corta hasta para una abertura'); return; }
-      w = Math.round(g.len - 4); ajust = true;
-    }
-    var d = Math.max(w / 2 + 1, Math.min(g.len - w / 2 - 1, near.t * g.len));
+    if (g.len < w + 4) { if (g.len < 20) return null; w = Math.round(g.len - 4); ajust = true; }
+    o = { id: 'prev', wallId: near.wall.id, type: type, pos: Math.round(Math.max(w / 2 + 1, Math.min(g.len - w / 2 - 1, near.t * g.len))), w: w, swing: ladoDeAfuera(near.wall, type, C), hinge: 0 };
+    if (C) ['mod'].concat(AB_OPC).forEach(function (k) { if (C[k] != null) o[k] = C[k]; });
+    if (cofrePend && cofrePend.kind === 'opening' && (cofrePend.props || {}).op != null) o.op = cofrePend.props.op;
+    return [o, ajust];
+  }
+  /* (D24-2) una ventana (o una puerta de exterior) con su modelo tiene un lado que es la calle: el antepecho, la hoja, el toldo. Si las paredes de bloque cierran,
+     ya se sabe cuál es (orientaDrySide), y sale con él para afuera: si no, según cómo se dibujó la pared le tocaba voltearlas una por una. Sin modelo, como siempre. `era`: el lado que ya tenía, para cuando no se sabe */
+  function ladoDeAfuera(w, type, C, era) {
+    if (!C || !C.mod) return era || 1;
+    var m = abMod(type, C.mod), d = m.fuera ? orientaDrySide(true)[w.id] : 0;
+    return !d ? era || 1 : (m.fuera > 0 || C.af ? -d : d);
+  }
+  function openingDown(p, cual) {
+    var near = nearestWall(p), type = tipoPuesto(cual), nom = modPuesto(cual).es;
+    if (!near) { setHint('Acércate a una pared para poner: ' + nom); return; }
+    if (esEcoDeDobleClic('op:' + type, p[0], p[1])) return;
+    var g = wallGeom(near.wall), nueva = aberturaNueva(cual, near);
+    if (!nueva) { setHint('Esa pared mide ' + fmtFtIn(g.len) + ' — muy corta hasta para una abertura'); return; }
+    var o = nueva[0], ajust = nueva[1], w = o.w;
     pushUndo();
-    var o = { id: uid(), wallId: near.wall.id, type: type, pos: Math.round(d), w: w, swing: 1, hinge: 0 };
+    o.id = uid();
     state.openings.push(o);
     sel = { kind: 'opening', id: o.id };
     refresh();
     var incl = Math.abs(Math.atan2(near.wall.y2 - near.wall.y1, near.wall.x2 - near.wall.x1) * 180 / Math.PI) % 90;
-    if (ajust) setHint('↔ ' + OPEN_NAMES[type] + ' ajustada a ' + fmtFtIn(w) + ' (la pared mide ' + fmtFtIn(g.len) + ') — cambia el Ancho en Propiedades');
-    else if (incl > 3 && incl < 87) setHint(OPEN_NAMES[type] + ' de ' + fmtFtIn(w) + ' en pared inclinada — arrástrala para moverla, o ajusta Ancho y Abatimiento');
+    if (ajust) setHint('↔ ' + nom + ', ajustada a ' + fmtFtIn(w) + ' (la pared mide ' + fmtFtIn(g.len) + ') — cambia el Ancho en Propiedades');
+    else if (incl > 3 && incl < 87) setHint(nom + ' de ' + fmtFtIn(w) + ' en pared inclinada — arrástrala para moverla, o ajusta el Ancho y el lado en Propiedades');
   }
 
   /* --- medir / cotas / calibrar --- */
@@ -13050,6 +13079,14 @@
     TARJETAS.push({ k: 'gab_corrido', cat: 'furniture', sub: 'gabinetes', name: 'Gabinete corrido — se dibuja contra la pared y al doblar hace la L', short: 'Gabinete corrido', busca: busca, w: 84, h: 72, svg: L(24, ''), usa: function () { empiezaGab('gabBase'); } },
       { k: 'gab_pared_corrido', cat: 'furniture', sub: 'gabinetes', name: 'Gabinete de pared corrido — en alto, discontinuo', short: 'De pared, corrido', busca: busca + ' de pared alto aereo elevado colgado wall uppers', w: 84, h: 72, svg: L(12, ' stroke-dasharray="5 3"'), usa: function () { empiezaGab('gabAlto'); } });
   })();
+  /* (D24-2) la pestaña Puertas y ventanas: una tarjeta por modelo, con el dibujito del motor (js/aberturas.js) y los sinónimos de su FICHA. Al tocarla queda la
+     herramienta con ese modelo; sus otros anchos, en el ▾. `clase`: con esa palabra se buscan todas las de su clase */
+  SUBS.aberturas = [['puertas', 'Puertas', 'Puertas, garajes y huecos'], ['closet', 'Clóset', 'De clóset, de bolsillo y de granero'], ['vidrio', 'Vidrio', 'Corredizas y muros de vidrio'], ['ventanas', 'Ventanas']];
+  AB_ARRIBA.door.concat(AB_ARRIBA.window).map(function (k) { return ((window.ABERTURAS || {}).MODELOS || []).filter(function (m) { return m.k === k; })[0]; }).concat((window.ABERTURAS || {}).MODELOS || []).forEach(function (m, i, L) {
+    if (!m || L.indexOf(m) < i) return;      // las de siempre, primero
+    var cual = m.type === 'window' ? 'window' : 'door', sub = cual === 'window' ? 'ventanas' : { clo: 'closet', cor: 'vidrio' }[m.grupo] || 'puertas';
+    TARJETAS.push({ k: 'ab_' + m.k, cat: 'aberturas', sub: sub, name: m.es + ' · ' + m.en, short: m.corto, busca: m.busca, clase: cual === 'window' ? ' ventana window ' : ' puerta door ', w: 1, h: 1, dibujo: function () { return abDib({ type: m.type, mod: m.k }, 80, 42); }, usa: function () { usaAbertura(cual, m.type, m.k, 0); } });
+  });
   function buildPalette() {
     var q = paraBuscar($('#symSearch').value).trim(), palabras = palabrasDe(q);
     // (D24) `tambien`: el mismo símbolo sale además en otra pestaña. `viejo`: ya no se ofrece, ni aquí ni al buscar; donde está puesto se dibuja y cuenta igual
@@ -13059,7 +13096,7 @@
     var formas = palabras.map(function (w) { return formasDe(w, palabras.length === 1); }), nota = {};
     var sale = function (d, k) { return (nota[k] = casaBusca(d, k, formas)) >= 0; };
     // si desde el principio de las palabras no sale nada, se busca también en medio, como antes
-    if (q && !Object.keys(SYMBOLS).some(function (k) { return !SYMBOLS[k].viejo && !SYMBOLS[k].oculto && sale(SYMBOLS[k], k); }) && !TARJETAS.some(function (d) { return sale(d, d.k); }))
+    if (q && !Object.keys(SYMBOLS).some(function (k) { return !SYMBOLS[k].viejo && !SYMBOLS[k].oculto && sale(SYMBOLS[k], k); }) && !TARJETAS.some(function (d) { return d.cat !== 'aberturas' && sale(d, d.k); }) && (TARJETAS.forEach(function (d) { sale(d, d.k); }), 1))      // (D24-2) las puertas no cuentan: lo que salía de los símbolos sigue saliendo
       sale = function (d, k) { var h = pajarDe(d, k); return palabras.every(function (w) { return h.indexOf(w) >= 0; }); };
     pintaSubs(q);
     // AL BUSCAR se mira TODA la biblioteca, no solo la pestaña abierta (ni
@@ -13076,14 +13113,21 @@
     var deOtra = function (k) { var d = SYMBOLS[k]; return d.cat !== activeCat || d.tambien === (subDe(activeCat) || 1); };
     if (!q && activeCat !== 'fav') keys = keys.filter(function (k) { return !deOtra(k); }).concat(keys.filter(deOtra));
     // (al buscar, las tarjetas que dibujan van después de los símbolos: con «ceiling», los 12 techos tapaban Ceiling Light)
-    var html = '', dib = '';
+    // (D24-2) las puertas y ventanas, por su nota: la que se llama justo lo que se busca («ventana», «barn»), delante de los símbolos que solo lo mencionan. Con la misma, primero el símbolo
+    var html = '', dib = '', abs = [], sueltaAb = function (t) { while (abs.length && abs[0][0] < t) html += abs.shift()[2]; };
     TARJETAS.forEach(function (d, i) {
       if (q ? !sale(d, d.k) : !enSu(d)) return;
-      dib += '<button class="symBtn symDibuja" data-dibuja="' + i + '" title="' + esc(d.name) + '">' + symPreviewSvg(d) + '<span class="nm">✎ ' + esc(d.short || d.name) + '</span></button>';
+      var bt = '<button class="symBtn symDibuja" data-dibuja="' + i + '" title="' + esc(d.name) + '">' + (d.dibujo ? d.dibujo() : symPreviewSvg(d)) + '<span class="nm">✎ ' + esc(d.short || d.name) + '</span></button>';
+      var nA = nota[d.k] < 0 ? 9 : nota[d.k]; if (nA === 2 && palabras.length === 1 && d.clase && d.clase.indexOf(' ' + palabras[0].replace(/s$/, '') + ' ') >= 0) nA = 1;
+      if (q && d.dibujo) abs.push([nA, i, bt]); else dib += bt;
     });
+    // en el orden del menú: con una que empieza justo por lo que se busca («Doble salida»), las demás que lo llevan en el nombre, o son de esa clase, van con ella
+    if (abs.some(function (a) { return a[0] === 0; })) abs.forEach(function (a) { if (a[0] === 1) a[0] = 0; });
+    abs.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
     keys.forEach(function (k) {
       var d = SYMBOLS[k];
       if (d.viejo || d.oculto) return;      // (D24) y (N40) los del one-line los pone la app
+      sueltaAb(nota[k]);
       // (auditoria 31/08) la busqueda solo miraba `name`: 'KP4', 'S3', 'norte'
       // o 'hidrante' daban "Sin resultados". Ahora tambien short, clave y pestana
       var isFav = favs.indexOf(k) >= 0;
@@ -13091,9 +13135,10 @@
         symPreviewSvg(d) + '<span class="nm">' + esc(d.short || d.name) + '</span>' +
         '<span class="favstar' + (isFav ? ' on' : '') + '" data-fav="' + k + '" title="★ Favoritos: tus símbolos de siempre">★</span></button>';
     });
+    sueltaAb(99);
     html = q ? html + dib : dib + html;
     $('#symList').innerHTML = html || '<span class="muted" style="grid-column:1/-1">' +
-      (activeCat === 'fav' ? 'Sin favoritos aún — toca la ★ de cualquier símbolo para agregarlo aquí.' : 'Sin resultados') + '</span>';
+      (activeCat === 'fav' ? 'Sin favoritos aún — toca la ★ de cualquier símbolo para agregarlo aquí.' : activeCat === 'aberturas' && !window.ABERTURAS ? 'No cargaron los modelos de puertas y ventanas. Recarga la página con internet.' : 'Sin resultados') + '</span>';      // (D24) sin js/aberturas.js (se cortó la red), «Sin resultados» no decía por qué
     $$('.symBtn').forEach(function (b) {
       b.addEventListener('click', function (ev) {
         if (ev.detail) b.blur();      // (D14, D15) tocada con el ratón o el dedo no se queda con el foco: un Enter o un espacio de después la volvía a apretar (salía otro gabinete, u otro techo)
@@ -13831,6 +13876,12 @@
         if (r.kind === 'wall' && (alReves || volteaCuarto(e.id))) f38CambiaLado(e, false);         // (S2) y el lado hacia donde creció una pared escaneada
         // las aberturas viajan con su pared: pos se mide desde x1, que tambien
         // se reflejo, asi que quedan en su sitio espejo solas
+        /* (D24) …pero el lado (hacia dónde abren, y el del drywall) va por la derecha o la izquierda de la pared, y en un espejo eso se cambia siempre: la
+           puerta quedaba abriendo al otro cuarto, y el drywall por fuera */
+        if (r.kind === 'wall') {
+          state.openings.forEach(function (o) { if (o.wallId === e.id) o.swing = -(o.swing || 1); });
+          if (e.drySide || (WALL_TYPES[e.type] || {}).dry) e.drySide = -(e.drySide || 1);
+        }
       } else if (r.kind === 'symbol') {
         e.x = mx(e.x); e.y = my(e.y);
         // el glifo no se refleja (las letras seguirian leyendose); la
@@ -14494,6 +14545,98 @@
     if (/se quedan?:/.test(no9)) deOne = [no9, deOne].filter(Boolean).join('. '); if (deOne) setHint(deOne);
   }
 
+  /* (D24-2) PROPIEDADES DE UNA PUERTA, UNA VENTANA O UN HUECO: el tipo, el modelo con su dibujito, el ancho con los usuales a un toque, y solo los botones y las
+     opciones que ese modelo usa (lo dice js/aberturas.js). Una de antes, sin modelo, enseña las del de fábrica: al tocar una se le guarda (fijaModelo). */
+  var AB_TIPOS = { door: 'Puerta de una hoja', double: 'Puerta doble', bifold: 'Plegable o acordeón', pocket: 'De bolsillo o granero', window: 'Ventana', slider: 'Corrediza de vidrio', bypass: 'Corrediza de clóset', opening: 'Hueco sin puerta', garage: 'Garaje' };
+  // cómo se llama cada botón: por su modelo, y si no, por su tipo
+  var AB_LADO = { ent: 'Lado de afuera', lat: 'Lado de afuera', den: 'Lado de afuera', fra: 'Lado de afuera', aco: 'Cambiar de lado', door: 'Lado que abre', double: 'Lado que abre', bifold: 'Lado que abre', window: 'Lado de afuera', slider: 'Lado de afuera' };
+  var AB_BIS = { des: 'Hoja grande', den: 'Lado del vidrio', gra: 'Hacia dónde corre', rod: 'Hacia dónde corre', aba: 'Bisagra', nan: 'Dónde se recoge', emb: 'Lado del bolsillo', door: 'Bisagra', bifold: 'Dónde se recoge', pocket: 'Lado del bolsillo', slider: 'Hacia dónde corre' };
+  var AB_PANOS = { gui: 1, fij: 1, cri: 1, bow: 1, sto: 1, mur: 1 };
+  function abOpcion(m, k) {      // [cómo se llama, qué dice cada valor, el globito]
+    if (k === 'n') return [AB_PANOS[m.k] ? 'Paños' : 'Hojas', { 0: 'Auto' }, 'Auto: según el ancho'];
+    if (k === 'ang') return m.k === 'bay' ? ['Ángulo', {}, 'Cuánto se abre el mirador'] : ['Abierta', { 0: 'Cerrada' }, 'Cómo se dibuja la hoja'];
+    return { vf: ['Vidrios fijos', { 0: 'No', 1: '1 lado', 2: '2 lados' }, 'Los vidrios fijos a los lados de la puerta'], ab: ['Se ve', { 0: 'Cerrada', 50: 'A medias', 100: 'Abierta' }, 'Cómo se dibuja la hoja que corre'],
+      fle: ['Flecha', { 0: 'No', 1: 'Sí' }, 'La flecha de hacia dónde corre'], af: ['Abre hacia', { 0: 'Adentro', 1: 'Afuera' }, 'La de la calle, en Florida, casi siempre abre hacia afuera'], ant: ['Antepecho', { 0: 'No', 1: 'Sí' }, 'La repisa de afuera, debajo de la ventana'],
+      riel: ['Con motor', { 0: 'No', 1: 'Sí' }, 'Dibuja la puerta subida, el riel y el motor en el techo'] }[k];
+  }
+  // la misma puerta, con el modelo de fábrica dicho: dibujada IGUAL que estaba. Lo que sin modelo no se miraba (n, antepecho, el lado de una corrediza) queda como se veía
+  function fijaModelo(o) {
+    var A = window.ABERTURAS; if (!A || o.mod != null && o.mod !== '') return o;
+    var m = A.de(o.type), u = A.usa(o), q = A.opciones(o);
+    o.mod = m.k; AB_OPC.forEach(function (k) { if (m.op[k] && q[k] !== m.op[k][0]) o[k] = q[k]; else delete o[k]; });
+    if (!u.lado) o.swing = 1; if (!u.bisagra) o.hinge = 0;
+    return o;
+  }
+  function abNueva(o) { var m = o.mod != null && o.mod !== '' && abMod(o.type, o.mod); return !!m && m.k !== o.mod; }      // trae un modelo que esta versión no conoce
+  function propsAbertura(e) {
+    var A = window.ABERTURAS, m = abMod(e.type, e.mod), f = A ? fijaModelo(Object.assign({}, e)) : e, u = A ? A.usa(f) : { lado: 1, bisagra: 1 }, q = A && !abNueva(e) ? A.opciones(f) : {}, w = entityOf({ kind: 'wall', id: e.wallId }), falta = 0, h, otros = abHermanos(e.type).length > 1;
+    h = '<div class="row"><label>Tipo</label><select id="prOpenType">' + Object.keys(OPEN_NAMES).map(function (k) { return '<option value="' + k + '"' + (e.type === k ? ' selected' : '') + '>' + AB_TIPOS[k] + '</option>'; }).join('') + '</select></div>';
+    h += '<button id="prAbMod" class="abModelo"' + (otros ? ' title="Cambiar el modelo"' : ' disabled') + '>' + abDib(Object.assign({}, f, { op: null, t: null, w: Math.min(+e.w || m.w, 144) }), 92, 54) + '<span class="abTx"><b>' + esc(m.es) + '</b><small>' + esc(m.en) + '</small></span>' + (otros ? '<i>▾</i>' : '') + '</button>';
+    if (abNueva(e)) h += '<div class="muted small">Su modelo es de una versión más nueva de Planos: aquí se ve como la de fábrica, y se guarda como vino.</div>';
+    h += '<div class="row"><label>Ancho</label><input id="prOpenW" value="' + esc(fmtFtIn(e.w)) + '"></div>';
+    h += '<div class="abAn" id="prOpenAnchos">' + m.anchos.map(function (a) { return '<button data-w="' + a + '"' + (Math.abs(a - e.w) < 0.05 ? ' class="on"' : '') + '>' + abCorta(a) + '</button>'; }).join('') + '</div>';
+    if (u.lado || u.bisagra) h += '<div class="row abVolt">' + (u.lado ? '<button id="prFlipSwing">↕ ' + (AB_LADO[m.k] || AB_LADO[m.type] || 'Cambiar de lado') + '</button>' : '') + (u.bisagra ? '<button id="prFlipHinge">↔ ' + (AB_BIS[m.k] || AB_BIS[m.type] || 'Hacia dónde corre') + '</button>' : '') + '</div>';
+    AB_OPC.forEach(function (k) {
+      if (!m.op[k] || q[k] == null) return;
+      var d = abOpcion(m, k), L = m.op[k].slice().sort(function (a, b) { return k === 'ang' ? b - a : a - b; });      // de menos a más; la hoja, de abierta a cerrada
+      h += '<div class="row abOp" title="' + esc(d[2]) + '"><label>' + d[0] + '</label><div class="abSeg" data-o="' + k + '">' + L.map(function (v) {
+        var t = d[1][v] != null ? d[1][v] : k === 'ang' ? v + '°' : String(v); if (k === 'n' && !v && q.n === 0) t += ' · ' + A.hojas(f);
+        return '<button data-v="' + v + '"' + (q[k] === v ? ' class="on"' : '') + '>' + t + '</button>';
+      }).join('') + '</div></div>';
+    });
+    try { falta = w ? Math.ceil((dibujoAbertura(w, wallGeom(w), e).falta || 0) - 0.1) : 0; } catch (x) { falta = 0; }
+    if (falta > 0) h += '<div class="abFalta" id="prAbFalta">Le falta' + (falta === 1 ? '' : 'n') + ' ' + (falta < 12 ? falta + '"' : fmtFtIn(falta)) + ' de pared para ' + (m.k === 'gra' ? 'abrir' : 'meterse') + ' entera.</div>';
+    return h;
+  }
+  function abHermanos(type) { return ((window.ABERTURAS || {}).MODELOS || []).filter(function (m) { return m.type === type; }); }
+  // el ancho, sin salirse de la pared (auditoria 31/08: sin tope, 20' en una pared de 20' sacaba la puerta 5' fuera del extremo sin avisar)
+  function anchoAbertura(e, v) {
+    var wp = entityOf({ kind: 'wall', id: e.wallId }), lenP = wp ? wallGeom(wp).len : 0;
+    if (wp && v > lenP) { v = Math.floor(lenP); setHint('⚠️ La pared mide ' + fmtFtIn(lenP) + ': el ancho se limitó a eso'); }
+    if (v === e.w) { showProps(); return; }
+    pushUndo(); e.w = v; if (wp) e.pos = Math.max(v / 2, Math.min(lenP - v / 2, e.pos));   // y se corre para quedar dentro
+    refresh();
+  }
+  /* Cambiarle el modelo: se queda en su sitio, con su ancho, su bisagra y su lado; las opciones son del de antes. La que no tenía lado (una ventana vieja, una
+     corrediza) lo estrena: el de la calle, si se sabe */
+  function cambiaModelo(e, k) {
+    var A = window.ABERTURAS, w = entityOf({ kind: 'wall', id: e.wallId }), u; if (!A || e.mod === k || A.modelo(e.type, k).k !== k) return;
+    u = A.usa(e); pushUndo(); pasaModelo({ mod: k }, e);
+    if (!u.lado) e.swing = w ? ladoDeAfuera(w, e.type, e) : 1; if (!u.bisagra) e.hinge = 0;
+    refresh(); setHint('Ahora es: ' + abMod(e.type, k).es);
+  }
+  function opcionAbertura(e, k, v) {
+    var A = window.ABERTURAS, m = abMod(e.type, e.mod), w = entityOf({ kind: 'wall', id: e.wallId });
+    if (!A || !m.op[k] || A.opciones(e)[k] === v) return;
+    pushUndo(); fijaModelo(e);
+    if (v === m.op[k][0]) delete e[k]; else e[k] = v;
+    if (k === 'af') e.swing = -(e.swing || 1);      // la calle sigue donde está: la que se cambia de lado es la hoja
+    if (k === 'ant' && v && w && m.fuera && orientaDrySide(true)[w.id]) e.swing = ladoDeAfuera(w, e.type, e);
+    refresh();
+  }
+  // el botón de voltear, en una de antes que no se volteaba (corrediza, clóset): se le guarda su modelo, que sí
+  function volteaDe(e, k) {
+    var A = window.ABERTURAS; pushUndo(); if (A && !A.usa(e)[k]) fijaModelo(e);
+    if (k === 'lado') e.swing = -(e.swing || 1); else e.hinge = e.hinge ? 0 : 1;
+    refresh();
+  }
+  function enganchaAbertura(e, on) {
+    on('prOpenType', 'change', function (n) {
+      if (!OPEN_NAMES[n.value] || n.value === e.type) return;
+      pushUndo(); e.type = n.value; pasaModelo(null, e); refresh();      // (D24) el modelo era del tipo de antes: queda el de fábrica
+    });
+    on('prOpenW', 'change', function (n) {
+      var v = parseDist(n.value);
+      if (!v || v < 6) { n.value = fmtFtIn(e.w); setHint('El ancho tiene que ser una medida de 6" o más — ejemplos: 3\'  ·  36"  ·  2\'-8"'); return; }
+      anchoAbertura(e, v);
+    });
+    $$('#prOpenAnchos button').forEach(function (b) { b.addEventListener('click', function () { anchoAbertura(e, +b.dataset.w); }); });
+    on('prAbMod', 'click', function (n) { showToolMenu('abmod', n, e.id); });
+    on('prFlipSwing', 'click', function () { volteaDe(e, 'lado'); });
+    on('prFlipHinge', 'click', function () { volteaDe(e, 'bisagra'); });
+    $$('#propsBody .abSeg button').forEach(function (b) { b.addEventListener('click', function () { opcionAbertura(e, b.parentNode.dataset.o, +b.dataset.v); }); });
+  }
+
   /* PROPIEDADES POR GRUPOS (Edgar, 15/09): lo que DESCRIBE la marca se queda
      arriba, tal cual; las ACCIONES (convertir en polígono / paredes / línea /
      ruta, girar, enderezar, espejo, repetir, mover, los parecidos, guardar
@@ -14842,18 +14985,7 @@
       }
       html += '<button class="danger" id="prDelete">' + ICO.svg('papelera') + ' Borrar pared</button>';
     } else if (sel.kind === 'opening') {
-      html += '<div class="row"><label>Tipo</label><select id="prOpenType">';
-      Object.keys(OPEN_NAMES).forEach(function (k) {
-        html += '<option value="' + k + '"' + (e.type === k ? ' selected' : '') + '>' + OPEN_NAMES[k] + '</option>';
-      });
-      html += '</select></div>';
-      html += '<div class="row"><label>Ancho</label><input id="prOpenW" value="' + fmtFtIn(e.w) + '"></div>';
-      if (e.type === 'door' || e.type === 'double' || e.type === 'bifold') {
-        html += '<div class="row"><button id="prFlipSwing">↕ Abatimiento</button>' +
-          (e.type === 'door' ? '<button id="prFlipHinge">↔ Bisagra</button>' : '') + '</div>';
-      } else if (e.type === 'pocket') {
-        html += '<div class="row"><button id="prFlipHinge" title="A qué lado corre la hoja y dónde queda el bolsillo dentro de la pared">↔ Lado del bolsillo</button></div>';
-      }
+      html += propsAbertura(e);      // (D24-2)
       html += '<button class="danger" id="prDelete">' + ICO.svg('papelera') + ' Borrar</button>';
     } else if (sel.kind === 'count') {
       var ctP = catCount(e.cat);
@@ -15325,29 +15457,10 @@
       e.x2 = Math.round(mx + Math.cos(rr) * hl); e.y2 = Math.round(my + Math.sin(rr) * hl);
       refresh(); renderSel();
     });
-    on('prOpenType', 'change', function (n) {
-      if (!OPEN_NAMES[n.value]) return;
-      pushUndo(); e.type = n.value; refresh();
-    });
-    on('prOpenW', 'change', function (n) {
-      var v = parseDist(n.value);
-      if (!v || v < 6) { n.value = fmtFtIn(e.w); setHint('El ancho tiene que ser una medida de 6" o más — ejemplos: 3\'  ·  36"  ·  2\'-8"'); return; }
-      // (auditoria 31/08) sin tope, 20' en una pared de 20' sacaba la puerta
-      // 5' fuera del extremo sin avisar
-      var wp = state.walls.find(function (x) { return x.id === e.wallId; });
-      if (wp) {
-        var lenP = wallGeom(wp).len;
-        if (v > lenP) { v = Math.floor(lenP); setHint('⚠️ La pared mide ' + fmtFtIn(lenP) + ': el ancho se limitó a eso'); }
-        pushUndo(); e.w = v;
-        e.pos = Math.max(v / 2, Math.min(lenP - v / 2, e.pos));   // y se corre para quedar dentro
-      } else { pushUndo(); e.w = v; }
-      refresh();
-    });
+    if (sel.kind === 'opening') enganchaAbertura(e, on);      // (D24-2)
     // dryManual: el volteo A MANO manda. El orientador automático de la vuelta
     // no vuelve a tocar nunca una pared que el usuario decidió él mismo.
     on('prFlipDry', 'click', function () { pushUndo(); e.drySide = -(e.drySide || 1); e.dryManual = 1; refresh(); });
-    on('prFlipSwing', 'click', function () { pushUndo(); e.swing = -(e.swing || 1); refresh(); });
-    on('prFlipHinge', 'click', function () { pushUndo(); e.hinge = e.hinge ? 0 : 1; refresh(); });
     on('prSymRaya', 'change', function (n) {
       var et = findSel(); if (!et) return;
       pushUndo(); if (n.value && !esAjeno(et)) primeraFuera(); et.raya = n.value || ''; refresh();
@@ -21938,8 +22051,8 @@
      ================================================================== */
   var FORMATO_CAMPOS = {
     wall:    ['type', 'op'],
-    opening: ['type', 'w', 'op'],
-    symbol:  ['scale', 'sx', 'sy', 'raya', 'bg', 'op'],
+    opening: ['type', 'w', 'op', 'mod'].concat(AB_OPC),      // (D24) con su modelo y sus opciones
+    symbol: ['scale', 'sx', 'sy', 'raya', 'bg', 'op'],
     text:    ['size', 'font', 'color', 'align', 'bold', 'italic', 'style', 'op'],
     leader:  ['size', 'font', 'color', 'align', 'bold', 'italic', 'op'],
     dim:     ['color', 'lw', 'font', 'size', 'bold', 'italic', 'op'],
@@ -21953,6 +22066,7 @@
      otra en una superficie. Pasarlos de una clase a otra sería un disparate
      silencioso. */
   var FORMATO_SOLO_IGUAL = { style: 1, type: 1, pattern: 1, cat: 1, w: 1, modo: 1, arco: 1, relleno: 1, rellenoOp: 1, numC: 1, numT: 1, numCaja: 1, capS: 1, capE: 1 };
+  ['mod'].concat(AB_OPC).forEach(function (k) { FORMATO_SOLO_IGUAL[k] = 1; });      // (D24)
   var FORMATO_NUMERO = { numC: 1, numT: 1, numCaja: 1 };      // (D10) el número de un recorrido o un área medidos
   // (D10, revisión del 23/12) lo que decide si va a Materiales: no pasa entre una medida y lo que no lo es. El pincel metía o sacaba renglones
   var FORMATO_COBRA = { pattern: 1, lineStyle: 1, relleno: 1, rellenoOp: 1, arco: 1 };
@@ -22014,7 +22128,7 @@
      llama lo dice en cristiano: nunca se hace el que trabajó sin trabajar. */
   function aplicaFormato(ref, fmt, kindOrigen, deMedida, deLinea) {      // deLinea: el origen es una línea abierta (y no un contorno cerrado)
     var e = entityOf(ref); if (!e || !fmt) return 0;
-    var campos = camposFmt(ref.kind, e); if (!campos) return 0;
+    var campos = camposFmt(ref.kind, e), tipoEra = e.type; if (!campos) return 0;
     if (ref.kind === 'symbol' && kindOrigen === 'symbol') fmt = escalaEntre(fmt, e);      // (D24)
     var mismo = (ref.kind === kindOrigen), n = 0, area = mismo && ref.kind === 'area', cruza = area && !!deMedida !== esAreaMedida(e), otraForma = area && !!deLinea !== !!e.open, deGab = !!(LINE_STYLES[fmt.lineStyle] || {}).gab;
     var deTecho = area && (!deLinea && esPatronTecho(fmt.pattern)) !== esTecho(e);      // (D15) entre un techo y lo que no lo es, como entre una medida y lo que no lo es: un piso se volvía techo y salía del takeoff, y al revés
@@ -22041,6 +22155,8 @@
       n++;
     });
     if (n && FORMATO_TRAS[ref.kind]) campos.forEach(function (k) { if (k in fmt) FORMATO_TRAS[ref.kind](e, k); });
+    // (D24) de ventana a puerta (o al revés) el lado de la calle no es el mismo: una puerta francesa pasada a una ventana quedaba abriendo para afuera
+    if (ref.kind === 'opening' && e.type !== tipoEra && entityOf({ kind: 'wall', id: e.wallId })) e.swing = ladoDeAfuera(entityOf({ kind: 'wall', id: e.wallId }), e.type, e, e.swing);
     return n;
   }
   function nombreDe(ref) {
@@ -22057,7 +22173,7 @@
     if (ref.kind === 'area') return e.open ? 'línea' : ((AREA_PATTERNS[e.pattern] || {}).name || 'superficie');
     if (ref.kind === 'ink') return e.modo === 'hi' ? 'resaltado' : 'trazo a mano';
     if (ref.kind === 'count') { var c = catCount(e.cat); return c ? c.nom : 'conteo'; }
-    if (ref.kind === 'opening') return OPEN_NAMES[e.type] || 'abertura';
+    if (ref.kind === 'opening') return OPEN_NAMES[e.type] ? abMod(e.type, e.mod).es : 'abertura';      // (D24-2) el de su modelo, en español; el inglés de OPEN_NAMES es el del dinero y el papel
     return ref.kind;
   }
   /* Coge el formato de LO QUE ESTÉ SELECCIONADO (si es una sola pieza) y
@@ -22121,7 +22237,7 @@
   }
   /* Paso 2 del pincel: cada toque en el plano deja igual a la de origen. */
   function matchDown(p, ev) {
-    var h = hitTest(p);
+    var h = hitTest(p, true);      // (D24) una puerta, por su pared: tocando su giro, el pincel la cambiaba y cambiaba el takeoff
     /* (D15) UN TECHO TOCADO POR DENTRO es un cuarto vacío para el pincel: no da su formato, y solo recibe el de otro techo. Para copiar el suyo se toca
        su orilla o su rótulo */
     var vacio = !!h && h.techo === 'dentro' && (!formatoClip || esSumar(ev) || pincelCogeOrigen || !(formatoClip.kind === 'area' && !formatoClip.linea && esPatronTecho(formatoClip.props.pattern)));
@@ -22437,6 +22553,7 @@
       var at = attrsTexto(e);
       if (at.length) return (base + ' ' + at[0]).slice(0, 34);
     }
+    if (ref.kind === 'opening' && +e.w > 0) return abMod(e.type, e.mod).corto + ' ' + abCorta(e.w);      // (D24-2) «Puerta de bolsillo 2'8"»
     return base;
   }
   /* Lo que hay que recordar de la pieza. El ASPECTO sale de formatoDe (el
@@ -22508,8 +22625,7 @@
     if (med) { /* (D10) una medida: no toca el patrón de Superficie ni el tipo de línea */ }
     else if (t === 'place') { if (!SYMBOLS[c.key]) { setHint('⚠ Ese símbolo ya no existe en el catálogo'); return; } placingKey = c.key; placingRot = c.rot || 0; }
     else if (t === 'wall') { var wt = $('#wallType'); if (wt && WALL_TYPES[c.type]) { wt.value = c.type; paredCambiada(); } }
-    else if (t === 'door') { curDoorType = c.type || 'door'; curDoorW = c.w || 0; var ds = $('#doorSize'); if (ds) ds.value = (c.type === 'door') ? String(curDoorW || 0) : '0'; }
-    else if (t === 'window') { curWinType = c.type || 'window'; }
+    else if (t === 'door' || t === 'window') { escogeAb(t, OPEN_DEFAULT[c.type] ? c.type : t, (c.props || {}).mod, c.w, c.props); }      // (D24) con su modelo, sus opciones y su ancho, también si la lista de la barra no lo trae
     else if (t === 'area' && esPatronTecho(c.pattern)) { /* (D15) un techo: se enciende abajo, después de setTool, y no toca el patrón de Superficie */ }
     else if (t === 'area') { curAreaPattern = c.pattern || 'none'; }      // (su contorno va en props. Aquí se ponía en Línea ▾, callado: la línea siguiente salía LED y se cobraba)
     else if (t === 'cloud') { if (c.arco && CLOUD_ARCS[c.arco]) curCloudArc = c.arco; }
@@ -23990,7 +24106,8 @@
     if (kind === 'wall') { xs.push(e.x1, e.x2); ys.push(e.y1, e.y2); }
     else if (kind === 'opening') {
       var w = state.walls.find(function (q) { return q.id === e.wallId; });
-      if (w) { var g = wallGeom(w), P = ptAlong(w, g, e.pos); xs.push(P[0] - e.w / 2, P[0] + e.w / 2); ys.push(P[1] - e.w / 2, P[1] + e.w / 2); }
+      var dB = w && dibujoAbertura(w, wallGeom(w), e);      // (D24) lo que se ve, con su hoja y su giro
+      if (dB) { xs.push(dB.caja[0], dB.caja[2]); ys.push(dB.caja[1], dB.caja[3]); }
     }
     else if (kind === 'count') { var rB = countR() + 2; xs.push(e.x - rB, e.x + rB); ys.push(e.y - rB, e.y + rB); }
     else if (kind === 'symbol') { var cs = symCorners(e) || [[e.x, e.y]]; cs.forEach(function (q) { xs.push(q[0]); ys.push(q[1]); }); }
@@ -28861,9 +28978,10 @@
   var dsz = $('#doorSize');
   if (dsz) dsz.addEventListener('change', function () {
     curDoorType = 'door';
-    curDoorW = parseInt(this.value, 10) || 0;
+    if (curAb.door && curAb.door.type !== 'door') curAb.door = null;      // (D24)
+    curDoorW = parseFloat(this.value) || 0;
     setTool('door');
-    setHint('Puerta ' + (curDoorW ? 'de ' + fmtFtIn(curDoorW) : "de 3'-0\" (auto)") + ' — haz clic sobre una pared para colocarla');
+    setHint(modPuesto('door').es + ' de ' + fmtFtIn(anchoPuesto('door')) + (curDoorW ? '' : ' (auto)') + ' — haz clic sobre una pared para colocarla');
   });
   $('#btnAI').addEventListener('click', abrirAsistente);
   var bPlanoIA = $('#btnPlanoIA');
@@ -28960,7 +29078,7 @@
       if (!w) return null;
       var len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1;
       var t = op.pos / len;
-      return { op: op, x: w.x1 + (w.x2 - w.x1) * t, y: w.y1 + (w.y2 - w.y1) * t };
+      return { op: op, x: w.x1 + (w.x2 - w.x1) * t, y: w.y1 + (w.y2 - w.y1) * t, ux: (w.x2 - w.x1) / len, uy: (w.y2 - w.y1) / len };
     });
     var antes = state.walls.length;
     var trabajo = universo.slice();
@@ -29044,6 +29162,7 @@
       if (!best || best.res.d >= 24) return;
       r.op.wallId = best.w.id;
       var len2 = Math.hypot(best.w.x2 - best.w.x1, best.w.y2 - best.w.y1);
+      if (r.ux * (best.w.x2 - best.w.x1) + r.uy * (best.w.y2 - best.w.y1) < -len2 / 2) volteaAbertura(r.op);      // (D24) su pared nueva va al revés: sin esto quedaba abriendo al otro lado
       var pos2 = best.res.t * len2;
       // (b) que quepa entera dentro de la pared
       if (r.op.w > len2 - 2) r.op.w = Math.max(12, Math.round(len2 - 2));
@@ -29087,7 +29206,8 @@
         var soyMenor = op._m.L < q._m.L || (op._m.L === q._m.L && i > k);
         if (soyMenor) {
           q.w = Math.max(q.w, op.w);
-          if (q.type === 'opening' && op.type !== 'opening') q.type = op.type;
+          if (q.type === 'opening' && op.type !== 'opening') pasaPuerta(op, q);
+          else if (q.type === op.type && q.mod == null && op.mod != null) pasaModelo(op, q);      // (D24) la que queda se lleva el modelo que él escogió en la otra
           op._fuera = true; gemelas++; return false;
         }
       }
@@ -29111,7 +29231,7 @@
         if (hueco > 8) return;
         var lo = Math.min(a1, b1), hi = Math.max(a2, b2);
         op.pos = Math.round((lo + hi) / 2); op.w = Math.round(hi - lo);
-        if (op.type === 'opening' && q.type !== 'opening') op.type = q.type;
+        if (op.type === 'opening' && q.type !== 'opening') pasaPuerta(q, op);
         q._fuera = true; unidos++;
       });
     });
@@ -29526,7 +29646,7 @@
   // F7: el papel viaja con el proyecto, como la escala
   (function () { var pp = $('#pjPapel'); if (pp) pp.addEventListener('change', function () { state.printPapel = this.value; scheduleAutosave(); pintaPanelDer(); }); })();
   $('#pjScale').addEventListener('change', function () {
-    state.printScale = this.value; scheduleAutosave(); pintaPanelDer();
+    state.printScale = this.value; scheduleAutosave(); pintaPanelDer(); renderWalls();      // (D24) puertas y ventanas llevan el detalle que cabe a esa escala
   });
   /* (v36.C) La Hoja no tenía «change»: state.printSheet solo se guardaba al
      imprimir, así que cambiarla y cerrar la perdía. */
@@ -30300,7 +30420,14 @@
       // (S10) el dato del grueso de una pared copiada de un escaneo: el mismo filtro que el de la capa (saneaEscaneos)
       if (w.f38 != null && !f38DatoSano(w.f38)) delete w.f38;
     });
-    (state.openings || []).forEach(function (o) { nums(o, ['pos', 'w', 'swing', 'hinge', 'op']); });
+    // (D24) y el modelo, un nombre corto (el que esta versión no conoce se queda: viene de una más nueva, y se dibuja el de fábrica), con sus opciones en número
+    var idsAb = {};
+    (state.openings || []).forEach(function (o) {
+      nums(o, ['pos', 'w', 'swing', 'hinge', 'op'].concat(AB_OPC)); if (o.mod !== undefined && !(typeof o.mod === 'string' && /^\w{1,24}$/.test(o.mod))) delete o.mod;
+      // de un archivo dañado: sin su número, o con el de otra, el papel dibujaba la última en el sitio de todas; y sin ancho no se veía, pero se contaba
+      if (o.id == null || o.id === '' || idsAb['$' + o.id]) o.id = uid();
+      idsAb['$' + o.id] = 1; if (!(o.w > 0)) o.w = OPEN_DEFAULT[o.type] || OPEN_DEFAULT.door;
+    });
     (state.symbols || []).forEach(function (o) {
       nums(o, ['x', 'y', 'rot', 'scale', 'sx', 'sy', 'op']);
       // (N39) su círculo de cobertura: números en su rango, o fuera. El de un aparato que esta versión no conoce se queda (viene de una más nueva)
@@ -37923,6 +38050,14 @@
   function contentBBox(soloMarcas) {     // soloMarcas (F40): sin contar el plano de fondo; null si no hay nada marcado
     var xs = [], ys = [];
     state.walls.forEach(function (w) { xs.push(w.x1, w.x2); ys.push(w.y1, w.y2); });
+    /* (D24) las puertas, con su hoja y su giro: la que abre hacia afuera salía cortada en el papel. Los 30" de aire de abajo ya son más de lo que asoma
+       casi cualquiera, así que la hoja solo crece si la puerta quedaba a menos de 2" del borde, y lo justo: con más, una casa que cabía a 1/4" salía a 3/16".
+       Para el plano del ingeniero, su caja de verdad */
+    state.openings.forEach(function (o) {
+      var w = entityOf({ kind: 'wall', id: o.wallId }), g = w && wallGeom(w), r = w && dibujoAbertura(w, g, o); if (!r) return;
+      var c = r.caja, P = ptAlong(w, g, o.pos), a = soloMarcas ? 0 : 28;
+      xs.push(Math.min(c[0] + a, P[0]), Math.max(c[2] - a, P[0])); ys.push(Math.min(c[1] + a, P[1]), Math.max(c[3] - a, P[1]));
+    });
     state.symbols.forEach(function (s) {
       var d = SYMBOLS[s.key]; if (!d) return;
       var cs = symCorners(s);
@@ -39270,7 +39405,15 @@
       A = [A[0], A[1]]; B = [B[0], B[1]];
     } else {
       var d1 = Math.hypot(p[0] - e.x1, p[1] - e.y1), d2 = Math.hypot(p[0] - e.x2, p[1] - e.y2);
-      if (d1 <= d2) { A = [e.x2, e.y2]; B = [e.x1, e.y1]; ponPunta = function (q) { e.x1 = q[0]; e.y1 = q[1]; }; }
+      if (d1 <= d2) {
+        A = [e.x2, e.y2]; B = [e.x1, e.y1];
+        ponPunta = function (q) {
+          var L0 = Math.hypot(A[0] - B[0], A[1] - B[1]), crece;
+          e.x1 = q[0]; e.y1 = q[1]; crece = Math.hypot(A[0] - q[0], A[1] - q[1]) - L0;
+          // (D24) `pos` se mide desde esta punta: sin sumarle lo que creció, las puertas y ventanas se corrían con ella
+          if (ref.kind === 'wall') state.openings.forEach(function (o) { if (o.wallId === e.id) o.pos = +(o.pos + crece).toFixed(4); });
+        };
+      }
       else { A = [e.x1, e.y1]; B = [e.x2, e.y2]; ponPunta = function (q) { e.x2 = q[0]; e.y2 = q[1]; }; }
     }
     // rayo desde B alejándose de A: el primer borde que toque manda
@@ -39348,7 +39491,7 @@
   var trimModo = 'trim';    // trim | extend | break
   var TRIM_NOM = { trim: 'Recortar', extend: 'Alargar', break: 'Partir' };
   function trimDown(p) {
-    var h = hitTest(p);
+    var h = hitTest(p, true);
     if (!h || (h.kind !== 'wall' && h.kind !== 'wire' && h.kind !== 'area')) {
       setHint('Toca una pared, un cable o una línea — es lo que se puede ' + TRIM_NOM[trimModo].toLowerCase());
       return;
@@ -40874,7 +41017,7 @@
      lo hecho: { txt, n, fuentes, gs, patrones, sinPat }. */
   function contenidoEncima(bg, view, cm, num) {
     var T = trazadorPdf(bg, view, cm, num);
-    recorreDibujo(T.mete, null, { fiel: true });
+    conEscalaDelPlano(bg, function () { recorreDibujo(T.mete, null, { fiel: true }); });      // (D24)
     return T.sale();
   }
   function trazadorPdf(bg, view, cm, num) {
@@ -42169,7 +42312,7 @@
      ================================================================== */
   var arqEnPapel = false;      // vale para una salida, como las casillas de la capa 📷 y del plano atenuado
   var ARQ = { negro: '#000000', borde: '#80848a', pared: '#dcdee1', bloque: '#ebecee', hilo: '#a6aaaf', mueble: '#8f9398', letra: '#6d7176', patron: '#bcbfc3' };
-  var ARQ_MM = { aparato: 0.35, circuito: 0.25, nota: 0.18, bloque: 0.25, pared: 0.2, puerta: 0.2, fina: 0.13, cota: 0.18, punta: 0.25 };      // con «Líneas» al 50 %, lo de fábrica
+  var ARQ_MM = { aparato: 0.35, circuito: 0.25, nota: 0.18, bloque: 0.25, pared: 0.2, hoja: 0.18, marco: 0.15, fina: 0.13, cota: 0.18, punta: 0.25 };      // con «Líneas» al 50 %, lo de fábrica
   var ARQ_NEGROS = { site_north: 1, site_north_simple: 1, site_scalebar: 1, site_bench: 1 };      // no son eléctricos, pero son anotación: el norte no va en gris
   ARQ_NEGROS.ws_110 = 1;      // (D24) el espacio de trabajo del panel: es del plano eléctrico, y el inspector lo busca
   var ARQ_NEGRO_FAB = /^#(14161a|000000|000)$/i;      // el negro de fábrica: ese no lo «coloreó» nadie
@@ -43010,6 +43153,7 @@
     // el aparato: 0.35 mm, pero sin empastar el símbolo cuando sale muy chico. Lo demás va por debajo de él
     var F0 = escSym(), apar = Math.max(0.21, Math.min(ARQ_MM.aparato * q, 2 * F0 * k)), pluma = function (mm, parte) { return Math.min(mm * q, apar * parte); };
     var fina = pluma(ARQ_MM.fina, 0.55), circ = pluma(ARQ_MM.circuito, 0.8);
+    aberturasEnPapel(clone, k);      // (D24) con el detalle que cabe a esta escala
     state.symbols.forEach(function (s) { por[s.id] = s; });
     function regla(sel, p) { css += I + sel + '{' + p + '}\n'; }
     function tinta(raiz, de, a) {      // un color escrito en la pieza (no en la hoja de estilos)
@@ -43051,12 +43195,11 @@
       regla('.wall-edge.dry', 'stroke-width:' + u(pluma(ARQ_MM.pared, 0.7)));
       // un filo del mismo gris tapa la costura entre dos paredes, que en el PDF se veía como un hilo blanco en las esquinas
       regla('.wall-fill-drywall', 'fill:' + ARQ.pared + ';stroke:' + ARQ.pared + ';stroke-width:' + u(0.05)); regla('.wall-fill-block', 'stroke:' + ARQ.bloque + ';stroke-width:' + u(0.05));
-      regla('.jamb', 'stroke:' + ARQ.borde + ';stroke-width:' + u(pluma(ARQ_MM.pared, 0.7)));
-      regla('.door-leaf', 'stroke:' + ARQ.borde + ';stroke-width:' + u(pluma(ARQ_MM.puerta, 0.7)));
-      regla('.furr-line', 'stroke:' + ARQ.borde + ';stroke-width:' + u(fina)); regla('.win-line', 'stroke:' + ARQ.borde + ';stroke-width:' + u(fina));
-      regla('.sgd-panel', 'stroke:' + ARQ.borde + ';stroke-width:' + u(fina)); regla('.screen-tick', 'stroke:' + ARQ.borde + ';stroke-width:' + u(fina));
-      // el giro de la puerta, fino y continuo (discontinuo se confundía con un switch leg); el hueco, el riel y el bolsillo siguen discontinuos
-      regla('.door-arc', 'stroke:' + ARQ.borde + ';stroke-width:' + u(fina)); regla('path.door-arc', 'stroke-dasharray:none');
+      // (D24) puertas y ventanas: la hoja manda, luego el marco, y lo demás con la fina. El giro va continuo (discontinuo se confundía con un switch leg);
+      // el riel, el bolsillo y lo de arriba (ab-oculto), con rayas medidas en el papel
+      regla('.door-leaf', 'stroke:' + ARQ.borde + ';stroke-width:' + u(pluma(ARQ_MM.hoja, 0.7))); regla('.jamb', 'stroke:' + ARQ.borde + ';stroke-width:' + u(pluma(ARQ_MM.marco, 0.7)));
+      ['.win-line', '.door-arc', '.ab-bajo', '.ab-macizo', '.ab-oculto', '.furr-line', '.screen-tick'].forEach(function (c) { regla(c, 'stroke:' + ARQ.borde + ';stroke-width:' + u(fina)); });
+      regla('.ab-macizo', 'fill:' + ARQ.borde); regla('.ab-oculto', 'stroke-dasharray:' + u(1.4) + ' ' + u(0.9));
       if (gW) Array.prototype.forEach.call(gW.querySelectorAll('pattern'), function (p) { tinta(p, '#efede6', ARQ.bloque); tinta(p, '#8f8b7e', ARQ.hilo); Array.prototype.forEach.call(p.querySelectorAll('line'), function (l) { l.setAttribute('stroke-width', u(fina)); }); });
       regla('[id$="_gFurniture"] .sym', 'stroke:' + ARQ.mueble); regla('[id$="_gFurniture"] .sym text', 'fill:' + ARQ.letra);
       if (gF) Array.prototype.forEach.call(gF.querySelectorAll('g.sym'), function (g) {
@@ -43472,6 +43615,8 @@
       if (opt && opt.caja) { clone.style.position = 'absolute'; ['left', 'top', 'right', 'bottom'].forEach(function (k) { clone.style[k] = '0'; }); clone.style.margin = 'auto'; }
       scaleText = PRINT_SCALES[scaleVal];
     }
+    // (D24) las puertas y ventanas, con el detalle que cabe al tamaño de verdad («ajustado a la hoja»: el que da el papel, más o menos)
+    var utD = utilPapel(vert, llena); aberturasEnPapel(clone, 25.4 * (scaleVal !== 'fit' && PRINT_SCALES[scaleVal] ? kN / f : Math.min(utD.w / b.w, utD.h / b.h)));
     if (kP === 'mixta') scaleText = 'AS NOTED';      // (N29)
     if (planoSinEscala() || esHojaNTS()) scaleText = 'N.T.S.';      // (N40, la hoja del one-line) · (F78) con un plano sin escala, ni la barra ni «1/4"» serían verdad
     // la barra ya se midió arriba; ahora se pinta con el texto de la escala
@@ -43542,6 +43687,7 @@
     var frame = document.createElement('div'), clone = cleanSvgClone(b);
     clone.removeAttribute('width'); clone.removeAttribute('height');
     clone.setAttribute('preserveAspectRatio', 'none');     // kx y ky no son idénticas (ver escalaOriginal)
+    aberturasEnPapel(clone, m.kx * m.uu / 72 * 25.4);      // (D24) puertas y ventanas, con el detalle que cabe
     frame.className = 'sheetFrame sinMarco ' + (b.h > b.w * 1.02 ? 'pagPie' : 'pagLado');
     frame.style.height = (b.h * m.ky / 0.75).toFixed(3) + 'px';
     frame.innerHTML = '<div class="drawArea"></div>';
@@ -46605,7 +46751,7 @@
     function dibujo(q) {
       var e = q.e, c, V = layerVisible;
       if (q.k === 'area') return area(e);
-      if (q.k === 'planta') return (V.areas ? enOrdenGab(reales).filter(esGab).map(area).join('') : '') + (V.furniture ? G.furn.innerHTML : '') + (V.architecture ? G.walls.innerHTML : '') + (V.techos && G.techos ? G.techos.innerHTML : '');
+      if (q.k === 'planta') return (V.areas ? enOrdenGab(reales).filter(esGab).map(area).join('') : '') + (V.furniture ? G.furn.innerHTML : '') + (V.architecture ? conEscalaDelPlano(state.bg, function () { return G.walls.innerHTML; }) : '') + (V.techos && G.techos ? G.techos.innerHTML : '');
       if (q.k === 'cob') return cobSvg(state.symbols);
       if (q.k === 'wire') return cableMarkup(e);
       if (q.k === 'symbol') return simboloMarkup(e, SYMBOLS[e.key]);
@@ -49456,6 +49602,19 @@
     return !!oneObj(v) && typeof v.k === 'string' && !!v.k && v.k.length <= 120 && !!oneObj(v.a) && Array.isArray(v.g) && !!v.g.length &&
       v.g.every(function (q) { return Array.isArray(q) && q.length === 2 && q.every(function (n) { return typeof n === 'number' && isFinite(n); }); });
   }
+  // k: 's:e:<equipo>' o 's:g:<panel>', de oneSitios; v: 'izq' o 'der'. Le devuelve su respuesta al que se quedó sin ella
+  function oneLadoVuelve(k, v) {
+    var m = /^s:(e|g):(.+)$/.exec(k), i, P, n, d, E; if (!m || !/^(izq|der)$/.test(v)) return; i = m[2].lastIndexOf('_'); P = psPanel(m[1] === 'g' ? m[2] : m[2].slice(0, i)); if (!P) return;
+    if (m[1] === 'g') { E = (P.one || {}).ats; if (E && !E.lado) E.lado = v; return; }
+    n = m[2].slice(i + 1); d = String(((P.circuits || {})[n] || {}).desc || '').trim().slice(0, 120); if (!d) return; P.one = P.one || {}; E = P.one.eqi = P.one.eqi || {}; if (!E[n]) E[n] = { n: d }; if (!E[n].lado && clavePanel(E[n].n) === clavePanel(d)) E[n].lado = v;
+  }
+  // lo que él acaba de contestar de un lado, con el riser ya dibujado: queda también en one.si hasta ponerlo al día, por si la obra pasa por un Planos de antes. k: 'e:<equipo>' o 'g:<panel>'; '-', sin contestar.
+  // Si la pieza ya está de ese lado (él la corrió con el dedo), se da por hecha (oneEstado, 'b:'): devolverla con el dedo no pone viejo el riser
+  function oneLadoAhora(k, v) {
+    var o = (state.project || {}).one, s, b; if (!o || !o.kk || !o.si) return; s = Object.assign({}, o.si); s['h:' + k] = v || '-'; b = s['b:' + k] != null ? s['b:' + k].replace('-', '') : s['s:' + k] || '';
+    if (v && { '-1': 'izq', 1: 'der' }[RISER.ladoCasa(onePiezas(state), k)] === v) { s['s:' + k] = v; if (b !== v) s['b:' + k] = b || '-'; else delete s['b:' + k]; } else if (!v && !b) { delete s['s:' + k]; delete s['b:' + k]; }
+    state.project.one = Object.assign({}, o, { si: s });
+  }
   // lo que llega de un archivo: solo lo que vale. Una pieza con la liga rota pasa a ser un dibujo suelto
   function saneaOne() {
     var num = function (v) { return typeof v === 'number' && isFinite(v); }, txt = function (v) { return typeof v === 'string' || typeof v === 'number' ? String(v).slice(0, 120) : ''; };
@@ -49467,7 +49626,7 @@
       ['discT', 'fdr', 'sec', 'kva', 'xg', 'bkb'].forEach(function (k) { if (txt(o[k]).trim()) n[k] = txt(o[k]); });
       if (o.ex) n.ex = 1; if (o.fdrEx) n.fdrEx = 1; if (o.discEx) n.discEx = 1; if (o.scondEx) n.scondEx = 1;
       if (t >= 2 && t <= 999 && t % 1 === 0) n.tip = t;
-      if (a) { n.ats = { t: txt(a.t), gen: txt(a.gen) }; ['gb', 'gf', 'sf', 'ctl', 'lm', 'ruta'].forEach(function (k) { if (txt(a[k]).trim()) n.ats[k] = txt(a[k]); }); ['se', 'ext'].forEach(function (k) { if (a[k] === 0 || a[k] === 1) n.ats[k] = a[k]; }); }
+      if (a) { n.ats = { t: txt(a.t), gen: txt(a.gen) }; ['gb', 'gf', 'sf', 'ctl', 'lm', 'ruta'].forEach(function (k) { if (txt(a[k]).trim()) n.ats[k] = txt(a[k]); }); ['se', 'ext'].forEach(function (k) { if (a[k] === 0 || a[k] === 1) n.ats[k] = a[k]; }); if (/^(izq|der)$/.test(a.lado)) n.ats.lado = a.lado; }      // (lado: de qué lado de la casa queda el generador, viéndola de frente)
       if ((a = oneObj(o.edi)) && typeof a.b === 'string' && a.b) {      // el edificio aparte: el que lo abre lleva lo suyo; los demás, solo cuál es
         n.edi = { b: a.b }; if (a.b === p.id) { if (txt(a.n).trim()) n.edi.n = txt(a.n).slice(0, 40); if (/^(izq|der)$/.test(a.l)) n.edi.l = a.l; if (/^(var|zap)$/.test(a.g)) n.edi.g = a.g; if (txt(a.gt).trim()) n.edi.gt = txt(a.gt); if (txt(a.d).trim()) n.edi.d = txt(a.d); }
       }
@@ -49481,7 +49640,7 @@
         if (e.va === 0 || e.va === 1) q.va = e.va;
         if (onePiso(e.piso)) q.piso = onePiso(e.piso);
         if (e.ext === 0 || e.ext === 1) q.ext = e.ext;
-        if (/^(fus|nf|int|no)$/.test(e.d)) q.d = e.d;
+        if (/^(fus|nf|int|no)$/.test(e.d)) q.d = e.d; if (/^(izq|der)$/.test(e.lado)) q.lado = e.lado;
         if (txt(e.a).trim()) q.a = txt(e.a);
         if (txt(e.h).trim()) q.h = txt(e.h); if (e.ex) q.ex = 1; if (e.exd) q.exd = 1;
         if (Object.keys(q).length) { q.n = txt(e.n); (n.eqi = n.eqi || {})[k] = q; }
@@ -49508,11 +49667,16 @@
         if (oneObj(o.re)) { q.re = { casa: o.re.casa ? 1 : 0, cu: txt(o.re.cu) }; [['f', /^(izq|der)\|[01]\|[01]\|[01]\|(bloque|lisa)$/], ['ne', /^(3R|4X)?$/], ['qu', /^.{0,120}$/], ['ru', /^.{0,120}$/]].forEach(function (c) { if (typeof o.re[c[0]] === 'string' && c[1].test(o.re[c[0]])) q.re[c[0]] = o.re[c[0]]; }); }
         if (Array.isArray(o.f)) q.f = o.f.filter(function (k) { return typeof k === 'string' && k.length <= 120; }).slice(0, 400);
         ['pa', 'si', 'no'].forEach(function (c) { if (oneObj(o[c])) { q[c] = {}; Object.keys(o[c]).forEach(function (k) { if (typeof o[c][k] === 'string') q[c][k] = o[c][k].slice(0, 120); }); } });
+        /* PASÓ POR UN PLANOS DE ANTES (la v37.B), que no conoce la pared del servicio: le quita la marca al acomodo y borra de qué lado dijo él que va cada equipo. Lo que se dibujó lo sabe
+           (one.si, que esos sí guardan tal cual): vuelven los dos. De una respuesta que cambió sin ponerlo al día, la última ('h:', oneLadoAhora). Si allá lo volvió a acomodar, ya no trae 's:pared' y se queda como lo dejó */
+        if (q.g && q.si && q.si['s:pared'] && !q.g.G.pared) { q.g.G.pared = Math.max(1, Math.floor(+q.si['s:pared']) || 1); Object.keys(q.si).forEach(function (k) { if (/^h:/.test(k)) oneLadoVuelve('s' + k.slice(1), q.si[k]); else if (q.si['h' + k.slice(1)] == null) oneLadoVuelve(k, q.si[k]); }); }
       }
       if (o.aire) q.aire = 1; if (q.serv || q.kk || q.aire) P.one = q; else delete P.one;
     }
     var ya = Object.create(null);      // (dos con la misma clave: una copia hecha en un Planos viejo. Se queda la primera; la otra es un dibujo suelto)
     ['symbols', 'areas', 'texts'].forEach(function (c) { (state[c] || []).forEach(function (e) { if (!e || e.one === undefined) return; if (!onePiezaSana(e.one) || ya[e.one.k]) oneSuelta(e); else ya[e.one.k] = 1; }); });
+    // (y la marca de los dos niples del gutter, que ese Planos de antes también quita: sin ella, al arrimar el ATS o el panel el gutter no se encogía, y en Propiedades el niple no decía en qué nota sale. Solo en los de la pared del servicio)
+    o = P && P.one; if (o && riserEntero() && RISER.niples && o.g && o.g.G.pared) RISER.niples(onePiezas(state));
   }
   /* LAS VISTAS (N40-C): los números, RISER NOTES, la tabla y los GROUPED CONDUITS se vuelven a escribir de lo que dicen hoy las piezas (RISER.vistas), en el mismo paso de Ctrl+Z. Hay que
      llamarla cada vez que cambia una letra o se va una pieza: si no, el papel dice una cosa y Propiedades otra. V: las que quedan (sin él, las de la hoja). Devuelve { corridos, pasa } o null */
@@ -49831,7 +49995,7 @@
         var Q = { id: p.id + '_' + h.n, tipo: 'equipo', nom: oneMayus(h.e.desc) || 'EQUIPMENT: ' + ONE_V, main: va, brk: B.b, fdr: e && e.h ? oneRenglones(e.h) : R ? R.r.L : ['WIRE: ' + ONE_V], hijos: [] };
         if (R) { cor[Q.id] = R.c; fdr[Q.id] = R; }
         if (va && !/ VA$/.test(va)) ojo.push(quien + ': su VA dice «' + String(p.circuits[h.n].va).trim().slice(0, 40) + '» y el Panel Schedule lo suma como ' + fmtVa(parseFloat(psSinComas(p.circuits[h.n].va)) || 0) + ' VA. Escríbelo en VA');
-        if (!e && eqA && (eqA.piso || eqA.d || eqA.a || eqA.ext !== undefined)) ojo.push('El #' + h.n + ' de ' + psNombre(p) + ' era «' + (eqA.n || 'sin nombre') + '» y ahora es «' + (h.e.desc || 'sin nombre') + '»: di otra vez su piso y su desconectivo');
+        if (!e && eqA && (eqA.piso || eqA.d || eqA.a || eqA.ext !== undefined || eqA.lado)) ojo.push('El #' + h.n + ' de ' + psNombre(p) + ' era «' + (eqA.n || 'sin nombre') + '» y ahora es «' + (h.e.desc || 'sin nombre') + '»: di otra vez su piso y su desconectivo');
         if (e) { if (e.piso) Q.piso = e.piso; if (e.ext != null) Q.ext = e.ext; if (l) Q.local = l; if (e.d === 'int') { Q.localInt = 1; Q.extra = 'INTEGRAL DISC.'; } if (e.d === 'no') Q.localNo = 1; if (e.ex) Q.ex = true; if (e.ex && e.exd && l) Q.localEx = 1; }
         H.hijos.push(Q);
       });
@@ -49885,7 +50049,8 @@
       T.forEach(function (p) { if (S0.gut && oneGutVale(p)) { sv.gut = 1; if (S0.gutT) sv.gutT = oneMayus(S0.gutT); } }); if (sv.gut) ojo.push('Por el gutter van juntos el hilo del servicio y el ya protegido. Confírmalo con el inspector (NEC 230.7)');
       // los edificios aparte: S, del lado de la compañía; F, del otro. Todos los de uno llevan el mismo objeto
       var EDI = {}, noVan = []; oneEdis().forEach(function (q) { var e = EDI[q.b] = { b: q.b, n: q.n, l: q.l === (S0.lado || 'izq') ? 'S' : 'F' }; if (q.g) e.g = q.g; if (q.gt) e.gt = q.gt; if (q.d) e.d = q.d; });
-      var enCasa = function (n) { var p = psPanel(n.id), x = p && p.one || {}; if (!p) return; if (x.edi && EDI[x.edi.b]) { if (oneEdiVale(p)) n.edi = EDI[x.edi.b]; else noVan.push(p); } else if (x.casa && oneCasaVale(p)) n.casa = 1; if (n.ats && x.ats.lm) n.ats.lm = oneMayus(x.ats.lm); n.hijos.forEach(enCasa); };
+      var enCasa = function (n) { var p = psPanel(n.id), x = p && p.one || {}; if (!p) return; if (x.edi && EDI[x.edi.b]) { if (oneEdiVale(p)) n.edi = EDI[x.edi.b]; else noVan.push(p); } else if (x.casa && oneCasaVale(p)) n.casa = 1; if (n.ats && x.ats.lm) n.ats.lm = oneMayus(x.ats.lm); if (n.ats && x.ats.lado) n.ats.cara = oneCara(x.ats.lado);
+        n.hijos.forEach(function (h) { var e = h.tipo === 'equipo' && oneEqi(p, +h.id.slice(p.id.length + 1)); if (e && e.lado) h.cara = oneCara(e.lado); }); n.hijos.forEach(enCasa); };
       M.forEach(function (m) { m.hijos.forEach(enCasa); }); sueltos.forEach(enCasa);
       if (noVan.length) ojo.push(listaY(noVan.map(psNombre)) + (noVan.length > 1 ? ' reciben' : ' recibe') + ' la luz derecho del medidor: se dibuja' + (noVan.length > 1 ? 'n' : '') + ' en la casa, no en el edificio aparte. Si sale de otro panel, escógelo en «Viene de»');
       // lo que él dijo y no se puede dibujar tal cual: su nota lo dice, y aquí también
@@ -49898,6 +50063,9 @@
     else { no9 = [S0.lado === 'der' && 'el lado de la luz', S0.sube && S0.acom === 'sub' && 'la caja de la compañía', S0.pared && 'la pared lisa', oneEdis().length && 'el edificio aparte', S0.gut && T.some(oneGutVale) && 'el gutter', T.some(function (p) { return p.one && p.one.ats && p.one.ats.lm; }) && 'el módulo de cargas'].filter(Boolean); if (no9.length) ojo.push('Sale como edificio: ' + listaY(no9) + (no9.length > 1 ? ' no se dibujan' : ' no se dibuja')); }
     return R0;
   }
+  // «izquierda» o «derecha», viendo la casa de frente, dicho desde la compañía, que es como se acomoda: S, su lado; F, el otro. Y de vuelta (oneDeCara; lado: por dónde llega la luz)
+  function oneDeCara(c, lado) { return c === 'S' === (lado !== 'der') ? 'izq' : 'der'; }
+  function oneCara(l) { return l === (((state.project || {}).one || {}).serv || {}).lado || l === 'izq' && !(((state.project || {}).one || {}).serv || {}).lado ? 'S' : 'F'; }
   // la corriente de falla: «22» y «22k» son 22 kA; «22000», 22,000 A (nadie dice 22 A de falla)
   function oneFalla(t) {
     var s = oneMayus(t), m = /^(\d+(?:\.\d+)?)\s*(K|KA|KAIC|A|AMPS?)?$/.exec(psSinComas(s)); if (!m) return oneKa(s);
@@ -50072,7 +50240,7 @@
   function oneNoms(R) { var D = {}; R.P.forEach(function (p) { if (/^[pe]:/.test(p.k) && (p.le || {}).nom) D[p.k.slice(2)] = p.le.nom; }); return D; }      // el nombre de cada equipo, para decir cuál era el que él borró del dibujo
   // las piezas de R en la hoja, y lo que hace falta para saber después qué cambió. b: dónde va su esquina; esc: su tamaño
   function oneMete(R, M, b, esc) {
-    var o = Object.assign({}, state.project.one, oneAireVale() ? { aire: 1 } : {}, { v: 2, b: b, esc: esc, g: RISER.congela(R), kk: R.P.map(function (p) { return p.k; }), f: R.f, no: oneNoms(R), pa: onePadres(M), si: oneSitios(M), re: oneResp(M) });
+    var o = Object.assign({}, state.project.one, oneAireVale() ? { aire: 1 } : {}, { v: 2, b: b, esc: esc, g: RISER.congela(R), kk: R.P.map(function (p) { return p.k; }), f: R.f, no: oneNoms(R), pa: onePadres(M), si: oneSitios(M), re: oneResp(M) }); if (o.g.G.pared) o.si['s:pared'] = String(o.g.G.pared);      // (por si pasa por un Planos de antes: saneaOne)
     R.P.forEach(function (p) { var q = RISER.pieza(p, b, esc); q.e = Object.assign({ id: uid() }, JSON.parse(JSON.stringify(q.e))); state[q.c].push(q.e); });
     state.project.one = o;
   }
@@ -50112,9 +50280,10 @@
     var lado = M.serv.lado || 'izq', D = {}, va = function (L) {
       (L || []).forEach(function (n) {
         var b = n.edi; if (n.piso || n.ext != null || b || n.casa) D[n.id] = (n.piso || '') + '|' + (n.ext == null ? '' : +!!n.ext) + (!b ? n.casa ? '|@casa' : '' : '|' + b.b + (b.b !== n.id ? '' : ',' + b.n.replace(/\|/g, ' ') + ',' + (b.l === 'S' ? lado : lado === 'der' ? 'izq' : 'der') + ',' + (b.g || '')));
-        if (n.disc && n.disc.ext != null) D['d:' + n.id] = '|' + n.disc.ext; if (n.ats && n.ats.ext != null) D['a:' + n.id] = '|' + n.ats.ext; va(n.hijos);
+        if (n.disc && n.disc.ext != null) D['d:' + n.id] = '|' + n.disc.ext; if (n.ats && n.ats.ext != null) D['a:' + n.id] = '|' + n.ats.ext;
+        if (n.cara) D['s:e:' + n.id] = oneDeCara(n.cara, lado); if (n.ats && n.ats.cara) D['s:g:' + n.id] = oneDeCara(n.ats.cara, lado); va(n.hijos);
       });
-    };      // (d: el desconectivo del servicio; a: el ATS)
+    };      // (d: el desconectivo del servicio; a: el ATS; s: lo que él contestó de qué lado queda un equipo de afuera, 's:e:…', o el generador, 's:g:…')
     M.metros.forEach(function (m) { va(m.hijos); }); va(M.sueltos); return D;
   }
   /* lo que se contesta y no cambia ninguna letra de las que se comparan: si se dibuja como casa, la nota del hilo (cu), la del NEMA de lo que va afuera (ne), la de lo que se quita (qu) y la de por dónde va el tubo del generador (ru; '-', no hay generador): las generales no se comparan. Y f:
@@ -50139,7 +50308,7 @@
   function oneSinNumero(v, hay, kk) { var k = v.e.one.k; return v.c === 'symbols' && !/^l:/.test(k) && !hay['n:' + k] && kk.indexOf('n:' + k) < 0 && !!RISER_N.ORACION[v.e.key] && RISER.escritas(v).length > 0 && !!RISER_N.notaEq(v.e.key, v.e.le || {}); }
   // { i, V, LE: lo que diría hoy cada pieza, L: lo que cambió, pa } o null si no hay dibujo. M y D, si ya se tienen. No acomoda nada: es instantáneo
   function oneEstado(M, D) {
-    var o = (state.project || {}).one, LE, L, pa, si, hay = {}, mud, V, kk, de = {}, re; if (!riserEntero() || !o || !o.kk || oneSinPaneles()) return null;
+    var o = (state.project || {}).one, LE, L, pa, si, hay = {}, mud, V, kk, de = {}, re, a, va9 = {}, ya9 = {}; if (!riserEntero() || !o || !o.kk || oneSinPaneles()) return null;
     D = D || oneDonde(); if (!D) return null;
     M = M || oneModelo(); LE = RISER.letras(M, o.g); V = D.V; kk = o.kk; mud = oneMudas(V, LE, kk);
     // (se compara una copia con la clave nueva: las piezas de la hoja no se tocan hasta ponerlo al día)
@@ -50152,6 +50321,14 @@
       if (o.pa && typeof o.pa[i0] === 'string' && o.pa[i0] !== pa[id]) { L = L.filter(function (c) { return !(c.k === k && c.q === 'de'); }); L.push({ k: k, q: 'padre', era: o.pa[i0], es: pa[id] }); }      // (su letrero FED FROM dice lo mismo, y no es el id de nadie)
       if (o.si) [['', k], ['d:', 'd:' + id], ['a:', 'a:' + id]].forEach(function (z) { var a = o.si[z[0] + i0] || '|', b = si[z[0] + id] || '|'; if (a !== b && hay[z[1]]) L.push({ k: z[1], q: 'si', era: a, es: b }); });
     });
+    /* DE QUÉ LADO QUEDA lo de afuera: solo si cambió lo que él contestó, y si en el papel no está ya de ese lado. Uno que él corrió con el dedo a la izquierda, y del que después contesta «izquierda», no está viejo (29/12/2026).
+       Al quitar la respuesta vuelve a mandar la app. va9: los que cambian de lado · ya9: los que se quedan en el sitio que tenían, con la respuesta con la que se les dio ese sitio (one.si 'b:', si no es la misma de 's:'):
+       ponerlo al día no los mueve, y si después él los devuelve con el dedo tampoco salen viejos. Eso solo vale si con ella hoy les toca ese mismo lado: si cambió por dónde llega la luz, o lo que pone la app, se arma con la de hoy */
+    if (o.si) { a = RISER.lados(M, o.g); Object.keys(a).forEach(function (k) {
+      var i1 = k.slice(2), z = k.slice(0, 2) + (de[i1] || i1), LD = { '-1': 'izq', 1: 'der' }, antes = o.si['s:' + z] || '', base = o.si['b:' + z] != null ? o.si['b:' + z].replace('-', '') : antes, hoy = si['s:' + k] || '', va = hoy || oneDeCara(a[k], M.serv.lado), en = hay[k] ? LD[RISER.ladoCasa(V, k)] : '', q = {}; if (!en) return;
+      if (antes !== hoy && en !== va) { va9[k] = 1; L.push({ k: k, q: 'lado', era: en, es: va }); return; }
+      if (base === hoy || o.re && o.re.f && o.re.f.split('|')[0] !== (M.serv.lado || 'izq')) return; q[k] = base; if ((base || oneDeCara(oneComoEstaban(M, q, function () { return RISER.lados(M, o.g); })[k], M.serv.lado)) === LD[RISER.ladoCasa(V, k, 1)]) ya9[k] = base;
+    }); }
     if (o.re) { re = oneResp(M); if (o.re.casa !== re.casa) L.push({ k: 'casa', q: 're', era: String(o.re.casa), es: String(re.casa) }); if (o.re.cu !== re.cu) L.push({ k: 'cu', q: 're', era: o.re.cu, es: re.cu });
       // (si pasó de casa a edificio, eso ya lo dice todo. Y una obra que no lo traía no sale vieja)
       ['ne', 'qu', 'f'].forEach(function (c) { if (o.re[c] != null && o.re[c] !== re[c] && o.re.casa === re.casa) L.push({ k: c, q: 're', era: o.re[c], es: re[c] }); });
@@ -50161,7 +50338,12 @@
     // lo que él le escribió a una pieza sin número (el medidor que solo decía su nombre): su nota sale cuando tenga uno. Y RISER NOTES o la tabla, si no están: sin ellas los números no dicen nada
     V.forEach(function (v) { if (oneSinNumero(v, hay, kk)) L.push({ k: v.e.one.k, q: 'num', era: '', es: '1' }); });
     ['rnotas', 'tabla'].forEach(function (k) { if (o.f && kk.indexOf(k) >= 0 && !hay[k]) L.push({ k: k, q: 'falta', era: '1', es: '1' }); });
-    return { i: D.i, V: V, LE: LE, L: L, pa: pa, kk: kk, mud: mud };
+    return { i: D.i, V: V, LE: LE, L: L, pa: pa, kk: kk, mud: mud, va9: va9, ya9: ya9 };
+  }
+  // f() con el modelo como si de los equipos de Q todavía dijera lo de entonces: { 'e:…': 'izq' | 'der' | '' }. Así su sitio de siempre no cambia, y lo que él los corrió tampoco
+  function oneComoEstaban(M, Q, f) {
+    var A = [], pon = function (n, k) { if (Q[k] === undefined) return; A.push([n, n.cara]); n.cara = Q[k] ? oneCara(Q[k]) : undefined; }, r; oneNodos(M, function (n) { pon(n, 'e:' + n.id); if (n.ats) pon(n.ats, 'g:' + n.id); });
+    try { r = f(); } finally { A.forEach(function (q) { q[0].cara = q[1]; }); } return r;
   }
   // el nombre de cada equipo, por su id, y el de cada medidor ('m:1', 'm:banco'): el de hoy, o el que tenía si ya no está
   function oneNombres(E) {
@@ -50183,8 +50365,8 @@
     { 0: 'ya no los une un gutter', 1: 'ahora los une un gutter' }, { bloque: 'la pared ahora es de bloque', lisa: 'la pared ahora es lisa' }];
   // «MAIN: (VERIFY)» → «(VERIFY)»; dos renglones, en uno
   function oneCorto(v) { return String(v || 'nada').replace(/\n/g, ', ').replace(/^(MAIN|VOLTAGE|AIC|FEEDER|WIRE|KVA|KW|GEC|ELECTRODES|SPD|DISC\.|SDS GND|SECONDARY|LOAD SIDE|RATING|BRKR|LOCATION|CT CABINET|AVAILABLE FAULT CURRENT|DISC\. IN SIGHT|CKT|GEN\. BRKR|CONTROL WIRING|SIZE|BUILDING DISCONNECT|SERVICE (TYPE|COND\.|DISC\.)): |^CKT /, ''); }
-  // de la clave de una pieza: { pre, id }. 't:f:ab12' es el feeder (tf) de ab12; lo del servicio no lleva id
-  function oneClave(k) { var t = /^t:/.test(k), s = t ? k.slice(2) : k.replace(/^tierra:b:/, 'tierra:'), i = s.indexOf(':'), pre = i < 0 ? s : s.slice(0, i), id = i < 0 ? '' : s.slice(i + 1); return { pre: t ? 't' + pre : pre, id: /^(sv|w)$/.test(pre) ? '' : id }; }
+  // de la clave de una pieza: { pre, id }. 't:f:ab12' es el feeder (tf) de ab12; 'spd:p:ab12', el SPD que cuelga del panel ab12 (o, con a:, de su ATS); lo del servicio no lleva id
+  function oneClave(k) { var t = /^t:/.test(k), s = t ? k.slice(2) : k.replace(/^tierra:b:/, 'tierra:').replace(/^spd:[ap]:/, 'spd:'), i = s.indexOf(':'), pre = i < 0 ? s : s.slice(0, i), id = i < 0 ? '' : s.slice(i + 1); return { pre: t ? 't' + pre : pre, id: /^(sv|w)$/.test(pre) ? '' : id }; }
   // lo existente que cambió: «ahora es existente», y si es su desconectivo, «su desconectivo ya no es existente». pre: qué pieza es (d: el del servicio; e: un equipo, con el suyo a la vista)
   function oneExDice(pre, era, es) {
     var dos = /^BOTH /, q = function (t) { return (t ? 'ahora' : 'ya no') + ' es existente'; }; if (pre === 'd') return 'su desconectivo ' + q(es);
@@ -50195,8 +50377,8 @@
   /* LO QUE CAMBIÓ, como se lo diría a él: [{ de: de quién es, t: la frase }]. Un panel nuevo, o uno que ya no está, es un renglón, no ocho */
   function oneDice(E) {
     var nom = oneNombres(E), G = {}, orden = [], F = [], NG = [], va = function (de, t) { F.push({ de: de, t: t }); }, sinNum = function (t) { return t + ': lo que le escribiste todavía no sale en las notas'; };
-    // (un panel que no decía de dónde viene sale también como equipo de ese circuito: al decirlo, o al quitarlo, eso va en la misma frase)
-    var mud9 = {}; E.L.forEach(function (c) { if (c.q === 'padre') mud9[clavePanel(nom(c.k.slice(2)))] = 1; }); E.L.filter(function (c) { return !(/^e:/.test(c.k) && !c.q && mud9[clavePanel(nom(c.k.slice(2)))]); }).forEach(function (c) { var q = oneClave(c.k), g = /^[mc]$/.test(q.pre) ? 'm:' + q.id : 'n:' + q.id; if (!G[g]) { G[g] = { id: q.id, L: [] }; orden.push(g); } G[g].L.push({ pre: q.pre, q: c.q, era: c.era, es: c.es, rot: c.rot, cl: c.cl }); });
+    // (un panel que no decía de dónde viene sale también como equipo de ese circuito: al decirlo, o al quitarlo, eso va en la misma frase. Y la cajita del SPD que nace o se va ya la dice lo que cambió)
+    var mud9 = {}, spd9 = E.L.some(function (c) { return !/^spd:/.test(c.k); }); E.L.forEach(function (c) { if (c.q === 'padre') mud9[clavePanel(nom(c.k.slice(2)))] = 1; }); E.L.filter(function (c) { return !(/^e:/.test(c.k) && !c.q && mud9[clavePanel(nom(c.k.slice(2)))]) && !(spd9 && /^spd:/.test(c.k)); }).forEach(function (c) { var q = oneClave(c.k), g = /^[mc]$/.test(q.pre) ? 'm:' + q.id : 'n:' + q.id; if (!G[g]) { G[g] = { id: q.id, L: [] }; orden.push(g); } G[g].L.push({ pre: q.pre, q: c.q, era: c.era, es: c.es, rot: c.rot, cl: c.cl }); });
     orden.forEach(function (g) {
       var id = G[g].id, L = G[g].L, n0 = F.length, cajas = L.filter(function (c) { return !c.q && /^[pe]$/.test(c.pre); }), caja = cajas[0], quien, hay = {}, sat;
       if (g.charAt(0) === 'm') {
@@ -50222,6 +50404,8 @@
       // el ATS pasó a ser el desconectivo del servicio (o ya no): una frase, y no las seis letras que cambian con eso. Y si cambió de sitio, lo que hace ya va dicho; con el edificio, su desconectivo
       sat = L.filter(function (c) { return c.pre === 'a' && c.q === 'rol' && !c.era !== !c.es; })[0];
       if (sat) { va(quien, quien + ': su ATS ' + (sat.es ? 'ahora es' : 'ya no es') + ' el desconectivo del servicio'); L = L.filter(function (c) { return !(/^[ap]$/.test(c.pre) && /^(rol|falla|spd|ng|disc)$/.test(c.q)); }); }
+      // el protector que pasó del panel a su ATS, o al revés: una frase, y no «nada → TYPE 2» y «TYPE 2 → nada»
+      sat = L.filter(function (c) { return /^[ap]$/.test(c.pre) && c.q === 'spd'; }); if (sat.length === 2 && !sat[0].era !== !sat[1].era && !sat[0].es !== !sat[1].es) { va(quien, quien + ': su protector ahora va en ' + (sat.filter(function (c) { return c.es; })[0].pre === 'a' ? 'el ATS' : 'el panel')); L = L.filter(function (c) { return sat.indexOf(c) < 0; }); }
       if (L.some(function (c) { return c.pre === 'a' && c.q === 'si'; })) L = L.filter(function (c) { return !(c.pre === 'a' && /^(donde|rol)$/.test(c.q)); });
       if (L.some(function (c) { return c.pre === 'p' && c.q === 'si' && onePisoDice(c.era).b !== onePisoDice(c.es).b; })) L = L.filter(function (c) { return !(c.pre === 'p' && c.q === 'disc'); });
       L.forEach(function (c) {
@@ -50236,9 +50420,10 @@
           if (a.b !== b.b) va(quien, quien + ': ' + (b.b === '@casa' ? 'ahora va en la casa' : !b.b ? a.b === '@casa' ? 'ya no dice que va en la casa' : 'ya no va en un edificio aparte' : b.l ? 'ahora va en un edificio aparte, ' + b.l : 'ahora va en el edificio aparte de ' + nom(b.b)));
           else if (b.l) { if (a.n !== b.n) va(quien, quien + ': su edificio ahora se llama ' + b.n); if (a.l !== b.l) va(quien, quien + ': su edificio ahora queda ' + b.l); }
           if (a.p !== b.p && !(b.b && !b.p)) va(quien, quien + ': ' + (b.p ? 'ahora va ' + b.p : 'ya no dice en qué piso va')); if (a.e !== b.e) va(quien, quien + ': ' + (b.e === '1' ? 'ahora va afuera' : 'ya no va afuera')); }
+        else if (c.q === 'lado') va(quien, quien + ': ' + (c.pre === 'g' ? 'su generador ahora queda' : 'ahora queda') + (c.es === 'izq' ? ' a la izquierda' : ' a la derecha') + ' de la casa');
         else if (c.q === 'nom' && /^[pe]$/.test(c.pre)) va(quien, c.era + ' ahora se llama ' + c.es);
       });
-      [['d', 'desconectivo aparte'], ['x', 'transformador'], ['a', 'ATS y generador'], ['k', 'módulo de cargas'], ['l', 'desconectivo a la vista']].forEach(function (q) { if (hay[q[0]]) va(quien, quien + ': ' + hay[q[0]] + q[1]); });
+      [['d', 'desconectivo aparte'], ['x', 'transformador'], ['a', 'ATS y generador'], ['k', 'módulo de cargas'], ['l', 'desconectivo a la vista'], ['spd', 'la cajita del SPD']].forEach(function (q) { if (hay[q[0]]) va(quien, quien + ': ' + hay[q[0]] + q[1]); });
       L.forEach(function (c) {
         if (c.q === 'ng') { NG.push(quien); return; } var que = (ONE_QUE[c.pre] || {})[c.q], disc = /SERVICE DISC/.test(c.era + c.es); if (!c.q || que === undefined || disc && hay.d || c.q === 'donde' || c.pre === 'd' && c.q === 'nom' || c.pre === 'tf' && c.q === 'bk' && L.some(function (z) { return z.pre === 'd' && z.q === 't'; })) return;      // (sus amperes salen dos veces: en su letrero y en la fila del feeder)
         va(quien, quien + ': ' + (c.q === 'est' ? oneExDice(c.pre, c.era, c.es) : (disc ? 'desconectivo' : que) + ' ' + oneCorto(c.era) + ' → ' + oneCorto(c.es)));
@@ -50253,20 +50438,20 @@
   function oneSuyo(E) {
     var q = { mov: 0, esc: 0, bor: 0 }, hay = {}, D = RISER.corrido(E.V);
     E.V.forEach(function (v) {
-      var k = v.e.one.k, S = RISER.escritas(v); hay[k] = 1; if (/^([tepldxagkmc]:|gut$|caja$|util$|tierra)/.test(k) && !/^t:w:/.test(k) && !E.LE[/^t:/.test(k) ? 't:' + RISER.idTubo(k) : k]) { if (S.length) (q.ida = q.ida || []).push({ k: k, t: S.map(function (c) { return (v.e.le || {})[c]; }).filter(Boolean) }); return; }
+      var k = v.e.one.k, S = RISER.escritas(v); hay[k] = 1; if (/^([tepldxagkmc]:|spd:|gut$|caja$|util$|tierra)/.test(k) && !/^t:w:/.test(k) && !E.LE[/^t:/.test(k) ? 't:' + RISER.idTubo(k) : k]) { if (S.length) (q.ida = q.ida || []).push({ k: k, t: S.map(function (c) { return (v.e.le || {})[c]; }).filter(Boolean) }); return; }
       if (RISER.movida(v, v.c === 'areas' ? v.e.pts : [[v.e.x, v.e.y]], D)) q.mov++; q.esc += S.length;
     });
     /* (un equipo borrado es una cosa, con todo lo que se llevó: sus tubos, su número, su desconectivo; y un tubo, otra, con su número) */
     var K = {}, pa = state.project.one.pa || {}, falta = function (k) { return !hay[k] && E.kk.indexOf(k) >= 0; }, eq = function (id) { return falta('e:' + id) || falta('p:' + id) ? 'eq:' + id : ''; };
-    // (el número de un equipo es de su equipo; el corte y los tubos agrupados se van con lo último que tenían; y un edificio aparte, con su panel)
+    // (el número de un equipo es de su equipo; la cajita del SPD, si se fue con quien la lleva, también; el corte y los tubos agrupados se van con lo último que tenían; y un edificio aparte, con su panel)
     E.kk.forEach(function (k) {
-      if (hay[k] || /^(rnotas|tabla)$/.test(k)) return; k = k.replace(/^n:/, '').replace(/^(ed|piso|tierra):b:/, 'p:').replace(/^h:gec:p:/, 'p:'); if (hay[k]) k = 'x'; var t = /^[tb]:/.test(k), i = (t ? RISER.idTubo(k) : k).replace(/^[^:]*:/, '');
+      if (hay[k] || /^(rnotas|tabla)$/.test(k)) return; if (/^spd:/.test(k) && !hay[k.slice(4)]) k = k.slice(4); k = k.replace(/^n:/, '').replace(/^(ed|piso|tierra):b:/, 'p:').replace(/^h:gec:p:/, 'p:'); if (hay[k]) k = 'x'; var t = /^[tb]:/.test(k), i = (t ? RISER.idTubo(k) : k).replace(/^[^:]*:/, '');
       K[/^[ep]:/.test(k) ? 'eq:' + i : /^(x$|mufa|tierra|h:|cor:|rk:)/.test(k) ? 'x' : (t || /^[lkdxagc]:/.test(k)) && (eq(i) || pa[i] && eq(pa[i])) || (t ? 't:' + RISER.idTubo(k) : k)] = 1;
     });
     if (K.x && Object.keys(K).length > 1) delete K.x; q.bor = Object.keys(K).length; return q;
   }
   /* LO QUE ÉL ESCRIBIÓ Y YA NO SALE, porque ese tubo o ese equipo ya no va. I: [{ k, t: [sus letreros] }] · nom: oneNombres · ya: ya pasó. Una frase por cada uno, y no más de tres */
-  var ONE_IDA = { tf: 'el feeder de ', tg: 'el tubo del generador de ', ts: 'el secundario de ', tas: 'la salida del ATS de ', td: 'el tubo del desconectivo de ', tsv: 'la acometida', d: 'el desconectivo de ', x: 'el transformador de ', a: 'el ATS de ', g: 'el generador de ', k: 'el módulo de cargas de ', tierra: 'la tierra', gut: 'el gutter', caja: 'la caja de la compañía', util: 'la compañía' };
+  var ONE_IDA = { tf: 'el feeder de ', tg: 'el tubo del generador de ', ts: 'el secundario de ', tas: 'la salida del ATS de ', td: 'el tubo del desconectivo de ', tsv: 'la acometida', d: 'el desconectivo de ', x: 'el transformador de ', a: 'el ATS de ', g: 'el generador de ', k: 'el módulo de cargas de ', spd: 'el SPD de ', tierra: 'la tierra', gut: 'el gutter', caja: 'la caja de la compañía', util: 'la compañía' };
   function oneIdaC(T) { var t = T.join(', '); return '«' + (t.length > 70 ? t.slice(0, 67).trim() + '…' : t) + '»'; }
   function oneIdaT(I, nom, ya) {
     var T = I.map(function (d) {
@@ -50313,16 +50498,17 @@
     otra = D.i !== state.curSheet; if (otra) { oneMudo++; try { switchSheet(D.i); } finally { oneMudo--; } }
     M = oneModelo(); E = oneEstado(M); if (!E) { fin(null); return; }
     if (!E.L.length && !todo && !onePasa(E.V, true)) { setHint('✔ El one-line de ' + notasHojaNom(E.i) + ' ya está al día'); fin(null); return; }
-    F = oneDice(E); suyo = oneSuyo(E); M.suyo = oneLoSuyo(E.V); var n = oneNombres(E), g = ((state.project || {}).one || {}).g, R0 = !todo && g ? RISER.arma(M, g) : null;
+    F = oneDice(E); suyo = oneSuyo(E); M.suyo = oneLoSuyo(E.V); var n = oneNombres(E), g = ((state.project || {}).one || {}).g, R0 = !todo && g ? oneComoEstaban(M, E.ya9, function () { return RISER.arma(M, g); }) : null;
     function pon(R, B) {      // B: solo si se buscó otro acomodo
-      var o = state.project.one, S, t, q, ojo; if (!R || !o || !o.kk) return null;
+      var o = state.project.one, S, t, q, ojo, si; if (!R || !o || !o.kk) return null;
       if (!solo) pushUndo(); oneFijaMed();
       if (E.mud) {      // los que cambiaron de circuito: su clave nueva en sus piezas, y lo contestado con su número nuevo
         onePiezas(state).forEach(function (v) { Object.assign(v.e, RISER.muda(v.e, E.mud)); });
         Object.keys(E.mud).forEach(function (k) { var P = psPanel(k.slice(0, k.lastIndexOf('_'))), n9 = +E.mud[k].slice(E.mud[k].lastIndexOf('_') + 1), z = P && oneEqi(P, n9); if (z) onePonEqi(P, n9, 'n', z.n); });
       }
-      q = RISER.junta(onePiezas(state), R, { b: o.b, esc: o.esc || 1, kk: E.kk, todo: todo, otro: !!B }); oneReparte(q, R);
-      state.project.one = Object.assign({}, state.project.one, { v: 2, b: q.b, g: RISER.congela(R), kk: q.kk, f: q.f, no: oneNoms(R), pa: onePadres(M), si: oneSitios(M), re: oneResp(M) });
+      q = RISER.junta(onePiezas(state), R, { b: o.b, esc: o.esc || 1, kk: E.kk, todo: todo, otro: !!B, van: E.va9, gira: !!(o.re && o.re.f) && o.re.f.split('|')[0] !== (M.serv.lado || 'izq') }); oneReparte(q, R);
+      si = oneSitios(M); if (!B) Object.keys(E.ya9).forEach(function (k) { si['b:' + k] = E.ya9[k] || '-'; });      // (con qué respuesta se armó su sitio)
+      state.project.one = Object.assign({}, state.project.one, { v: 2, b: q.b, g: RISER.congela(R), kk: q.kk, f: q.f, no: oneNoms(R), pa: onePadres(M), si: si, re: oneResp(M) }); if (state.project.one.g.G.pared) si['s:pared'] = String(state.project.one.g.G.pared);
       oneDicho = ''; if (solo) { refresh(); scheduleAutosave(); return R; }
       sel = null; selGroup = null; refresh(); if (otra || B) zoomFit(); scheduleAutosave();
       t = 'One-line al día' + (F.length ? ': ' + (F.length === 1 ? '1 cambio' : F.length + ' cambios') : ''); S = oneTapadas(); S = S.length ? ['No se ve entero: en Capas, enciende ' + listaY(S)] : [];
@@ -50414,7 +50600,8 @@
     if (oneConFilas(e)) k = String((e.rd.f || [])[oneFilaI(e)] || '').split('|')[0]; else if (/^n:/.test(k)) k = k.slice(2); else if (/^[tb]:/.test(k)) k = 't:' + RISER.idTubo(k);
     if (/^(l:|t:w:)/.test(k)) { w = k.replace(/^(l|t:w):/, ''); w = ['e:' + w, 'k:' + w.slice(1), 'c:' + w.slice(1)].filter(function (z, i) { return (!i || w.charAt(0) === 'km'.charAt(i - 1)) && V.some(function (v) { return v.e.one.k === z; }); })[0]; if (w) k = w; }
     q = V.filter(function (v) { return v.e.one.k === k; })[0]; if (!q || q.c === 'texts' || q.c === 'areas' && q.e.rd.t !== 'tubo') return null;
-    no = V.filter(function (v) { return v.e.one.k === (q.c === 'areas' ? 'b:' + k.slice(2) : 'n:' + k); })[0]; return { e: q.e, k: k, key: q.c === 'areas' ? 'tubo' : q.e.key, n: no ? (no.e.le || {}).n : '' };
+    no = V.filter(function (v) { return v.e.one.k === (q.c === 'areas' ? q.e.rd.gu ? 'n:gut' : 'b:' + k.slice(2) : 'n:' + k); })[0];      // (los niples del gutter no llevan número: lo suyo lo dice la nota del gutter)
+    return { e: q.e, k: k, key: q.c === 'areas' ? 'tubo' : q.e.key, n: no ? (no.e.le || {}).n : '' };
   }
   function oneNumero(e) { return !!e && e.key === 'rd_bur' && !!e.one && /^[bn]:/.test(e.one.k); }
   // el título de un número en Propiedades: «Número de HOUSE PANEL», o el del feeder que lleva a él
@@ -50469,6 +50656,8 @@
   function oneLetrasHtml(e) {
     var C, d, le = e.le || {}, caja = function (k, v, n) { return '<textarea class="prLe" data-k="' + k + '" rows="5" maxlength="' + n + '" style="width:100%;box-sizing:border-box;font:inherit;font-size:12px">' + esc(v || '') + '</textarea>'; }, t = function (s) { return '<div class="muted small" style="margin-top:6px"><b>' + esc(s) + '</b></div>'; };
     if (!riserEntero()) return '';
+    // la cajita del SPD solo lleva su nombre: lo que dice de él (su tipo) va en la nota de quien la lleva
+    if (e.one && /^spd:/.test(e.one.k)) { d = onePiezas(state).filter(function (v) { return v.e.one.k === e.one.k.slice(4); })[0]; return t('Lo que dice en el papel') + oneCasilla('nom', 'Nombre', le.nom, RISER.largo(e.key, 'nom')) + '<div class="muted small">No lleva número. Su tipo va en la nota de ' + esc(d && (d.e.le || {}).nom || 'su equipo') + ': tócalo para cambiarlo.</div>'; }
     // un número, un equipo y un tubo abren lo mismo: «Nota 6 · HOUSE PANEL»
     if (!oneConFilas(e) && e.key !== 'rd_notas' && (d = oneDeQuien(e))) return !(C = oneCasillas(d, d.e === e ? '' : d.k + '.')) ? '' : t((d.n ? 'Nota ' + d.n + (d.key !== 'tubo' && (d.e.le || {}).nom ? ' · ' + d.e.le.nom : '') + ' · ' : '') + 'Lo que dice en el papel') + C;
     C = !e.pts && RISER.CAMPOS[e.key] || []; if (!C.length) return '';
@@ -50675,15 +50864,23 @@
     if (Q.eq.length) h += '<div class="oneL oneDsT">De cada equipo, el desconectivo que se ve desde él y su hilo:</div><div class="oneDs">' + Q.eq.map(function (q) {
       var k = '|' + q.p.id + '|' + q.n, r = M.fdr[q.id]; return '<div class="oneD1"><b>' + esc(q.nom) + '</b>' + oneSel('q.d' + k, [['', 'No lo sé'], ['fus', 'Con fusibles'], ['nf', 'Sin fusibles'], ['int', 'Viene en el equipo'], ['no', 'No lleva: se ve su breaker']], q.d) + (/^(fus|nf)$/.test(q.d) ? oneCas('q.a' + k, q.a, 'ej: ' + (q.tr > 0 ? q.tr + 'A' : '60A'), ' class="corta" aria-label="Amperes del desconectivo de ' + esc(q.nom) + '"') : '') +
         '<label class="oneOp" title="El equipo ya está y se queda"><input type="checkbox" data-k="q.ex' + k + '"' + (q.ex ? ' checked' : '') + '> Existente</label>' + (q.ex && /^(fus|nf)$/.test(q.d) ? '<label class="oneOp"><input type="checkbox" data-k="q.exd' + k + '"' + (q.exd ? ' checked' : '') + '> su desconectivo también</label>' : '') + oneCas('q.h' + k, q.h, r ? r.r.L.join(', ') : 'hilo, ej: 3#6 + #10 G, 1" EMT', ' class="hilo" aria-label="Hilo y tubo de ' + esc(q.nom) + '" title="' + (r ? 'Sale de su corrida, en ' + esc(listaY(r.hojas.map(notasHojaNom))) + '. Lo que escribas aquí manda' : 'Si dibujas su corrida en planta, sale solo') + '"') + '</div>';
-    }).join('') + '</div>' + onePisosHtml(Q.eq, 'eq');
+    }).join('') + '</div>' + oneLadosHtml(Q, M) + onePisosHtml(Q.eq, 'eq');
     return h + '<div class="oneNota">Salen como los escribiste en el panel. El papel va en inglés.</div>';
   }
-  function oneGenHtml(A, s, casa) {
+  /* DE QUÉ LADO QUEDA CADA EQUIPO DE AFUERA, viendo la casa de frente (29/12/2026): solo en una casa, y solo de los que tienen lado (RISER.lados). Un renglón, con una lista corta por equipo. Sin contestar lo pone la app, y dice cuál */
+  function oneLadoSel(k, v, c, lado, quien) { return oneSel(k, [['', v || !c ? 'Lo pone la app' : oneDeCara(c, lado) === 'izq' ? 'La app: izquierda' : 'La app: derecha'], ['izq', 'Izquierda'], ['der', 'Derecha']], v).replace('<select', '<select aria-label="De qué lado queda ' + esc(quien) + '"'); }
+  function oneLadosHoy(M) { return RISER.lados(M, oneVe.D ? ((state.project || {}).one || {}).g : null); }      // (con el dibujo hecho, los de ese dibujo: uno de antes de la pared del servicio los pone distinto)
+  function oneLadosHtml(Q, M) {
+    var D = oneLadosHoy(M), L = Q.eq.filter(function (q) { return D['e:' + q.id]; }); if (!L.length) return '';
+    return '<div class="oneLados"><span class="oneL">¿De qué lado queda, viendo la casa de frente?</span>' + L.map(function (q) { return '<label><span>' + esc(q.nom) + '</span>' + oneLadoSel('q.lado|' + q.p.id + '|' + q.n, (oneEqi(q.p, q.n) || {}).lado, D['e:' + q.id], M.serv.lado, q.nom) + '</label>'; }).join('') + '</div>';
+  }
+  function oneGenHtml(A, s, casa, M) {
     var a = A ? A.one.ats : {}, si = function (k, L) { return oneSel(k, [['', 'No lo sé']].concat(L), a[k.slice(4)]); };
     return '<div class="psHeader oneGen"><label>' + oneSel('gen', [['', 'No hay'], ['ats', 'Con ATS']], A || oneVe.gen ? 'ats' : '') + '</label>' + (A || oneVe.gen ? '<label>antes de ' + oneSel('gen.de', (A ? [] : [['', 'Escoge…']]).concat(state.panels.map(function (p) { return [p.id, psNombre(p)]; })), A ? A.id : '') + '</label>' : '') +
       (A ? '<label>ATS ' + oneCas('ats.t', A.one.ats.t, 'ej: 100A, 3P', ' class="corta"') + '</label><label>Generador ' + oneCas('ats.gen', A.one.ats.gen, 'ej: 60 KW', ' class="corta"') + '</label><label>su breaker ' + oneCas('ats.gb', A.one.ats.gb, 'ej: 100A/3P', ' class="corta"') + '</label>' : '') + '</div>' +
       (A ? '<div class="oneServ oneGenH">' + (oneATSServ(A) ? '<label><span>¿El ATS es el desconectivo del servicio (SE rated)?</span>' + si('ats.se', [['1', 'Sí'], ['0', 'No']]) + '</label>' : '') + '<label><span>¿Dónde va el ATS?</span>' + si('ats.ext', [['1', 'Afuera'], ['0', 'Adentro']]) + '</label>' +
         '<label><span>Hilo del generador al ATS</span>' + oneCas('ats.gf', a.gf, 'ej: 4#3 + #8 G, 1-1/4" EMT') + '</label><label><span>Hilo del ATS a ' + esc(psNombre(A)) + '</span>' + oneCas('ats.sf', a.sf, 'ej: 4#3 + #8 G, 1-1/4" EMT') + '</label><label><span>Hilo del control</span>' + oneCas('ats.ctl', a.ctl, 'ej: 6#16 CU, 3/4" PVC') + '</label><label><span>Por dónde va el tubo del generador</span>' + oneCas('ats.ruta', a.ruta, 'ej: UNDERGROUND, NORTH SIDE OF HOUSE', ' title="Sale en las notas: GENERATOR CONDUIT ROUTING"') + '</label>' +
+        (casa && oneLadosHoy(M)['g:' + A.id] ? '<label><span>¿De qué lado queda el generador, viendo la casa de frente?</span>' + oneLadoSel('ats.lado', a.lado, oneLadosHoy(M)['g:' + A.id], M.serv.lado, 'el generador') + '</label>' : '') +
         (casa ? '<label><span>Módulo de cargas: qué maneja</span>' + oneCas('ats.lm', a.lm, 'vacío: no lleva. Ej: 40A, RANGE') + '</label>' : '') +
         (casa && oneGutVale(A) ? '<label><span>¿Un gutter une el medidor, el ATS y el panel?</span>' + oneSel('s.gut', [['', 'No'], ['1', 'Sí']], s.gut || '') + '</label>' + (s.gut ? '<label><span>Medida del gutter</span>' + oneCas('s.gutT', s.gutT, 'ej: 6" x 6" x 48"') + '</label>' : '') : '') + '</div>' : '');
   }
@@ -50702,7 +50899,7 @@
     if (!oneVe.ab) { oneVe.ab = {}; if (hoja < 0) ONE_GRUPOS.some(function (g) { return G[g[0]].f && (oneVe.ab[g[0]] = true); }); }
     state.panels.forEach(function (p) { hayMed = Math.max(hayMed, oneMed(p)); });
     oneVe.D = hoja >= 0 ? oneDonde() : null; if (hoja >= 0) h += '<div id="oneYa" class="oneYa"></div>';
-    H = { serv: oneServHtml(M, S0), tierra: oneTierraHtml(S0), eq: oneEqHtml(Q, M), gen: oneGenHtml(oneGenDe(), S0, casa) };
+    H = { serv: oneServHtml(M, S0), tierra: oneTierraHtml(S0), eq: oneEqHtml(Q, M), gen: oneGenHtml(oneGenDe(), S0, casa, M) };
     H.pan = onePisosHtml(Q.pan, 'pan', casa) + (casa ? oneEdisHtml() : '') + '<div class="oneT"><div class="oneFila cab"><div>Panel</div><div>Viene de</div><div>Desconectivo</div><div>Feeder</div><div>Existente</div><div>Iguales</div></div>' + state.panels.map(function (p) { return oneFila(p, M, hayMed); }).join('') + '</div>' +
       (state.panels.some(function (p) { return !psPadre(p) && !oneMed(p); }) ? '<div class="oneNota">Si un panel sale de otro, tócale el nombre y escoge «Viene de».</div>' : '');
     ONE_GRUPOS.forEach(function (g) {
@@ -50794,6 +50991,7 @@
       n = oneVe.se0; if (n && n.id === p.id && p.one.ats.se == null && oneATSServ(p)) { onePon(p, 'ats', Object.assign({}, p.one.ats, { se: n.ats.se })); if (n.gut && oneGutVale(p)) onePonServ('gut', 1); } return true;
     }
     if (/^ats\.(se|ext)$/.test(k)) { if (A) { n = Object.assign({}, A.one.ats); if (v === '') delete n[k.slice(4)]; else n[k.slice(4)] = +v; onePon(A, 'ats', n); } return true; }
+    if (k === 'ats.lado') { if (A) { n = Object.assign({}, A.one.ats); if (v) n.lado = v; else delete n.lado; onePon(A, 'ats', n); oneLadoAhora('g:' + A.id, v); } return true; }
     if (/^ats\.(t|gen|gb|gf|sf|ctl|lm|ruta)$/.test(k)) { if (A) { n = Object.assign({}, A.one.ats); if (v.trim() || k === 'ats.t' || k === 'ats.gen') n[k.slice(4)] = v; else delete n[k.slice(4)]; onePon(A, 'ats', n); } return false; }
     if (!p) return false;
     if (/^edi\./.test(a[0])) { n = Object.assign({}, (p.one || {}).edi); if (n.b !== p.id) return true; L = a[0].slice(4); if (v.trim()) n[L] = L === 'n' ? v.slice(0, 40) : v; else delete n[L]; onePon(p, 'edi', n); return /^[lg]$/.test(L); }
@@ -50801,6 +50999,7 @@
     if (a[0] === 'disc' || a[0] === 'discE') { onePon(p, a[0], v); return true; }
     if (a[0] === 'discC') { onePon(p, 'discC', v); if (oneDiscC({ discT: (p.one || {}).discT })) onePon(p, 'discT', p.one.discT.replace(/[\s,]*\b(NON-?\s*)?(FUSED|FUSIBLES?|FUS|MCB|BREAKER|BRKR)\b/ig, '').trim()); return true; }      // (si lo había escrito en los amperes, manda lo que escoge)
     if (a[0] === 'q.d') { onePonEqi(p, +a[2], 'd', v); if (!/^(fus|nf)$/.test(v)) onePonEqi(p, +a[2], 'a', ''); return true; }
+    if (a[0] === 'q.lado') { onePonEqi(p, +a[2], 'lado', v); oneLadoAhora('e:' + p.id + '_' + a[2], v); return true; }
     if (a[0] === 'q.a' || a[0] === 'q.h') { onePonEqi(p, +a[2], a[0].slice(2), v.trim() ? v : ''); return false; }
     if (/^(ex|discEx|fdrEx|scondEx)$/.test(a[0])) { onePon(p, a[0], on ? 1 : ''); return true; }
     if (a[0] === 'q.ex' || a[0] === 'q.exd') { onePonEqi(p, +a[2], a[0].slice(2), on ? 1 : ''); return true; }
@@ -51921,8 +52120,8 @@
     if (t === 'pline') return pendingAreaLabel ? '' : opcCorto((LINE_STYLES[gabTraza || curLineStyle] || {}).name || curLineStyle);
     if (t === 'line') return opcCorto((LINE_STYLES[curLineStyle] || {}).name || curLineStyle) + (OPC_PUNTA[curLineCap] ? ' · ' + OPC_PUNTA[curLineCap] : '');
     if (t === 'measure') return '';                    // (D10) sus tres maneras salen a la vista: #segMedir
-    if (t === 'door') return curDoorType === 'door' ? 'Puerta sencilla' : (OPEN_NAMES[curDoorType] || curDoorType) + (curDoorW ? ' ' + fmtFtIn(curDoorW) : '');
-    if (t === 'window') return OPEN_NAMES[curWinType] || curWinType;
+    // (D24-2) el modelo y el ancho que van a salir. En la de una hoja el ancho lo dice la lista de al lado (pintaOpciones lo pone si ella no está)
+    if (t === 'door' || t === 'window') return modPuesto(t).corto + (curDoorType === 'door' && t === 'door' ? '' : ' ' + fmtFtIn(anchoPuesto(t)));
     if (t === 'rect') return OPC_FORMA[curShapeKind] || curShapeKind;
     if (t === 'cloud') return opcCorto((CLOUD_ARCS[curCloudArc] || {}).name || curCloudArc);
     if (t === 'trim') return TRIM_NOM[trimModo] || 'Recortar';
@@ -51974,7 +52173,7 @@
     /* (D12) con Puerta van la lista de tamaños y el botón: si no hay sitio para leer los dos, queda el botón, que dice el tipo y
        la medida y abre el menú con todos los tamaños. Con el dedo la letra de la lista es más grande y pide más (--lista, css);
        un garaje pide más que la sencilla, y a él la lista no le sirve (es de la sencilla) */
-    var justa = fija && opcAncho < (document.body.classList.contains('touch') ? 238 : 213) + (curDoorType === 'door' ? 0 : 50);
+    var justa = fija && opcAncho < (document.body.classList.contains('touch') ? 238 : 213) + (curDoorType === 'door' && modPuesto('door').corto.length < 17 ? 0 : 50);
     var sin = !!OPC_SIN[t] && layout.opcSegun !== false;
     apagaAjuste(bO, sin && fija, '90°', t); apagaAjuste(bI, sin && fija, 'Imanes', t);
     // (D12) ahí las listas pueden ir estrechas: el globito dice primero lo que tienen puesto, entero
@@ -52009,8 +52208,8 @@
         /* (D12) en la fila con Grupos la medida de la puerta va aparte: si no cabe todo, se corta el nombre y no ella. Y sin la
            lista de tamaños al lado, el botón dice siempre la medida que se va a colocar, también la de «auto» (3'-0") */
         var med = '';
-        if (fija && t === 'door') {
-          med = ' ' + fmtFtIn(curDoorW || OPEN_DEFAULT[curDoorType] || OPEN_DEFAULT.door);
+        if (t === 'door' && fija || t === 'window' || t === 'door' && curDoorType !== 'door') {
+          med = ' ' + fmtFtIn(anchoPuesto(t));
           // el texto no siempre la trae (la puerta sencilla, nunca): recortarla sin mirar dejaba «Puerta se 2'-8"»
           if (txt.slice(-med.length) !== med) { if (justa) txt += med; else med = ''; }
         }
@@ -53406,6 +53605,34 @@
     uiDialog('¿Es la misma hoja en otro papel?\n\nEl plano de antes mide ' + papelDe(m) + ' y este ' + papelDe(b) + '. Lo que dice el cajetín vale para la hoja grande, que es esta: queda bien a ' + escalaCorta(escritaDe(m)) + '.\n\nSi son la misma, lo que mediste en la de antes (' + lleva.mal +
       ') está ' + vecesMal(m.w / b.w) + ': 20\' son ' + fmtFtIn(240 * b.w / m.w) + '. «Corregir lo de antes» lo arregla.\n\nSi son dos planos distintos, déjalo.', { alert: true, okTxt: 'Dejarlo como está', tercero: 'Corregir lo de antes' }, function (q) { if (q === 'tercero' && state.bg === b) reencajaDesdeHistorial(true); });
   }
+  /* (D24-2) EL ▾ DE PUERTA Y EL DE VENTANA: arriba las que más usa, cada una con sus anchos a un toque; debajo, las demás, por clase, en tarjetas. Los dibujos y
+     los nombres salen de js/aberturas.js: un modelo nuevo aparece solo. Escoger cierra el menú, también con una tarjeta: su ventanita de anchos se quedaba encima de
+     la pared donde iba la puerta. Al abrirlo otra vez, la que tiene puesta sale la primera, con los suyos.
+     Cada .tmItem lleva data-k (el tipo), data-w (el ancho) y data-m (el modelo) */
+  function abDeCual(cual) { return ((window.ABERTURAS || {}).MODELOS || []).filter(function (m) { return cual === 'window' ? m.type === 'window' || m.type === 'slider' : m.type !== 'window'; }); }
+  function abItem(m, w, cls, dentro, tip) { return '<div class="tmItem ' + cls + '" data-k="' + m.type + '" data-w="' + w + '" data-m="' + m.k + '"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + dentro + '</div>'; }
+  function abAnchos(m, w) { return '<div class="abMed">' + (w && m.anchos.indexOf(w) < 0 ? [w] : []).concat(m.anchos).map(function (a) { return abItem(m, a, 'abW' + (a === w ? ' cur' : ''), abCorta(a), a + '"'); }).join('') + '</div>'; }
+  function abTop(t) { return '<div class="abTop"><b>' + esc(t) + '</b><button type="button" class="abX" title="Cerrar" aria-label="Cerrar">✕</button></div>'; }
+  function menuAberturas(cual) {
+    var L = abDeCual(cual), hoy = modPuesto(cual), ancho = anchoPuesto(cual), arriba = AB_ARRIBA[cual], h = abTop(cual === 'window' ? 'Ventanas' : 'Puertas');
+    function tip(m) { return m.es + ' · ' + m.uso; }
+    function fila(m) {
+      var on = m.k === hoy.k;
+      return '<div class="abFila' + (on ? ' on' : '') + '">' + abItem(m, m.w, 'abCual', abDib({ type: m.type, mod: m.k }, 68, 36) + '<span class="abNom">' + esc(m.corto) + '</span>', tip(m)) + abAnchos(m, on ? ancho : 0) + '</div>';
+    }
+    if (arriba.indexOf(hoy.k) < 0) h += '<div class="tmHead">La que tienes puesta</div>' + fila(hoy) + '<div class="tmHead">Las de siempre</div>';
+    h += arriba.map(function (k) { return L.filter(function (m) { return m.k === k; }).map(fila).join(''); }).join('');
+    // las ventanas primero, y al final las corredizas de vidrio, que también salen por aquí
+    var G = ((window.ABERTURAS || {}).GRUPOS || []); if (cual === 'window') G = G.filter(function (g) { return g.k !== 'cor'; }).concat(G.filter(function (g) { return g.k === 'cor'; }));
+    h += '<div class="abGrupos">';
+    G.forEach(function (g) {
+      var q = L.filter(function (m) { return m.grupo === g.k && arriba.indexOf(m.k) < 0; }); if (!q.length) return;
+      h += '<div class="abGrupo"><div class="tmHead">' + esc(g.es) + '</div><div class="abGrid">' + q.map(function (m) {
+        return abItem(m, m.w, 'abCarta' + (m.k === hoy.k ? ' cur' : ''), abDib({ type: m.type, mod: m.k }, 96, 56) + '<span class="abNom">' + esc(m.corto) + '</span>', tip(m));
+      }).join('') + '</div></div>';
+    });
+    return h + '</div>';
+  }
   function showToolMenu(kind, anchor, extra) {
     var tm = $('#toolMenu');
     var html = '';
@@ -53448,27 +53675,13 @@
         if (AREA_PATTERNS[k].techo && !cabT) { cabT = true; html += '<div class="tmHead">Techos: toca dentro del cuarto y se llena</div>'; }      // (D15)
         html += '<div class="tmItem' + (k === (techoAct || curAreaPattern) ? ' cur' : '') + '" data-k="' + k + '">' + patternSwatch(k) + '<span>' + esc(AREA_PATTERNS[k].name) + '</span></div>';
       });
-    } else if (kind === 'door') {
-      html += '<div class="tmHead">Puerta sencilla (swing)</div>';
-      [[18, "1'6\" pantry"], [24, "2'0\""], [28, "2'4\""], [30, "2'6\""], [32, "2'8\""], [36, "3'0\""]].forEach(function (t2) {
-        var sel2 = curDoorType === 'door' && curDoorW === t2[0];
-        html += '<div class="tmItem' + (sel2 ? ' cur' : '') + '" data-k="door" data-w="' + t2[0] + '"><span>Door ' + t2[1] + ' (' + t2[0] + '\")</span></div>';
-      });
-      html += '<div class="tmHead">Closet / Pantry (bifold, acordeon)</div>';
-      [[24, "2'0\" pantry"], [30, "2'6\" pantry"], [36, "3'0\" pantry"],
-       [48, "4'0\" closet"], [60, "5'0\" closet"], [72, "6'0\" closet"]].forEach(function (t4) {
-        var sel4 = curDoorType === 'bifold' && curDoorW === t4[0];
-        html += '<div class="tmItem' + (sel4 ? ' cur' : '') + '" data-k="bifold" data-w="' + t4[0] + '"><span>Bifold ' + t4[1] + '</span></div>';
-      });
-      html += '<div class="tmHead">Otras puertas</div>';
-      ['double', 'pocket', 'slider', 'bypass', 'opening'].forEach(function (k) {
-        html += '<div class="tmItem' + (k === curDoorType ? ' cur' : '') + '" data-k="' + k + '"><span>' + esc(OPEN_NAMES[k]) + ' (' + fmtFtIn(OPEN_DEFAULT[k]) + ')</span></div>';
-      });
-      html += '<div class="tmHead">Garage / Overhead</div>';
-      [[192, "16'0\" doble"], [108, "9'0\" sencillo"], [72, "6'0\" golf cart"]].forEach(function (t3) {
-        var sel3 = curDoorType === 'garage' && curDoorW === t3[0];
-        html += '<div class="tmItem' + (sel3 ? ' cur' : '') + '" data-k="garage" data-w="' + t3[0] + '"><span>Garage ' + t3[1] + '</span></div>';
-      });
+    } else if (kind === 'door' || kind === 'window') {
+      html += menuAberturas(kind);      // (D24-2)
+    } else if (kind === 'abmod') {      // (D24-2) desde Propiedades: los modelos de ese tipo. `extra` es la abertura
+      var eAb = entityOf({ kind: 'opening', id: extra }); if (!eAb) return;
+      html += abTop(AB_TIPOS[eAb.type] + ': escoge el modelo') + '<div class="abGrid">' + abHermanos(eAb.type).map(function (m) {
+        return abItem(m, 0, 'abCarta' + (m.k === abMod(eAb.type, eAb.mod).k ? ' cur' : ''), abDib({ type: m.type, mod: m.k }, 96, 56) + '<span class="abNom">' + esc(m.corto) + '</span>', m.es + ' · ' + m.uso);
+      }).join('') + '</div>';
     } else if (kind === 'rect') {
       html += '<div class="tmHead">Forma</div>';
       [['rect', '▭ Rectángulo / cuadrado'], ['poly3', '△ Triángulo'], ['poly5', '⬠ Pentágono'], ['poly6', '⬡ Hexágono'], ['poly8', '⯃ Octágono'], ['poly12', '◯ Dodecágono']].forEach(function (fk) {
@@ -53480,11 +53693,6 @@
       html += '<div class="tmHead">Tamaño de la vuelta</div>';
       Object.keys(CLOUD_ARCS).forEach(function (k) {
         html += '<div class="tmItem' + (k === curCloudArc ? ' cur' : '') + '" data-k="' + k + '"><span>☁ ' + esc(CLOUD_ARCS[k].name) + '</span></div>';
-      });
-    } else if (kind === 'window') {
-      html += '<div class="tmHead">Tipo de ventana</div>';
-      ['window', 'slider'].forEach(function (k) {
-        html += '<div class="tmItem' + (k === curWinType ? ' cur' : '') + '" data-k="' + k + '"><span>' + esc(OPEN_NAMES[k]) + ' (' + fmtFtIn(OPEN_DEFAULT[k]) + ')</span></div>';
       });
     } else if (kind === 'pline' || kind === 'line') {
       if (kind === 'line') {
@@ -53743,6 +53951,7 @@
       });
     }
     if (kind === 'count') tapaMenuToques(anchor);
+    var xAb = tm.querySelector('.abX'); if (xAb) xAb.addEventListener('click', function (ev) { cierraToolMenu(); if (ev.detail > 0) calmaEn(ev.clientX, ev.clientY); });      // (D24) y el segundo toque de un doble toque no pone nada debajo
     $$('#toolMenu .tmItem').forEach(function (it) {
       it.addEventListener('click', function () {
         var k = it.dataset.k;
@@ -53760,19 +53969,10 @@
           setHint(k === 'upper'
             ? 'Gabinete elevado: marca las esquinas — sale blanco opaco y con línea discontinua (doble clic o Enter termina)'
             : 'Superficie: ' + AREA_PATTERNS[k].name + ' — marca los puntos del área (doble clic o Enter termina)');
-        } else if (kind === 'door') {
-          curDoorType = k;
-          curDoorW = parseInt(it.dataset.w, 10) || 0;
-          var ds = $('#doorSize');
-          if (ds) {
-            // el menú y el selector visible son lo MISMO: lo que elijas aquí
-            // se ve arriba, y lo que dice arriba es lo que se coloca
-            // nunca se deshabilita: si quedaba bloqueado tras elegir un garage,
-            // no habia forma de volver a la puerta sencilla desde la barra
-            ds.value = (k === 'door') ? String(curDoorW || 0) : '0';
-          }
-          setTool('door');
-          setHint(OPEN_NAMES[k] + (curDoorW ? ' de ' + fmtFtIn(curDoorW) : '') + ' — haz clic sobre una pared para colocarla');
+        } else if (kind === 'door' || kind === 'window') {
+          usaAbertura(kind, k, it.dataset.m, it.dataset.w);      // (D24-2) un botoncito de medida, o el dibujo con su ancho de fábrica: escogida y cerrado
+        } else if (kind === 'abmod') {
+          var qAb = entityOf({ kind: 'opening', id: extra }); if (qAb) cambiaModelo(qAb, it.dataset.m);
         } else if (kind === 'rect') {
           if (k === '__pline') {
             setTool('pline');
@@ -53788,10 +53988,6 @@
           if (CLOUD_ARCS[k]) curCloudArc = k;
           setTool('cloud');
           setHint('Nube con ' + CLOUD_ARCS[curCloudArc].name.toLowerCase() + ': clic en una esquina y clic en la opuesta');
-        } else if (kind === 'window') {
-          curWinType = k;
-          setTool('window');
-          setHint(OPEN_NAMES[k] + ' — haz clic sobre una pared para colocarla');
         } else if (kind === 'pline' || kind === 'line') {
           if (k.indexOf('cap:') === 0) {
             curLineCap = k.slice(4);
@@ -53946,6 +54142,17 @@
     var bp = $('#barrasPanel');
     if (bp && !bp.hidden && !bp.contains(ev.target) && !c('#btnBarras') && !c('[data-act="barras"]')) bp.hidden = true;
   });
+  /* (D24) TOCAR EL PLANO CON EL MENÚ DE PUERTA O DE VENTANA ABIERTO lo cierra y nada más: tapa parte del plano, y el toque para quitarlo de en medio ponía una
+     puerta. El segundo dedo de ese mismo gesto (un pellizco) tampoco pone nada */
+  var dedoMenu = null;
+  window.addEventListener('pointerdown', function (ev) {
+    var tm = $('#toolMenu'), k = tm.dataset.kind, enPlano = ev.target.closest && ev.target.closest('#canvasWrap');
+    if (ev.isPrimary) dedoMenu = null;
+    if (!enPlano || tm.contains(ev.target) || dedoMenu === null && (tm.hidden || k !== 'door' && k !== 'window')) return;
+    if (dedoMenu === null) { dedoMenu = ev.pointerId; cierraToolMenu(); calmaEn(ev.clientX, ev.clientY); }
+    ev.stopPropagation(); ev.preventDefault();
+  }, true);
+  ['pointerup', 'pointercancel'].forEach(function (k) { window.addEventListener(k, function (ev) { if (ev.pointerId === dedoMenu) dedoMenu = null; }, true); });
 
   /* ---------------- modo iPad / táctil (estilo Bluebeam Revu iPad) ---------------- */
   var isTouch = false;

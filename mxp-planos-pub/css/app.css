@@ -837,8 +837,11 @@ body.touch #oneModal .oneD1 select { flex: 2 1 165px; }
 .oneD1 .oneOp { flex: none; }
 #oneModal .oneD1 input.hilo { flex: 1 0 100%; }      /* el hilo de cada equipo, debajo de su desconectivo */
 .oneGenH { margin-top: 10px; }
+.oneLados { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 10px 0 0; font-size: 12px; }      /* (N40) de qué lado de la casa queda cada equipo de afuera */
+.oneLados label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+#oneModal .oneLados select { width: 172px; }
 .onePisos { margin: 0 0 12px; }
-.oneDs + .onePisos { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--mp-line); }
+:is(.oneDs, .oneLados) + .onePisos { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--mp-line); }
 .oneChips, .onePoner { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; }
 #oneCuerpo .oneChip { border-radius: 999px; padding: 5px 12px; }
 #oneCuerpo .oneChip i { font-style: normal; color: var(--mp-ink-2); }
@@ -897,7 +900,7 @@ body.touch #oneModal button { font-size: 14px; }
 body.touch #oneModal .oneX { width: 44px; }
 body.touch .oneFila { grid-template-columns: minmax(64px, .7fr) 214px minmax(190px, 1.5fr) minmax(170px, 1.9fr) 56px 50px; }
 body.touch #oneModal .mbtns button { padding: 6px 16px; }
-body.touch #oneModal :is(.oneServ, .oneElec, .oneDs, .oneGR) { font-size: 14px; }
+body.touch #oneModal :is(.oneServ, .oneElec, .oneDs, .oneLados, .oneGR) { font-size: 14px; }
 body.touch #oneModal :is(.oneServ label > span, .oneQuita span, .oneL, .oneGF) { font-size: 12.5px; }
 body.touch #oneModal :is(.oneEq label, .oneOp, .oneC.ex) { min-height: 44px; }
 body.touch #oneModal :is(.oneT, .oneEq, .oneDonde, .oneNota, .oneYa) { font-size: 14px; }
@@ -2702,3 +2705,83 @@ body.touch #toolMenu .tapaTams button { min-height: 44px; font-size: 14px; paddi
   #toolMenu .tapaTams { flex-wrap: wrap; max-width: calc(100vw - 24px); }
   #toolMenu .tapaTams .tapaDe { flex: 0 0 100%; max-width: 100%; }
 }
+
+/* ===== D24 (29/12/2026) · PUERTAS Y VENTANAS: el ▾ con los dibujitos, y las mismas tarjetas en Propiedades ===== */
+#toolMenu:is([data-kind="door"], [data-kind="window"], [data-kind="abmod"]) { max-width: calc(100vw - 8px); }
+#toolMenu[data-kind="abmod"] { max-height: min(80vh, 800px); }
+#toolMenu[data-kind="abmod"]:has(.abCarta:nth-child(5)) { width: 604px; }      /* cinco en una fila; con menos modelos, lo que pidan */
+body.touch #toolMenu[data-kind="abmod"]:has(.abCarta:nth-child(5)) { width: 600px; }
+#toolMenu:is([data-kind="door"], [data-kind="window"]) { width: 480px; max-height: min(66vh, 640px); overscroll-behavior: contain; scroll-padding-top: 40px; }
+/* su nombre y su ×, siempre arriba aunque se corra la lista: en un teléfono el menú tapaba el plano entero y no había por dónde cerrarlo */
+#toolMenu .abTop { position: sticky; top: -5px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -5px -5px 2px; padding: 4px 5px 4px 13px; background: #fff; border-bottom: 1px solid var(--mp-line); }
+#toolMenu .abTop b { font-size: 13px; color: var(--mp-navy); }
+#toolMenu .abX { flex: none; width: 34px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; box-shadow: none; color: var(--mp-ink-2); font-size: 15px; line-height: 1; cursor: pointer; }
+#toolMenu .abX:hover { background: var(--mp-sky-2); color: var(--mp-navy); }
+body.touch #toolMenu .abTop b { font-size: 15px; }
+body.touch #toolMenu .abX { width: 52px; height: 44px; font-size: 19px; }
+#toolMenu:is([data-kind="door"], [data-kind="window"]) .tmHead { padding: 9px 8px 4px; }
+#toolMenu:is([data-kind="door"], [data-kind="window"]) .tmHead:first-child { padding-top: 5px; }
+.abDib { display: block; flex: none; }
+#toolMenu .tmItem .abDib { border: 0; background: none; border-radius: 0; }
+#toolMenu .abFila { display: flex; align-items: center; gap: 4px 5px; padding: 1px 4px 1px 0; }
+#toolMenu .abFila + .abFila:not(.on) { box-shadow: 0 -1px 0 rgba(27, 60, 140, .07); }
+#toolMenu .abFila.on { background: #EAF3FF; border-radius: 9px; box-shadow: inset 0 0 0 1.5px var(--mp-blue); }
+#toolMenu .abCual { flex: 0 0 180px; padding: 1px 4px; gap: 7px; font-weight: 600; min-width: 0; }
+#toolMenu .abCual .abNom { white-space: normal; line-height: 1.2; }
+.abMed { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; min-width: 0; }
+#toolMenu .abW { justify-content: center; min-width: 40px; min-height: 28px; padding: 2px 6px; border: 1px solid rgba(27, 60, 140, .18); border-radius: 8px; background: #fff; color: var(--mp-navy); font-size: 12px; font-weight: 600; }
+#toolMenu .abW:hover { border-color: var(--mp-blue); background: var(--mp-sky-2); }
+#toolMenu .abW.cur { background: var(--mp-navy); border-color: var(--mp-navy); color: #fff; }
+.abGrupos { display: flex; flex-wrap: wrap; gap: 0 10px; }      /* una clase de una o dos tarjetas comparte la fila con la que sigue */
+.abGrupo { max-width: 100%; }
+.abGrid { display: flex; flex-wrap: wrap; gap: 5px; padding: 1px 4px 3px; }
+#toolMenu .abCarta { flex-direction: column; justify-content: flex-start; gap: 3px; padding: 5px 4px 6px; border: 1px solid rgba(27, 60, 140, .13); border-radius: 10px; background: #fff; text-align: center; min-height: 0; width: 107px; }
+#toolMenu .abCarta .abNom { white-space: normal; font-size: 11.5px; line-height: 1.2; font-weight: 600; color: var(--mp-ink); }
+#toolMenu .abCarta:hover { border-color: var(--mp-blue); background: var(--mp-sky-2); }
+#toolMenu .abCarta.cur { background: #EAF3FF; border-color: var(--mp-blue); box-shadow: 0 0 0 1px var(--mp-blue); }
+/* con el dedo, más angosto y más corto: el plano se sigue viendo al lado. Seis anchos de 42 px caben en una fila */
+body.touch #toolMenu:is([data-kind="door"], [data-kind="window"]) { width: 476px; max-height: min(56vh, 600px); scroll-padding-top: 58px; }
+body.touch #toolMenu .abCual { min-height: 46px; padding: 1px 4px; font-size: 13.5px; flex-basis: 178px; }
+body.touch #toolMenu .abMed { gap: 4px; padding: 3px 0; }
+body.touch #toolMenu .abW { min-width: 42px; min-height: 42px; padding: 2px 3px; font-size: 13.5px; }
+body.touch #toolMenu .abCarta { padding: 7px 4px 8px; width: 109px; }
+body.touch #toolMenu .abCarta .abNom { font-size: 13px; }
+@media (max-width: 600px) {      /* en un teléfono los anchos van debajo del nombre */
+  #toolMenu .abFila { flex-wrap: wrap; padding: 3px 6px 6px; }
+  #toolMenu .abFila > .abCual, #toolMenu .abFila > .abMed { flex: 1 0 100%; }
+  body.touch #toolMenu .abW { min-width: 50px; }
+  body.touch #toolMenu:is([data-kind="door"], [data-kind="window"]) { max-height: 50vh; }
+  body.touch #toolMenu .abFila > .abCual { min-height: 38px; }
+}
+/* en Propiedades: el modelo con su dibujito, los anchos y las opciones de un toque */
+.pbody .abModelo { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px 5px 5px; text-align: left; background: #fff; }
+.pbody .abModelo:disabled { cursor: default; opacity: 1; box-shadow: none; }
+.abModelo .abTx { flex: 1; min-width: 0; }
+.abModelo b { display: block; font-size: 12.5px; font-weight: 650; line-height: 1.2; }
+.abModelo small { display: block; font-size: 9.5px; font-weight: 500; line-height: 1.25; letter-spacing: .02em; color: var(--mp-ink-2); margin-top: 2px; }
+.abModelo i { font-style: normal; opacity: .7; flex: none; }
+.abAn { display: flex; flex-wrap: wrap; gap: 4px; }
+.pbody .abAn button { flex: 1 1 auto; min-width: 34px; max-width: 76px; padding: 4px 1px; font-size: 11px; }      /* seis en una fila del panel */
+.pbody .abVolt button { flex: 1 1 auto; padding: 5px 4px; font-size: 11.5px; }
+.pbody .abOp label { width: 74px; }
+.abSeg { display: flex; flex: 1; min-width: 0; gap: 0; }
+.pbody .abSeg button { flex: 1 1 auto; min-width: 0; padding: 4px 3px; font-size: 11.5px; border-radius: 0 !important; margin-left: -1px; box-shadow: none; white-space: nowrap; }
+.pbody .abSeg button:first-child { border-radius: 9px 0 0 9px !important; margin-left: 0; }
+.pbody .abSeg button:last-child { border-radius: 0 9px 9px 0 !important; }
+.pbody .abSeg button:hover { transform: none; box-shadow: none; }
+.pbody .abAn button.on, .pbody .abSeg button.on { background: var(--mp-navy); border-color: var(--mp-navy); color: #F4FBFF; }
+.abFalta { font-size: 12px; line-height: 1.35; color: #7A4B00; background: #FFF4DC; border-radius: 8px; padding: 6px 9px; }
+body.touch .pbody .abModelo { min-height: 64px; }
+body.touch .abModelo b { font-size: 15px; }
+body.touch .abModelo small { font-size: 11px; }
+body.touch .abAn { gap: 5px; }
+body.touch .pbody .abAn button { min-width: 40px; min-height: 42px; font-size: 13.5px; padding: 4px 1px !important; }
+body.touch .pbody .abVolt button { min-height: 42px; font-size: 13px; padding: 4px 3px !important; }
+body.touch .pbody .abSeg button { min-height: 42px; font-size: 13.5px; padding: 4px 3px !important; }
+body.touch .abFalta { font-size: 14px; }
+/* en la paleta: el dibujito de una puerta es ancho, no cuadrado */
+.symBtn svg.abDib { width: 80px; height: 42px; }
+body.touch .symBtn svg.abDib { width: 92px; height: 52px; }
+/* la pestaña Puertas, sin costarle un renglón a nadie: en la computadora cabe al lado de Techos; en el iPad, en el hueco que queda después de Riser */
+body.touch #catTabs .cat[data-cat="riser"] ~ .cat:not([data-cat="aberturas"]) { order: 1; }
+body.touch #catTabs .cat[data-cat="aberturas"] { padding: 8px 11px; }

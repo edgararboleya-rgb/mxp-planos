@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#071A2E">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=v37.B">
+<link rel="stylesheet" href="css/app.css?v=v37.C">
 </head>
 <body>
 <div id="app">
@@ -126,6 +126,7 @@
         <button class="cat" data-cat="site" data-ico="landscape">Landscape</button>
         <button class="cat" data-cat="siteplan" data-ico="siteplan">Site Plan</button>
         <button class="cat" data-cat="techos" data-ico="techo" title="Tipos de techo: escoge uno y toca dentro del cuarto">Techos</button>
+        <button class="cat" data-cat="aberturas" data-ico="door" title="Puertas, ventanas y garajes: escoge y toca la pared">Puertas</button>
       </div>
       <div id="symSub" role="group" aria-label="Clase" hidden></div>
       <div id="symList"></div>
@@ -149,7 +150,16 @@
           .mxp .wall-edge.dry { stroke-width:0.6; }
           .mxp .wall-fill-drywall { fill:#e8e6df; stroke:none; }
           .mxp .wall-fill-block { fill:url(#hatchBlock); stroke:none; }
-          .mxp .jamb { stroke:#14161a; stroke-width:1.2; }
+          /* (D24, 29/12/2026) puertas y ventanas: las piezas de js/aberturas.js con los gruesos de su tabla CLASES, todos por debajo del borde de
+             la pared. Una regla por renglón, que así las cambia «Líneas» (aplicaGrosor); en el papel de arquitecto, sus plumas van en visteArq */
+          .mxp .jamb { stroke:#14161a; stroke-width:0.5; fill:#ffffff; }
+          .mxp .door-leaf { stroke:#14161a; stroke-width:0.57; fill:#ffffff; }
+          .mxp .win-line { stroke:#14161a; stroke-width:0.44; fill:none; }
+          .mxp .door-arc { stroke:#14161a; stroke-width:0.42; fill:none; }
+          .mxp .ab-macizo { stroke:#14161a; stroke-width:0.4; fill:#14161a; }
+          .mxp .ab-bajo { stroke:#14161a; stroke-width:0.4; fill:none; }
+          .mxp .ab-oculto { stroke:#14161a; stroke-width:0.38; fill:none; stroke-dasharray:3 2; }
+          .mxp .ab-fondo { stroke:none; fill:#ffffff; }
           .mxp .furr-line { stroke:#14161a; stroke-width:0.7; fill:none; }
           .mxp.sinEqName text.eqName { display:none; }
           .mxp .wire { stroke:#14161a; stroke-width:0.7; fill:none; }
@@ -158,10 +168,6 @@
           .mxp .wire-conduit-inner { stroke:#ffffff; stroke-width:2; fill:none; stroke-linecap:butt; stroke-linejoin:miter; }
           .mxp .leader-line { stroke:#14161a; stroke-width:0.6; fill:none; }
           .mxp .leader-head { fill:#14161a; stroke:none; }
-          .mxp .door-leaf { stroke:#14161a; stroke-width:1.4; fill:none; }
-          .mxp .door-arc { stroke:#14161a; stroke-width:0.7; fill:none; stroke-dasharray:3 2.4; }
-          .mxp .win-line { stroke:#14161a; stroke-width:0.9; fill:none; }
-          .mxp .sgd-panel { stroke:#14161a; stroke-width:0.8; fill:#ffffff; }
           .mxp .screen-tick { stroke:#14161a; stroke-width:0.8; fill:none; }
           .mxp .dim { stroke:#8a2f2f; stroke-width:0.6; fill:none; }
           .mxp .dim text { fill:#8a2f2f; stroke:none; font-family:Arial, sans-serif; }
@@ -969,18 +975,19 @@
 <!-- ======= HOJA DE IMPRESIÓN ======= -->
 <div id="printSheet" hidden></div>
 
-<script src="js/icons.js?v=v37.B"></script>
-<script src="js/vendor/pdf.min.js?v=v37.B"></script>
-<script src="js/logo.js?v=v37.B"></script>
-<script src="js/config.js?v=v37.B"></script>
-<script src="js/symbols.js?v=v37.B"></script>
-<script src="js/takeoff-lib.js?v=v37.B"></script>
-  <script src="js/nec.js?v=v37.B"></script>
-  <script src="js/dxf.js?v=v37.B"></script>
-  <script src="js/riser-equipos.js?v=v37.B"></script>
-  <script src="js/riser.js?v=v37.B"></script>
-  <script src="js/riser-notas.js?v=v37.B"></script>
-  <script src="js/riser-casa.js?v=v37.B"></script>
-<script src="js/app.js?v=v37.B"></script>
+<script src="js/icons.js?v=v37.C"></script>
+<script src="js/vendor/pdf.min.js?v=v37.C"></script>
+<script src="js/logo.js?v=v37.C"></script>
+<script src="js/config.js?v=v37.C"></script>
+<script src="js/symbols.js?v=v37.C"></script>
+<script src="js/takeoff-lib.js?v=v37.C"></script>
+  <script src="js/nec.js?v=v37.C"></script>
+  <script src="js/dxf.js?v=v37.C"></script>
+  <script src="js/riser-equipos.js?v=v37.C"></script>
+  <script src="js/riser.js?v=v37.C"></script>
+  <script src="js/riser-notas.js?v=v37.C"></script>
+  <script src="js/riser-casa.js?v=v37.C"></script>
+  <script src="js/aberturas.js?v=v37.C"></script>
+<script src="js/app.js?v=v37.C"></script>
 </body>
 </html>

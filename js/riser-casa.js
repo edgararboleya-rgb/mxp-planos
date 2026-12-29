@@ -2,7 +2,7 @@
  *
  * Lo de afuera va montado en la pared; lo de adentro se ve por un corte en esa misma pared, uno por piso. De izquierda a derecha:
  *
- *   [edificio de este lado] [compañía] [patio] | desconectivos · lo del servicio · CORTE · lo de afuera · desconectivos | [patio] [generador] [edificio del otro lado]
+ *   [edificio de este lado] [compañía] [generador, si él lo dijo] [patio] | desconectivos · lo del servicio · CORTE · lo de afuera · desconectivos | [patio] [generador] [edificio del otro lado]
  *
  * Todo se acomoda con la compañía a la izquierda («de este lado», S; el otro es F). Si llega por la derecha, al final se voltea el dibujo entero; las letras y los equipos, no.
  * Puntos de papel; `e` = puntos por pulgada de verdad; y = 0 en el suelo, hacia arriba negativo.
@@ -19,6 +19,7 @@
   var H = raiz.RISER_, RN = raiz.RISER_N; if (!H || !RN) return;      // (faltó un archivo: la app lo dice)
   var suelto = H.suelto, red = H.red, r1 = H.r1, toca = H.toca, esV = H.esV, largoDe = H.largoDe, arte = H.arte, mez = H.mez, suma = H.suma, rec = H.rec, AZOTEA = H.AZOTEA;
   var RAYA = 11;      // lo que mide la raya del número a su equipo
+  var SPDZ = 11 / 12;      // la cajita del SPD, contra lo demás de la pared del servicio (en la hoja aprobada, 2.2 contra 2.4)
   function plano(P) { return [].concat.apply([], P); }
   function minimo(L) { return Math.min.apply(null, L); }
   function maximo(L) { return Math.max.apply(null, L); }
@@ -57,18 +58,35 @@
   }
   function dentroDe(P, x, y) { var v = false, i, j; for (i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > y) !== (P[j][1] > y) && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) v = !v; return v; }
 
+  /* ================================================================== DE QUÉ LADO DE LA CASA queda cada cosa de afuera: S, el de la compañía; F, el otro. Manda lo que él contestó (`cara`, 29/12/2026).
+     Sin contestar: con la pared del servicio (PS), el equipo del panel de afuera, del lado de ese panel, y el generador, del de la compañía; sin ella, como siempre (también en un riser que se dibujó antes) */
+  function ladosDe(T, PS) {
+    return function (n) {
+      var m = n.k === 'local' ? n.para : n, p = n.padre; if (m.cara) return m.cara; if (n.k === 'gen') return PS ? 'S' : 'F';
+      if (!PS && n.k !== 'local' && (n.k !== 'eq' || n.dib.f === 'ev' || n.pega)) return 'F'; while (p && p.k === 'local') p = p.padre; return (!!p && T.fach.indexOf(p) >= 0) === !PS ? 'S' : 'F';
+    };
+  }
+  // y lo que da eso, por clave: lo que va afuera y tiene lado. La ventana pregunta por estos, y con esto se sabe si quedó viejo
+  function lados(T, PA) { var f = ladosDe(T, PA && T.gut), o = {}; T.N.forEach(function (n) { if (n.k === 'gen' || n.k === 'eq' && n.zona === 'der' && !n.edi && n.piso !== AZOTEA) o[n.clave] = f(n); }); return o; }
+
   /* ================================================================== DÓNDE VA CADA COSA.
      Cada equipo lleva: zz, su sitio ('gear', lo del servicio en la pared; 'int', adentro; 'muro', lo demás de la pared; 'patio'; 'techo' y 'locT', su desconectivo; 'edi', 'patioE', 'muroE' y
      'fueE', en un edificio aparte) · x, su centro · t.y0, su piso · base y top, sobre él · cw, su gabinete; di y dd, del centro a cada orilla del dibujo · tp y bt, los tubos de arriba y de abajo ·
      nipI y nipD, el niple de cada lado · blk, su nombre; pos, dónde va · sb, de qué lado va su número · l y r, cuánto pide a cada lado.
-     Cada tubo lleva `m`, por dónde va: nip · sup · supP · supB · sub · lat · tec · muE · pila · sot · sube · corte · aereo · gut · pega (docs/disenos-v38/N40-C.md, 2.4). supB: del panel de un piso de
-     arriba a su equipo del patio, bajando por afuera de la pared; pila: del ATS al panel, uno encima del otro en el muro de un edificio aparte */
+     Cada tubo lleva `m`, por dónde va: nip · sup · supP · supB · sub · lat · tec · muE · pila · sot · sube · corte · aereo · gut · pega · bajo (docs/disenos-v38/N40-C.md, 2.4). supB: del panel de un piso de
+     arriba a su equipo del patio, bajando por afuera de la pared; pila: del ATS al panel, uno encima del otro en el muro de un edificio aparte; bajo: del panel de afuera, por su fondo, derecho a lo de su lado
+
+     LA PARED DEL SERVICIO CON GUTTER (29/12/2026, la hoja que aprobó Edgar; PS). De la compañía hacia el otro lado:
+       compañía · generador | CORTE · la acometida que sube · ATS · 24" · medidor · 2.5" · panel · 2" · módulo | A/C
+     todo a UNA escala y con el fondo a la misma altura; el gutter, de 48", a 7" por debajo del panel, del niple del panel a los del ATS. Si algo no cabe, crece lo justo. Los nombres, al lado de su gabinete.
+     Un riser que se dibujó antes (sin G.pared) se vuelve a armar como estaba */
   function trazaCasa(T, G) {
     var e = G.e, L = G.L, W = G.W, rb = Math.max(6, L * 0.9), pap = G.pap || 1, N = T.N, E = T.E, serv = T.M.serv || {}, angosto = !!G.angosto, dmin = 2.4, MU = 14, LO = 6, aire = G.aire || 26;
-    var GM = Math.max(5, Math.min(9, 3.3 * e)), PW = Math.max(6, Math.min(12, 5 * e)), R = { e: e, L: L, rb: rb, G: G, T: T, mal: 0, por: [], cortes: 0, dudas: 0, cruces: 0, casa: 1, GM: GM, PW: PW, LO: LO };      // GM: el grueso de la pared; PW: el de un muro en corte y el alero
+    var PA = G.pared ? 1 : 0, P3 = G.pared >= 3 ? 1 : 0, PS = PA && T.gut ? 1 : 0, cos9 = [], lado9 = ladosDe(T, PS), zP = 1, ew = e, pF = null, qS = E.filter(function (q) { return T.sube && q.de === T.util; })[0];      // zP: el tamaño de todo lo de esa pared, y ew: sus puntos por pulgada; pF: su panel, el más lejos de la compañía; qS: la acometida que sube; P3: con lo del 29/12 (`arbol`); cos9: lo que sale del medidor por su costado, si encima tiene la caja de la compañía
+    var GM = Math.max(5, Math.min(9, 3.3 * e)), PW = Math.max(6, Math.min(12, 5 * e)), R = { e: e, L: L, rb: rb, G: G, T: T, PS: PS, mal: 0, por: [], cortes: 0, dudas: 0, cruces: 0, casa: 1, GM: GM, PW: PW, LO: LO };      // GM: el grueso de la pared; PW: el de un muro en corte y el alero
     function mal(t) { R.mal += 100; R.por.push(t); }
     function dw(q) { return q.cable ? 1.05 : Math.min(q.dv || 1e3, Math.max(dmin, (q.d || 0) * e * 0.75)); }      // lo que se ve de ancho un tubo
-    function sep(q) { return dw(q) * 0.35 + 2.4; }
+    function sep(q) { return dw(q) * 0.35 + (PS && q.gut ? 1.3 : 2.4); }
     function anchoT(q) { var s = q.m === 'aereo' ? 1 : q.sets || 1; return s * dw(q) + (s - 1) * sep(q); }      // (la bajada del poste, una sola con su mufa: los juegos los dice su nota)
     function boca9(q) { return anchoT(q) * 1.35 + 1.6; }      // con su conector
 
@@ -80,8 +98,7 @@
     function bajoPal(n, m) { return n.b + n.art.h * 0.4 - m * 1.35 - 0.6 / e; }
 
     /* 1. quién va en qué sitio */
-    var util = T.util && T.util.dib.f !== 'corte' ? T.util : null, afuera = [], patioS = [], patioF = [], locS = [], locF = [], muroF = [], techoN = [], dentro = {}, edi = [], gen = T.gens;
-    function deQuien(n) { var p = n.padre; while (p && p.k === 'local') p = p.padre; return p; }
+    var util = T.util && T.util.dib.f !== 'corte' ? T.util : null, afuera = [], patioS = [], patioF = [], locS = [], locF = [], muroS = [], muroF = [], techoN = [], dentro = {}, edi = [], gS = T.gens.filter(function (n) { return lado9(n) === 'S'; }), gen = T.gens.filter(function (n) { return gS.indexOf(n) < 0; });
     function enFach(n) { return !!n && T.fach.indexOf(n) >= 0; }
     N.forEach(function (n) { if (!n.pega) return; n.zona = n.pega.zona; if (enFach(n.pega) && !enFach(n)) T.fach.splice(T.fach.indexOf(n.pega) + 1, 0, n); });
     N.forEach(function (n) {
@@ -94,9 +111,9 @@
       }
       if (n.piso === AZOTEA) { n.zz = n.k === 'local' ? 'locT' : 'techo'; if (n.k !== 'local') techoN.push(n); return; }
       if (enFach(n)) { n.zz = 'gear'; afuera.push(n); return; }
-      if (n.zona === 'der') {      // al patio de quien lo alimenta
-        cerca = enFach(deQuien(n)); n.zz = 'muro';
-        if (n.k === 'eq' && n.dib.f !== 'ev' && !n.pega) { n.zz = 'patio'; (cerca ? patioS : patioF).push(n); } else if (n.k === 'local') (cerca ? locS : locF).push(n); else muroF.push(n);
+      if (n.zona === 'der') {      // al lado que él dijo o, sin decirlo, al patio de quien lo alimenta
+        cerca = lado9(n) === 'S'; n.zz = 'muro';
+        if (n.k === 'eq' && n.dib.f !== 'ev' && !n.pega) { n.zz = 'patio'; (cerca ? patioS : patioF).push(n); } else if (n.k === 'local') (cerca ? locS : locF).push(n); else (cerca ? muroS : muroF).push(n);
         return;
       }
       n.zz = 'int'; (dentro[n.pisoC] = dentro[n.pisoC] || []).push(n);
@@ -114,29 +131,41 @@
       function uno(k) { return b.fue.filter(function (n) { return n.k === k; })[0]; } var p = uno('panel'), a = uno('ats'); b.mur = a && p && p.padre === a ? [a, p] : [p || a || b.fue[0]].filter(Boolean);
       b.fue = b.fue.filter(function (n) { return b.mur.indexOf(n) < 0; }); b.mur.forEach(function (n) { n.mur = b.o.l === 'S' ? 1 : -1; }); b.tn = N.filter(function (n) { return n.ed === b && n.k === 'panel'; })[0] || null; b.lat = 0; b.gs = b.o.l === 'S' ? -1 : 1;
     });
-    if (T.gut) afuera = afuera.filter(function (n) { return n.k !== 'ats'; }).concat(afuera.filter(function (n) { return n.k === 'ats'; }));      // el ATS, el último: el tubo del generador y la tierra bajan por fuera del gutter
+    if (PS) (function () {      // de la compañía hacia el otro lado: el ATS, lo que le llega (el medidor) y los paneles que salen de él
+      var a = afuera.filter(function (n) { return n.k === 'ats' && n.serv; })[0], A = [a], p; function suyo(n) { for (; n; n = n.padre) if (n === a) return true; return false; } for (p = a.padre; p && afuera.indexOf(p) >= 0; p = p.padre) A.push(p); afuera = A.concat(afuera.filter(function (n) { return A.indexOf(n) < 0; }));
+      /* un segundo panel que sale del medidor, sin pasar por el ATS: afuera, al lado del medidor y antes de los del gutter; adentro, lo más cerca de ellos. Así su tubo no cruza los de los demás */
+      if (P3) { afuera = afuera.filter(function (n) { return A.indexOf(n) >= 0 || !suyo(n); }).concat(afuera.filter(function (n) { return A.indexOf(n) < 0 && suyo(n); })); R.suyo = suyo; } pF = afuera.filter(function (n) { return n.k === 'panel'; }).pop();
+    })();
+    else if (T.gut) afuera = afuera.filter(function (n) { return n.k !== 'ats'; }).concat(afuera.filter(function (n) { return n.k === 'ats'; }));      // el ATS, el último: el tubo del generador y la tierra bajan por fuera del gutter
     function pegados(D) { D.slice().forEach(function (n) { if (!n.pega || D.indexOf(n.pega) < 0) return; D.splice(D.indexOf(n), 1); D.splice(D.indexOf(n.pega) + 1, 0, n); }); return D; }      // el módulo de cargas, al lado de su panel
     Object.keys(dentro).forEach(function (p) { var D = dentro[p]; dentro[p] = pegados(T.DFS.filter(function (n) { return D.indexOf(n) >= 0; }).concat(D.filter(function (n) { return T.DFS.indexOf(n) < 0; }))); });      // en el orden en que cuelgan
     var pisos = Object.keys(dentro).map(Number).sort(), niveles = Math.max(1, pisos.length ? pisos[pisos.length - 1] : 1), ARRIBA = [2, 3].slice(0, niveles - 1), D1 = dentro[1] || [], fila;
-    pegados(afuera); pegados(muroF); fila = locS.concat(afuera, D1, muroF, locF); fila.forEach(function (n, j) { n.j = j; });
+    if (PS && dentro[1]) { D1 = D1.slice().reverse(); if (P3) D1 = D1.filter(R.suyo).concat(D1.filter(function (n) { return !R.suyo(n); })); dentro[1] = D1; }      // el corte queda del lado de la compañía: lo primero que cuelga del panel, lo más cerca de él
+    pegados(afuera); pegados(muroF); fila = PS ? locS.concat(muroS, D1, afuera, muroF, locF) : locS.concat(muroS, afuera, D1, muroF, locF); fila.forEach(function (n, j) { n.j = j; });
 
     /* 2. a qué tamaño y a qué altura va cada uno */
+    var solo9 = locF.filter(function (n) { return n.padre === pF; })[0];      // el desconectivo que va primero en la pared del lado del panel: a él se llega por debajo
+    function porAbajo(q) { return PS && !!pF && q.de === pF && (q.a === solo9 || patioF.indexOf(q.a) >= 0); }
+    /* esa pared, como en la hoja aprobada: del tamaño que pida su letra (2.4 pt por pulgada con letra de 8.38), aunque lo demás vaya más chico. Así UTILITY METER cabe en las 24" del ATS y el gutter no se alarga. Y el
+       panel, con todo lo que le sale por arriba. Un ATS de más de 200 A es alto: crece hasta 74", que si no la letra se achica */
+    if (pF) { zP = Math.max(1, Math.min(1.5, 74 / afuera[0].art0.h, Math.max(L * 0.2864 / e, (E.filter(function (q) { return q.de === pF && !q.gut && !q.a.pega && !q.a.edi && !porAbajo(q); }).length * 4.9 + 3) / (pF.art0.cuerpo.w * e)))); ew = e * zP; }
+    function ed9(n) { return PS && n.zz === 'gear' ? ew : e; }
     N.forEach(function (n) {
-      var c = n.art0.cuerpo, w = c.w * e, z = 1, nb;
-      if (n.k === 'med' || /^metermain/.test(n.dib.f)) z = Math.min(1.5, 34 * pap / w);
+      var c = n.art0.cuerpo, w = c.w * e, z = 1, nb, ps = PS && n.zz === 'gear' && n.k !== 'lm';
+      if (PS && n.zz === 'gear') z = zP; else if (n.k === 'med' || /^metermain/.test(n.dib.f)) z = Math.min(1.5, 34 * pap / w);
       else if (n.k === 'local') z = Math.min(1.4, 13 * pap / w);
       else if (n.k === 'ats' && n.serv && T.gut) z = Math.max(1, Math.min(1.7, (5 * rb + 18) / w));
       else if (n.k === 'panel' || n.k === 'disc') {      // con cuatro tubos o más, lo que pidan
         nb = E.filter(function (q) { return (q.de === n || q.a === n) && !q.a.edi === !q.de.edi; }).length; z = Math.min(1.35, 24 * pap / w); if (nb > 3) z = Math.max(z, Math.min(2.1, (nb * 4.9 + 3) / w));
       }
-      if ((T.aereo || T.sube) && E.some(function (q) { return q.de === T.util && q.a === n; })) {      // la bajada va en el centro: para los demás queda la mitad de cada lado
+      if (!ps && (T.aereo || T.sube) && E.some(function (q) { return q.de === T.util && q.a === n; })) {      // la bajada va en el centro: para los demás queda la mitad de cada lado
         nb = n.hijos.filter(function (h) { return !h.pega && !h.edi === !n.edi; }).length - 1; if (nb > 1) z = Math.max(z, Math.min(2.4, (2 * nb * 4.9 + 12) / w)); if (T.sube && nb > 0) z = Math.max(z, Math.min(2.4, (5 * e + 17.4 + 4.9 * nb) / w));
       }
-      n.z = Math.max(1, z); n.art = n.z > 1 ? H.agranda(n.art0, n.z) : n.art0; n.b = n.z > 1 ? Math.max(14, n.b0 + n.art0.h / 2 * (1 - n.z)) : n.b0; if (n.k === 'lm') n.b = 50; if (n.k === 'local') n.b = Math.max(n.b, 40); if (n.zz === 'locT') n.b = 10;
+      n.z = Math.max(1, z); n.art = n.z > 1 ? H.agranda(n.art0, n.z) : n.art0; n.b = n.z > 1 ? Math.max(14, n.b0 + n.art0.h / 2 * (1 - n.z)) : n.b0; if (n.k === 'lm') n.b = 50; if (n.k === 'local') n.b = Math.max(n.b, 40); if (n.zz === 'locT') n.b = 10; if (ps) n.b = n.k === 'ats' ? Math.max(24, Math.min(36, 90 - n.art.h)) : 36;      // (con el fondo parejo; un ATS alto baja un poco)
       n.w = n.art.w * e; n.h = n.art.h * e; n.cw = n.art.cuerpo.w * e; n.di = (n.art.cuerpo.x + n.art.cuerpo.w / 2) * e; n.dd = n.w - n.di; if (n.k !== 'eq') n.di = n.dd = n.cw / 2;
       n.hue = n.k === 'eq' ? 7 : Math.max(7, n.w - n.art.cuerpo.x * e - n.cw + 0.6);      // del gabinete a su nombre, si va al lado: en papel grande la palanca de un desconectivo pide más
       n.base = n.b * e; n.top = n.base + n.h; n.tp = []; n.bt = []; n.nipI = n.nipD = null; n.t = { y0: 0 };
-      n.max = r1(L * (angosto && n.k !== 'util' ? 8.2 : n.zz === 'gear' && n.k !== 'ats' ? 14 : 13)); n.blk = n.k === 'local' ? { R: [], w: 0, h: 0 } : H.letrero(n.key, { s: L, m: n.max }, n.le); if (n.blk.R.length) n.blk = { R: n.blk.R, h: n.blk.h, w: H.holgado(n, n.blk.w, G, 1) }; n.tieneN = n.k !== 'local' && !!RN.notaEq(n.key, n.le);
+      n.max = r1(L * (ps && n.k !== 'panel' ? 7.8 : angosto && n.k !== 'util' ? 8.2 : n.zz === 'gear' && n.k !== 'ats' ? 14 : 13)); n.blk = n.k === 'local' ? { R: [], w: 0, h: 0 } : H.letrero(n.key, { s: L, m: n.max }, n.le); if (n.blk.R.length) n.blk = { R: n.blk.R, h: n.blk.h, w: H.holgado(n, n.blk.w, G, 1) }; n.tieneN = n.k !== 'local' && !!RN.notaEq(n.key, n.le);
     });
     N.forEach(function (n) { var p = n.para, y; if (n.zz !== 'locT' || !p) return; y = p.base + p.h / 2 - n.h / 2; if (y <= n.base) return; n.base = y; n.b = y / e; n.top = y + n.h; });      // en el techo, a la altura de su equipo
     // con la palanca del lado del medidor, el desconectivo del servicio sube lo que haga falta para que el tubo le entre por debajo de ella
@@ -162,15 +191,16 @@
       if (a.k === 'local' && esPatio(b)) return 'lat';
       if (b.zz === 'muroE') return 'muE';
       if (b.zz === 'patioE') return 'supP';
-      if (T.gut && a.zz === 'gear' && b.zz === 'gear') return 'gut';
+      if (PS ? q.gut : T.gut && a.zz === 'gear' && b.zz === 'gear') return 'gut';
       if (enPared(a) && enPared(b) && Math.abs(a.j - b.j) === 1 && !b.uno && !b.lado && niple(a, b, q) != null) return 'nip';
+      if (porAbajo(q)) return 'bajo';
       if (a.ed && b.ed) return 'sup';
       return a.pisoC !== b.pisoC ? b.zz === 'patio' ? 'supB' : 'sub' : b.zz === 'patio' ? 'supP' : 'sup';
     }
     E.forEach(function (q) {
       var a = q.de, b = q.a, iz; q.dv = 0; q.trz = null; q.nip = false; q.tras = null; q.xa = q.xb = q.xw = q.xe = q.pozo = q.jp = q.y2 = null; q.m = modo(q); q.sv = q.m === 'aereo' && q.sets > 1 ? 1 : 0;
       if (q.m === 'nip') { q.y = niple(a, b, q) * e; iz = a.j < b.j ? a : b; iz.nipD = q; (iz === a ? b : a).nipI = q; }
-      if (q.m === 'sot' || q.m === 'gut') { a.bt.push(q); b.bt.push(q); } else if (q.m === 'corte') b.bt.push(q); else if (q.m === 'aereo' || q.m === 'sube') b.tp.push(q); else if (q.m === 'lat') a.bt.push(q);
+      if (q.m === 'sot' || q.m === 'gut') { a.bt.push(q); b.bt.push(q); } else if (q.m === 'corte') b.bt.push(q); else if (q.m === 'aereo' || q.m === 'sube') b.tp.push(q); else if (q.m === 'lat') a.bt.push(q); else if (q.m === 'bajo') { a.bt.push(q); if (!esPatio(b)) b.bt.push(q); }
       else if (q.m === 'sub') { (a.pisoC < b.pisoC ? a.tp : a.bt).push(q); (a.pisoC < b.pisoC && !b.uno ? b.bt : b.tp).push(q); }      // (a uno de una sola boca se le llega siempre por arriba)
       else if (q.m === 'supB') a.bt.push(q); else if (q.m === 'pila') { a.tp.push(q); b.bt.push(q); }
       else if (/^(sup|supP|muE|tec)$/.test(q.m)) {
@@ -179,7 +209,10 @@
         if (q.m === 'sup' && !b.lado) b.tp.push(q);
       }
     });
-    var G0 = T.gec.length ? T.gec[0].n : null, gq = { gec: 1, d: 0 }; if (G0) G0.bt.push(gq);      // el hilo a tierra, del desconectivo del servicio
+    /* CON LA CAJA DE LA COMPAÑÍA ENCIMA DEL MEDIDOR, lo demás que sale de él y va por arriba le sale por el costado contrario a la compañía y sube al lado de la caja: por arriba la atravesaba */
+    E.forEach(function (q) { q.cl = 0; }); if (P3 && PS && qS) { cos9 = qS.a.tp.filter(function (q) { return q !== qS; }); qS.a.tp = [qS]; cos9.forEach(function (q, i) { q.cl = i + 1; }); }
+    function cosW() { return 4 + suma(cos9, function (q) { return anchoT(q) + 4; }); }
+    var G0 = T.gec.length ? T.gec[0].n : null, gq = { gec: 1, d: 0 }, gG = PS && G0 && G0.zz === 'gear' ? 1 : 0; if (G0 && !gG) G0.bt.push(gq);      // el hilo a tierra, del desconectivo del servicio; en la pared con gutter baja del gutter (gG), por donde no hay tubos
     // y el de cada edificio aparte, de su panel. Si por debajo no cabe al lado de los tubos (o tiene el ATS debajo), sale por un costado (lat)
     edi.forEach(function (b) {
       var n = b.tn; if (!n || n === G0) return; b.gq = { gec: 1, d: 0, ed: b }; b.lat = b.mur.length > 1 && b.mur[1] === n || suma(n.bt, function (q) { return Math.min(boca9(q), dmin * 1.35 + 1.6); }) + 7 > n.cw ? 1 : 0; if (n.mur) b.gs = n.mur; if (!b.lat) n.bt.push(b.gq);
@@ -187,8 +220,8 @@
     // los tubos que no caben en su gabinete, más finos
     N.forEach(function (n) {
       [n.tp, n.bt].forEach(function (l) {
-        var k = 0, x; function tot() { return suma(l, function (q) { return q.gec ? 5 : boca9(q); }); }
-        while (l.length > 1 && tot() > n.cw - 2 && k++ < 60) { x = null; l.forEach(function (q) { if (!q.gec && dw(q) > dmin + 0.05 && (!x || dw(q) > dw(x))) x = q; }); if (!x) break; x.dv = Math.max(dmin, dw(x) * 0.9); }
+        var k = 0, x, ps = PS && n.zz === 'gear' && l === n.bt; function tot() { return suma(l, function (q) { return q.gec ? 5 : boca9(q); }); } function fino(q) { return ps && q.gut ? 2.2 : dmin; }
+        while (l.length > 1 && tot() > n.cw - (ps ? 7 : 2) && k++ < 60) { x = null; l.forEach(function (q) { if (!q.gec && dw(q) > fino(q) + 0.05 && (!x || dw(q) > dw(x))) x = q; }); if (!x) break; x.dv = Math.max(fino(x), dw(x) * 0.9); }
       });
     });
 
@@ -196,8 +229,12 @@
     /* 4. cuánto pide cada uno a cada lado, con su nombre y su número. pos: el nombre va encima ('arr'); al lado, si algo sale por arriba ('lado'); o debajo, en la segunda manera ('aba') */
     N.forEach(function (n) {
       var h = n.cw / 2, num = n.tieneN ? RAYA + 2 * rb + 2 : 4, a; if (n.k === 'local') { n.l = n.r = h + 3; n.pos = 'arr'; return; }
+      if (PS && n.zz === 'gear' && n.k !== 'lm') {      // en la pared del servicio, el nombre al lado de su gabinete, hacia la compañía; el del panel, hacia el otro lado. Entre dos, su sitio lo da `hueco`
+        n.pos = 'lado'; n.sb = n === pF ? 1 : -1; a = h + Math.max(n.hue + n.blk.w, num); n.l = n === afuera[0] ? a : h; n.r = n === pF ? a : h;
+        if (n === afuera[0] && qS) { n.sub9 = n.l + 6 + anchoT(qS) / 2; n.l = n.sub9 + anchoT(qS) / 2 + 5; } return;      // la acometida que sube, entre el ATS y el corte
+      }
       n.pos = n.tp.length || n.mur || n.uno && (esPatio(n) || n.zz === 'techo') ? 'lado' : 'arr';
-      if (angosto && n.pos === 'lado' && !n.bt.length && !n.nipE && n.zz === 'int' && (n.k === 'panel' && !n.uno || n.dib.f === 'ev')) {      // debajo, sin caer en el piso: el equipo sube hasta 8 pt si le hace falta
+      if (angosto && n.pos === 'lado' && !(PA && N.some(function (z) { return z.pega === n; })) && !n.bt.length && !n.nipE && n.zz === 'int' && (n.k === 'panel' && !n.uno || n.dib.f === 'ev')) {      // debajo, sin caer en el piso: el equipo sube hasta 8 pt si le hace falta
         a = 8 + n.blk.h - n.base; if (a <= 8 && ![n.nipI, n.nipD].some(function (q) { return q && a > 0 && q.y < n.base + a + 4; })) { n.pos = 'aba'; if (a > 0) { n.base += a; n.top += a; n.b = n.base / e; } }
       }
       if (n.zz === 'techo') { n.sb = 1; if (n.pos === 'arr') { n.l = Math.max(n.di, n.blk.w / 2); n.r = Math.max(n.dd + num, n.blk.w / 2); } else { n.l = n.di; n.r = n.dd + Math.max(7 + n.blk.w, num); } return; }
@@ -215,18 +252,34 @@
       if (n.lejos) { n.ent = h + 9; n.l = Math.max(n.l, n.ent + 3); n.r = Math.max(n.r, n.ent + 3); }
       n.l = Math.max(n.l, n.di); n.r = Math.max(n.r, n.dd);
     });
+    /* EL MÓDULO DE CARGAS, PEGADO A SU PANEL: un niple de 2", del lado que queda libre del medidor. Su nombre va debajo de él, sin montarse en el panel, y su número y lo que sobre del nombre, hacia afuera. gl: de qué lado de su
+       panel va · nx: del centro del módulo a donde empieza su nombre */
+    function lista9(n) { return [fila].concat(ARRIBA.map(function (p) { return dentro[p] || []; }), edi.map(function (b) { return b.it; })).filter(function (D) { return D.indexOf(n) >= 0; })[0] || []; }
+    if (PA) N.forEach(function (n) {
+      var p = n.pega, D = p ? lista9(n) : [], s = p && D.indexOf(p) >= 0 ? D.indexOf(n) - D.indexOf(p) : 0, off, afu, mt, w = n.blk.w, x; n.gl = 0; if (Math.abs(s) !== 1) return; n.gl = s;
+      off = 2 * ed9(n) + (p.cw + n.cw) / 2; afu = (s > 0 ? p.r : p.l) - off; mt = p.top - (p.sb === s ? (p.pos === 'lado' ? p.blk.h + 3 : 0) + 2 * rb + 8 : 2);
+      n.base = Math.max(p.base + 2, 7 + n.blk.h, Math.min(p.base + p.h * 0.55 - n.h / 2, mt - n.h)); n.b = n.base / e; n.top = n.base + n.h;
+      x = Math.max(-w / 2, 3 - n.cw / 2 - 2 * ed9(n)); n.nx = s > 0 ? x : -x - w; n.pos = 'aba'; n.sb = s; x = Math.max(n.cw / 2 + (n.tieneN ? RAYA + 2 * rb + 2 : 4), x + w, afu);
+      if (s > 0) { n.l = n.cw / 2; n.r = x; p.r = p.cw / 2; } else { n.r = n.cw / 2; n.l = x; p.l = p.cw / 2; }
+    });
+    function pegadito(a, b) { return !!a && !!b && (b.gl > 0 && b.pega === a || a.gl < 0 && a.pega === b); }
+    function aireDe(D, m) { return D.reduce(function (t, n, i) { return t + (i ? pegadito(D[i - 1], n) ? 2 * e : m : 0); }, 0); }      // lo que queda entre todos los de una fila, a m puntos uno de otro
+    /* hasta dónde sube el tubo de la acometida que sube: por encima del ATS, y a la caja de la compañía por un costado. El nombre de la caja, por encima del ATS: si hace falta la caja sube hasta 14" más, que separar el ATS
+       alarga el gutter. Si ni así, cabe entre los dos (cajaN) */
+    var cajaY = 0, cajaN = 0, a9; if (PS && qS) { cajaY = Math.max(qS.a.top + 29 * ew, afuera[0].top + anchoT(qS) / 2 + 4); a9 = afuera[0].top + 3 + cajaS.h + 3 + anchoT(qS) / 2; if (cajaY < a9 && a9 - cajaY <= 14 * ew) cajaY = a9; if (cajaY < a9) cajaN = cajaS.w + 12 + 5 * ew - qS.a.cw / 2; }
     R.lab = suelto([(fila.some(function (n) { return n.ex; }) ? 'EXISTING HOUSE, ' : '') + 'EXTERIOR WALL'], L, 1);
     edi.forEach(function (b) {
       b.nom = suelto([(b.it.concat(b.fue, b.mur).some(function (n) { return n.ex && n.k === 'panel'; }) ? 'EXISTING ' : '') + (b.o.n || 'DETACHED BUILDING')], L, 1);
       b.su = b.loc.filter(function (n) { return E.some(function (q) { return q.a === n && !q.nip; }); }).length;      // cuántos tubos bajan junto al muro, por dentro
-      b.bajan = b.su ? 5 + 9 * b.su : 0; b.ancho = Math.max(suma(b.it, function (n) { return n.l + n.r; }) + 12 * Math.max(0, b.it.length - 1) + 32 + b.bajan, b.nom.w + 16, 70 * e);
+      b.bajan = b.su ? 5 + 9 * b.su : 0; b.ancho = Math.max(suma(b.it, function (n) { return n.l + n.r; }) + aireDe(b.it, 12) + 32 + b.bajan, b.nom.w + 16, 70 * e);
       b.wl = b.loc.length ? maximo(b.loc.map(function (n) { return n.w; })) + 4 + 6 * b.loc.length : 0;      // lo que piden sus desconectivos, por fuera
     });
 
     /* 5. el sitio de cada uno, con `ex` puntos de más entre equipos. Devuelve el ancho */
     var x0, x1, gMufa = N.filter(function (n) { return n.tp.some(function (q) { return q.m === 'aereo'; }); })[0] || null;      // gMufa: a quien le baja la acometida del techo
     function hueco(a, b) {      // entre dos vecinos de la pared
-      var q = E.filter(function (z) { return z.de === a && z.a === b || z.de === b && z.a === a; })[0], borde = a.zz !== b.zz, m = borde && (a.zz === 'int' || b.zz === 'int') ? GM + 22 : 9;
+      var q = E.filter(function (z) { return z.de === a && z.a === b || z.de === b && z.a === a; })[0], borde = a.zz !== b.zz, m = borde && (a.zz === 'int' || b.zz === 'int') ? GM + 22 : 9; if (pegadito(a, b)) return 2 * ed9(a);
+      if (PS && !borde) { m = Math.max(a.k === 'ats' ? 24 * ew : b.k === 'panel' ? 2.5 * ew : 6 * ew, b.sb < 0 ? b.hue + b.blk.w + 5 : 0, b.sb < 0 && a.k === 'ats' ? cajaN : 0, P3 && q && q.m === 'nip' && q.n ? 2 * rb + 14 : 0); return cos9.length && a === qS.a ? b.sb < 0 ? m + cosW() : Math.max(m, cosW()) : m; }      // el ATS, a 24" del medidor, y el panel pegado a él. (Si el nombre no cabe entre los dos, lo justo)
       return q && q.m === 'nip' && q.n ? Math.max(m, 2 * rb + 14 + (borde ? GM + 14 : 0) - (a.r - a.cw / 2) - (b.l - b.cw / 2)) : m;      // (el número del niple va encima de él)
     }
     function orilla(P) { var k = P.filter(function (n) { return n.lejos && !n.local; }).length; return k ? 6 * k - 3 : 0; }      // los que bajan junto a la esquina de la pared, a ras del suelo: su sitio
@@ -235,9 +288,9 @@
       var x = 4, k, n, g, xT;
       function patio(P, s) { P.forEach(function (n) { x += n.l; n.x = x; x += n.r + s; }); }
       function ponEdi(b) {      // de este lado (S) el patio queda a la izquierda; del otro (F), a la derecha. El panel de afuera, siempre del lado de la casa. (zap: lo que la zapata sale del muro)
-        var S9 = b.o.l === 'S', P = S9 ? b.pat.slice().reverse() : b.pat, s = suma(b.it, function (n) { return n.l + n.r; }) + 12 * (b.it.length - 1), zap = b.o.g === 'zap' ? Math.max(5 * e, 9 * e - PW / 2 - 4) : 0, wl = b.wl + (b.pat.some(function (n) { return n.lejos && !n.local; }) ? 9 : 0), z, mu = b.mur.length ? maximo(b.mur.map(function (n) { return S9 ? n.r + n.di : n.l + n.dd; })) + 7 + ex * 0.3 : 0;      // mu: lo que piden los del muro, hacia la casa
+        var S9 = b.o.l === 'S', P = S9 ? b.pat.slice().reverse() : b.pat, s = suma(b.it, function (n) { return n.l + n.r; }) + aireDe(b.it, 12), zap = b.o.g === 'zap' ? Math.max(5 * e, 9 * e - PW / 2 - 4) : 0, wl = b.wl + (b.pat.some(function (n) { return n.lejos && !n.local; }) ? 9 : 0), z, mu = b.mur.length ? maximo(b.mur.map(function (n) { return S9 ? n.r + n.di : n.l + n.dd; })) + 7 + ex * 0.3 : 0;      // mu: lo que piden los del muro, hacia la casa
         x += S9 ? zap : Math.max(0, zap - mu); if (S9) { patio(P, 9 + ex * 0.3); x += wl; } else { patio(b.fue, 9 + ex * 0.3); x += mu; }
-        b.x0 = x + PW; b.x1 = b.x0 + b.ancho; z = b.x0 + (S9 ? b.bajan : 0) + (b.ancho - s - b.bajan) / 2; b.it.forEach(function (n) { z += n.l; n.x = z; z += n.r + 12; });
+        b.x0 = x + PW; b.x1 = b.x0 + b.ancho; z = b.x0 + (S9 ? b.bajan : 0) + (b.ancho - s - b.bajan) / 2; b.it.forEach(function (n, i) { z += (i ? pegadito(b.it[i - 1], n) ? 2 * e : 12 : 0) + n.l; n.x = z; z += n.r; });
         b.loc.forEach(function (n) { n.x = S9 ? b.x0 - PW - n.cw / 2 - pal(n, 1) - 0.6 : b.x1 + PW + n.cw / 2 + pal(n, -1) + 0.6; }); x = b.x1 + PW;
         b.mur.forEach(function (n) { n.x = S9 ? x + n.di + 0.6 : b.x0 - PW - n.dd - (n.k === 'local' ? n.w - n.cw : 0) - 0.6; });
         if (S9) { x += Math.max(3, mu); patio(b.fue, 9 + ex * 0.3); } else { x += wl; if (P.length) x += 6; patio(P, 9 + ex * 0.3); } x += PW + 10 + ex * 0.4 + (S9 ? Math.max(0, zap - mu) : zap);
@@ -245,18 +298,19 @@
       edi.forEach(function (b) { if (b.o.l === 'S') ponEdi(b); });
       if (util) {
         n = util; x += Math.max(n.w / 2, n.blk.w / 2); n.x = x; x += Math.max(n.w / 2, n.blk.w / 2) + 12 + ex * 0.6;
-        if (T.aereo) x = Math.max(x, n.x + (angosto ? 40 : 60) * e - (locS.length || patioS.length ? 40 * e : 0));
+        if (T.aereo) x = Math.max(x, n.x + (angosto ? 40 : 60) * e - (locS.length || patioS.length || gS.length ? 40 * e : 0));
       }
+      patio(gS, 10 + ex * 0.4);
       patio(patioS, 10 + ex * 0.4); x += PW + 2; x0 = x; x += MU + orilla(patioS);
       for (k = 0; k < fila.length; k++) {      // la pared
         n = fila[k]; g = fila[k - 1];
-        if (g) x += hueco(g, n) + ex * (n.zz === 'int' && g.zz === 'int' ? 0.8 : T.gut && n.zz === 'gear' && g.zz === 'gear' ? 0.25 : 1); else if (n.zz === 'int') x += GM + 14;
+        if (g) x += hueco(g, n) + ex * (pegadito(g, n) || PS && n.zz === 'gear' && g.zz === 'gear' ? 0 : n.zz === 'int' && g.zz === 'int' ? 0.8 : T.gut && n.zz === 'gear' && g.zz === 'gear' ? 0.25 : 1); else if (n.zz === 'int') x += GM + 14;
         x += n.l; n.x = x; x += n.r;
       }
       if (fila.length && fila[fila.length - 1].zz === 'int') x += GM + 14; x += MU + orilla(patioF);
       // que quepan los pisos de arriba, lo del techo y el letrero, sin que la bajada del poste les pase por encima
       R.palo = gMufa ? gMufa.x : null; R.anT = suma(techoN, function (n) { return izqTecho(n) + n.r + 10; });
-      ARRIBA.forEach(function (p) { x = Math.max(x, (gMufa ? R.palo + 12 : x0) + 2 * MU + suma(dentro[p] || [], function (n) { return n.l + n.r + 10; }) + 2 * GM + 40 + R.anT); });
+      ARRIBA.forEach(function (p) { var D = dentro[p] || []; if (PS && gMufa && R.palo - x0 > suma(D, function (n) { return n.l + n.r; }) + aireDe(D, 10) + 2 * GM + 40) return; x = Math.max(x, (gMufa ? R.palo + 12 : x0) + 2 * MU + suma(dentro[p] || [], function (n) { return n.l + n.r + 10; }) + 2 * GM + 40 + R.anT); });
       if (techoN.length) x = Math.max(x, (gMufa ? R.palo + 16 : x0 + 8) + R.anT + 8, (gMufa && R.palo - 12 < x0 + 9 + R.lab.w ? R.palo + 12 : x0 + 9) + R.lab.w + 9 + R.anT);
       x1 = Math.max(x, x0 + R.lab.w + 24, x0 + 150); if (gMufa && R.palo - 12 < x0 + 9 + R.lab.w) x1 = Math.max(x1, R.palo + 12 + R.lab.w + 9);
       xT = x1 - 4 - R.anT; techoN.forEach(function (n) { xT += izqTecho(n); n.x = xT; if (n.local) n.local.x = xT - n.di - pal(n.local, 1) - n.local.cw / 2 - 1.5; xT += n.r + 10; });
@@ -267,6 +321,7 @@
     }
     var justo = coloca(0), huecos; if (justo > W + 0.5) { mal('no cabe a lo ancho'); R.fatal = 1; return R; }
     huecos = Math.max(1, fila.length + 0.4 * (patioS.length + patioF.length) + 1.4 * edi.length + 0.3 * suma(edi, function (b) { return b.pat.length; })); R.W = coloca(Math.min(aire, (W - justo) / huecos)); if (R.W > W + 0.6) R.W = coloca(0);
+    R.zP = zP; R.lejos9 = PS && afuera[1] ? Math.max(0, (Math.abs(afuera[0].x - afuera[1].x) - (afuera[0].cw + afuera[1].cw) / 2) / ew - 26) : 0;      // lo que el ATS se alejó de más del medidor, en pulgadas: la búsqueda prefiere una letra un poco más chica
 
     /* 6. LAS BOCAS, sin que se crucen: de izquierda a derecha, los que van a la izquierda (el más cercano primero), los que suben, los que van a otro piso (en el orden en que quedan allá), y los que van a la
        derecha (el más lejano primero) */
@@ -280,14 +335,14 @@
     function bocaU(n) { var c = n.art.cuerpo, a = n.art.entra.arriba[0] || { x: c.x + c.w / 2 }; return n.x + (a.x - c.x - c.w / 2) * e; }      // los de una sola boca, arriba: su boca de verdad
     function ponBoca(q, n, x) { if (q.gec) q.x = x; else q[q.a === n ? 'xb' : 'xa'] = x; }
     function bocas(n, l) {
-      var x0 = n.x - n.cw / 2, w = n.cw, P, tot, x, a, k, m; if (!l.length) return;
+      var x0 = n.x - n.cw / 2, w = n.cw, P, tot, x, a, k, m; if (!l.length) return; if (PS && n.zz === 'gear' && l === n.bt) { fondoPared(n, l); return; }
       P = l.map(function (q) {
         var X = q.gec ? 1e6 : haciaDonde(q, n), sube = /^(aereo|sube|tec)$/.test(q.m) || q.m === 'corte' && !T.gut; return { q: q, X: X, h: q.gec ? 2.4 : boca9(q) / 2, c: q.gec ? ((q.ed ? q.ed.gs : R.gLado) < 0 ? -1 : 9) : sube ? 1 : /^su[bp]B?$/.test(q.m) && q.m !== 'sup' && X > -9e3 ? 1.5 : X < n.x ? 0 : 2 };
       });
       tot = suma(P, function (p) { return 2 * p.h; });
-      if (T.gut && l === n.bt) P.forEach(function (p) { p.c = p.q.m === 'gut' ? (n.k === 'ats' ? 0 : 5) : p.q.gec ? (n.k === 'ats' ? 9 : -1) : n.k === 'ats' ? 7 : -1; });
+      if (T.gut && !PS && l === n.bt) P.forEach(function (p) { p.c = p.q.m === 'gut' ? (n.k === 'ats' ? 0 : 5) : p.q.gec ? (n.k === 'ats' ? 9 : -1) : n.k === 'ats' ? 7 : -1; });
       P.sort(function (a, b) { return a.c - b.c || (a.c === 1.5 ? a.X - b.X : b.X - a.X); });
-      if (T.gut && n.k === 'ats' && n.serv && l === n.bt) {      // los dos del gutter, separados: cada uno con su número encima
+      if (T.gut && !PS && n.k === 'ats' && n.serv && l === n.bt) {      // los dos del gutter, separados: cada uno con su número encima
         x = 4; P.forEach(function (p, i) { if (i) x += p.q.m === 'gut' ? 2 * rb + 3 : P[i - 1].q.m === 'gut' ? rb + 2.6 + (p.q.gec ? 1 : anchoT(p.q)) : 5.5; p.x = x; });
         k = x > w - 2 ? (w - 6) / (x - 4) : 1; P.forEach(function (p) { ponBoca(p.q, n, x0 + 4 + (p.x - 4) * k); }); return;
       }
@@ -304,11 +359,35 @@
         if (s < 0) g.reverse(); g.forEach(function (p) { k += s * (a + p.h); ponBoca(p.q, n, k); k += s * p.h; }); if ((k - n.x) * s > n.cw / 2 + 1) mal('tubos apretados en ' + n.clave);
       });
     }
-    R.gLado = afuera.length > 1 && G0 === afuera[0] ? -1 : 1;
+    /* LAS BOCAS DE ABAJO EN LA PARED DEL SERVICIO. El ATS, de la compañía hacia el medidor: el generador (y lo demás que va enterrado), el LOAD y el LINE; el gutter acaba entre los primeros y ellos. El panel, al revés: su LOAD del
+       lado del medidor, y del otro, por fuera del gutter, los que van derecho a lo de su lado: el que corre más bajo, más cerca del gutter. Con dos juegos de tubos todo se aprieta, y el generador, si no cabe, sale por un costado. Si el
+       panel lleva SPD, su cajita cuelga de la esquina de afuera (spdO: a cuántas pulgadas del centro), y los tubos acaban antes de ella. Si así no caben, la cajita va donde quepa (`componeCasa`) */
+    function fondoPared(n, l) {
+      var i0 = n.x - n.cw / 2 + 1.5, i1 = n.x + n.cw / 2 - 1.5, h = function (q) { return boca9(q) / 2; }, G9 = l.filter(function (q) { return q.gut; }), O9 = l.filter(function (q) { return !q.gut; }), x, a, s, X = function (q) { return (q.de === n ? q.a : q.de).x; };
+      function mide(L) { return suma(L, function (q) { return 2 * h(q); }); }
+      n.spdO = 0; if (n.k === 'ats') {
+        G9.sort(function (a, b) { return (a.a === n) - (b.a === n) || X(a) - X(b); }); O9.sort(function (a, b) { return X(b) - X(a); }); s = i1 - i0 - mide(l) - (O9.length ? 3.5 : 0); O9.forEach(function (q) { q.cos = 0; });      // (cada acomodo empieza de cero: el de otra letra o de otro papel lo dejaba puesto, y al armarlo congelado el tubo del generador cambiaba de sitio)
+        if (s < 0 && O9.length) { O9.forEach(function (q, i) { q.cos = 1; ponBoca(q, n, n.x - n.cw / 2 - 6 - dw(q) / 2 - i * 9); }); O9 = []; s = i1 - i0 - mide(G9); } if (s < -0.1) mal('tubos apretados en ' + n.clave);
+        a = Math.min(1.2 * ew, Math.max(0, s) / (G9.length + (O9.length ? 1 : 0))); x = i1; G9.slice().reverse().forEach(function (q) { x -= h(q); ponBoca(q, n, x); x -= h(q) + a; }); x = i0; O9.forEach(function (q) { x += h(q); ponBoca(q, n, x); x += h(q) + 1; }); return;
+      }
+      if (n === pF && G9.length && O9.length) {
+        a = function (q) { return q.m !== 'bajo' ? 0 : q.a.lejos ? 100 - q.a.ord : esPatio(q.a) ? 200 : 300; }; O9.sort(function (p, q) { return a(p) - a(q); }); s = mide(O9);
+        if (n.spdK) { a = spdMax(n); [5.5, 6].some(function (o) { o = Math.min(o, a); x = n.x + (o - 2.75) * ew - 1.7; if (x - s - 3 - 2 * h(G9[0]) < i0) return false; i1 = x; return (n.spdO = o); }); }
+        x = Math.max(i0 + h(G9[0]), Math.min(n.x - 4 * ew, i1 - s - 3 - 1.2 * ew - h(G9[0]))); ponBoca(G9[0], n, x);
+        x += h(G9[0]); a = i1 - s - x - 3; if (a < -0.1) mal('tubos apretados en ' + n.clave); x = Math.max(x + 3 + Math.min(1.2 * ew, Math.max(0, a)), Math.min(n.x + 0.6 * ew, i1 - s)); a = Math.min(2 * ew, Math.max(0, i1 - s - x) / Math.max(1, O9.length - 1)); O9.forEach(function (q) { x += h(q); ponBoca(q, n, x); x += h(q) + a; }); return;
+      }
+      if (n.spdK && n === pF) n.spdO = Math.min(5.5, spdMax(n));
+      if (n === pF && G9.length === 1) { ponBoca(G9[0], n, n.x - Math.min(4 * ew, Math.max(0, n.cw / 2 - 1.5 - h(G9[0])))); return; }
+      if (l.length === 1) { ponBoca(l[0], n, n.x); return; }
+      l.sort(function (a, b) { return !!a.gut - !!b.gut || X(b) - X(a); }); a = (i1 - i0 - mide(l)) / l.length; if (a < -0.1) mal('tubos apretados en ' + n.clave); x = i0 + Math.max(0, a) / 2; l.forEach(function (q) { x += h(q); ponBoca(q, n, x); x += h(q) + Math.max(0, a); });
+    }
+    function spdMax(n) { var m = N.filter(function (z) { return z.pega === n && z.gl > 0; })[0]; return m && m.base - 5 - m.blk.h < n.base + 1.6 ? (m.x + m.nx - 1.7 - n.x) / ew - 2.75 : 9; }      // hasta dónde puede ir la cajita sin tocar el nombre del módulo
+    R.gLado = PS ? 1 : afuera.length > 1 && G0 === afuera[0] ? -1 : 1;
     // la x por la que baja el tubo a un equipo que le entra por el costado (el lado más cercano a quien lo alimenta), o por su única boca
     function baja9(q) { var b = q.a; return b.x + (b.x > q.de.x ? -1 : 1) * (b.ent || b.cw / 2 + 9); }
     function bajadas(D) { E.forEach(function (q) { if (q.m === 'sub' && q.a.uno && q.a.x != null) q.xb = q.de.pisoC < q.a.pisoC ? q.a.x - q.a.sb * q.a.ent : bocaU(q.a); if (q.m !== 'sup' || D && D.indexOf(q.a) < 0) return; if (q.a.uno) q.xb = bocaU(q.a); else if (q.a.lado) q.xb = baja9(q); }); E.forEach(function (q) { if (q.m === 'pila') q.xa = q.xb = Math.abs(q.de.cw) < q.a.cw ? q.xa : q.xb; }); }
     N.forEach(function (n) { bocas(n, n.tp); bocas(n, n.bt); }); bajadas(null);
+    (function () { var m = qS && qS.a, x = m && m.x + m.cw / 2 + 4; cos9.forEach(function (q) { q.xa = x + anchoT(q) / 2; q.yL = m.base + m.h * 0.8 - (q.cl - 1) * (anchoT(q) + 5); x += anchoT(q) + 4; }); })();      // (el de más afuera, el más bajo: no se cruzan)
 
     /* 7. LOS CARRILES por arriba. Primero los de adentro (el corte los encierra), después los que salen de ahí */
     function arrDe(n) { return n.top9 || (n.pos === 'arr' && n.blk.R.length ? n.top + 7 + n.blk.h : n.top); }      // hasta dónde llega, con su nombre
@@ -324,22 +403,30 @@
     }
     // la caja de la compañía, encima del medidor
     var qs = E.filter(function (q) { return q.m === 'sube'; })[0], m9, enPatio = [0, 0];
-    if (qs) {      // su nombre (S), al lado; encima, si suben otros por ahí o si al lado caería sobre el corte de adentro
-      m9 = qs.a; R.caja = { x: qs.xb, w: 10 * e, h: 24 * e, y: m9.top + 9 * e, S: cajaS, solo: m9.tp.length < 2 };
+    if (qs && PS) {      // en la pared del servicio: el tubo le entra por el costado de la compañía, y su nombre va debajo de él
+      m9 = qs.a; R.caja = { x: qs.xb = m9.x, w: 10 * ew, h: 24 * ew, y: cajaY - 20 * ew, S: cajaS, solo: 1, e: ew }; qs.xa = util.x; qs.xr = afuera[0].x - afuera[0].sub9; m9.top9 = R.caja.y + R.caja.h + 6 * e;
+    } else if (qs) {      // su nombre (S), al lado; encima, si suben otros por ahí o si al lado caería sobre el corte de adentro
+      m9 = qs.a; R.caja = { x: qs.xb, w: 10 * e, h: 24 * e, y: m9.top + 9 * e, S: cajaS, solo: m9.tp.length < 2, e: e };
       if (D1.some(function (n) { return n.x > m9.x && n.x - n.l - 14 - GM < qs.xb + 5 * e + 7 + cajaS.w; }) && maximo(D1.map(arrDe)) + 15 + GM + (E.some(deInt) ? 20 + 2 * rb : 0) > R.caja.y + R.caja.h - cajaS.h) R.caja.solo = 0; qs.xa = util.x; qs.xr = m9.x - m9.sub9;
       m9.top9 = R.caja.y + R.caja.h + 6 * e + (R.caja.solo ? 0 : R.caja.S.h + 2);
     }
     R.junto = maximo([0].concat(patioS.map(function (n) { return n.top + (n.pos === 'arr' ? 6 + n.blk.h : 2); })));
     // a ras del suelo (hg): el del más lejano, el más bajo. xw: por dónde baja junto a la pared el que no lleva desconectivo
-    E.forEach(function (q) {
-      var b = q.a, d9; if (esPatio(b) && b.lejos && /^(lat|sup[PB])$/.test(q.m)) {
-        q.hg = 5 + (b.nP - 1 - b.ord) * (anchoT(q) + 3.6); q.tras = b.detras; d9 = b.x > q.de.x;
-        if (q.m !== 'lat') { q.xw = b.ed ? (d9 ? b.ed.x1 + PW + b.ed.wl + 5 : b.ed.x0 - PW - b.ed.wl - 5) : d9 ? x1 - 5 - 6 * enPatio[1]++ : x0 + 5 + 6 * enPatio[0]++; }
+    // (y el que va al primero del patio por lo alto, igual: baja por la pared antes de la esquina, el más cerca de ella, y sale a la altura de su equipo. Bajaba suelto en el aire, por fuera de la casa. fr: del lado contrario a la compañía. El sitio de un panel de arriba no se sabe todavía, y el suyo podía bajar por la otra esquina)
+    (P3 ? E.slice().sort(function (p, q) { return (p.a.ord || 0) - (q.a.ord || 0) || E.indexOf(p) - E.indexOf(q); }) : E).forEach(function (q) {
+      var b = q.a, d9, fr = patioF.indexOf(b) >= 0; if (P3 && b.zz === 'patio' && !b.lejos && /^sup[PB]$/.test(q.m)) { q.xw = fr ? x1 - 5 - 6 * enPatio[1]++ : x0 + 5 + 6 * enPatio[0]++; }
+      if (esPatio(b) && b.lejos && /^(lat|sup[PB]|bajo)$/.test(q.m)) {
+        q.hg = 5 + (b.nP - 1 - b.ord) * (anchoT(q) + 3.6); q.tras = b.detras; d9 = P3 && b.zz === 'patio' ? fr : b.x > q.de.x;
+        if (q.m !== 'lat' && q.m !== 'bajo') { q.xw = b.ed ? (d9 ? b.ed.x1 + PW + b.ed.wl + 5 : b.ed.x0 - PW - b.ed.wl - 5) : d9 ? x1 - 5 - 6 * enPatio[1]++ : x0 + 5 + 6 * enPatio[0]++; }
       }
       if (/^sup[PB]$/.test(q.m)) q.xb = q.xw != null ? q.xw : b.uno ? bocaU(b) : baja9(q);
+      // el que sale del panel por debajo: a qué altura corre, por debajo de todo lo que tiene en medio y de su nombre
+      if (q.m === 'bajo') q.hr = Math.max(10, minimo(fila.slice(q.de.j).filter(function (n) { return esPatio(b) || n.j <= b.j; }).map(function (n) { return n.pos === 'aba' ? n.base - 5 - n.blk.h : n.base; }).concat(q.de.spdO ? spdAba(q.de, q) + 6 + anchoT(q) / 2 : [])) - 6 - anchoT(q) / 2);
       if (q.m === 'tec') q.xb = b.k === 'local' ? b.x : b.uno ? bocaU(b) : b.x - b.di - 9;
       if (q.m === 'muE' && !q.nip) { d9 = 7 + 9 * (b.ed.loc.length - 1 - b.oE); q.xb = b.ed.o.l === 'S' ? b.ed.x0 + d9 : b.ed.x1 - d9; }
     });
+    // lo más alto a que puede correr un tubo por debajo de la cajita del SPD que cuelga del panel n: con su codo entero
+    function spdAba(n, q) { return n.base - 10.2 * SPDZ * ew - Math.max(6, Math.min(15, 4 * dw(q))) - 1; }
     function deInt(q) { return q.m === 'sup' && q.de.zz === 'int' && q.a.zz === 'int'; }
     var adentro = E.filter(function (q) { return deInt(q) && q.de.pisoC === 1; }), salen = E.filter(function (q) { return (q.m === 'sup' || q.m === 'supP') && !deInt(q) && !q.de.ed; }), alTecho = E.filter(function (q) { return q.m === 'tec'; }), suben = E.filter(function (q) { return q.m === 'sub' || q.m === 'supB'; }), C = [], alto, h1, yP, tapa = [];
     // el corte de un piso: lo de adentro con sus nombres, sus números y sus tubos. y: su piso; alto: hasta dónde llegan
@@ -356,10 +443,10 @@
     ARRIBA.forEach(function (p) {
       var D = dentro[p], y = -(yP + 4), w, qx, xx, x9, en, al = 0; R.niv.push(yP + 2);
       if (D) {
-        D.forEach(function (n) { n.t = { y0: y }; }); w = suma(D, function (n) { return n.l + n.r; }) + 10 * (D.length - 1); qx = suben.filter(function (q) { return q.a === D[0]; })[0]; xx = (qx ? qx.xa : D[0].padre && D[0].padre.x || x0) - D[0].l;      // encima de quien lo alimenta
+        D.forEach(function (n) { n.t = { y0: y }; }); w = suma(D, function (n) { return n.l + n.r; }) + aireDe(D, 10); qx = suben.filter(function (q) { return q.a === D[0]; })[0]; xx = (qx ? qx.xa : D[0].padre && D[0].padre.x || x0) - D[0].l;      // encima de quien lo alimenta
         xx = Math.max(x0 + 12 + GM, x0 + MU + GM + 14 + (niveles > p ? 26 : 0), Math.min(x1 - R.anT - MU - GM - 14 - w, xx));
-        if (gMufa && xx - 14 - GM < R.palo + 10 && xx + w + 14 + GM > R.palo - 10) { x9 = R.palo - 12 - GM - 14 - w; xx = x9 > x0 + 12 + GM && xx + w / 2 < R.palo ? x9 : R.palo + 12 + GM + 14; }      // y nunca donde pasa la bajada del poste
-        D.forEach(function (n) { xx += n.l; n.x = xx; xx += n.r + 10; }); D.forEach(function (n) { bocas(n, n.tp); bocas(n, n.bt); }); bajadas(D);
+        if (gMufa && xx - 14 - GM < R.palo + 10 && xx + w + 14 + GM > R.palo - 10) { x9 = R.palo - 12 - GM - 14 - w; xx = x9 > x0 + 12 + GM && (PS || xx + w / 2 < R.palo) ? x9 : R.palo + 12 + GM + 14; }      // y nunca donde pasa la bajada del poste
+        D.forEach(function (n, i) { xx += (i ? pegadito(D[i - 1], n) ? 2 * e : 10 : 0) + n.l; n.x = xx; xx += n.r; }); D.forEach(function (n) { bocas(n, n.tp); bocas(n, n.bt); }); bajadas(D);
         x9 = qx && qx.xb != null ? qx.xa - qx.xb : 0; if (Math.abs(x9) > 0.1 && Math.abs(x9) < 14 && D[0].x - D[0].l + x9 > x0 + 12 + GM && D[D.length - 1].x + D[D.length - 1].r + x9 < x1 - R.anT - MU - GM - 14 && (!gMufa || D[0].x > R.palo)) { D.forEach(function (n) { n.x += x9; }); D.forEach(function (n) { bocas(n, n.tp); bocas(n, n.bt); }); bajadas(D); }      // y que su feeder suba derecho
         N.forEach(function (n) { if (n.pisoC < p && n.x != null && n.tp.filter(function (q) { return q.m === 'sub' && q.a.pisoC === p; }).length > 1) bocas(n, n.tp); }); bajadas(null);      // y las de quien los alimenta, ya con el sitio de cada uno
         en = E.filter(function (q) { return deInt(q) && q.de.pisoC === p && q.a.pisoC === p; }); carriles(en, D); al = maximo(D.map(arrDe).concat(en.map(function (q) { return q.yc + rb; }))); cortaPiso(p, D, y, al);
@@ -395,9 +482,18 @@
 
     /* 10. el gutter, por debajo de lo más bajo de lo que une; de la primera boca a la última, sin tapar el tubo del generador ni el de la compañía */
     var GQ = E.filter(function (q) { return q.m === 'gut'; }), g9, GX; R.gut = null;
-    if (GQ.length) {
+    if (GQ.length && PS) (function () {      // en la pared del servicio: de 48", a 7" por debajo del más bajo, del niple del panel a los del ATS. Los demás tubos bajan por fuera de sus puntas
+      var a = 1e9, b = -1e9, k = 1.2 * ew, i0, i1, f, u, g = afuera.filter(function (n) { return GQ.some(function (q) { return q.de === n || q.a === n; }); }), A9 = afuera[0], x;
+      GQ.forEach(function (q) { [q.xa, q.xb].forEach(function (x) { a = Math.min(a, x - boca9(q) / 2); b = Math.max(b, x + boca9(q) / 2); }); }); i0 = A9.x - A9.cw / 2; i1 = pF.x + pF.cw / 2;
+      A9.bt.forEach(function (q) { if (!q.gut && !q.cos) i0 = Math.max(i0, (q.de === A9 ? q.xa : q.xb) + boca9(q) / 2 + 1.4); }); pF.bt.forEach(function (q) { if (!q.gut) i1 = Math.min(i1, (q.de === pF ? q.xa : q.xb) - boca9(q) / 2 - 1.4); }); if (pF.spdO) i1 = Math.min(i1, pF.x + (pF.spdO - 2.75) * ew - 1.7);
+      g9 = R.gut = { e: ew, y: Math.max(9 * ew, minimo(g.map(function (n) { return n.base; })) - 7 * ew), x0: Math.max(Math.min(i0, a), a - k), x1: Math.min(Math.max(i1, b), b + k) };
+      f = 48 * ew - (g9.x1 - g9.x0); if (f > 0) { u = Math.max(0, Math.min(f, i1 - g9.x1)); g9.x1 += u; g9.x0 = Math.max(Math.min(i0, g9.x0), g9.x0 - f + u); } g9.w = (g9.x1 - g9.x0) / ew;
+      // por dónde baja la tierra: entre el medidor y el ATS o, si por ahí llega la compañía, del otro lado de su tubo
+      if (gG) { x = E.filter(function (q) { return (q.m === 'sot' || q.m === 'corte') && q.de === T.util && q.a.zz === 'gear'; })[0]; gq.x = x ? x.xb + anchoT(x) / 2 + 7 : (A9.padre && A9.padre.zz === 'gear' ? A9.padre.x : g9.x1) - 4.4 * ew; gq.x = Math.max(g9.x0 + 4, Math.min(g9.x1 - 4, gq.x)); }
+    })();
+    else if (GQ.length) {
       GX = plano(GQ.map(function (q) { return [q.xa, q.xb]; })); g9 = afuera.filter(function (n) { return GQ.some(function (q) { return q.de === n || q.a === n; }); });
-      g9 = R.gut = { y: Math.max(10 * e, minimo(g9.map(function (n) { return n.base; })) - Math.max(12 * e, 6 * e + 2 * rb + 13)), x0: minimo(GX) - 5 * e, x1: maximo(GX) + 5 * e };
+      g9 = R.gut = { e: e, y: Math.max(10 * e, minimo(g9.map(function (n) { return n.base; })) - Math.max(12 * e, 6 * e + 2 * rb + 13)), x0: minimo(GX) - 5 * e, x1: maximo(GX) + 5 * e };
       E.forEach(function (q) {
         if (q.m !== 'sot' && q.m !== 'corte') return;
         [q.xa, q.xb].forEach(function (x) { if (x == null) return; if (x > g9.x1 - 5 * e && x < g9.x1 + 5) g9.x1 = x - 5 - anchoT(q) / 2; if (x < g9.x0 + 5 * e && x > g9.x0 - 5) g9.x0 = x + 5 + anchoT(q) / 2; });
@@ -409,8 +505,8 @@
     var nv = T.varN, dos = nv > 1, ve = e * 0.8, bajanX = [], s9, va = null, hechos = []; R.hondo = 14;
     if (G0) {
       E.forEach(function (q) { if (q.m === 'sot') bajanX.push([q.xa, anchoT(q)], [q.xb, anchoT(q)]); if (q.m === 'corte') bajanX.push([q.xb, anchoT(q)]); }); s9 = R.gLado;
-      // hacia un lado o hacia el otro y, si en los dos hay un tubo, un poco más juntas
-      var choca = function (s, v) { var xv = gq.x + s * (dos ? 82 : 9) * v; return (xv > R.W || xv < 0 ? 50 : 0) + bajanX.filter(function (x) { return [6, dos ? 78 : 6].some(function (d) { return Math.abs(x[0] - gq.x - s * d * v) < Math.max(9, 4 * v + x[1] / 2 + 2); }); }).length; }, me9 = null, k9;
+      // hacia un lado o hacia el otro y, si en los dos hay un tubo, un poco más juntas. (En la pared con gutter cuenta también el tubo que pasa entre las dos: el del garaje aparte cruzaba el hilo a tierra)
+      var choca = function (s, v) { var xv = gq.x + s * (dos ? 82 : 9) * v; return (xv > R.W || xv < 0 ? 50 : 0) + bajanX.filter(function (x) { return [6, dos ? 78 : 6].some(function (d) { return Math.abs(x[0] - gq.x - s * d * v) < Math.max(9, 4 * v + x[1] / 2 + 2); }); }).length + (gG && dos ? 0.4 * bajanX.filter(function (x) { var d = (x[0] - gq.x) * s / v; return d > 0 && d < 78; }).length : 0); }, me9 = null, k9;
       [0.8, 0.68, 0.58].forEach(function (z) { [s9, -s9].forEach(function (s) { k9 = choca(s, e * z); if (!me9 || k9 < me9[0]) me9 = [k9, s, e * z]; }); }); s9 = me9[1]; ve = me9[2];
       va = R.va = { n: nv, x: gq.x, s: s9, e: ve, x1: nv ? gq.x + s9 * (dos ? 78 : 6) * ve : aparta(gq.x, s9), h: nv ? 40 * ve : 24 }; R.hondo = va.h + 3;
       if (!nv && (va.x1 < 7 || va.x1 > R.W - 7)) { va.s = -s9; va.x1 = aparta(gq.x, -s9); }
@@ -427,6 +523,7 @@
     E.filter(function (q) { return q.m === 'sot' || q.m === 'sube'; }).sort(function (a, b) { return Math.abs(a.xa - a.xb) - Math.abs(b.xa - b.xb); }).forEach(function (q) {
       var xb = q.m === 'sube' ? q.xr : q.xb, l = Math.min(q.xa, xb), r = Math.max(q.xa, xb), w = anchoT(q), h = Math.max(22, 14 * e) + w / 2;
       if (va && l < Math.max(va.x, va.x1) + 6 && r > Math.min(va.x, va.x1) - 6) h = Math.max(h, va.h + 8 + w / 2);
+      if (P3) E.forEach(function (c) { if (c.m === 'corte' && l < c.xb - 1 && r > c.xb + 1) h = Math.max(h, 48 + suelto(['UTILITY'], L * 1.28, 1).h + w / 2); });      // por debajo del tubo cortado de la compañía, de su nombre y de su número: pasaba por encima del corte
       edi.forEach(function (b) { if (b.o.g && l < b.x1 + 14 && r > b.x0 - 14) h = Math.max(h, 24 * e + 6); });
       hechos.forEach(function (m) { if (l < m.r + 5 && r > m.l - 5) h = Math.max(h, m.h + (m.w + w) / 2 + rb + 5); }); q.hh = h; hechos.push({ l: l, r: r, h: h, w: w }); R.hondo = Math.max(R.hondo, h + w / 2 + rb + 2);
     });
@@ -439,7 +536,7 @@
       ma = R.mufa = { x: qa.a.x, y: R.techo - R.tj - 17 * e, d: Math.max(3, Math.min(8, (qa.d || 2.375) * e)) }; ma.anc = [ma.x - 24 * e, ma.y - 5 * e];
       util.ep = 0.8 * e; util.palo = Math.max(112, Math.round((Math.max(12, 0.035 * (ma.anc[0] - util.x)) - ma.anc[1] + (util.dib.f === 'poste' ? 63 : 46) * util.ep) / util.ep + 4)); R.arriba = Math.min(R.arriba, ma.y - 32 * e - H.cabezaMufa(ma.d / e) * e, -(util.palo - 4) * util.ep);
     }
-    R.x0 = x0; R.x1 = x1; R.C = C; R.edi = edi; R.dw = dw; R.anchoT = anchoT; R.sep = sep; R.conPal = conPal; R.fila = fila; R.G0 = G0; R.util9 = util; R.afuera = afuera; R.alto = R.hondo - R.arriba + 14; return R;
+    R.x0 = x0; R.x1 = x1; R.C = C; R.edi = edi; R.dw = dw; R.anchoT = anchoT; R.ew = ew; R.spdAba = spdAba; R.sep = sep; R.conPal = conPal; R.fila = fila; R.G0 = G0; R.gG = gG; R.util9 = util; R.afuera = afuera; R.alto = R.hondo - R.arriba + 14; return R;
   }
 
   /* ================================================================== LAS PIEZAS, en puntos y con el origen del trazado. O: lo que ocupa sitio, para que nada se pise; una cosa no choca con lo suyo (q) */
@@ -471,7 +568,7 @@
       rd = { f: n.dib.f, o: H.recetaDe(n.dib.o), e: receta(n, ep), s: r1(L * 10) / 10, m: n.max }; if (n.ex) rd.ex = 1; if (n.esp1) rd.esp = 1;
       if (n.blk.R.length) {
         if (n === T.util && T.aereo) { rd.an = 'i'; bx = n.x + 9 * ep; by = -n.blk.h - Math.max(40 * e, R.junto + 9); }      // (R.junto: hasta dónde llega el nombre del equipo que tiene al lado: a la misma altura se leían juntos)
-        else if (n.pos === 'aba') { rd.an = 'c'; bx = n.x - n.blk.w / 2; by = (n.dib.f === 'ev' ? n.py + n.h : fondo(n)) + 6; }
+        else if (n.pos === 'aba') { rd.an = 'c'; bx = n.gl ? n.x + n.nx : n.x - n.blk.w / 2; by = (n.dib.f === 'ev' ? n.py + n.h : fondo(n)) + (n.gl ? 5 : 6); }
         else if (n.pos !== 'lado') { rd.an = 'c'; rd.ab = 1; bx = n.x - n.blk.w / 2; by = n.py - 6 - n.blk.h; }
         else { rd.an = n.sb > 0 ? 'i' : 'd'; bx = n.sb > 0 ? n.x + n.dd + n.hue : n.x - n.di - n.hue - n.blk.w; by = cy(n) - 2; }
         n.bx = bx; n.by = by; rd.lx = r1((rd.an === 'c' ? bx + n.blk.w / 2 : rd.an === 'd' ? bx + n.blk.w : bx) - xs); rd.ly = r1((rd.ab ? by + n.blk.h : by) - y); obst([bx, by, n.blk.w, n.blk.h], 'txt', 'n:' + n.id); top = Math.min(top, by - 1);
@@ -480,10 +577,11 @@
       H.cajas(n, ep).forEach(function (b) { obst(b, b[4] || 'eq', n); });
     });
     var g = R.gut, cj = R.caja, S9; function r4(v) { return Math.round(v * 1e4) / 1e4; }
-    if (g) { Z.eq.push(g.k = { k: 'gut', c: 'symbols', key: 'rd_eq', x: (g.x0 + g.x1) / 2, y: -g.y + 3 * e, rd: { f: 'gutter_liso', o: { w: r1(g.w) }, e: r4(e), s: r1(L * 10) / 10, m: 200, an: 'c', lx: 0, ly: r1(3 * e + 5) }, le: EXT.gut }); obst([g.x0, -g.y, g.x1 - g.x0, 6 * e], 'eq', 'gut'); }
+    if (g) { Z.eq.push(g.k = { k: 'gut', c: 'symbols', key: 'rd_eq', x: (g.x0 + g.x1) / 2, y: -g.y + 3 * g.e, rd: { f: 'gutter_liso', o: { w: r1(g.w) }, e: r4(g.e), s: r1(L * 10) / 10, m: 200, an: 'c', lx: 0, ly: r1(3 * g.e + 5) }, le: EXT.gut }); obst([g.x0, -g.y, g.x1 - g.x0, 6 * g.e], 'eq', 'gut'); }
     if (cj) {
-      S9 = cj.S; Z.eq.push({ k: 'caja', c: 'symbols', key: 'rd_eq', x: cj.x, y: -cj.y - cj.h / 2, rd: mez({ f: 'caja_cia', o: {}, e: r4(e), s: r1(L * 10) / 10, m: r1(S9.w + 4) }, cj.solo ? { an: 'i', lx: r1(cj.w / 2 + 7), ly: r1(-cj.h / 2) } : { an: 'd', ab: 1, lx: r1(cj.w / 2), ly: r1(-cj.h / 2 - 4) }), le: EXT.caja });
-      cj.t = cj.solo ? [cj.x + cj.w / 2 + 7, -cj.y - cj.h] : [cj.x + cj.w / 2 - S9.w, -cj.y - cj.h - 4 - S9.h]; obst([cj.x - cj.w / 2, -cj.y - cj.h, cj.w, cj.h], 'eq', 'n:caja'); obst([cj.t[0], cj.t[1], S9.w, S9.h], 'txt', 'n:caja');      // (cj.t: dónde va su nombre)
+      S9 = cj.S; if (R.PS) cj.d9 = 4 * cj.e + R.anchoT(E.filter(function (q) { return q.m === 'sube'; })[0]) / 2 + 3;      // (en la pared del servicio su nombre va del lado de la compañía, por debajo del tubo que le entra)
+      Z.eq.push({ k: 'caja', c: 'symbols', key: 'rd_eq', x: cj.x, y: -cj.y - cj.h / 2, rd: mez({ f: 'caja_cia', o: {}, e: r4(cj.e), s: r1(L * 10) / 10, m: r1(S9.w + 4) }, R.PS ? { an: 'd', lx: r1(-cj.w / 2 - 7), ly: r1(cj.d9 - cj.h / 2) } : cj.solo ? { an: 'i', lx: r1(cj.w / 2 + 7), ly: r1(-cj.h / 2) } : { an: 'd', ab: 1, lx: r1(cj.w / 2), ly: r1(-cj.h / 2 - 4) }), le: EXT.caja });
+      cj.t = R.PS ? [cj.x - cj.w / 2 - 7 - S9.w, -cj.y - cj.h + cj.d9] : cj.solo ? [cj.x + cj.w / 2 + 7, -cj.y - cj.h] : [cj.x + cj.w / 2 - S9.w, -cj.y - cj.h - 4 - S9.h]; obst([cj.x - cj.w / 2, -cj.y - cj.h, cj.w, cj.h], 'eq', 'n:caja'); obst([cj.t[0], cj.t[1], S9.w, S9.h], 'txt', 'n:caja');      // (cj.t: dónde va su nombre)
     }
 
     /* los edificios aparte, en corte: sus muros, su piso, su techo y su nombre */
@@ -510,42 +608,49 @@
     function yCosta(n, z) { var b = n.art.entra.izq[0]; return n.py + (b ? b.y : n.art.h * z) * e; }
     // de xw (pegado a la pared) a la boca del equipo b, que queda hacia s: por su costado, o por arriba si solo tiene esa. El que no es el primero, a ras del suelo por detrás de los que están delante
     function entraPatio(q, xw, s) {
-      var b = q.a, yb = yCosta(b, 0.6), x8 = b.x - s * (b.ent || b.cw / 2 + 9), xu = b.uno ? b.px + b.art.entra.arriba[0].x * e : 0, yu = b.uno ? Math.min(yBoca(b) - 9, -14) : 0;
+      var b = q.a, yb = yCosta(b, 0.6), x8 = b.x - s * (b.ent || b.cw / 2 + 9), xu = b.uno ? b.px + b.art.entra.arriba[0].x * e : 0, yu = b.uno ? Math.min(yBoca(b) - 9, -14) : 0; if (b.uno && R.G.pared >= 3 && (b.x - xu) * s < -2) yu = Math.min(yu, -b.base - b.h - 5);      // (la bomba, con el motor del otro lado: por encima de ella, no por delante de su colador)
       if (!b.lejos) return b.uno ? [[xw, yu], [xu, yu], [xu, yBoca(b)]] : [[xw, yb], [lado(b, -s), yb]];
       return [[xw, -q.hg], [x8, -q.hg]].concat(b.uno ? [[x8, yu], [xu, yu], [xu, yBoca(b)]] : [[x8, yb], [lado(b, -s), yb]]);
     }
     // el final de uno que llega por arriba: a la boca de su equipo, o a su costado
     function alPatio(q) { var b = q.a, y; if (q.xw != null) return entraPatio(q, q.xw, b.x > q.xw ? 1 : -1); if (b.uno) return [[q.xb, yBoca(b)]]; y = yCosta(b, 0.5); return [[q.xb, y], [lado(b, q.xb < b.x ? -1 : 1), y]]; }
+    function deCaja(q) { var a = q.de; return q.cl ? [[lado(a, 1), a.t.y0 - q.yL], [q.xa, a.t.y0 - q.yL]] : [[q.xa, cy(a)]]; }      // de dónde sale uno que va por arriba: del tope o, del medidor con la caja de la compañía encima, de su costado
     function ruta(q) {      // → [{ p: sus puntos, c0, c1: si lleva conector en cada punta, v: el grade, z: el techo }]: un tramo, o los dos del gutter
       var a = q.de, b = q.a, s = a.x < b.x ? 1 : -1, m = R.caja, y, P, x9, v = [], c0 = 1, c1 = 1, abajo;
       if (q.m === 'nip' || q.m === 'muE' && q.nip) return [{ p: [[lado(a, s), -q.y], [lado(b, -s), -q.y]] }];
       if (q.m === 'pega' && b.uno) return [{ p: [[a.x, cy(a)], [a.x, yBoca(b) - 9], [bocaX(b), yBoca(b) - 9], [bocaX(b), yBoca(b)]] }];
       if (q.m === 'pega') { y = (Math.max(cy(a), cy(b)) + Math.min(fondo(a), fondo(b))) / 2; if (R.conPal(a, s)) y = Math.max(cy(b) + 3, Math.min(fondo(b) - 3, deLado(a, s))); return [{ p: [[lado(a, s), y], [lado(b, -s), y]] }]; }
-      if (q.m === 'gut') return [{ p: [[q.xa, fondo(a)], [q.xa, -g.y]], c1: 0 }, { p: [[q.xb, -g.y], [q.xb, fondo(b)]], c0: 0 }];
+      if (q.m === 'gut') return [{ p: [[q.xa, fondo(a)], [q.xa, -g.y]], c1: R.PS }, { p: [[q.xb, -g.y], [q.xb, fondo(b)]], c0: R.PS }];      // (en la pared del servicio, con su conector también en el gutter, como en la hoja aprobada)
       if (q.m === 'lat') {      // de los apilados en un edificio aparte, el de más abajo sale por su fondo y los otros por su costado
         abajo = (a.zz !== 'muroE' || a.oE === 0) && entraPatio(q, a.x, s)[0][1] > fondo(a) + 3; x9 = abajo ? a.x : a.x + s * (a.w / 2 + 5 + 6 * Math.max(0, (a.oE || 0) - 1));      // (a uno con su boca más alta que ese fondo, una manejadora, tampoco le baja: subía por dentro del desconectivo)
-        y = deLado(a, s); return [{ p: (abajo ? [[a.x, fondo(a)]] : [[lado(a, s), y], [x9, y]]).concat(entraPatio(q, x9, s)) }];
+        if (abajo && a.bt.length > 1) x9 = q.xa;      // (al que le llega el suyo por debajo: cada uno por su boca)
+        y = deLado(a, s); return [{ p: (abajo ? [[x9, fondo(a)]] : [[lado(a, s), y], [x9, y]]).concat(entraPatio(q, x9, s)) }];
+      }
+      if (q.m === 'bajo') {      // del fondo del panel, derecho a lo de su lado: al fondo de un desconectivo, o al costado de un equipo (si su boca queda más alta que ese fondo, sube junto a él)
+        if (!esPatio(b)) return [{ p: [[q.xa, fondo(a)], [q.xa, -q.hr], [q.xb, -q.hr], [q.xb, fondo(b)]] }];
+        P = entraPatio(q, q.xa, s); if (P[0][1] > (a.spdO ? -R.spdAba(a, q) : fondo(a) + 6)) return [{ p: [[q.xa, fondo(a)]].concat(P) }];
+        x9 = b.x - s * (b.ent || b.cw / 2 + 9); return [{ p: [[q.xa, fondo(a)], [q.xa, -q.hr], [x9, -q.hr], [x9, P[0][1]]].concat(P.slice(1)) }];
       }
       if (q.m === 'muE') { y = deLado(b, -s); return [{ p: [[q.xa, cy(a)], [q.xa, -q.yc], [q.xb, -q.yc], [q.xb, y], [lado(b, -s), y]] }]; }
       if (q.m === 'sup' || q.m === 'supP') {
-        P = [[q.xa, cy(a)], [q.xa, a.t.y0 - q.yc], [q.xb, a.t.y0 - q.yc]]; if (q.m === 'supP' || b.lado || b.uno) return [{ p: P.concat(alPatio(q)) }]; P.push([q.xb, cy(b)]); return [{ p: P }];
+        P = deCaja(q).concat([[q.xa, a.t.y0 - q.yc], [q.xb, a.t.y0 - q.yc]]); if (q.m === 'supP' || b.lado || b.uno) return [{ p: P.concat(alPatio(q)) }]; P.push([q.xb, cy(b)]); return [{ p: P }];
       }
       if (q.m === 'tec') {
-        y = a.t.y0 - q.yc; P = [[q.xa, cy(a)], [q.xa, y]]; x9 = b.x - b.di - 5;
+        y = a.t.y0 - q.yc; P = deCaja(q).concat([[q.xa, y]]); x9 = b.x - b.di - 5;
         if (b.k === 'local') P.push([q.xb, y], [q.xb, fondo(b)]); else if (b.uno) P.push([x9, y], [x9, yBoca(b) - 9], [q.xb, yBoca(b) - 9], [q.xb, yBoca(b)]); else P.push([q.xb, y], [q.xb, yCosta(b, 0.5)], [lado(b, -1), yCosta(b, 0.5)]); return [{ p: P }];
       }
       if (q.m === 'pila') return [{ p: [[q.xa, cy(a)], [q.xa, fondo(b)]] }];
       if (q.m === 'sub' || q.m === 'supB') {      // de abajo hacia arriba: P. A uno de una sola boca se le entra por ella
-        P = [[q.xl, q.y1]]; if (q.m === 'sub') P.unshift([q.xl, b.uno && q.lo === b ? yBoca(b) : cy(q.lo)]);
+        P = [[q.xl, q.y1]]; if (q.m === 'sub') P = (q.cl && q.lo === a ? deCaja(q) : [[q.xl, b.uno && q.lo === b ? yBoca(b) : cy(q.lo)]]).concat(P);
         if (q.pozo != null) P.push([q.pozo, q.y1], [q.pozo, q.y2], [q.xh, q.y2]); else P.push([q.xh, q.y1]);
         if (b.uno && q.hi === b) P.push([q.xh, yBoca(b) - 9], [bocaX(b), yBoca(b) - 9], [bocaX(b), yBoca(b)]); else P.push([q.xh, fondo(q.hi)]);
         if (q.lo !== a) P.reverse(); return [{ p: q.m === 'supB' ? P.concat(alPatio(q)) : P }];
       }
       if (q.m === 'sot') {
-        P = [[a, q.xa], [b, q.xb]].map(function (z, i) { var n = z[0], y = esPatio(n) || n === T.util || n.k === 'gen' ? 0 : fondo(n); if (y < -2) return [[z[1], y], [z[1], 0], [z[1], q.hh]]; if (i) c1 = 0; else c0 = 0; return [[z[1], 0], [z[1], q.hh]]; });
+        P = [[a, q.xa], [b, q.xb]].map(function (z, i) { var n = z[0], y; if (q.cos && n.k === 'ats') { y = fondo(n) - Math.min(9, n.h * 0.15); return [[lado(n, -1), y], [z[1], y], [z[1], 0], [z[1], q.hh]]; } y = esPatio(n) || n === T.util || n.k === 'gen' ? 0 : fondo(n); if (y < -2) return [[z[1], y], [z[1], 0], [z[1], q.hh]]; if (i) c1 = 0; else c0 = 0; return [[z[1], 0], [z[1], q.hh]]; });
         P = P[0].concat(P[1].reverse()); if (P[1][1] === 0) v.push(0); if (P[P.length - 2][1] === 0) v.push(P.length - 2); return [{ p: P, v: v, c0: c0, c1: c1 }];
       }
-      if (q.m === 'sube') { y = -(m.y + m.h - 4 * e); return [{ p: [[q.xa, 0], [q.xa, q.hh], [q.xr, q.hh], [q.xr, 0], [q.xr, y], [m.x - m.w / 2, y]], v: [3, 4], c0: 0 }, { p: [[m.x, -m.y], [m.x, cy(b)]] }]; }
+      if (q.m === 'sube') { y = -(m.y + m.h - 4 * m.e); return [{ p: [[q.xa, 0], [q.xa, q.hh], [q.xr, q.hh], [q.xr, 0], [q.xr, y], [m.x - m.w / 2, y]], v: [3, 4], c0: 0 }, { p: [[m.x, -m.y], [m.x, cy(b)]] }]; }
       if (q.m === 'corte') return [{ p: [[q.xb, 36], [q.xb, 0], [q.xb, fondo(b)]], c0: 3, v: [1] }];
       if (q.m === 'aereo') { m = R.mufa; return R.plano ? [{ p: [[m.x, m.y - 0.5], [m.x, cy(b)]], c0: 0 }] : [{ p: [[m.x, m.y - 0.5], [m.x, yT - 4 - tj * 0.42], [m.x, yT], [m.x, cy(b)]], z: [1], c0: 0 }]; }      // (con techo de agua, un tramo queda escondido; con techo plano va por delante)
       return [];
@@ -556,11 +661,12 @@
     }
     var TU = R.TU = [];
     E.forEach(function (q) {
-      var t = ruta(q); if (!t.length) { fal.push('sin tubo ' + q.id); return; } q.dw = q.m === 'aereo' ? R.mufa.d : R.dw(q); q.dt = q.m === 'aereo' ? R.mufa.d : R.anchoT(q); if (q.m === 'sot' && g) q.tras = (q.tras || []).concat('gut');      // (uno enterrado que baja por detrás del gutter)
+      var t = ruta(q); if (!t.length) { fal.push('sin tubo ' + q.id); return; } q.dw = q.m === 'aereo' ? R.mufa.d : R.dw(q); q.dt = q.m === 'aereo' ? R.mufa.d : R.anchoT(q); if ((q.m === 'sot' || R.PS && q.m === 'corte') && g) q.tras = (q.tras || []).concat('gut');      // (uno enterrado que baja por detrás del gutter)
       q.trz = t.map(function (z) { return { pts: z.v || z.z ? z.p : limpia(z.p), z: z.z || null, v: z.v, c0: z.c0 != null ? z.c0 : 1, c1: z.c1 != null ? z.c1 : 1 }; });
       q.trz.forEach(function (z, j) { TU.push({ q: q, pts: z.pts, z: z, d: q.dt, id: q.id + (j ? ':' + (j + 1) : ''), j: j, g: q.id }); });
     });
-    TU.sort(function (a, b) { return (b.q.m === 'sot') - (a.q.m === 'sot') || (a.q.yc || 0) - (b.q.yc || 0); });
+    function capa9(q) { return q.m === 'sot' ? 0 : R.PS && q.m === 'aereo' ? 2 : 1; }      // (en la pared del servicio la bajada del poste va por delante de los que cruzan: por detrás se veía a pedacitos)
+    TU.sort(function (a, b) { return capa9(a.q) - capa9(b.q) || (a.q.yc || 0) - (b.q.yc || 0); });
     function cruce(a, b) { var h = a.v ? b : a, v = a.v ? a : b; if (a.v !== b.v && v.x > h.a + 0.5 && v.x < h.b - 0.5 && h.y > v.a + 0.5 && h.y < v.b - 0.5) { R.X.push([v.x, h.y]); R.cruces++; } }
     TU.forEach(function (t, k) {
       var q = t.q, s = H.segs2(t.pts), S = H.segCajas(t.pts, t.d), rd = { t: 'tubo', d: r1(q.dw * 100) / 100, r: r1(Math.max(6, Math.min(15, 4 * q.dw))), de: q.m === 'aereo' ? 'mufa' : q.m === 'gut' && t.j ? 'gut' : q.m === 'sube' && t.j ? 'caja' : q.de.clave, a: q.m === 'gut' && !t.j ? 'gut' : q.m === 'sube' && !t.j ? 'caja' : q.a.clave }, tr;
@@ -572,16 +678,37 @@
     });
     TU.forEach(function (t) { t.cj.forEach(function (c) { obst(c, 'tubo', t.q); bot = Math.max(bot, c[1] + c[3] + 2); }); });
 
+    /* EL PROTECTOR CONTRA PICOS (SPD), como en la hoja aprobada: una cajita un poco más chica que lo demás de esa pared, pegada a su equipo con un niple corto, y su nombre al lado. Del panel cuelga por el lado del módulo (su sitio
+       se lo guardó `fondoPared`). El ATS lleva todas sus bocas por debajo: ahí va a su costado, hacia el medidor. Si algo estorba, el primer sitio que quede limpio. No lleva número: lo suyo lo dice la nota de su equipo */
+    function ponSpd(n) {
+      if (!n.spdK) return; var u = r4(R.ew * SPDZ), w = 6 * u, h = 9 * u, k = 1.2 * u, S = suelto([EXT[n.spdK].nom], L * 1.28, 1), yf = fondo(n), A = [], C = [], ok = null, i, rd;
+      if (n.spdO) A.push([n.x + n.spdO * R.ew, 0]); for (i = 6; i >= -6; i -= 0.5) A.push([n.x + i * R.ew, 0]); [1, -1].forEach(function (s) { for (i = 0; i < n.h - h; i += 4) C.push([lado(n, s) + s * (k + w / 2), s, i]); }); C = n.k === 'ats' ? C.concat(A) : A.concat(C);
+      function nombre(x, y, s) {      // al lado, hacia afuera; si no, debajo; si no, del otro lado
+        var X = []; [s, 0, -s].forEach(function (z) { if (z) [0, 2, 4, -2, -4, 7, -7, 10, 14].forEach(function (d) { X.push([z > 0 ? x + w / 2 + 3.5 : x - w / 2 - 3.5 - S.w, y - S.h / 2 + d, z]); }); else X.push([x - S.w / 2, y + h / 2 + 3, 0]); });
+        return X.filter(function (c) { return c[1] + S.h < -3 && libre([c[0], c[1], S.w, S.h], 1.6); })[0];
+      }
+      C.some(function (c) {
+        var s = c[1], y = s ? yf - c[2] - h / 2 : yf + k + h / 2, t; if (y + h / 2 > -6 || !libre([c[0] - w / 2 - (s > 0 ? k : 0), y - h / 2 - (s ? 0 : k), w + (s ? k : 0), h + (s ? 0 : k)], 1.6, n)) return false;
+        t = nombre(c[0], y, s || (c[0] < n.x ? -1 : 1)); if (t) ok = [c[0], y, s, t]; return !!t;
+      });
+      if (!ok) { fal.push('el SPD'); ok = [A[0][0], yf + k + h / 2, 0, [A[0][0] + w / 2 + 3.5, yf + k + h / 2 - S.h / 2, 1]]; }
+      rd = { f: 'spd', o: ok[2] ? { sb: ok[2] > 0 ? 1 : 2 } : {}, e: u, s: r1(L * 10) / 10, m: Math.max(60, Math.ceil(S.w + 4)), an: ok[3][2] ? ok[3][2] > 0 ? 'i' : 'd' : 'c' }; rd.lx = r1(ok[3][0] + (ok[3][2] ? ok[3][2] > 0 ? 0 : S.w : S.w / 2) - ok[0]); rd.ly = r1(ok[3][1] - ok[1]);
+      if (n.ex) rd.ex = 1; Z.eq.push({ k: n.spdK, c: 'symbols', key: 'rd_eq', x: ok[0], y: ok[1], rd: rd, le: EXT[n.spdK] }); obst([ok[0] - w / 2, ok[1] - h / 2, w, h], 'eq', n.spdK); obst([ok[3][0], ok[3][1], S.w, S.h], 'txt', n.spdK);
+    }
+    N.forEach(function (n) { if (n.k !== 'ats') ponSpd(n); });
+
     /* los letreros: el de la pared en la primera esquina libre, el del gutter y el de cada nivel */
     (function () {
       var a = x0 + 9, b = x1 - 9 - R.lab.w, X = vol ? [b, a] : [a, b], x, ok = null; for (x = a; x < b; x += 6) X.push(vol ? b - (x - a) : x);
       X.some(function (x) { if (libre([x, yT + 6, R.lab.w, R.lab.h], 2)) ok = x; return ok != null; }); if (ok == null) fal.push('letrero de la pared'); texto('piso:fa', ok == null ? X[0] : ok, yT + 6, R.lab);
     })();
+    if (R.gG) obst([R.va.x - 1, -g.y + 6 * g.e, 2, g.y - 6 * g.e], 'gec', 'n:tierra');
     if (g) (function () {      // debajo, si no pisa el suelo; si no, encima
-      var b = suelto(['WIREWAY (GUTTER)'], L * 1.28, 1), cx = (g.x0 + g.x1) / 2, yg = -g.y + 3 * e, X = [], x, ok = null; for (x = g.x0; x <= g.x1 - b.w + 1; x += 4) X.push(x); if (!X.length) X.push(cx - b.w / 2); X.sort(function (p, q) { return Math.abs(p + b.w / 2 - cx) - Math.abs(q + b.w / 2 - cx); });
-      [-g.y + 6 * e + 5, -g.y - 5 - b.h].some(function (y, i) { if (!i && y + b.h > -3) return false; return X.some(function (x) { if (libre([x, y, b.w, b.h], 1.5)) ok = [x, y, i]; return !!ok; }); });
+      var b = suelto([EXT.gut.nom], L * 1.28, 1), cx = (g.x0 + g.x1) / 2, yg = -g.y + 3 * g.e, X = [], x, ok = null; for (x = g.x0; x <= g.x1 - b.w + 1; x += 4) X.push(x); if (!X.length) X.push(cx - b.w / 2); X.sort(function (p, q) { return Math.abs(p + b.w / 2 - cx) - Math.abs(q + b.w / 2 - cx); });
+      [-g.y + 6 * g.e + 5, -g.y - 5 - b.h].some(function (y, i) { if (!i && y + b.h > -3) return false; return X.some(function (x) { if (libre([x, y, b.w, b.h], 1.5)) ok = [x, y, i]; return !!ok; }); });
       if (!ok) { fal.push('letrero del gutter'); ok = [X[0], -g.y - 5 - b.h, 1]; } g.k.rd.lx = r1(ok[0] + b.w / 2 - cx); g.k.rd.ly = r1(ok[1] + (ok[2] ? b.h : 0) - yg); if (ok[2]) g.k.rd.ab = 1; g.k.rd.m = Math.max(200, Math.ceil(b.w + 4)); g.bl = [ok[0], ok[1], b.w, b.h]; obst(g.bl, 'txt', 'gut');
     })();
+    N.forEach(function (n) { if (n.k === 'ats') ponSpd(n); });      // (después del nombre del gutter, que a veces solo cabe ahí arriba)
     if (R.nom.length > 1) R.nom.forEach(function (z, i) {
       var S = suelto(['LEVEL ' + (i + 1)], L, 1), ok = null, x, x9, y;
       [6, 8 + S.h, 10 + 2 * S.h].forEach(function (dy) { y = z[1] + dy; for (x = x0 + 9; x < x1 - 9 - S.w && !ok; x += 6) { x9 = vol ? x0 + x1 - x - S.w : x; if (libre([x9, y, S.w, S.h], 2)) ok = [x9, y]; } });
@@ -596,15 +723,15 @@
       R.cable = function (t) { var s = 1 - t, c = [s * s * s, 3 * s * s * t, 3 * s * t * t, t * t * t]; return [0, 1].map(function (j) { return suma([0, 1, 2, 3], function (i) { return c[i] * me[i][j]; }); }); };      // un punto del cable de en medio for (i = 0; i < 6; i++) { a = R.cable(i / 6); b = R.cable((i + 1) / 6); obst([a[0], Math.min(a[1], b[1]) - 5 * u.ep, b[0] - a[0], 10 * u.ep], 'cable', 'n:util'); }
     })();
     /* la tierra del servicio: sus varillas o, sin saberlas, el signo */
-    var va = R.va, y9, ar, me; function signo(k, x, y, le, p) { Z.eq.push({ k: k, c: 'symbols', key: 'rd_tierra', x: x, y: y, rd: { f: 'signo', o: p && Math.abs(p[0] - x) < 0.3 ? H.hiloSigno(-p[1], e, y - 3) : {}, e: 1 }, le: le }); }      // (p: de dónde baja su hilo. De un gabinete parado en el piso, por delante de su losa)
+    var va = R.va, y9, ar, me, g0; function signo(k, x, y, le, p) { Z.eq.push({ k: k, c: 'symbols', key: 'rd_tierra', x: x, y: y, rd: { f: 'signo', o: p && Math.abs(p[0] - x) < 0.3 ? H.hiloSigno(-p[1], e, y - 3) : {}, e: 1 }, le: le }); }      // (p: de dónde baja su hilo. De un gabinete parado en el piso, por delante de su losa)
     // de su gabinete derecho a tierra o, si ahí hay un tubo, corrido hasta x9 antes de llegar al suelo
     function baja9(p, x9, y) { var m = -Math.min(5 * e, -p[1] * 0.6); return Math.abs(x9 - p[0]) < 0.3 ? [p, [p[0], y]] : [p, [p[0], m], [x9, m], [x9, y]]; }      // (de uno parado en el piso, por debajo de él)
     function hilo(k, P, de, a) { Z.hi.push({ k: k, c: 'areas', pts: P, rd: { t: 'hilo', r: 5, de: de, a: a } }); }
     if (va) {
-      y9 = fondo(R.G0); obst([va.x - 1, y9, 2, -y9], 'gec', 'n:tierra');
-      if (!va.n) { hilo('h:gec', baja9([va.x, y9], va.x1, 12), R.G0.clave, 'tierra'); signo('tierra', va.x1, 15, T.tierra, [va.x, y9]); obst([va.x1 - 5.5, 12, 11, 7, 'sig'], 'var', 'n:tierra'); }
+      y9 = R.gG ? -g.y + 6 * g.e : fondo(R.G0); g0 = R.gG ? 'gut' : R.G0.clave; if (!R.gG) obst([va.x - 1, y9, 2, -y9], 'gec', 'n:tierra');
+      if (!va.n) { hilo('h:gec', baja9([va.x, y9], va.x1, 12), g0, 'tierra'); signo('tierra', va.x1, 15, T.tierra, [va.x, y9]); obst([va.x1 - 5.5, 12, 11, 7, 'sig'], 'var', 'n:tierra'); }
       else {
-        ar = arte({ dib: { f: va.n > 1 ? 'varilla2' : 'varilla1', o: {} } }); me = H.cableTierra(-y9, va.e, 0); hilo('h:gec', [[va.x, y9], [va.x, me ? -me.h : -7.9 * va.e]], R.G0.clave, 'tierra');
+        ar = arte({ dib: { f: va.n > 1 ? 'varilla2' : 'varilla1', o: {} } }); me = H.cableTierra(-y9, va.e, 0); hilo('h:gec', [[va.x, y9], [va.x, me ? -me.h : -7.9 * va.e]], g0, 'tierra');
         Z.eq.push({ k: 'tierra', c: 'symbols', key: 'rd_tierra', x: va.x + va.s * (ar.w / 2 - 7) * va.e, y: (-8 + ar.h / 2) * va.e, rd: mez({ f: va.n > 1 ? 'varilla2' : 'varilla1', o: me ? { sb: me.o } : {}, e: r4(va.e) }, va.s < 0 ? { esp: 1 } : {}), le: T.tierra });
         [7.5].concat(va.n > 1 ? 79.5 : []).forEach(function (d) { obst([va.x + (va.s * d - 3.5) * va.e, 1, 7 * va.e, 38 * va.e], 'var', 'n:tierra'); }); if (va.n > 1) obst([Math.min(va.x + va.s * 7 * va.e, va.x + va.s * 79 * va.e), 3 * va.e, 72 * va.e, 6 * va.e], 'gec', 'n:tierra');
       }
@@ -614,7 +741,8 @@
     if (qc) {
       S9 = suelto(['UTILITY'], L * 1.28, 1); izq = qc.xb - 11 - S9.w >= 2; [8, 14, 22, 30].some(function (y) { yu = y; return [izq, !izq].some(function (i) { var x = i ? qc.xb - 9 - S9.w : qc.xb + 9; if (x < 2 || !libre([x, 36 + y, S9.w, S9.h], 3)) return false; izq = i; return true; }); });
       Z.eq.push({ k: 'util', c: 'symbols', key: 'rd_util', x: qc.xb, y: 36, rd: { f: 'corte', o: {}, e: 1, s: r1(L * 10) / 10, m: 120, an: izq ? 'd' : 'i', lx: izq ? -9 : 9, ly: yu }, le: T.util.le });
-      obst([qc.xb - 9, 33, 18, 7], 'var', qc); obst([izq ? qc.xb - 9 - S9.w : qc.xb + 9, 36 + yu, S9.w, S9.h], 'txt', 'n:util'); bot = Math.max(bot, 38 + yu + S9.h);
+      obst([qc.xb - 9, 33, 18, 7], 'var', qc); if (R.G.pared >= 3) obst([qc.xb - R.anchoT(qc) / 2, 33, R.anchoT(qc), 7, 'sig'], 'var', qc);      // (el segundo: ningún tubo le pasa por encima)
+      obst([izq ? qc.xb - 9 - S9.w : qc.xb + 9, 36 + yu, S9.w, S9.h], 'txt', 'n:util'); bot = Math.max(bot, 38 + yu + S9.h);
     }
 
     /* LOS NÚMEROS. Cada uno, donde no toque nada; su raya tampoco. c = [x, y] o, con raya, [x, y, a dónde llega] */
@@ -653,7 +781,9 @@
       numera(n.clave, C, busca(C, n, null, n.mur ? { gec: 1 } : null) || busca([0, 1, 2, 3, 4, 5, 6, 7].map(function (i) { var w = Math.PI / 4 * i + 0.4, c = Math.cos(w), s = Math.sin(w), m = (ya + yb) / 2; return [n.x + (h + 34) * c, m + (n.h / 2 + 30) * s, n.x + h * c, m + n.h / 2 * s]; }), n));
     });
     // 3. la compañía, en sus cables; la tierra, en el hilo entre las dos varillas; el gutter, al lado de su nombre
-    if (hayNum('util') && qc) (function () { var x = qc.xb, C = [[x + 18 + rb, 40, x + 9, 37], [x + 30 + rb, 40, x + 9, 37], [x - 18 - rb, 46, x - 9, 37], [x, 52 + rb, x, 41]]; numera('util', C, busca(C, 'n:util', { 'var': 1 })); })();
+    if (hayNum('util') && qc) (function () { var x = qc.xb, C = [[x + 18 + rb, 40, x + 9, 37], [x + 30 + rb, 40, x + 9, 37], [x - 18 - rb, 46, x - 9, 37], [x, 52 + rb, x, 41]];
+      // (sin caer sobre la varilla ni el signo de tierra, que con papel chico quedan al lado)
+      if (R.G.pared >= 3) C = C.concat([[x - 18 - rb, 34, x - 9, 37], [x - 30 - rb, 34, x - 9, 37], [x + 18 + rb, 50, x + 9, 38]]).filter(function (c, i) { return !i || !O.some(function (o) { return o.t === 'var' && o.q !== qc && (toca([c[0] - rb, c[1] - rb, 2 * rb, 2 * rb], o.b, 1.4) || toca([Math.min(c[0], c[2]), Math.min(c[1], c[3]), Math.abs(c[0] - c[2]), Math.abs(c[1] - c[3])], o.b, 0.5)); }); }); numera('util', C, busca(C, 'n:util', { 'var': 1 })); })();
     if (hayNum('util') && R.cable) (function () { var C = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26].map(R.cable); numera('util', C, busca(C, null, { cable: 1 })); })();
     if (hayNum('tierra') && va) (function () {
       var C = [], t, ok, dos = va.n > 1;
@@ -662,12 +792,12 @@
       ok = busca(C, 'n:tierra', dos ? { gec: 1, losa: 1 } : { 'var': 1 }) || busca(C.map(function (c) { return c.length > 2 ? [c[0], c[1] + 14, c[2], c[3]] : [c[0], c[1] + 14, c[0], 9 * va.e]; }), 'n:tierra'); numera('tierra', C, ok);
     })();
     if (hayNum('gut') && g) (function () {
-      var y = -g.y + 3 * e, m = g.bl[1] + g.bl[3] / 2, C = [[g.bl[0] + g.bl[2] + 4 + rb, m], [g.bl[0] - 4 - rb, m]];
+      var y = -g.y + 3 * g.e, m = g.bl[1] + g.bl[3] / 2, C = [[g.bl[0] + g.bl[2] + 4 + rb, m], [g.bl[0] - 4 - rb, m]];
       [[g.x0, -1], [g.x1, 1]].forEach(function (z) { [RAYA, 18, 28].forEach(function (d) { [0, 8, -8, 16].forEach(function (dy) { C.push([z[0] + z[1] * (d + rb), y + dy, z[0], y]); }); }); }); numera('gut', C, busca(C, 'gut'), 'gut');
     })();
     // la caja de la compañía solo lleva número si él le escribió algo: al lado de su nombre, debajo, o del otro lado
     if (hayNum('caja') && cj) (function () {
-      var x = cj.x + cj.w / 2, x0 = cj.x - cj.w / 2, y0 = -cj.y - cj.h, C = cj.solo ? [[x + 11 + S9.w + rb, y0 + S9.h / 2], [x + 7 + rb, y0 + S9.h + 3 + rb], [x + 7 + rb, y0 - 3 - rb]] : [[cj.t[0] - 4 - rb, cj.t[1] + S9.h / 2]];
+      var x = cj.x + cj.w / 2, x0 = cj.x - cj.w / 2, y0 = -cj.y - cj.h, C = R.PS ? [[cj.t[0] + S9.w - rb, cj.t[1] + S9.h + 3 + rb], [cj.t[0] - 4 - rb, cj.t[1] + S9.h / 2]] : cj.solo ? [[x + 11 + S9.w + rb, y0 + S9.h / 2], [x + 7 + rb, y0 + S9.h + 3 + rb], [x + 7 + rb, y0 - 3 - rb]] : [[cj.t[0] - 4 - rb, cj.t[1] + S9.h / 2]];
       [RAYA, 18, 28].forEach(function (d) { [0.5, 0.2, 0.8].forEach(function (t) { C.push([x0 - d - rb, y0 + cj.h * t, x0, y0 + cj.h * t], [x + d + rb, y0 + cj.h * t, x, y0 + cj.h * t]); }); }); numera('caja', C, busca(C, 'n:caja'), 'n:caja');
     })();
     // 4. los tubos: encima de él, en su tramo más largo, a 5 pt de los codos y a más de 1/4" de un cruce. Si no, con raya. Los dos pedazos del gutter llevan el suyo
@@ -689,9 +819,9 @@
     }
     E.forEach(function (q) { if (q.n && q.trz) q.trz.forEach(function (z, j) { if (!j || q.m === 'gut') numTubo(q, z, j); }); });
 
-    /* LOS BLOQUES, a su medida (8 x 16), a pedazos en escalera y al final: donde no hay nada */
+    /* LOS BLOQUES, a su medida (8 x 16), a pedazos en escalera y al final: donde no hay nada. (En la pared del servicio, hiladas enteras hasta el techo: la de arriba quedaba con las juntas en el aire) */
     function bloques() {
-      var hi = 8 * e, bl = 16 * e, n = Math.floor(-yT / hi), F = [], S = [], V = O.filter(function (o) { return !/^(muro|losa|gec)$/.test(o.t); }), pg = R.afuera[0], c, x;
+      var n = (R.PS ? Math.round : Math.floor)(-yT / (8 * e)), hi = R.PS ? -yT / n : 8 * e, bl = 16 * e, F = [], S = [], V = O.filter(function (o) { return !(R.PS ? /^(muro|losa)$/ : /^(muro|losa|gec)$/).test(o.t); }), pg = R.afuera[0], c, x;
       function limpio(x, y) { return !K.some(function (k) { return dentroDe(k.f, x, y) || dentroDe(k.f, x + 5, y) || dentroDe(k.f, x - 5, y); }) && !V.some(function (o) { var m = o.t === 'txt' || o.t === 'bur' ? 6 : 3; return x > o.b[0] - m && x < o.b[0] + o.b[2] + m && y > o.b[1] - m && y < o.b[1] + o.b[3] + m; }); }
       function deArriba(x, y0, y1) { for (var y = y0 + 1; y < y1; y += 3) if (!limpio(x, y)) return false; return true; }      // la junta parada, entera
       function junta(c, a, b) {      // la raya de una hilada, de a hasta b, en los pedazos que queden libres
@@ -700,6 +830,7 @@
       }
       [[1, 3.9], [2, 2.6], [3, 0.9]].forEach(function (q) { junta(q[0], x0, x0 + q[1] * bl); junta(q[0], x1 - (q[1] + 0.6) * bl, x1); }); junta(4, x1 - 1.1 * bl, x1); [[1, 5.2], [2, 4.4], [3, 2.9], [4, 1]].forEach(function (q) { junta(n - q[0], x1 - q[1] * bl, x1); });      // las esquinas
       if (pg) { [[1, 4.6], [2, 3.4], [3, 2]].forEach(function (q) { junta(q[0], pg.x - q[1] * bl * 0.6, pg.x + q[1] * bl * 0.4); }); [[1, 3], [2, 2.6], [3, 1.4]].forEach(function (q) { junta(n - q[0], pg.x - q[1] * bl * 0.8 - 14, pg.x + q[1] * bl * 0.7 + 14); }); }      // y arriba y abajo de lo primero del servicio
+      if (R.PS) [[1, 5], [2, 4.2], [3, 3], [4, 1.4]].forEach(function (q) { junta(n - q[0], x0, x0 + q[1] * bl); });      // y la esquina de arriba del lado de la compañía
       F.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }); F = F.reduce(function (L, f) { var u = L[L.length - 1]; if (u && u[0] === f[0] && f[1] <= u[2] + 1) u[2] = Math.max(u[2], f[2]); else L.push(f); return L; }, []);      // (los solapados, en uno)
       function hay(c, x) { return c === 0 || c === n || F.some(function (f) { return f[0] === c && x > f[1] + 1 && x < f[2] - 1; }); }
       var JP = []; for (c = 0; c < n; c++) for (x = x0 + (c % 2 ? bl / 2 : bl); x < x1 - 4; x += bl) if (hay(c, x) && hay(c + 1, x) && deArriba(x, -(c + 1) * hi, -c * hi)) JP.push([c, x]);
@@ -737,7 +868,7 @@
         d.q = d.q.map(function (q) { return q[1] === 'r' ? ['f', 'r', r1(w - q[2] - q[4])].concat(q.slice(3)) : q[1] === 't' ? q.slice(0, 3).concat(q.slice(3).map(function (x) { return r1(w - x - 13); })) : q.slice(0, 2).concat(q.slice(2).map(function (n, i) { return i % 2 ? n : r1(w - n); })); }); return;
       }
       p.x = W - p.x; u = p.n && (p.n.uno || p.n.k === 'eq') && p.n.art0; if (u && (Math.abs(u.cuerpo.x + u.cuerpo.w / 2 - u.w / 2) > 0.5 || p.n.uno && Math.abs(u.entra.arriba[0].x - u.cuerpo.x - u.cuerpo.w / 2) > 0.5)) otra(d);
-      if (d.l) d.l = [-d.l[0], d.l[1]]; if (d.lx) d.lx = -d.lx; if (d.an === 'i') d.an = 'd'; else if (d.an === 'd') d.an = 'i'; if (/^(mufa|util|tierra(:b:.*)?)$/.test(p.k) && d.f !== 'signo' && !/padmount/.test(d.f)) otra(d);
+      if (d.l) d.l = [-d.l[0], d.l[1]]; if (d.lx) d.lx = -d.lx; if (d.an === 'i') d.an = 'd'; else if (d.an === 'd') d.an = 'i'; if (/^(mufa|util|tierra(:b:.*)?)$/.test(p.k) && d.f !== 'signo' && !/padmount/.test(d.f)) otra(d); if (/^spd:/.test(p.k) && d.o.sb) d.o = { sb: 3 - d.o.sb };
     });
     O.forEach(function (o) { o.b = [W - o.b[0] - o.b[2], o.b[1], o.b[2], o.b[3], o.b[4]]; }); R.X = R.X.map(function (x) { return [W - x[0], x[1]]; }); R.TU.forEach(function (t) { t.pts = t.pts.map(function (q) { return [W - q[0], q[1]]; }); });
   }
@@ -747,9 +878,11 @@
     var c = H.cajaDe(e), k = e.scale || 1; H.letrasSym(e.key, e.rd, e.le).forEach(function (q) { c = [Math.min(c[0], e.x + q[0] * k), Math.min(c[1], e.y + q[1] * k), Math.max(c[2], e.x + q[2] * k), Math.max(c[3], e.y + q[3] * k)]; }); return c;
   }
   function une(C) { return C.reduce(function (a, b) { return a ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] : b; }, null); }
-  // antes de mover: cuánto aire tiene cada corte alrededor de lo de adentro
+  // antes de mover: cuánto aire tiene cada corte alrededor de lo de adentro, y cuánto sale el gutter (gut) por fuera del primero y del último de sus tubos
   function antesCasa(I, M, V) {
-    var L = [];
+    var L = [], X = [], G = I.gut, gu = 0, c, d; L.gut = null;
+    V.forEach(function (v) { var m = M[v.e.one.k]; if (v.c === 'areas' && v.e.rd && (v.e.rd.de === 'gut' || v.e.rd.a === 'gut')) { X.push(v.e.pts[0][0] - (m ? m.d[0] : 0)); if (v.e.rd.gu) gu = 1; } });
+    if (G && X.length) { c = H.cajaDe(G.e); d = M.gut ? M.gut.d[0] : 0; L.gut = [minimo(X) - c[0] + d, c[2] - d - maximo(X), gu && !M.gut]; }      // (el de la pared del servicio también se encoge: si no, al arrimar el ATS se quedaba por delante del tubo del generador)
     V.forEach(function (v) {
       var e = v.e, rd = e.rd, B, f; if (!/^cor:/.test(e.one.k) || !rd || !rd.cj || !rd.d || M[e.one.k] || !rd.d.some(function (k) { return M[k]; })) return; f = H.U * (rd.k || 1);
       B = une(rd.d.filter(function (k) { return I[k]; }).map(function (k) { var c = cajaE(I[k].e), d = M[k] ? M[k].d : [0, 0]; return [c[0] - d[0], c[1] - d[1], c[2] - d[0], c[3] - d[1]]; })); if (B) L.push({ v: v, f: f, m: B.map(function (b, i) { return e.pts[0][i % 2] + rd.cj[i] * f - b; }) });
@@ -760,13 +893,13 @@
   function alGutter(I, v, punta, M) {
     var P = v.e.pts, i = v.e.rd.a === 'gut' ? 0 : P.length - 1, k = i ? v.e.rd.a : v.e.rd.de, B, Q; if (!I.gut || !M.gut && !M[k]) return null; B = punta(k, P[i]); Q = [[B[0], B[1]], [B[0], H.cajaDe(I.gut.e)[1]]]; return i ? Q.reverse() : Q;
   }
-  // después: el gutter se estira hasta sus tubos (su letrero no se corre) y el corte se vuelve a trazar con el mismo aire. Devuelve cuántas piezas cambió
+  // después: el gutter se estira hasta sus tubos, con lo mismo que salía por fuera de ellos: con 5" fijas, mover cualquier cosa lo alargaba y se metía en el tubo del generador (su letrero no se corre) y el corte se vuelve a trazar con el mismo aire. Devuelve cuántas piezas cambió
   function trasCasa(I, V, L, D) {
     var n = 0, G = I.gut, X = [];
     V.forEach(function (v) { if (v.c === 'areas' && (v.e.rd.de === 'gut' || v.e.rd.a === 'gut')) X.push(v.e.pts[0][0]); });
     if (G && X.length) (function () {
-      var e = G.e, c = H.cajaDe(e), esc = e.scale || 1, f = H.U * esc * e.rd.e, a = Math.min(c[0], minimo(X) - 5 * f), b = Math.max(c[2], maximo(X) + 5 * f), suyo = H.movida(G, [[e.x, e.y]], D), x = e.x; if (a > c[0] - 0.05 && b < c[2] + 0.05) return;
-      e.x = r1((a + b) / 2); e.rd = mez(e.rd, { o: mez(e.rd.o, { w: r1((b - a) / f) }) }); if (e.rd.lx != null) e.rd.lx = r1(e.rd.lx + (x - e.x) / H.U / esc); if (!suyo) e.one = mez(e.one, { g: [[e.x - D[0], e.y - D[1]]] }); n++;
+      var e = G.e, c = H.cajaDe(e), esc = e.scale || 1, f = H.U * esc * e.rd.e, q = L.gut || [5 * f, 5 * f], sale = function (v) { return Math.max(1.2 * f, Math.min(5 * f, v)); }, a = Math.min(q[2] ? 1e9 : c[0], minimo(X) - sale(q[0])), b = Math.max(q[2] ? -1e9 : c[2], maximo(X) + sale(q[1])), suyo = H.movida(G, [[e.x, e.y]], D), x = e.x; if (q[2] ? Math.abs(a - c[0]) < 0.15 && Math.abs(b - c[2]) < 0.15 : a > c[0] - 0.05 && b < c[2] + 0.05) return;
+      e.x = r1((a + b) / 2); e.rd = mez(e.rd, { o: mez(e.rd.o, { w: r1((b - a) / f) }) }); if (e.rd.lx != null) e.rd.lx = r1(e.rd.lx + (x - e.x) / H.U / esc); e.one = mez(e.one, { g: [suyo ? [e.one.g[0][0] + e.x - x, e.one.g[0][1]] : [e.x - D[0], e.y - D[1]]] }); n++;      // (el que él corrió lleva su sitio con lo que se estiró: si no, cada vez que se ponía al día perdía la mitad de lo corrido)
     })();
     L.forEach(function (z) {
       var e = z.v.e, cj = e.rd.cj, o = e.pts[0], c = une(e.rd.d.filter(function (k) { return I[k]; }).map(function (k) { return cajaE(I[k].e); })).map(function (b, i) { return (b + z.m[i] - o[i % 2]) / z.f; }), pisa = !!cj[5] || c[3] > cj[6] - 4, suyo = H.movida(z.v, e.pts, D), p;
@@ -777,6 +910,6 @@
     return n;
   }
 
-  raiz.RISER_CASA = { traza: trazaCasa, compone: componeCasa, corteCasa: corteCasa, trazosCorte: trazosCorte, antesCasa: antesCasa, alGutter: alGutter, trasCasa: trasCasa };
+  raiz.RISER_CASA = { lados: lados, traza: trazaCasa, compone: componeCasa, corteCasa: corteCasa, trazosCorte: trazosCorte, antesCasa: antesCasa, alGutter: alGutter, trasCasa: trasCasa };
   if (typeof module !== 'undefined' && module.exports) module.exports = raiz.RISER_CASA;
 })(typeof window !== 'undefined' ? window : globalThis);

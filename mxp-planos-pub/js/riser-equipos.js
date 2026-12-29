@@ -988,6 +988,17 @@
       },
       e: { ar: [[w / 2, 0]], ab: [], iz: [[0, 14]], de: [] } };
   });
+  hay('tankless', function () {      /* el de paso: una caja chica colgada en la pared, con el agua por debajo */
+    var w = 18, h = 24;
+    return { w: w, h: h, m: [0, 0, 0, 9], nombre: 'TANKLESS WATER HEATER', es: 'Calentador de paso, sin tanque',
+      d: function (p) {
+        p.r(4.3, h - 0.2, 1.4, 8, 'm', 'b'); p.r(w - 5.7, h - 0.2, 1.4, 8, 'm', 'b');                          /* fria y caliente */
+        p.r(3.9, h + 2.6, 2.2, 1.6, 'f', 'b'); p.r(w - 6.1, h + 2.6, 2.2, 1.6, 'f', 'b');
+        p.r(0, 0, w, h, 'g', 'b', 1.2); p.r(1.6, 1.6, w - 3.2, h - 3.2, 'f', 'b', 0.7);
+        p.r(5, 5, 8, 4.2, 'm', 'b', 0.5); placa(p, 5.4, 13.4, 7.2, 4.4, 2); esquinas(p, 1.6, 1.6, w - 3.2, h - 3.2, 1.2);      /* su pantalla, su placa y sus tornillos */
+      },
+      e: { ar: [[w / 2, 0]], ab: [[w / 2, h]], iz: [[0, 17]], de: [[w, 17]] } };
+  });
   hay('ev', function () {
     var w = 10, h = 15;
     return { w: w, h: h, m: [2, 0, 8, 21], nombre: 'EV CHARGER (EVSE)', es: 'Cargador de carro', medida: '10" W x 15" H + CORD',
@@ -1047,17 +1058,17 @@
   });
 
   /* ---- lo que la app ya tenia en el riser ---- */
-  hay('spd', function () {
-    var w = 6, h = 9;
-    return { w: w, h: h, m: [0, 1.2, 0, 0], nombre: 'SURGE PROTECTIVE DEVICE (SPD)', es: 'Protector de sobretension',
+  hay('spd', function (o) {      /* sb: con el niple al costado y no arriba. 1, el de la izquierda; 2, el de la derecha */
+    var w = 6, h = 9, sb = o && o.sb || 0;
+    return { w: w, h: h, m: [sb === 1 ? 1.2 : 0, sb ? 0 : 1.2, sb === 2 ? 1.2 : 0, 0], nombre: 'SURGE PROTECTIVE DEVICE (SPD)', es: 'Protector de sobretension',
       d: function (p) {
         var i;
-        p.r(w / 2 - 0.9, -1.2, 1.8, 1.4, 'm', 'b');
-        p.r(0, 0, w, h, 'g', 'b', 0.5); 
+        if (sb) p.r(sb === 1 ? -1.2 : w - 0.2, h / 2 - 0.9, 1.4, 1.8, 'm', 'b'); else p.r(w / 2 - 0.9, -1.2, 1.8, 1.4, 'm', 'b');
+        p.r(0, 0, w, h, 'g', 'b', 0.5);
         if (p.cabe(1.7, 2.2)) for (i = 0; i < 3; i++) p.c(1.35 + i * 1.65, 1.9, Math.max(0.42, p.u(0.6)), 'f', i ? 'b' : 'n'); else p.l(1.2, 1.9, w - 1.2, 1.9, 'm');
         p.d(['M', w / 2 + 0.55, 3.4, 'L', w / 2 - 1.05, 5.9, 'L', w / 2 + 0.05, 5.7, 'L', w / 2 - 0.6, 8, 'L', w / 2 + 1.25, 5.2, 'L', w / 2 + 0.1, 5.35, 'Z'], 'f', 'n');
       },
-      e: { ar: [[w / 2, -1.2]], ab: [], iz: [], de: [] } };
+      e: { ar: sb ? [] : [[w / 2, -1.2]], ab: [], iz: sb === 1 ? [[-1.2, h / 2]] : [], de: sb === 2 ? [[w + 1.2, h / 2]] : [] } };
   });
   hay('vfd', function (o) {      /* disc: con su palanca, si dijo que viene en el equipo */
     var w = 18, h = 36, con = !!(o && o.disc);

@@ -122,7 +122,7 @@
     ats_casa: { b: 42 }, ats200: { b: 30 }, ats400: { b: 14 }, mdp_puerta: { b: 4, losa: 1 },
     xfmr15: { b: 4, losa: 1, lado: 1 }, xfmr30: { b: 4, losa: 1, lado: 1 }, xfmr45: { b: 4, losa: 1, lado: 1 }, xfmr75: { b: 4, losa: 1, lado: 1 }, xfmr112: { b: 4, losa: 1, lado: 1 },
     gen: { b: 0, lado: 1 }, gen_casa: { b: 0, lado: 1 }, padmount1: { b: 0 }, padmount3: { b: 0 }, poste: { b: 0 },
-    condensador: { b: 0, lado: 1 }, rtu: { b: 0, lado: 1 }, chiller: { b: 0, lado: 1 }, ahu: { b: 0, lado: 1 }, calentador: { b: 0, lado: 1 }, equipo: { b: 0, lado: 1 },
+    condensador: { b: 0, lado: 1 }, rtu: { b: 0, lado: 1 }, chiller: { b: 0, lado: 1 }, ahu: { b: 0, lado: 1 }, calentador: { b: 0, lado: 1 }, tankless: { b: 48, lado: 1 }, equipo: { b: 0, lado: 1 },
     bomba_incendio: { b: 0, lado: 1 }, bateria: { b: 0, lado: 1 }, vfd: { b: 40, lado: 1 }, inversor: { b: 44, lado: 1 }, bomba: { b: 0, uno: 1 }, motor: { b: 0, uno: 1 }, ascensor: { b: 0, uno: 1 }, ev: { b: 30, uno: 1 }
   };
   function claseEq(t) {
@@ -131,6 +131,7 @@
       /CHILLER/.test(t) ? 'chiller' : /\bRTU|ROOFTOP|ROOF TOP/.test(t) ? 'rtu' : /\bAHU|HANDLER|MANEJADOR|FAN COIL|\bFCU|HEAT STRIP/.test(t) ? 'ahu' : /A\/C|\bA\.\s?C\b|[ -]AC[ -]|AIR\s+COND|\bAIRE\b(?!.*COMPRIM)|CONDENS(?!ATE\b)|\bCOND\.?\s+UNIT|\bCU[- ]?\d|\bCU-|HEAT PUMP|BOMBA DE CALOR|DUCTLESS|MINI\s*-?\s*SPLIT/.test(t) ? 'condensador' :
       /PUMP/.test(t) ? 'bomba' : /WATER HEATER|\bWH\b/.test(t) ? 'calentador' : /\bEV\b|EVSE|CHARGER/.test(t) ? 'ev' : /ELEV/.test(t) ? 'ascensor' : /MOTOR|\bFAN\b/.test(t) ? 'motor' : 'equipo';
   }
+  function kwDe(t) { var m = /(\d[\d.,]*)\s*KW/i.exec(t = String(t || '')) || /^\s*(\d[\d.,]*)\s*$/.exec(t); return m ? parseFloat(m[1].replace(/,(?=\d{3})/g, '')) || 0 : 0; }      // los KW de un generador (0: no los dijo). Los de casa, monofásicos, llegan a 60
   function kvaClave(t) { var k = parseFloat(String(t || '').replace(/[^\d.]/g, '')) || 45; return k <= 15 ? 'xfmr15' : k <= 30 ? 'xfmr30' : k <= 45 ? 'xfmr45' : k <= 75 ? 'xfmr75' : 'xfmr112'; }
   function descClave(A) { return A <= 60 ? 'desc60' : A <= 100 ? 'desc100' : A <= 200 ? 'desc200' : A <= 400 ? 'desc400' : 'desc600'; }
   function esTres(v) { v = String(v || ''); return /3\s*(\u00d8|PH)/.test(v) || (/Y\//.test(v) && !/1\s*(\u00d8|PH)/.test(v)); }
@@ -193,8 +194,11 @@
   /* T = { N: los equipos, E: los tubos, raices, gens, gec: de dónde baja el hilo a tierra, fach: lo de la pared de afuera, util, casa: cómo se dibuja, notas…}
      Un equipo: { k: su clase, id, clave: su `one.k`, key: su símbolo, le: sus letras, dib: su dibujo, piso, zona: 'izq' | 'fach' | 'int' | 'der', hijos, padre }
      Un tubo: { id, clase, de, a, ocpd, ckt, hilo, tubo, d, sets, juegos, tip } */
-  function arbol(M) {
-    var T = { M: M, N: [], E: [], raices: [], gens: [], gec: [], aereo: false, fach: [], raros: [], conPiso: false, faltaPiso: false, util: null }, s = M.serv || {}, juegos = typeof M.juegos === 'function' ? M.juegos : null;
+  /* nv: con qué versión de la pared del servicio se arma: 0, la de antes (v37.B); 1, la de la hoja aprobada; 2, con la cajita del SPD; 3 (o sin decirla), la de hoy, con lo que halló la revisión del 29/12 (T.v2: una
+     anterior): el panel de una casa, el generador por sus KW, el tankless y por dónde van tres tubos. Un riser ya dibujado guarda la suya (g.G.pared), y así no sale viejo ni se le cambia nada */
+  var PARED = 3;
+  function arbol(M, nv) {
+    var T = { M: M, viejo: nv < 1 ? 1 : 0, sinSpd: nv < 2 ? 1 : 0, v2: nv < 3 ? 1 : 0, N: [], E: [], raices: [], gens: [], gec: [], aereo: false, fach: [], raros: [], conPiso: false, faltaPiso: false, util: null }, s = M.serv || {}, juegos = typeof M.juegos === 'function' ? M.juegos : null;
     var KEY = { util: 'rd_util', disc: 'rd_disc', panel: 'rd_panel', xf: 'rd_xf', ats: 'rd_ats', gen: 'rd_gen', local: 'rd_disc', eq: 'rd_eq', lm: 'rd_eq', med: 'rd_med', rem: 'rd_med', banco: 'rd_med', ct: 'rd_ct' };
     function piso(v) { if (v == null || v === '') return null; if (/^R/i.test(v)) return AZOTEA; v = parseInt(v, 10); return isNaN(v) ? null : Math.max(1, v); }
     function item(k, clave, o) {
@@ -245,7 +249,7 @@
     var EXIST = 'EXISTING, TO REMAIN';
 
     function panelDib(n) {
-      var A = amps(n.main), H = (n.hijos || []).filter(function (h) { return h.tipo !== 'libre'; }), nH = H.length, t3 = esTres(n.volts), casa = !t3, m = /(\d+)\s*SPACES/.exec(n.extra || ''), esp = +n.esp || (m ? +m[1] : casa ? 30 : 42), nom = String(n.nom || '');
+      var A = amps(n.main), H = (n.hijos || []).filter(function (h) { return h.tipo !== 'libre'; }), nH = H.length, t3 = esTres(n.volts), casa = !t3, m = /(\d+)\s*SPACES/.exec(n.extra || ''), esp = +n.esp || (m ? +m[1] : casa ? 30 : 42), nom = T.casa && casa && !T.v2 ? '' : String(n.nom || '');      // (en una casa de 120/240 V es el panel de siempre, se llame como se llame: a un MDP le salía un gabinete de piso, con una losa que chocaba con el gutter)
       if (t3 && A >= 1000 || /\bSWBD|\bSWGR|SWITCHBOARD|SWITCHGEAR/.test(nom)) return { f: 'tablero', o: { sec: nH > 24 || A >= 3000 ? 3 : nH > 6 || A >= 1200 ? 2 : 1, feeders: nH ? H.map(function (h) { return amps(h.brk && h.brk.t) || 60; }).sort(function (a, b) { return b - a; }).slice(0, 60) : null } };
       if (t3 && A >= 400 || /\b(MDP|MSB|MDS)\b|MAIN DIST/.test(nom)) return { f: 'mdp_puerta', o: {} };
       return { f: 'panel', o: { tipo: casa ? 'casa' : 'com', esp: Math.max(6, Math.min(casa ? 60 : 84, esp + esp % 2)), fases: t3 ? 3 : 1 } };
@@ -256,7 +260,7 @@
       var p = piso(n.piso), pd, sitio = [], it, x, g, tp = tipico(n), c, aire, fuera, L = null, i = n.id, idF = idE || 'f:' + i, eq = n.tipo === 'equipo', zona, D, edi = ediDe(n, padre && padre.edi), abre = !!edi && !(padre && padre.edi && padre.edi.b === edi.b), mm = !eq && (n.disc || {}).modo === 'mm', ats = mm ? null : n.ats, se = !!(ats && ats.se), serv = /SERVICE EQUIPMENT/.test(n.extra || '') && !yaServ(padre);
       if (p != null) T.conPiso = true; else { if (!T.casa) T.faltaPiso = true; p = pis0; }
       if (q && tp > 1) q.tip = tp; if (q && n.fdrEx) q.ex = 1;
-      if (eq) { c = claseEq(n.nom); aire = /condensador|chiller|rtu/.test(c) || T.casa && /\bPOOL\s+(PUMP|HEATER|EQUIP)|\bPISCINA\b/i.test(n.nom || ''); fuera = n.ext != null ? !!n.ext : aire; if (c === 'rtu' && piso(n.piso) == null) { if (edi) fuera = true; else p = AZOTEA; } } else fuera = !!n.ext;
+      if (eq) { c = claseEq(n.nom); if (T.casa && !T.v2 && /TANKLESS/i.test(n.nom || '')) c = 'tankless'; aire = /condensador|chiller|rtu/.test(c) || T.casa && /\bPOOL\s+(PUMP|HEATER|EQUIP)|\bPISCINA\b/i.test(n.nom || ''); fuera = n.ext != null ? !!n.ext : aire; if (c === 'rtu' && piso(n.piso) == null) { if (edi) fuera = true; else p = AZOTEA; } } else fuera = !!n.ext;
       /* DÓNDE SE DIBUJA (pd). En una casa, lo que va afuera sale siempre abajo, en el patio o en la pared: nunca adentro del piso de quien lo alimenta. Y un edificio aparte tiene un solo piso: lo de su
          techo sale en su patio. Si él dijo un piso o el techo y no se puede dibujar ahí, lo dice su nota, y la ventana (T.raros) */
       pd = p; if (T.casa && edi) { if (p === AZOTEA) fuera = true; pd = 1; if (piso(n.piso) === AZOTEA) sitio.push('ON ROOF'); } else if (T.casa && p !== AZOTEA && (fuera || afu)) pd = 1;
@@ -270,17 +274,17 @@
       }
       if (ats) {      // se: es el desconectivo del servicio (SE rated), y entonces la unión y la tierra van en él
         x = item('ats', 'a:' + i, { piso: se || T.casa && (edi || ats.ext === 1) ? 1 : p, zona: ats.ext === 0 ? 'int' : se || afu || ats.ext === 1 && padre && padre.zona === 'fach' ? 'fach' : ats.ext === 1 ? 'der' : 'int', edi: edi, serv: se ? 1 : 0, dib: { f: amps(ats.t) > 200 ? 'ats400' : !esTres(n.volts) ? 'ats_casa' : 'ats200', o: {} },
-          le: { nom: 'ATS', t: ats.t, donde: ats.ext === 0 || ats.ext === 1 ? '' : 'LOCATION: ' + V, rol: se ? 'SE RATED: ' + rolServ(ats.ext === 1) : '', spd: spdT(ats.spd), ng: se ? unionNG() : '' } });
+          le: { nom: 'ATS', t: ats.t, donde: ats.ext === 0 || ats.ext === 1 ? '' : 'LOCATION: ' + V, rol: se ? 'SE RATED: ' + rolServ(ats.ext === 1) : '', spd: spdT(ats.spd), ng: se ? unionNG() : '' } }); x.conSpd = !!ats.spd;
         if (se) { delServicio(x); T.gec.push({ n: x }); } if (padre) { mete(x); arista(padre, x, idF, q); } else T.raices.push(x);
-        g = item('gen', 'g:' + i, { piso: 1, zona: 'der', dib: { f: x.dib.f === 'ats_casa' ? 'gen_casa' : 'gen', o: {} }, le: { nom: 'GENERATOR', kw: ats.gen } });
-        T.gens.push(g); g.para = x; g.ruta = ats.ruta || ''; arista(g, x, 'g:' + i, mez(pega({ clase: 'gen', ocpd: ats.gbrk || 'GEN. BRKR: ' + V, ckt: '' }, [].concat(ats.gfdr || V)), { nota: 'CONTROL WIRING: ' + (ats.ctl || V) }));
+        g = item('gen', 'g:' + i, { piso: 1, zona: 'der', dib: { f: (T.casa && !T.v2 && !esTres(n.volts) ? !(kwDe(ats.gen) > 60) : x.dib.f === 'ats_casa') ? 'gen_casa' : 'gen', o: {} }, le: { nom: 'GENERATOR', kw: ats.gen } });
+        T.gens.push(g); g.para = x; g.cara = ats.cara; g.ruta = ats.ruta || ''; arista(g, x, 'g:' + i, mez(pega({ clase: 'gen', ocpd: ats.gbrk || 'GEN. BRKR: ' + V, ckt: '' }, [].concat(ats.gfdr || V)), { nota: 'CONTROL WIRING: ' + (ats.ctl || V) }));
         padre = x; q = pega({ clase: 'sal', ocpd: '-', ckt: '' }, ats.sec); idF = 'as:' + i; if (tp > 1) q.tip = tp;
       }
       if (eq) {
         // (localEx: su desconectivo también es existente. Sin decirlo, el que ya está es el equipo, y él sale nuevo)
         D = n.localInt ? 'INTEGRAL DISC.' : n.local ? 'DISC.: ' + n.local : n.localNo ? '' : 'DISC. IN SIGHT: ' + V;
         if (n.local && !n.localInt) { L = item('local', 'l:' + i, { piso: pd, zona: zona, edi: edi, dib: { f: descClave(amps(n.local)), o: {} }, le: {}, ex: n.ex && n.localEx }); mete(L); arista(padre, L, idF, q); }
-        it = item('eq', 'e:' + i, { piso: pd, zona: zona, edi: edi, dib: { f: c, o: n.localInt && /^(ascensor|bomba_incendio|vfd)$/.test(c) ? { disc: true } : {} }, ex: n.ex, le: { nom: n.nom, carga: n.main, disc: D, est: n.ex ? (L && n.localEx ? 'BOTH ' : '') + EXIST : '', extra: partes(n.extra, /^INTEGRAL DISC\.$/).concat(sitio).join(' \u00b7 ') } });
+        it = item('eq', 'e:' + i, { piso: pd, zona: zona, edi: edi, dib: { f: c, o: n.localInt && /^(ascensor|bomba_incendio|vfd)$/.test(c) ? { disc: true } : {} }, ex: n.ex, le: { nom: n.nom, carga: n.main, disc: D, est: n.ex ? (L && n.localEx ? 'BOTH ' : '') + EXIST : '', extra: partes(n.extra, /^INTEGRAL DISC\.$/).concat(sitio).join(' \u00b7 ') } }); it.cara = n.cara;      // (cara: de qué lado de la casa dijo él que queda. S, el de la compañía; F, el otro)
         if (L) { cuelga(L, it); it.local = L; L.para = it; arista(L, it, 'w:' + i, { clase: 'lat', d: q.d, sets: 1, juegos: 1, cable: q.cable }); } else { mete(it); arista(padre, it, idF, q); }
         return it;
       }
@@ -288,7 +292,7 @@
       le = { nom: n.nom, main: n.main, volts: n.volts, extra: partes(n.extra, /^(SERVICE EQUIPMENT|EXISTING)$/).concat(sitio, n.ext ? 'OUTDOORS' : []).join(' \u00b7 '), aic: n.aic, est: n.ex ? EXIST : '', trafo: tr || '', spd: spdT(n.spd), lib: lib.join(' \u00b7 ') };
       if (mm) { if (mlo) le.disc = 'MAIN: ' + V; else { le.rol = rolServ(true); le.ng = unionNG(); } }      // el meter-main que dice MLO: no se sabe cuál es su main, y no es todavía el desconectivo de nadie
       else { if (serv) le.rol = rolServ(n.ext); le.ng = ngDe(n, padre); if (T.casa && abre && mlo) le.disc = 'BUILDING DISCONNECT: ' + (edi.d || V); }
-      it = item('panel', 'p:' + i, { piso: pd, zona: zona, edi: edi, serv: mm || serv ? 1 : 0, dib: mm ? { f: 'metermain' + (amps(n.main) > 200 ? '400' : '200'), o: T.aereo ? {} : { hub: false } } : panelDib(n), ex: n.ex, tip: tp, le: le });
+      it = item('panel', 'p:' + i, { piso: pd, zona: zona, edi: edi, serv: mm || serv ? 1 : 0, dib: mm ? { f: 'metermain' + (amps(n.main) > 200 ? '400' : '200'), o: T.aereo ? {} : { hub: false } } : panelDib(n), ex: n.ex, tip: tp, le: le }); it.conSpd = !!n.spd;
       if (padre) { mete(it); arista(padre, it, idF, q); } else T.raices.push(it);
       if (ats && ats.lm && T.casa) { L = item('lm', 'k:' + i, { piso: pd, zona: zona, edi: edi, dib: { f: 'modulo_cargas', o: {} }, le: { nom: 'LOAD MGMT MODULE', extra: ats.lm, nota: 'CONTROL WIRING: ' + V } }); mete(L); L.pega = it; arista(it, L, 'w:k' + i, { clase: 'lat', d: 1.05, sets: 1, juegos: 1 }); }
       (n.hijos || []).forEach(function (h) { if (h.tipo !== 'libre') nodo(h, it, p, pega({ clase: 'fdr', ocpd: h.brk ? h.brk.t : V, ckt: h.brk && h.brk.ckt || 'CKT: ' + V }, (h.fdr || []).filter(function (t) { return !/^TRANSFORMER:/.test(t); }))); });
@@ -341,12 +345,16 @@
     ordena(T); numera(T);
     return T;
   }
-  /* LO QUE LLEVA LETRAS Y NO ES UN EQUIPO DEL ÁRBOL: el gutter, la caja de la compañía y la tierra de cada edificio aparte. Solo en una casa, y solo si alguien lo dijo. T.extra: [{ clave, key, le }] */
+  /* LO QUE LLEVA LETRAS Y NO ES UN EQUIPO DEL ÁRBOL: el gutter, la cajita del SPD, la caja de la compañía y la tierra de cada edificio aparte. Solo en una casa, y solo si alguien lo dijo. T.extra: [{ clave, key, le }] */
   function extras(T, s, tip) {
     var ats, ya = {}; T.extra = []; T.eds = []; if (!T.casa) return;
     function pon(clave, key, le) { var r = {}; Object.keys(le).forEach(function (c) { if (le[c]) r[c] = recorta(key, c, le[c]); }); T.extra.push({ clave: clave, key: key, le: r }); }
     ats = T.N.filter(function (n) { return n.k === 'ats' && n.serv && n.zona === 'fach'; })[0];
-    if (s.gut && ats && T.fach.some(function (n) { return n.k === 'panel' && n.padre === ats; })) { T.gut = 1; pon('gut', 'rd_eq', { nom: 'WIREWAY (GUTTER)', carga: s.gutT || 'SIZE: ' + V, nota: 'CARRIES METER TO ATS (LINE) AND ATS TO PANEL (LOAD)' }); }
+    if (s.gut && ats && T.fach.some(function (n) { return n.k === 'panel' && n.padre === ats; })) { T.gut = 1; pon('gut', 'rd_eq', T.viejo ? { nom: 'WIREWAY (GUTTER)', carga: s.gutT || 'SIZE: ' + V, nota: 'CARRIES METER TO ATS (LINE) AND ATS TO PANEL (LOAD)' } : { nom: 'GUTTER', carga: s.gutT || 'SIZE: ' + V }); }
+    /* sus dos tubos son niples cortos: no llevan número. Lo que dicen va en la nota del gutter, y el dato sigue viviendo en cada uno */
+    if (T.gut && !T.viejo) T.E.forEach(function (q) { if (q.a === ats && q.de.zona === 'fach' || q.de === ats && q.a.k === 'panel' && q.a.zona === 'fach') q.gut = 1; });
+    /* el protector contra picos (SPD), si él dijo que lo hay: su cajita, pegada al equipo que lo lleva. Sin número: lo que dice va en la nota de ese equipo */
+    if (T.gut && !T.sinSpd) T.N.forEach(function (n) { if (n.conSpd && (n === ats || n.k === 'panel' && n.padre === ats && n.zona === 'fach')) pon(n.spdK = 'spd:' + n.clave, 'rd_eq', { nom: 'SPD' }); });
     if (s.sube && tip === 'padmount') { T.sube = 1; pon('caja', 'rd_eq', { nom: 'UTILITY PULL BOX' }); }
     T.N.forEach(function (n) { var b = n.edi; if (!b || ya[b.b]) return; ya[b.b] = 1; T.eds.push(b); pon('tierra:b:' + b.b, 'rd_tierra', { gec: 'GEC: ' + (b.gt || V), ele: b.g === 'zap' ? 'CONCRETE-ENCASED ELECTRODE' : b.g === 'var' ? 'GROUND RODS' : 'ELECTRODES: ' + V }); });
   }
@@ -383,7 +391,7 @@
     T.raices.forEach(va); T.gens.forEach(va);
     orden.forEach(function (q, i) { i0[q.id] = i; });
     orden.sort(function (a, b) { return (a.clase === 'serv' ? 0 : 1) - (b.clase === 'serv' ? 0 : 1) || i0[a.id] - i0[b.id]; });
-    orden.forEach(function (q) { if (q.clase !== 'lat') q.n = ++n; });
+    orden.forEach(function (q) { if (q.clase !== 'lat' && !q.gut) q.n = ++n; });
     T.orden = orden;
   }
 
@@ -393,23 +401,24 @@
     var a = q.a.k === 'local' ? q.a.hijos[0] : q.a, nom = nombreDe(a), otro = T.N.some(function (z) { return z !== a && z.k === a.k && z.k !== 'local' && nombreDe(z) === nom && z.piso !== a.piso; });
     return { no: '', de: nombreDe(q.de), a: nom + (otro ? (a.piso === AZOTEA ? ', ROOF' : ', LVL ' + a.piso) : '') + (q.tip > 1 ? ' (1 PER UNIT, ' + q.tip + ' TOTAL)' : ''), bk: q.ocpd.replace(/^BRKR: /, ''), ckt: (q.ckt || '-').replace(/^CKT:? /, ''), hilo: q.hilo, tubo: q.tubo };
   }
+  function dato(q) { return !!(q.n || q.gut); }      // los tubos que dicen algo: los que llevan número, y los dos del gutter, que lo dicen en la nota de él
   function nivelDe(T, p) { return p === AZOTEA ? 'ROOF' : T.conPiso || T.casa ? 'LEVEL ' + p : 'LEVEL ' + V; }
   // los datos que faltan, uno por uno: [{ k: la clave de la pieza ('t:' y su tubo, en un feeder), q: qué letra }]
   function faltanDe(T) {
     var L = []; function va(k, q, t) { if (/\(VERIFY\)/.test(t || '')) L.push({ k: k, q: q, t: t }); }
     function todas(n) { Object.keys(n.le).forEach(function (k) { va(n.clave, k, n.le[k]); }); }
     T.N.concat(T.util && T.N.indexOf(T.util) < 0 ? T.util : [], T.extra).forEach(todas); if (T.gec.length) todas({ clave: 'tierra', le: T.tierra });
-    T.orden.forEach(function (q) { if (!q.n) return; var k = 't:' + q.id; va(k, 'bk', q.ocpd); va(k, 'ckt', q.ckt); va(k, 'hilo', q.hilo); if (q.hilo !== V || q.tubo !== V) va(k, 'tubo', q.tubo); va(k, 'nota', q.nota); });      // (sin el hilo ni el tubo es un solo dato, y su nota lo dice una vez)
+    T.orden.forEach(function (q) { if (!dato(q)) return; var k = 't:' + q.id; va(k, 'bk', q.ocpd); va(k, 'ckt', q.ckt); va(k, 'hilo', q.hilo); if (q.hilo !== V || q.tubo !== V) va(k, 'tubo', q.tubo); va(k, 'nota', q.nota); });      // (sin el hilo ni el tubo es un solo dato, y su nota lo dice una vez)
     // y lo que falta en GENERAL NOTES
     if (hayAfuera(T) && !T.M.nema) L.push({ k: 'notas', q: 'nema', t: 'NEMA RATING: ' + V }); if (sinMaterial(T)) L.push({ k: 'notas', q: 'mat', t: 'CONDUCTOR MATERIAL: ' + V }); if (T.gens.some(function (g) { return !g.ruta; })) L.push({ k: 'notas', q: 'ruta', t: 'ROUTING: ' + V }); if (T.faltaPiso) L.push({ k: 'notas', q: 'pisos', t: 'LEVELS: ' + V }); return L;
   }
   var RE_MAT = /\b(AL|CU)\b/;
-  function sinMaterial(T) { return !T.M.conductores && T.orden.some(function (q) { return q.n && /#/.test(q.hilo) && !RE_MAT.test(q.hilo); }); }      // algún hilo no dice si es de cobre o de aluminio
+  function sinMaterial(T) { return !T.M.conductores && T.orden.some(function (q) { return dato(q) && /#/.test(q.hilo) && !RE_MAT.test(q.hilo); }); }      // algún hilo no dice si es de cobre o de aluminio
   function hayAfuera(T) { return T.fach.length > 0 || T.N.some(function (n) { return n.zona === 'der'; }); }
   function huecosDe(T) { return faltanDe(T).length; }
   /* GENERAL NOTES, una por renglón. Las de él (M.suyo.mas) van aparte, después. R: el dibujo ya hecho; sin él, todas las que podrían salir (para guardarles sitio) */
   function notasDe(T, G, R) {
-    var M = T.M, A = ['DIAGRAM IS SCHEMATIC, NOT TO SCALE. EQUIPMENT SHOWN AT TYPICAL SIZES, METERS ENLARGED FOR CLARITY.'], B = [], N = M.notas, h = huecosDe(T), O = T.orden.filter(function (q) { return q.n; }), t, L, j;
+    var M = T.M, A = ['DIAGRAM IS SCHEMATIC, NOT TO SCALE. EQUIPMENT SHOWN AT TYPICAL SIZES' + (T.gut && !T.viejo ? '.' : ', METERS ENLARGED FOR CLARITY.')], B = [], N = M.notas, h = huecosDe(T), O = T.orden.filter(dato), t, L, j;
     // (h: cuántos datos faltan. Con uno, la línea de los (VERIFY) va; `vistas` la quita cuando él los escribe todos)
     (typeof N === 'function' ? N(h) : h ? ['ITEMS MARKED ' + V + ' TO BE CONFIRMED BEFORE INSTALLATION.'] : []).forEach(function (t) { t = t.replace(/^\d+\.\s*/, ''); if (/^ITEMS MARKED/.test(t)) A.push(t); else if (!/^(DIAGRAM IS SCHEMATIC|DASHED OUTLINE)/.test(t)) B.push(t); });
     t = String(M.quita || '').toUpperCase().replace(/^\s*(EXISTING\s+)+/, '').replace(/[\s.]*(TO BE REMOVED[\s.]*)+$/, '').trim(); if (t) A.push('EXISTING ' + t + ' TO BE REMOVED.');
@@ -439,7 +448,7 @@
   // lo que diría hoy cada pieza. Las vistas (los números, las notas numeradas y la tabla) no van: salen de aquí
   function letrasDe(T, G, R) {
     var L = {}; G = G || {};
-    T.N.concat(T.util && T.N.indexOf(T.util) < 0 ? T.util : [], T.extra).forEach(function (n) { L[n.clave] = mez(n.le, {}); }); T.orden.forEach(function (q) { if (q.n) L['t:' + q.id] = RN().suyasT(RN().leTubo(T, q)); });
+    T.N.concat(T.util && T.N.indexOf(T.util) < 0 ? T.util : [], T.extra).forEach(function (n) { L[n.clave] = mez(n.le, {}); }); T.orden.forEach(function (q) { if (dato(q)) L['t:' + q.id] = RN().suyasT(RN().leTubo(T, q)); });
     if (T.gec.length) L.tierra = { gec: recorta('rd_tierra', 'gec', T.tierra.gec), ele: recorta('rd_tierra', 'ele', T.tierra.ele) };
     if (!T.casa) T.pisos.forEach(function (p) { L['piso:' + (p === AZOTEA ? 'R' : p)] = { t: nivelDe(T, p) }; });
     L.tit = { num: '1', nom: tituloDe(T), esc: 'NOT TO SCALE (N.T.S.)' };
@@ -1416,7 +1425,7 @@
     }
     function ultimo() {      // ni en el triple: se dibuja de todos modos, con lo que se pise
       var U9 = [ult.util[0] * 4, ult.util[1] * 4], mo = modoDe(T), A9 = pieDe(T, U9, 6.79, { modo: mo })[0], R9 = null;
-      [0.8, 0.5].some(function (e) { try { var G9 = { e: e, L: 6.79, W: A9.W, modo: mo, aire: 26, angosto: 2, bajo: 4, ver: 1 }; R9 = T.casa ? raiz.RISER_CASA.traza(T, G9) : traza(T, G9); if (R9.fatal) return false; if (T.casa) raiz.RISER_CASA.compone(R9); else compone(R9); return true; } catch (x) { R9 = null; return false; } });
+      [0.8, 0.5].some(function (e) { try { var G9 = { e: e, L: 6.79, W: A9.W, modo: mo, aire: 26, angosto: 2, bajo: 4, ver: 1, pared: T.casa ? PARED : 0 }; R9 = T.casa ? raiz.RISER_CASA.traza(T, G9) : traza(T, G9); if (R9.fatal) return false; if (T.casa) raiz.RISER_CASA.compone(R9); else compone(R9); return true; } catch (x) { R9 = null; return false; } });
       if (R9 && !R9.fatal) { R9 = remata(T, R9, A9, U9); B.casi = true; R9.aprieta = quienes(R9, choques(R9)); termina(R9, { k: ult.k, z: 4 }); } else B.fin = true;
     }
     function fase(p) {
@@ -1424,7 +1433,7 @@
       var util = p.util, casa = T.casa, cz = casa ? Math.max(1, Math.min(2.1, util[0] / 1134)) : 1, grande = casa ? cz : util[0] > 2000 ? 1.5 : 1, mo = modoDe(T), C = [], ms = 0, vueltas = 0, ic = 0, S = null, mejor = null, pule = null, ult9 = 0, pap = Math.max(0.66, Math.min(casa ? 2.1 : 1.5, util[0] / 1130));
       // vr, las maneras de apretar: 1, los nombres al lado en los pisos de arriba; 2, angosto; 4, los paneles más bajos. En una casa, solo angosto
       [6.79, 7.43, 8.38, 9.6].concat(cz > 1.1 ? [r1(9.6 * Math.sqrt(cz)), r1(9.6 * cz)] : []).forEach(function (L) { (casa ? [0, 2] : [0, 2, 1, 3, 4, 6]).forEach(function (vr) { if (!(vr & 1) || T.pisos.length > 1) C.push({ L: L, vr: vr }); }); });
-      function nota(e, L, R, vr, ci) { return Math.min(e, 1.9 * grande) / 1.05 + 0.95 * Math.min(1.3 * grande, L / 6.76) - (vr & 2 ? 0.05 : 0) - (vr & 4 ? 0.08 : 0) + (ci ? 0.12 : 0) + (casa && e >= 1.4 ? L >= 8.38 ? 2 : L >= 7.43 ? 1 : 0 : 0) - (R ? R.cortes * 0.22 + Math.min(0.6, R.cruces * 0.04) : 0); }
+      function nota(e, L, R, vr, ci) { return Math.min(e, 1.9 * grande) / 1.05 + 0.95 * Math.min(1.3 * grande, L / 6.76) - (vr & 2 ? 0.05 : 0) - (vr & 4 ? 0.08 : 0) + (ci ? 0.12 : 0) + (casa && e >= 1.4 ? L >= 8.38 ? 2 : L >= 7.43 ? 1 : 0 : 0) - (R ? R.cortes * 0.22 + Math.min(0.6, R.cruces * 0.04) + Math.min(0.5, (R.lejos9 || 0) * 0.05) + Math.max(0, (R.zP || 1) - 1.25) * 0.4 : 0); }
       function uno(G) { vueltas++; B.vistas++; return prueba(T, G); }
       function guarda(R, A, e, c) { var n = nota(e, c.L, R, c.vr, A.t === 'cielo') - (A.t === 'derecha' ? 0.45 * Math.max(0, 1 - A.hT / (R.altoReal + 14)) : 0); if (!mejor || n > mejor.nota) { if (!mejor && B.primero == null) B.primero = B.gasto + ms; mejor = { nota: n, A: A, G: R.G }; ult9 = ms; } }
       // el combo que sigue: una letra y una manera de apretar, con cada ancho que deja lo de abajo
@@ -1450,7 +1459,7 @@
           return false;
         }
         if (e <= 0.44 || mejor && nota(e, c.L, null, c.vr, ci) <= mejor.nota + 0.005) { S = null; return false; }
-        G0 = { pap: pap, cielo: ci ? 1 : 0, e: Math.round(e * 1e4) / 1e4, L: c.L, W: S.A1[0].W, modo: mo, aire: 26, alLado: c.vr & 1, angosto: c.vr & 2, bajo: c.vr & 4, Hm: S.Hm }; R = uno(G0);
+        G0 = { pap: pap, pared: T.casa ? PARED : 0, cielo: ci ? 1 : 0, e: Math.round(e * 1e4) / 1e4, L: c.L, W: S.A1[0].W, modo: mo, aire: 26, alLado: c.vr & 1, angosto: c.vr & 2, bajo: c.vr & 4, Hm: S.Hm }; R = uno(G0);
         ok = S.A1.filter(function (A) { return cabe(R, A, util); });
         if (ok.length) { ok.forEach(function (A) { guarda(R, A, e, c); }); S.sube = [1.036, 1.018]; S.e0 = e; S.G0 = R.G; return false; }
         if (!R.mal && R.fal[0] !== 'alto') S.A1.forEach(function (A) { if (!mide(R, A, util)) return; var n = R.fal.length * 2 + pisa(R).length; if (!casi || n < casi.n || n === casi.n && e > casi.e) casi = { n: n, e: e, A: A, G: R.G, p: p }; });
@@ -1526,18 +1535,19 @@
 
   /* EL ACOMODO, CONGELADO: con qué escala, letra y ancho se hizo. Con él, cambiar un nombre no mueve nada más y uno nuevo solo corre a sus vecinos */
   function congela(R) {
-    var G = {}, A = {}; ['e', 'L', 'W', 'modo', 'aire', 'alLado', 'angosto', 'bajo', 'cielo', 'cola', 'lleno', 'fino', 'pap', 'Hm'].forEach(function (k) { if (R.G[k]) G[k] = R.G[k] === true ? 1 : R.G[k]; });
+    var G = {}, A = {}; ['e', 'L', 'W', 'modo', 'aire', 'alLado', 'angosto', 'bajo', 'cielo', 'cola', 'lleno', 'fino', 'pap', 'pared', 'Hm'].forEach(function (k) { if (R.G[k]) G[k] = R.G[k] === true ? 1 : R.G[k]; });
     if (R.T.casa) G.casa = 1; ['t', 'k', 'W', 'H', 'wn', 'Ln', 'y', 'hT', 'tw', 'nl', 's', 'm', 'c', 'x', 'cx'].forEach(function (k) { if (R.A[k]) A[k] = typeof R.A[k] === 'number' ? Math.round(R.A[k] * 1000) / 1000 : R.A[k]; });
     G.an = {}; R.T.N.concat(R.T.util || []).forEach(function (n) { if (n.anN) G.an[n.clave] = n.anN; });
     return { u: [Math.round(R.util[0] * 10) / 10, Math.round(R.util[1] * 10) / 10], papel: R.papel, G: G, A: A };
   }
+  function nivel(g) { return g && g.G && g.G.pared || 0; }      // con qué versión de la pared del servicio se hizo el dibujo (`arbol`)
   function arma(M, g) {
-    var T = arbol(M), G = g.G, A, R; if (!!G.casa !== !!T.casa || G.modo === 'notas' && modoDe(T) === 'tabla') return null;      // pasó de casa a edificio, o llegó el séptimo feeder y va con su tabla. (Con tabla y ya menos, la conserva)
+    var T = arbol(M, nivel(g)), G = g.G, A, R; if (!!G.casa !== !!T.casa || G.modo === 'notas' && modoDe(T) === 'tabla') return null;      // pasó de casa a edificio, o llegó el séptimo feeder y va con su tabla. (Con tabla y ya menos, la conserva)
     R = T.casa ? raiz.RISER_CASA.traza(T, G) : traza(T, G); if (R.mal) return null; if (T.casa) raiz.RISER_CASA.compone(R); else compone(R);
     A = pieFijo(T, g.u, G.L, G, g.A); if (!A || !cabe(R, A, g.u)) A = pieDe(T, g.u, G.L, G).filter(function (q) { return q.t === g.A.t && (q.k || 1) === (g.A.k || 1); })[0]; if (!A || !cabe(R, A, g.u)) return null;
     R = remata(T, R, A, g.u); R.papel = g.papel; R.letra = Math.min(R.L, A.Ln); return R;
   }
-  function letras(M, g) { var T = arbol(M); return letrasDe(T, g && g.G || { modo: modoDe(T) }); }
+  function letras(M, g) { var T = arbol(M, nivel(g)); return letrasDe(T, g && g.G || { modo: modoDe(T) }); }
 
   /* de un sitio en el papel a la pieza de la app, sin id, ya como la deja sanea: así, abrirla y volver a guardarla no cambia ni una letra del archivo. b: dónde va la esquina; esc: el tamaño (1 = para 1/4" = 1'-0") */
   function pieza(p, b, esc) {
@@ -1810,7 +1820,7 @@
     ['cab', 'tapa'].forEach(function (k) { if (rd[k]) R[k] = 1; }); ['c0', 'c1'].forEach(function (k) { if (rd[k] === 1 || rd[k] === 2 || rd[k] === 3) R[k] = rd[k]; }); ['v', 'z'].forEach(function (k) { if (Array.isArray(rd[k])) R[k] = numeros(rd[k], 200); });
     ['de', 'a'].forEach(function (k) { if (esClave(rd[k])) R[k] = rd[k]; });
     // de un tubo: a quiénes une (va), su clase (cl), cuántos iguales (tip), si ya existe (xf), el nivel de a quien alimenta (nv) y por detrás de quién pasa (tr)
-    if (Array.isArray(rd.va) && rd.va.length === 2 && rd.va.every(esClave)) R.va = rd.va.slice(); if (/^(mast|serv|tramo|sec|sal|gen|uf|cir|fdr)$/.test(rd.cl)) R.cl = rd.cl; if ((v = nu(rd.tip, 2, 999)) != null) R.tip = Math.round(v); if (rd.xf) R.xf = 1;
+    if (Array.isArray(rd.va) && rd.va.length === 2 && rd.va.every(esClave)) R.va = rd.va.slice(); if (/^(mast|serv|tramo|sec|sal|gen|uf|cir|fdr)$/.test(rd.cl)) R.cl = rd.cl; if ((v = nu(rd.tip, 2, 999)) != null) R.tip = Math.round(v); if (rd.xf) R.xf = 1; if (rd.gu === 1 || rd.gu === 2) R.gu = rd.gu;      // (gu: uno de los dos niples del gutter, el que entra al ATS o el que sale)
     if (/^(LVL \d{1,2}|ROOF)$/.test(rd.nv)) R.nv = rd.nv; if (Array.isArray(rd.tr) && (v = rd.tr.filter(esClave).slice(0, 20)).length) R.tr = v;
     if (rd.t === 'ed') { if (Array.isArray(rd.d)) R.d = rd.d.filter(esClave).slice(0, 100); if (Array.isArray(rd.cj) && (v = numeros(rd.cj.slice(0, 7), 7)).length === 7) R.cj = v; }      // un corte y un edificio aparte: lo de adentro; y del corte, su caja
     if (rd.t === 'ed') { R.q = (Array.isArray(rd.q) ? rd.q : []).slice(0, 300).filter(function (q) { return Array.isArray(q) && /^[gmfx]$/.test(q[0]) && /^[lcrhnts]$/.test(q[1]); }).map(function (q) { return [q[0], q[1]].concat(numeros(q.slice(2), 400)); }).filter(function (q) { return q.length >= (q[1] === 't' ? 4 : q[1] === 'r' ? 7 : 6); }); if (!R.q.length) return null; }
@@ -1825,7 +1835,7 @@
   // el acomodo congelado (congela), del archivo: solo números y las palabras de siempre. Null si no vale
   function saneaG(g) {
     var G = {}, A = {}, v, k; if (!objeto(g) || !objeto(g.G) || !objeto(g.A) || !Array.isArray(g.u) || nu(g.u[0], 1, 1) == null || nu(g.u[1], 1, 1) == null || !/^\w{1,12}$/.test(g.papel) || !/^(notas|tabla)$/.test(g.G.modo) || !/^(solo|abajo|debajo|derecha|cielo)$/.test(g.A.t)) return null;
-    ['e', 'L', 'W', 'aire', 'alLado', 'angosto', 'bajo', 'casa', 'cielo', 'cola', 'fino', 'pap', 'Hm'].forEach(function (k) { if ((v = nu(g.G[k], 0, 2e4)) != null) G[k] = v; }); G.modo = g.G.modo; if (!(G.e > 0.05) || !(G.L > 2) || !(G.W > 50)) return null;
+    ['e', 'L', 'W', 'aire', 'alLado', 'angosto', 'bajo', 'casa', 'cielo', 'cola', 'fino', 'pap', 'pared', 'Hm'].forEach(function (k) { if ((v = nu(g.G[k], 0, 2e4)) != null) G[k] = v; }); if (G.pared != null && G.pared % 1) delete G.pared; G.modo = g.G.modo; if (!(G.e > 0.05) || !(G.L > 2) || !(G.W > 50)) return null;
     if (objeto(g.G.lleno)) { G.lleno = {}; for (k in g.G.lleno) if (tiene(g.G.lleno, k) && /^[\w:.-]{1,40}$/.test(k) && k !== '__proto__' && (v = nu(g.G.lleno[k], 0.05, 1)) != null) G.lleno[k] = v; }
     if (objeto(g.G.an)) { G.an = {}; Object.keys(g.G.an).slice(0, 400).forEach(function (k) { if (esClave(k) && k !== '__proto__' && (v = nu(g.G.an[k], 5, 600)) != null) G.an[k] = v; }); }
     ['k', 'W', 'H', 'wn', 'Ln', 'y', 'hT', 'tw', 'nl', 's', 'm', 'c', 'x', 'cx'].forEach(function (k) { if ((v = nu(g.A[k], 0, 2e4)) != null) A[k] = v; }); A.t = g.A.t; if (A.c) A.c = Math.max(1, Math.min(5, Math.round(A.c)));
@@ -1836,11 +1846,11 @@
   function idTubo(k) { var id = k.slice(2); return /^[a-z]+:[^:]+$/.test(id) ? id : id.replace(/:\d+$/, ''); }
 
   /* LO QUE SE VA CON LO QUE ÉL BORRA. K: las claves borradas. Un equipo se lleva su número y sus tubos; un pedazo de un tubo, todos los suyos y su número; con el equipo, su desconectivo a la vista y su
-     módulo; con el último hilo, la tierra; con la bajada, la mufa y los cables; con lo último de un corte, el corte; y con lo último de un edificio aparte, el edificio, su nombre y su tierra.
+     módulo, o la cajita de su SPD; con el último hilo, la tierra; con la bajada, la mufa y los cables; con lo último de un corte, el corte; y con lo último de un edificio aparte, el edificio, su nombre y su tierra.
      Lo que quede en las notas lo dice `vistas`. → { k: { clave: 1 } } */
   function seVan(V, K) {
     var Q = {}, X = {}, hay = false, gec = false; function linea(v) { return v.c === 'areas' && v.e.rd && v.e.rd.t !== 'ed'; }
-    K.forEach(function (k) { Q[k] = 1; if (/^e:/.test(k)) Q['l:' + k.slice(2)] = 1; if (/^p:/.test(k)) Q['k:' + k.slice(2)] = 1; });
+    K.forEach(function (k) { Q[k] = 1; if (/^e:/.test(k)) Q['l:' + k.slice(2)] = 1; if (/^p:/.test(k)) Q['k:' + k.slice(2)] = 1; if (/^[ap]:/.test(k)) Q['spd:' + k] = 1; });
     V.forEach(function (v) { var d = v.e.rd || {}; if (linea(v) && (Q[d.de] && !/^tierra/.test(d.de) || Q[d.a] && !/^tierra/.test(d.a))) Q[v.e.one.k] = 1; });
     V.forEach(function (v) { var k = v.e.one.k; if (linea(v) && /^t:/.test(k) && Q[k]) { X[idTubo(k)] = 1; if (v.e.rd.de === 'mufa') Q.mufa = Q['h:caida'] = 1; } });
     V.forEach(function (v) {
@@ -1875,11 +1885,11 @@
       v.e.rd = mez(rd, { q: rd.q.filter(function (q) { return !/^[cs]$/.test(q[1]) || q.slice(2).some(function (n, i) { return i % 2 && n < y - 0.15; }); }) });
     });
   }
-  /* LAS RAYAS dicen lo mismo que su letra «Existente»: si él la vacía, se van, y si la escribe, salen. Un desconectivo a la vista, según lo que diga su equipo de los dos (BOTH). Cambia la receta en V */
+  /* LAS RAYAS dicen lo mismo que su letra «Existente»: si él la vacía, se van, y si la escribe, salen. Un desconectivo a la vista, según lo que diga su equipo de los dos (BOTH); la cajita del SPD, según su equipo. Cambia la receta en V */
   function rayas(V) {
     V.forEach(function (v) {
       var e = v.e, k = (e.one || {}).k || '', q, si; if (v.c !== 'symbols' || !e.rd || !(CAMPOS[e.key] || []).some(function (c) { return c[0] === 'est'; })) return;
-      if (/^l:/.test(k)) { q = V.filter(function (z) { return z.e.one.k === 'e:' + k.slice(2); })[0]; if (!q) return; si = /^BOTH\b/.test((q.e.le || {}).est || ''); } else si = !!(e.le || {}).est;
+      if (/^l:/.test(k)) { q = V.filter(function (z) { return z.e.one.k === 'e:' + k.slice(2); })[0]; if (!q) return; si = /^BOTH\b/.test((q.e.le || {}).est || ''); } else if (/^spd:/.test(k)) { q = V.filter(function (z) { return z.e.one.k === k.slice(4); })[0]; if (!q) return; si = !!(q.e.le || {}).est; } else si = !!(e.le || {}).est;
       if (si === !!e.rd.ex) return; e.rd = mez(e.rd, {}); if (si) e.rd.ex = 1; else delete e.rd.ex;
     });
   }
@@ -2102,7 +2112,7 @@
     });
     // cada número va con su equipo. Si él corre solo un número, la punta de su raya se queda donde estaba
     if (Z.every(function (k) { return I[k] && I[k].e.key === 'rd_bur'; })) Z.forEach(function (k) { var e = I[k].e, f = U * (e.scale || 1), d = M[k].d; if (e.rd && e.rd.l) { e.rd = mez(e.rd, { l: [r1(e.rd.l[0] - d[0] / f), r1(e.rd.l[1] - d[1] / f)] }); n++; } });
-    Object.keys(M).forEach(function (k) { if (deEquipo(k) && !/^n:/.test(k)) solo('n:' + k, M[k].d); });
+    Object.keys(M).forEach(function (k) { if (deEquipo(k) && !/^n:/.test(k)) { solo('n:' + k, M[k].d); solo('spd:' + k, M[k].d); } });      // (y la cajita del SPD, con quien lo lleva)
     function punta(k, p) { var m = M[k], e = m && m.e; return !m || !deEquipo(k) ? p : [r1(e.x + (p[0] - e.x + m.d[0]) * m.k), r1(e.y + (p[1] - e.y + m.d[1]) * m.k)]; }
     function antes(v) { var m = M[v.e.one.k]; return ant[v.e.one.k] || (ant[v.e.one.k] = m && v.c === 'areas' ? v.e.pts.map(function (q) { return [q[0] - m.d[0], q[1] - m.d[1]]; }) : copia(sitioDe(v))); }
     function pon(v, P, era) { v.e.pts = redondea(P); if (!era) v.e.one.g = v.e.pts.map(function (q) { return [q[0] - D[0], q[1] - D[1]]; }); n++; }
@@ -2180,6 +2190,24 @@
      ya no sale: un tubo que ya no va, o un equipo que se quedó suelto (sue) }], dudas: [{ k, q, suyo, dice }], corridos: cambió algún número, pasa: cuánto se sale lo de abajo } */
   function letrasMias(v) { return v.c === 'texts' ? { t: v.e.text } : v.e.le || {}; }
   function esVista(k) { return /^([bn]:|(rnotas|tabla)$)/.test(k); }
+  /* DE QUÉ LADO DE LA CASA ESTÁ una pieza, viéndola de frente: -1 izquierda, 1 derecha, 0 no se sabe (sin casa, o ya no está). va(v): el sitio que se mira, el de hoy en el papel o el que le tocaba */
+  function ladoCasa(V, k, va) {
+    var p = null, f = null, x; V.forEach(function (v) { if (v.e.one.k === k) p = v; else if (v.e.one.k === 'fa') f = v; }); if (!p || !f) return 0;
+    x = va(f).map(function (q) { return q[0]; }); return va(p)[0][0] < (Math.min.apply(null, x) + Math.max.apply(null, x)) / 2 ? -1 : 1;
+  }
+  function deFabrica(v) { return v.e.one.g; }
+  /* LO DE AFUERA QUE HOY VA DEL OTRO LADO, y que él había corrido (D1, 29/12/2026): { clave: 1, ya lo tenía ahí: se queda donde está; 0, no: va a su sitio nuevo }. Sin esto, lo que él la movió se le sumaba al sitio nuevo, y
+     un A/C que ya estaba a la izquierda se salía del papel. gira: la luz también cambió de lado, y todo va en espejo. van: { clave: 1 } lo que él contestó que va del otro lado de donde está: a su sitio nuevo, sin sumarle nada. Lo que se quedaría
+     encima de otra cosa, o de la casa, también */
+  function deLado(V, R, b, z, gira, van) {
+    var S = {}, W = null; V.forEach(function (v) {
+      var k = v.e.one.k, a, d, en, c, F; if (v.c !== 'symbols' || !/^[elg]:/.test(k)) return; a = ladoCasa(V, k, deFabrica); if (!a) return; if (!W) W = R.P.filter(function (p) { return p.c === 'symbols' || p.k === 'fa'; }).map(function (p) { return pieza(p, b, z); });
+      d = ladoCasa(W, k, deFabrica); en = ladoCasa(V, k, sitioDe); if (!d) return; if (van && (van[k] || van['e:' + k.slice(2)])) { S[k] = 0; return; } if ((a !== d) === !!gira && !(gira && en !== a)) return; S[k] = 0; if (en !== d) return;
+      c = cajaDe(v.e); F = W.filter(function (w) { return w.e.one.k === 'fa'; })[0].e.pts.map(function (q) { return q[0]; });
+      S[k] = /^l:/.test(k) || (d < 0 ? c[2] < Math.min.apply(null, F) : c[0] > Math.max.apply(null, F)) ? 1 : 0;
+      if (W.some(function (w) { var q = w.e.one.k, m; if (w.c !== 'symbols' || !/^([elgpamdxk]:|spd:|util$|caja$|gut$)/.test(q) || q === k || q.slice(2) === k.slice(2) && /^[el]/.test(q)) return false; m = cajaDe(w.e); return m[0] < c[2] && m[2] > c[0] && m[1] < c[3] && m[3] > c[1]; })) S[k] = 0;
+    }); return S;
+  }
   function escritas(v) {      // qué letras cambió él
     var a = v.e.one.a, L = letrasMias(v), S = {}; if (v.c === 'areas' && !v.e.le && !Object.keys(a).length) return []; Object.keys(a).concat(Object.keys(L)).forEach(function (q) { if (q !== 's' && String(a[q] == null ? '' : a[q]) !== String(L[q] == null ? '' : L[q])) S[q] = 1; }); return Object.keys(S);
   }
@@ -2190,16 +2218,17 @@
     var ant = {}, tub = {}, era = {}, muerto = {}, revive = {}; (o.kk || []).forEach(function (k) { ant[k] = 1; if (/^t:/.test(k)) era[idTubo(k)] = 1; }); V.forEach(function (v) { hay[v.e.one.k] = 1; if (v.c === 'areas' && /^t:/.test(v.e.one.k)) tub[idTubo(v.e.one.k)] = 1; });
     function quitado(k) { return !!k && !!ant[k] && !hay[k]; }
     if (!o.todo) { Object.keys(era).forEach(function (id) { if (!tub[id]) muerto[id] = 1; }); R.P.forEach(function (p) { if (p.c === 'areas' && /^t:/.test(p.k) && !tub[idTubo(p.k)] && (quitado(p.rd.de) || quitado(p.rd.a))) muerto[idTubo(p.k)] = 1; }); }
-    function sobra(k) { return !o.todo && (/^[tb]:/.test(k) ? !!muerto[idTubo(k)] : /^n:/.test(k) ? quitado(k.slice(2)) || sobra(k.slice(2)) : /^[lxagdk]:/.test(k) && (quitado('e:' + k.slice(2)) || quitado('p:' + k.slice(2)))); }
+    function sobra(k) { return !o.todo && (/^[tb]:/.test(k) ? !!muerto[idTubo(k)] : /^n:/.test(k) ? quitado(k.slice(2)) || sobra(k.slice(2)) : /^spd:/.test(k) ? quitado(k.slice(4)) : /^[lxagdk]:/.test(k) && (quitado('e:' + k.slice(2)) || quitado('p:' + k.slice(2)))); }
     /* un corte, o un edificio aparte, que se fue con lo último que tenía, y que hoy lleva otra cosa: vuelve, con lo suyo */
     R.P.forEach(function (p) {
       var d = p.rd && p.rd.d; if (!Array.isArray(d) || !quitado(p.k) || !d.some(function (k) { return !ant[k]; }) || d.some(function (k) { return hay[k]; })) return;
       revive[p.k] = 1; if (/^ed:b:/.test(p.k)) ['piso:b:', 'tierra:b:', 'n:tierra:b:', 'h:gec:p:'].forEach(function (q) { revive[q + p.k.slice(5)] = 1; });
     });
-    revive.rnotas = revive.tabla = 1; hay = {}; V.forEach(function (v) { hay[v.e.one.k] = 1; });
+    var otroL = o.todo ? {} : deLado(V, R, b, z, o.gira, o.van); revive.rnotas = revive.tabla = 1; hay = {}; V.forEach(function (v) { hay[v.e.one.k] = 1; });
     V.forEach(function (v) {
       var e = v.e, k = e.one.k, a0 = e.one.a, P = sitioDe(v), g0 = e.one.g, mv = movida(v, P, D), es = esVista(k) ? [] : escritas(v), n = N[k] && pieza(N[k], b, z).e, d = [P[0][0] - g0[0][0] - D[0], P[0][1] - g0[0][1] - D[1]], ks, fuera;
-      if (!n || N[k].c !== v.c) { fuera = es.length && v.c !== 'texts' ? { k: k, t: es.map(function (q) { return letrasMias(v)[q]; }).filter(Boolean) } : null; if (fuera) out.idas.push(fuera); if (es.length && v.c === 'texts' || v.c === 'symbols' && esEquipo(e.key) && (es.length || mv && !/^(mufa|tierra|util)$/.test(k))) { out.sueltas.push(v.c === 'texts' ? '\u00ab' + String(e.text).split('\n')[0] + '\u00bb' : (e.le || {}).nom || a0.nom || SYMNOM[e.key] || k); delete e.one; if (e.rd) { delete e.rd.de; delete e.rd.a; } if (fuera) fuera.sue = 1; } else out.saca.push(e); return; }
+      if (n && N[k].c === v.c && mv) { if (otroL[k] === 1) d[0] = P[0][0] - n.x; else if (otroL[k] === 0) mv = false; if (v.c === 'areas' && /^t:/.test(k) && !o.todo && [n.rd.de, n.rd.a].some(function (q) { return otroL[q] != null; })) { mv = false; out.vueltos++; } }      // (lo que hoy va del otro lado de la casa)
+      if (!n || N[k].c !== v.c) { fuera = es.length && v.c !== 'texts' ? { k: k, t: es.map(function (q) { return letrasMias(v)[q]; }).filter(Boolean) } : null; if (fuera) out.idas.push(fuera); if (es.length && v.c === 'texts' || v.c === 'symbols' && esEquipo(e.key) && (es.length || mv && !/^(mufa$|tierra$|util$|spd:)/.test(k))) { out.sueltas.push(v.c === 'texts' ? '\u00ab' + String(e.text).split('\n')[0] + '\u00bb' : (e.le || {}).nom || a0.nom || SYMNOM[e.key] || k); delete e.one; if (e.rd) { delete e.rd.de; delete e.rd.a; } if (fuera) fuera.sue = 1; } else out.saca.push(e); return; }
       out.escritas += es.length; if (mv && !o.todo) out.movidas++;
       if (v.c === 'symbols') {
         e.key = n.key; e.rd = n.rd; e.x = n.x; e.y = n.y; if (Math.abs((e.scale || 1) - z) > 0.001 || mv && !o.todo) { if (/^rd_(bur|tabla|tit|notas|rnotas)$/.test(e.key)) { if (mv && !o.todo) letreros.push([v, d]); } else { if (mv && !o.todo) { e.x = r1(n.x + d[0]); e.y = r1(n.y + d[1]); } T.push({ e: e, dx: e.x - n.x, dy: e.y - n.y, k: (e.scale || 1) / z }); } }
@@ -2281,7 +2310,7 @@
 
   // lo que usan js/riser-notas.js y js/riser-casa.js, que van después
   raiz.RISER_ = { V: V, U: U, RE_MAT: RE_MAT, AZOTEA: AZOTEA, CUARTO: CUARTO, COLS: COLS, ancho: ancho, corta: corta, suelto: suelto, letrero: letrero, arte: arte, agranda: agranda, mez: mez, holgado: holgado, suma: suma, red: red, r1: r1, toca: toca, esV: esV, largoDe: largoDe, segCajas: segCajas, segs2: segs2, rec: rec, cajas: cajas, cabezaMufa: cabezaMufa, cableTierra: cableTierra, hiloSigno: hiloSigno,
-    edificio: edificio, cableDe: cableDe, recetaDe: recetaDe, nombreDe: nombreDe, filaDe: filaDe, grupos: renglones, cajaSym: cajaSym, letrasSym: letrasSym, cajaDe: cajaDe, movida: movida, rayas: rayas };
-  raiz.RISER = { seVan: seVan, suelo: suelo, sinZapata: sinZapata, rayas: rayas, esCasa: esCasa, vistas: function (V, o) { return RN().vistas(V, o); }, muda: muda, mudaK: mudaK, idTubo: idTubo, largo: cuantas, casa: function (M) { return arbol(M).casa ? 1 : 0; }, raros: function (M) { return arbol(M).raros; }, tubosEx: function (M) { var R = {}; arbol(M).E.forEach(function (q) { if (q.ex) R['t:' + q.id] = 1; }); return R; }, afuera: function (M) { return hayAfuera(arbol(M)); }, TOPE: TOPE, CAMPOS: CAMPOS, COLS: COLS, arbol: arbol, busca: busca, congela: congela, arma: arma, piezas: piezas, pieza: pieza, letras: letras, huecos: function (M) { return huecosDe(arbol(M)); }, faltan: function (M) { return faltanDe(arbol(M)); }, cambios: cambios, sigue: sigue, corre: corre, tramos: tramosDe, junta: junta, corrido: corrido, movida: movida, escritas: escritas, alTubo: function (V, k, P, Q) { lleva2(V, k, sinDobles(P), sinDobles(Q), alrededor(V), corrido(V)); }, caja: cajaDe, tapas: tapas, saneaG: saneaG, fila: filaEn, cajaFila: cajaFila, svgSym: svgSym, cajaSym: cajaSym, letrasSym: letrasSym, svgLinea: svgLinea, tocaLinea: tocaLinea, cruces: cruces, sanea: sanea, choques: choques, svg: svg, tubos: tubos };
+    edificio: edificio, cableDe: cableDe, recetaDe: recetaDe, nombreDe: nombreDe, filaDe: filaDe, dato: dato, grupos: renglones, cajaSym: cajaSym, letrasSym: letrasSym, cajaDe: cajaDe, movida: movida, rayas: rayas };
+  raiz.RISER = { seVan: seVan, suelo: suelo, sinZapata: sinZapata, rayas: rayas, esCasa: esCasa, vistas: function (V, o) { return RN().vistas(V, o); }, niples: function (V) { RN().niples(V); }, muda: muda, mudaK: mudaK, idTubo: idTubo, largo: cuantas, casa: function (M) { return arbol(M).casa ? 1 : 0; }, ladoCasa: function (V, k, puesto) { return ladoCasa(V, k, puesto ? deFabrica : sitioDe); }, lados: function (M, g) { var T = arbol(M, g ? nivel(g) : PARED); return T.casa ? raiz.RISER_CASA.lados(T, !g || nivel(g) > 0) : {}; }, raros: function (M) { return arbol(M).raros; }, tubosEx: function (M) { var R = {}; arbol(M).E.forEach(function (q) { if (q.ex) R['t:' + q.id] = 1; }); return R; }, afuera: function (M) { return hayAfuera(arbol(M)); }, TOPE: TOPE, CAMPOS: CAMPOS, COLS: COLS, arbol: arbol, busca: busca, congela: congela, arma: arma, piezas: piezas, pieza: pieza, letras: letras, huecos: function (M) { return huecosDe(arbol(M)); }, faltan: function (M) { return faltanDe(arbol(M)); }, cambios: cambios, sigue: sigue, corre: corre, tramos: tramosDe, junta: junta, corrido: corrido, movida: movida, escritas: escritas, alTubo: function (V, k, P, Q) { lleva2(V, k, sinDobles(P), sinDobles(Q), alrededor(V), corrido(V)); }, caja: cajaDe, tapas: tapas, saneaG: saneaG, fila: filaEn, cajaFila: cajaFila, svgSym: svgSym, cajaSym: cajaSym, letrasSym: letrasSym, svgLinea: svgLinea, tocaLinea: tocaLinea, cruces: cruces, sanea: sanea, choques: choques, svg: svg, tubos: tubos };
   if (typeof module !== 'undefined' && module.exports) { module.exports = raiz.RISER; require('./riser-notas.js'); require('./riser-casa.js'); }
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -49,6 +49,15 @@
     return [punto(le.que + (a || b ? ': ' + (a || b) : '')), a ? punto(b) : '', punto(le.nota || '')].filter(Boolean).join('\n');
   }
 
+  /* la del gutter: él, y lo que lleva cada uno de sus dos niples, que en el dibujo no tienen número. Z: [{ gu: 1, el que entra al ATS (LINE); 2, el que sale (LOAD) · le: las letras del tubo · xf: ya existe ·
+     de, a: los nombres de sus puntas, como se leen aquí }…]. El dato vive en cada tubo: aquí solo se lee */
+  function notaGut(le, Z) {
+    var n = le.nom === 'GUTTER' ? 'GUTTER (WIREWAY)' : le.nom, t = notaEq('rd_eq', mez(le, { nom: n, nota: '' })) || punto(n || ''), S = Z.filter(function (z) { return z.gu === 2; });
+    return [t].concat(Z.slice().sort(function (a, b) { return a.gu - b.gu; }).map(function (z) {
+      return notaTubo(mez(z.le, { que: z.le.que || (z.xf ? 'EXISTING ' : '') + z.de + ' TO ' + (z.gu === 2 && S.length < 2 ? 'PANEL' : z.a) + (z.gu === 1 ? ' (LINE)' : ' (LOAD)') }));
+    }), punto(le.nota || '')).filter(Boolean).join('\n');
+  }
+
   /* ---- los tubos: su clase es lo que se guarda, y su nombre se arma con el que tengan sus dos puntas ---- */
   function claseDe(T, q) {
     return q.de.k === 'util' ? (T.aereo ? 'mast' : 'serv') : q.clase === 'serv' ? 'tramo' : /^(sec|sal|gen)$/.test(q.clase) ? q.clase : T.casa && (q.de.edi || {}).b !== (q.a.edi || {}).b ? 'uf' : q.a.k === 'eq' || q.a.k === 'local' ? 'cir' : 'fdr';
@@ -106,16 +115,18 @@
     function con(le, k) { return S[k] ? mez(le, S[k]) : le; }
     U = tb ? comun(T.N.filter(function (n) { return n.k === 'panel'; }).map(function (n) { return con(n.le, n.clave); })) : {};
     function pon(k, key, le) { var t; if (ya[k]) return; ya[k] = 1; le = con(le, k); if (tb && key === 'rd_panel') le = sinComun(le, U); t = notaEq(key, le); if (t) donde.push({ k: k, t: t, r: tb ? sinNombre(key, le) : '' }); }
+    function deNiples() { return T.orden.filter(function (q) { return q.gut; }).map(function (q) { var k = 't:' + q.id, l = con(leTubo(T, q), k); return { gu: q.a.k === 'ats' ? 1 : 2, le: mez(l, { que: (S[k] || {}).que || '' }), xf: q.ex, de: q.de.k === 'med' ? 'METER' : H.nombreDe(q.de), a: H.nombreDe(q.a) }; }); }
+    function ponGut() { var k = 'gut', le = con(X.gut.le, k); if (ya[k]) return; if (T.viejo) { pon(k, X.gut.key, X.gut.le); return; } ya[k] = 1; donde.push({ k: k, t: notaGut(le, deNiples()), r: '' }); }
     function eq(n) { if (ya[n.clave]) return; pon(n.clave, n.key, n.le); if (T.gec.some(function (g) { return g.n === n; })) pon('tierra', 'rd_tierra', T.tierra); }
     if (T.util) eq(T.util);
     T.orden.forEach(function (q) {
       if (q.de.k !== 'util' && q.de.k !== 'gen' && !q.de.padre) eq(q.de);      // uno que no dice de dónde viene: él, y después lo que cuelga de él
       var le = q.n && con(leTubo(T, q), 't:' + q.id); if (le) (tb ? TU : L).push({ k: 't:' + q.id, t: notaTubo(le) }); if (le && tb) { dicen.push([TU.length, dichoT(S['t:' + q.id] || {}, le.nota)]); if (q.ex && !(S['t:' + q.id] || {}).que) exs.push(TU.length); }
-      if (X.gut && q.a.k === 'ats' && q.a.serv) pon('gut', X.gut.key, X.gut.le);      // el gutter, detrás del primer tubo que entra en él
+      if (X.gut && q.a.k === 'ats' && q.a.serv) ponGut();      // el gutter, detrás del primer tubo que entra en él
       eq(q.a.k === 'local' ? q.a.hijos[0] : q.a);
     });
     T.N.forEach(function (n) { if (n.k !== 'local') eq(n); });      // los que no dicen de dónde vienen
-    (T.extra || []).forEach(function (n) { pon(n.clave, n.key, n.le); });      // la caja de la compañía, y la tierra de cada edificio aparte
+    (T.extra || []).forEach(function (n) { if (n.clave === 'gut') ponGut(); else if (!/^spd:/.test(n.clave)) pon(n.clave, n.key, n.le); });      // la caja de la compañía, y la tierra de cada edificio aparte. (El SPD no: lo suyo lo dice la nota de su equipo)
     var todo = TU.concat(L, EQ).map(function (x) { return x.k; }); if (tb) EQ = agrupa(EQ);
     L = TU.concat(L, EQ); L.nT = TU.length; L.todo = todo; L.u = U; L.dicen = dicen; L.exs = exs; return L;
   }
@@ -159,21 +170,28 @@
   }
 
   /* ================================================================== LAS VISTAS */
-  /* al armar el papel: el primer pedazo de cada tubo lleva sus letras y, en su receta, qué clase es (`cl`), a quiénes une (`va`) y, si toca, cuántos iguales (`tip`), que es existente (`xf`) y en qué
+  /* al armar el papel: el primer pedazo de cada tubo lleva sus letras y, en su receta, qué clase es (`cl`), a quiénes une (`va`) y, si toca, cuál de los dos del gutter es (`gu`), cuántos iguales (`tip`), que es existente (`xf`) y en qué
      nivel está a quien alimenta (`nv`). (`de` y `a` son las puntas de ESE pedazo: el del gutter llega al gutter) */
   function ata(T, P) {
-    var Q = {}; T.orden.forEach(function (q) { if (q.n) Q['t:' + q.id] = q; });
+    var Q = {}; T.orden.forEach(function (q) { if (H.dato(q)) Q['t:' + q.id] = q; });
     P.forEach(function (p) {
       var q = p.c === 'areas' && Q[p.k], a; if (!q) return; a = q.a.k === 'local' ? q.a.hijos[0] : q.a; p.le = suyasT(leTubo(T, q)); p.rd = mez(p.rd, { va: [q.de.clave, a.clave], cl: claseDe(T, q) });
-      if (q.tip > 1) p.rd.tip = q.tip; if (q.ex) p.rd.xf = 1; if (T.pisos.length > 1) p.rd.nv = a.piso === H.AZOTEA ? 'ROOF' : 'LVL ' + a.piso;
+      if (q.gut) p.rd.gu = q.a.k === 'ats' ? 1 : 2; if (q.tip > 1) p.rd.tip = q.tip; if (q.ex) p.rd.xf = 1; if (T.pisos.length > 1) p.rd.nv = a.piso === H.AZOTEA ? 'ROOF' : 'LVL ' + a.piso;
     });
   }
   function claveNum(k) { return /^t:/.test(k) ? 'b:' + k.slice(2) : 'n:' + k; }      // la pieza que lleva el número de k
+  // un Planos de antes les quita `gu` a los niples del gutter: los que no tienen su número son esos. Se les devuelve al abrir la obra (saneaOne) y al volver a escribir las notas. Los de un riser hecho allá sí llevan número: ni se tocan
+  function niples(V9) {
+    var I = {}; V9.forEach(function (v) { I[v.e.one.k] = 1; });
+    V9.forEach(function (v) { var d = v.e.rd || {}, k = v.e.one.k; if (v.c === 'areas' && d.t === 'tubo' && !d.gu && d.a === 'gut' && Array.isArray(d.va) && v.e.le && !I[claveNum(k)]) { if (/^a:/.test(d.va[1])) d.gu = 1; else if (/^a:/.test(d.va[0])) d.gu = 2; } });
+  }
   /* VOLVER A ESCRIBIRLAS. V: las piezas de la obra ([{ c, e }]) · o: { f: el orden completo del último acomodo (lista.todo), alto: hasta dónde llega el papel, en unidades del dibujo }. No mueve nada.
      → { corridos: cambió algún número · pasa: cuánto se sale por abajo · saca: [los GROUPED CONDUITS que se quedaron sin tubos] } */
   function vistas(V9, o) {
     var I = {}, out = { corridos: false, pasa: 0, saca: [] }, rn, tb, no, F, TU, EQ, L, U = {}, num = {};
-    H.rayas(V9); V9.forEach(function (v) { I[v.e.one.k] = v.e; }); rn = I.rnotas; tb = I.tabla; no = I.notas; if (!rn && !tb) return out;
+    H.rayas(V9); V9.forEach(function (v) { I[v.e.one.k] = v.e; }); rn = I.rnotas;
+    niples(V9);
+    tb = I.tabla; no = I.notas; if (!rn && !tb) return out;
     F = (o && o.f || []).filter(function (k) { return I[k] && I[claveNum(k)]; });      // solo los que siguen en el dibujo, con su número
     function letras(k) { return mez((I[k] || {}).le || {}, {}); }
     function nomDe(k) {      // como nombreDe, con el nombre que tiene hoy
@@ -187,7 +205,8 @@
     }
     if (tb) U = comun(V9.filter(function (v) { return v.e.key === 'rd_panel'; }).map(function (v) { return v.e.le || {}; }));
     function deEquipo(k) {
-      var key = I[k].key, le = letras(k); if (tb && key === 'rd_panel') le = sinComun(le, U);
+      var key = I[k].key, le = letras(k), G9; if (tb && key === 'rd_panel') le = sinComun(le, U);
+      if (k === 'gut') { G9 = V9.filter(function (v) { return v.c === 'areas' && (v.e.rd || {}).gu && v.e.le && v.e.rd.va; }); if (G9.length) return { k: k, t: notaGut(le, G9.map(function (v) { var d = v.e.rd, m = I[d.va[0]]; return { gu: d.gu, le: letras(v.e.one.k), xf: d.xf, de: m && m.key === 'rd_med' ? 'METER' : nomDe(d.va[0]), a: nomDe(d.va[1]) }; })), r: '' }; }
       return { k: k, t: notaEq(key, le) || punto(le.nom || '') || '-', r: tb ? sinNombre(key, le) : '' };      // (si él le vació todo, queda su nombre: su número sigue en el dibujo)
     }
     TU = F.filter(function (k) { return /^t:/.test(k); }); EQ = F.filter(function (k) { return !/^t:/.test(k); }).map(deEquipo);
@@ -211,7 +230,7 @@
       var h = { gen: 0, cor: 0, ent: I.util && I.util.rd && !/^poste/.test(I.util.rd.f), ex: 0, mat: 0 }, ver = false, n9, L9 = String(t || '').split('\n');
       V9.forEach(function (v) {
         var e = v.e, k = e.one.k, d = e.rd || {}, le = e.le || {}; if (/^g:/.test(k)) h.gen = h.ent = 1; if (/^cor:/.test(k)) h.cor = 1; if (d.cl === 'uf') h.ent = 1; if (v.c === 'symbols' && d.ex) h.ex = 1;
-        if (/^t:/.test(k) && I[claveNum(k)] && /#/.test(le.hilo || '') && !H.RE_MAT.test(le.hilo)) h.mat = 1; if (!/^([bn]:|(notas|rnotas|tabla|tit)$)/.test(k)) Object.keys(le).forEach(function (c) { if (/\(VERIFY\)/.test(le[c])) ver = true; });
+        if (/^t:/.test(k) && (I[claveNum(k)] || d.gu) && /#/.test(le.hilo || '') && !H.RE_MAT.test(le.hilo)) h.mat = 1; if (!/^([bn]:|(notas|rnotas|tabla|tit)$)/.test(k)) Object.keys(le).forEach(function (c) { if (/\(VERIFY\)/.test(le[c])) ver = true; });
       });
       L9 = L9.filter(function (l) { return !(/^GENERATOR CONDUIT ROUTING:/.test(l) && !h.gen || /^HOUSE WALL SHOWN CUT/.test(l) && !h.cor || /^DASHED CONDUIT = /.test(l) && !h.ent || /^DASHED OUTLINE = /.test(l) && !h.ex || /^CONDUCTOR MATERIAL AND/.test(l) && !h.mat); });
       if (h.ex && L9[0] && !L9.some(function (l) { return /^DASHED OUTLINE = /.test(l); })) {      // (él escribió «Existente» en algo, y nada más lo era: las rayas se explican)
@@ -245,7 +264,7 @@
     return out;
   }
 
-  raiz.RISER_N = { ORACION: ORACION, notaEq: notaEq, notaTubo: notaTubo, claseDe: claseDe, queEs: queEs, leTubo: leTubo, suyasT: suyasT, comun: comun, lineasTabla: lineasTabla, lista: lista,
-    renglones: renglones, med: med, altoNota: altoNota, columnas: columnas, ata: ata, vistas: vistas };
+  raiz.RISER_N = { ORACION: ORACION, notaEq: notaEq, notaTubo: notaTubo, notaGut: notaGut, claseDe: claseDe, queEs: queEs, leTubo: leTubo, suyasT: suyasT, comun: comun, lineasTabla: lineasTabla, lista: lista,
+    renglones: renglones, med: med, altoNota: altoNota, columnas: columnas, ata: ata, niples: niples, vistas: vistas };
   if (typeof module !== 'undefined' && module.exports) module.exports = raiz.RISER_N;
 })(typeof window !== 'undefined' ? window : globalThis);
