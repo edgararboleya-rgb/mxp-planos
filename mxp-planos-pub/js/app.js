@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v37.C';
+  var APP_VERSION = 'v37.D';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -4366,8 +4366,9 @@
   }
   /* ---------- (N34, 27/12/2026) LAS VUELTAS DE UNA CORRIDA DE TUBO, Y LOS 360° ENTRE CAJAS ----------
      Lo que dobla el tubo en el plano, de caja a caja: el NEC no deja más de 360° (358.26 en EMT). Solo lo dice, en Propiedades, al terminar de trazar y antes
-     de mandar: no entra en el takeoff ni mueve un precio. No se guarda nada: sale de los puntos, los lados curvos y las cajas, cada vez. Lo único que se
-     guarda es «Así está bien» (`vtaOk` y `vtaG`, en la línea). Las reglas: docs/N34-VUELTAS.md · tools/prueba-vueltas.js
+     de mandar: no mueve un renglón del takeoff ni un precio. No se guarda nada: sale de los puntos, los lados curvos y las cajas, cada vez. Lo único que se
+     guarda es «Así está bien» (`vtaOk` y `vtaG`, en la línea). Al estimador van los codos dibujados de cada corrida, al lado de sus pies (codosDeHoja), y allí no
+     cambian nada hasta que él lo pide. Las reglas: docs/N34-VUELTAS.md · tools/prueba-vueltas.js · tools/prueba-corridas.js
      corto: un lado recto de menos de 12" es un salto del dedo, no un tramo · nada: por debajo de 15° no es una vuelta · m45 y m90: a esto de un 45 o de un 90,
      es un 45 o un 90 · margen: lo que hay que pasarse de 360 para avisar · vert: lo que sube y baja (todavía no se cuenta) · cerca: un quiebre a esto de una
      caja está en la caja · cercaP: o a esto en el papel, si es más (con la hoja entera a la vista el dedo se va 19" a 1/8", y 5 ft en un site plan) · cortoP: en
@@ -4380,7 +4381,7 @@
   function vtaCorto(a, d) { return (d && sinPiesAlla(a, d) && VTA.cortoP * vtaPapel(d.bg)) || VTA.corto / kDe(a); }
   // del giro dibujado al que se cuenta
   function vtaCuenta(g) { return !(g >= VTA.nada) ? 0 : Math.abs(g - 45) <= VTA.m45 ? 45 : Math.abs(g - 90) <= VTA.m90 ? 90 : Math.round(g / 5) * 5; }
-  // cuántos codos de fábrica son (el catálogo no tiene de 45). Todavía no se mandan: es para la entrega B
+  // cuántos codos de fábrica son (el catálogo no tiene de 45)
   function vtaPiezas(c) { return c < 60 ? 0 : c <= 135 ? 1 : 2; }
   function vtaPasa(max) { return max + VTA.vert > VTA.tope + VTA.margen; }
   // ¿a esta línea se le cuentan las vueltas? La corrida en tubo y la ruta de tubo. Ni romex, ni MC, ni lo flexible, ni la demolición, ni lo propuesto
@@ -4389,8 +4390,14 @@
     if (c) return !!esTuboCirc(c) && !/FLEX|FMC|LIQUID/i.test(c.tubo || c.cable || '');
     t = esRuta(a) ? rutaNecTipo(a) : ''; return !!t && t !== 'FMC';
   }
+  /* ¿Esa categoría del Count es un codo? Su marca en una vuelta dice que ahí dobla, no que haya una caja. (Como caja, esa vuelta no viajaba y el estimador restaba
+     además el codo contado: uno de menos por marca. Y una sola callaba el aviso de los 360°.) El pull elbow y el LB llevan tapa: esos sí cortan */
+  function esCatCodo(c) {
+    var t = [c.nom, c.alias, c.item].join(' '); if (esTablero(c) || esCatLuz(c) || /PULL|BOX|CAJA|CONN|\bL[BLR]\b/i.test(t)) return false;
+    return /ELBOW|\bCODOS?\b/i.test(t) || ES_TUBO_TXT(t) && /\b(90S?|ELLS?)\b/i.test(t);      // «2" EMT 90»
+  }
   /* Las cajas de una hoja, `d` = { symbols, counts, bg }: [[x0, y0, x1, y1]…], ya con lo de más (VTA.cerca). Un símbolo que es panel o equipo, o que va al
-     estimador (también el existente o futuro: la caja está igual), y una marca del Count con su categoría, menos las de demolición */
+     estimador (también el existente o futuro: la caja está igual), y una marca del Count con su categoría, menos las de demolición y las de codo */
   function cajasDeHoja(d) {
     var L = [], si = {}, h = { bg: 'bg' in d ? d.bg : state.bg }, r = countR(h.bg), u = VTA.cercaP * vtaPapel(h.bg), C;
     var cerca = function (o) { return u && sinPiesAlla(o, h) ? u : Math.max(VTA.cerca / (kEnPlano(h.bg, [o.x, o.y]) || 1), aEscala(h.bg) ? u : 0); };      // (N29: las 12" de verdad del recuadro donde está la caja)
@@ -4399,7 +4406,7 @@
       if (si[k] === undefined) si[k] = !EST_NO_VA[k] && !D.tubo && (RE_SIM_PANEL.test(k) || RE_SIM_EQUIPO.test(k) || !!D.equipo || !!vaAlEstimador(D));
       C = si[k] && cajaDePuntos(symCorners(s)); m = cerca(s); if (C) L.push([C[0] - m, C[1] - m, C[2] + m, C[3] + m]);
     });
-    si = {}; catsCount().forEach(function (c) { if (c && !esCatDemo(c)) si[c.id] = 1; });
+    si = {}; catsCount().forEach(function (c) { if (c && !esCatDemo(c) && !esCatCodo(c)) si[c.id] = 1; });
     (d.counts || []).forEach(function (q) { var m; if (q && si[q.cat] === 1) { m = r + cerca(q); L.push([q.x - m, q.y - m, q.x + m, q.y + m]); } });
     return L;
   }
@@ -4486,9 +4493,9 @@
     V.ids = C.ids; V.L = C.L; V.avisa = vtaPasa(V.max); V.callado = V.avisa && C.L.some(function (a) { return +a.vtaOk >= V.max && +(a.vtaG || a.vtaOk) >= V.g; });
     return V;
   }
-  // todas las cadenas de esas líneas, en su orden. `d`: su hoja; si no se dice, la abierta
-  function cadenasDeLineas(A, d) {
-    var G = {}, O = []; (A || []).forEach(function (a) { if (!llevaVueltas(a)) return; var k = a.tirada ? claveDePedazo(a) : '', S = k && G[k]; if (S) { S.push(a); return; } S = [a]; O.push(S); if (k) G[k] = S; });
+  // todas las cadenas de esas líneas, en su orden. `d`: su hoja; si no se dice, la abierta. `todas`: ya vienen escogidas (los cables en L)
+  function cadenasDeLineas(A, d, todas) {
+    var G = {}, O = []; (A || []).forEach(function (a) { if (!todas && !llevaVueltas(a)) return; var k = a.tirada ? claveDePedazo(a) : '', S = k && G[k]; if (S) { S.push(a); return; } S = [a]; O.push(S); if (k) G[k] = S; });
     return [].concat.apply([], O.map(function (S) { return cadenasDe(S, d || state); }));
   }
   // la corrida entera de `e`, en su hoja (`d`; si no se dice, la abierta). null si a esa línea no se le cuentan
@@ -4496,6 +4503,22 @@
     if (!llevaVueltas(e)) return null; d = d || state;
     var k = e.tirada ? claveDePedazo(e) : '', L = k ? (d.areas || []).filter(function (q) { return q === e || q && q.tirada === e.tirada && llevaVueltas(q) && claveDePedazo(q) === k; }) : [e]; if (L.indexOf(e) < 0) L = [e];
     return miraCadena(cadenasDe(L, d).filter(function (C) { return C.L.indexOf(e) >= 0; })[0], function () { return cajasDeHoja(d); });
+  }
+  /* (N34, entrega B) LOS CODOS DIBUJADOS DE UNA HOJA, `d` = { areas, wires, symbols, counts, bg }: { area: { id: cuántos }, wire: { id: cuántos } }, solo las que
+     llevan. Son los de Propiedades, con las mismas cajas: miraCadena. Cada pedazo de una partida lleva los suyos (`por`), así que por zonas suman lo mismo.
+     El cable suelto con estilo de tubo «en L» dobla una vez, con las mismas reglas: si sus dos patas cuentan y ahí no hay una caja.
+     Con un dibujo dañado, ninguno, y esas corridas van con la regla fija del estimador: esto nunca tumba el takeoff. (Y dos piezas con el mismo id, ninguna de las dos) */
+  function codosDeHoja(d) {
+    var h = { symbols: d.symbols, counts: d.counts, bg: d.bg }, B = null, cajas = function () { return B || (B = cajasDeHoja(h)); };
+    var cuenta = function (L) {
+      var M = Object.create(null), ya = Object.create(null);
+      L.forEach(function (C) { var V = miraCadena(C, cajas); C.ids.forEach(function (id) { if (ya[id]) delete M[id]; else if (V.por[id] > 0) M[id] = V.por[id]; ya[id] = 1; }); });
+      return M;
+    };
+    try {
+      var W = (d.wires || []).filter(function (w) { return !!w && !!ES_L[w.style] && ES_TUBO[w.style] != null; }).map(function (w) { return Object.assign({}, w, caminoDe('wire', w)); });
+      return { area: cuenta(cadenasDeLineas(d.areas, h)), wire: cuenta(cadenasDeLineas(W.filter(function (w) { return w.pts.length > 1; }), h, true)) };
+    } catch (e) { return { area: Object.create(null), wire: Object.create(null) }; }
   }
   // al terminar de trazar, en la barra: ' · 4 vueltas (360°)'
   function vueltasTxt(e) {
@@ -24969,7 +24992,7 @@
   // los datos de cada hoja que entra en el takeoff: la abierta, o todas las del set
   function fuentesTakeoff(soloHoja) {
     return soloHoja
-      ? [{ symbols: state.symbols, openings: state.openings, wires: state.wires, areas: state.areas, walls: state.walls, counts: state.counts, zonaRects: state.zonaRects }]
+      ? [{ symbols: state.symbols, openings: state.openings, wires: state.wires, areas: state.areas, walls: state.walls, counts: state.counts, zonaRects: state.zonaRects, bg: state.bg }]      // (bg, N34: lo cerca que está una caja sale del papel)
       : state.sheets.map(function (sh) { var d = {}; try { d = JSON.parse(sh.data || '{}'); } catch (e) {} return d; });
   }
   function zonasDeFuentes(fuentes, soloHoja) {
@@ -24983,8 +25006,8 @@
      cada refresh: se pide al abrir el panel de zonas, al sacar su CSV y al mandar una zona. */
   function takeoffPorZona(soloHoja) {
     syncSheet();
-    var fuentes = fuentesTakeoff(soloHoja), czs = zonasDeFuentes(fuentes, soloHoja), total = buildTakeoffEntries(soloHoja, { fuentes: fuentes });
-    var comun = { fuentes: fuentes, czs: czs, ckts: zonaDeCircuitos(fuentes, czs), mano: renglonesDeMano(total) };
+    var vta = [], fuentes = fuentesTakeoff(soloHoja), czs = zonasDeFuentes(fuentes, soloHoja), total = buildTakeoffEntries(soloHoja, { fuentes: fuentes, vta: vta });
+    var comun = { fuentes: fuentes, czs: czs, ckts: zonaDeCircuitos(fuentes, czs), mano: renglonesDeMano(total), vta: vta };
     return { total: total, fuentes: fuentes, czs: czs, ckts: comun.ckts, zonas: zonasOrden().concat([{ id: ZONA_SIN, nom: 'Sin zona', tipo: '', color: '' }]).map(function (z) {
       return { id: z.id, nom: z.nom, tipo: z.tipo, color: z.color, entries: buildTakeoffEntries(soloHoja, Object.assign({ zona: z.id }, comun)) };
     }) };
@@ -24997,7 +25020,7 @@
   }
   /* `opt` (N5, opcional): { zona } deja solo lo de esa zona (ZONA_SIN = lo que no es de ninguna, y lo puesto a mano). Lo que
      no es de la zona se SALTA entero, nunca se multiplica por 0: una corrida × 0 seguiría siendo una corrida. Los demás campos
-     (fuentes, czs, ckts, mano) son de takeoffPorZona, para no leer las hojas en cada zona. Con `opt` no se toca
+     (fuentes, czs, ckts, mano, vta) son de takeoffPorZona, para no leer las hojas en cada zona. Con `opt` no se toca
      takeoffPorHoja (es del último takeoff entero): los pies por hoja de este van en su .porHoja. Sin `opt`, el de siempre. */
   function buildTakeoffEntries(soloHoja, opt) {
     if (!(opt && opt.fuentes)) syncSheet();
@@ -25017,6 +25040,19 @@
        en pies no tiene corridas. Con × Unidades, cada unidad es SU corrida: 3
        pisos de 40 ft son 3 corridas de 40, no una de 120. */
     var corr = {}, tiradas = {}, deHoja = 0;
+    /* (N34, entrega B) LOS CODOS DIBUJADOS DE CADA CORRIDA, en `cods`: la gemela de `corr`, con los mismos tubos y partidas y, en cada lista, un número por
+       corrida en el mismo orden. Con × Unidades o juegos, cada una lleva los mismos; una partida, los de todos sus pedazos; y la que sigue en otra hoja (N41), los de
+       sus dos mitades: la vuelta que cae justo en la unión no se ve en ninguna de las dos hojas, y no se cuenta.
+       Aquí nacen en 0 y se apunta de qué línea son (`deCod`); se sacan cuando alguien los pide (out.codos), que solo es al mandar: esto corre en cada refresh.
+       `vtas`: los de cada hoja, ya sacados (codosDeHoja) */
+    var cods = {}, deCod = [], vtas = opt && opt.vta || [];
+    function sacaCodos() {
+      deCod.splice(0).forEach(function (q) {
+        var V = vtas[q.hoja] || (vtas[q.hoja] = codosDeHoja(fuentes[q.hoja])), c = V[q.e.pts ? 'area' : 'wire'][q.e.id] || 0, v;
+        for (v = 0; c && v < q.n; v++) q.b[q.i + v] += c;
+      });
+      return cods;
+    }
     /* Cada corrida va pegada a SU renglón (tubo + partida), no solo a su tubo: en una
        propuesta Edgar puede dejar los homeruns (08-ROUGH) en A y el feeder del mismo tubo
        (06-FEED) en B, y cada letra solo debe llevar sus corridas. corr = {tubo: {partida: [pies]}}
@@ -25026,11 +25062,13 @@
       if (!item || !(pulg > 0) || !(esTubo || ES_TUBO_TXT(item)) || /FLEX|LFMC|LIQUID|DEMO/i.test(String(item))) return;
       var porCod = corr[item] || (corr[item] = {}), cod = codigo || CODIGO_DEFECTO;   // la misma partida que pone add()
       var a = porCod[cod] || (porCod[cod] = []), n = Math.max(1, Math.round(+veces || 1)), v;
+      var codI = cods[item] || (cods[item] = {}), b = codI[cod] || (codI[cod] = []);      // (N34) la gemela: b, siempre tan larga como a
       var r41 = cz41 && e ? cz41.raiz(deHoja, e) : '';      // (N41) y las mitades de una que sigue en otra hoja, también: la llave es la misma en las dos
       var k = r41 ? [item, cod, 'x', r41].join('\u0001') : e && e.junta ? [item, cod, deHoja, e.junta].join('\u0001') : '', T = k && tiradas[k];
+      if (e) deCod.push({ b: b, i: T ? T.i : a.length, n: n, hoja: deHoja, e: e });
       if (T) { T.pulg += pulg; for (v = 0; v < n; v++) a[T.i + v] = Math.round(T.pulg / 12 * 100) / 100; return; }
       if (k) tiradas[k] = { i: a.length, pulg: pulg };
-      for (v = 0; v < n; v++) a.push(Math.round(pulg / 12 * 100) / 100);
+      for (v = 0; v < n; v++) { a.push(Math.round(pulg / 12 * 100) / 100); b.push(0); }
     }
     var unidades = function (m) { return Math.max(1, Math.round(+m || 1)); };
     var fuentes = (opt && opt.fuentes) || fuentesTakeoff(soloHoja);
@@ -25191,6 +25229,7 @@
       out.push(eR);
     });
     out.corridas = corr;   // (PL-F2) viaja pegado a ESTE takeoff, no en una variable que otro recálculo pise
+    Object.defineProperty(out, 'codos', { get: sacaCodos });      // (N34) la gemela, al lado y no dentro: «Separar» y «Partir» recorren y comparan todo lo que hay en `corridas`
     out.deSimbolos = byKey; out.piezasR = piezasR;   // (F86) cuántos de cada símbolo, y con qué renglón los que llevan su rating (claveDeSym): para decir qué cambió
     if (cz41 && (cz41.n || cz41.rotos.length)) out.cruces = { n: cz41.n, rotos: cz41.rotos };      // (N41) solo si hay
     if (opt) out.porHoja = porHoja;
@@ -25202,6 +25241,7 @@
     return nm ? nm + '\u0001' + (esCatLuz(c) ? c.luzModo || '' : '') + (c.aparte ? '\u0001' + c.id : '') : '';
   }
   window.__corridasDbg = function (soloHoja) { var e = buildTakeoffEntries(soloHoja !== false); return e.corridas; };
+  window.__codosDbg = function (soloHoja) { return buildTakeoffEntries(soloHoja !== false).codos; };      // (N34) y su gemela
   // (N34) las vueltas de las corridas de la hoja abierta, una por corrida
   window.__vueltasDbg = function () { return cadenasDeLineas(state.areas).map(function (C) { var V = miraCadena(C, function () { return cajasDeHoja(state); }); return { ids: V.ids, n: V.n, g: V.g, max: V.max, piezas: V.piezas, avisa: V.avisa, callado: V.callado, por: V.por, giros: V.giros }; }); };
   Object.assign(window.__vueltasDbg, { cuenta: vtaCuenta, piezas: vtaPiezas, cadenas: cadenasDe, deCadena: vueltasDeCadena, mas: vueltasDeMas, masTxt: vueltasDeMasTxt, ver: vueltasVer, txt: vueltasTxt, html: vueltasHtml, lleva: llevaVueltas, rutas: function () { return rutaTipos().map(function (t) { return [t.k, llevaVueltas({ open: true, pts: [[0, 0], [1, 0]], ruta: { tipo: t.k } })]; }); } });
@@ -25656,7 +25696,7 @@
   }
   if ($('#btnEst')) $('#btnEst').addEventListener('click', function () {
     if (!SB || typeof fetch === 'undefined') { uiAlert('La conexión al estimador no está configurada.'); return; }
-    var entries = null, corridas = null;   // (PL-F2) las corridas del MISMO takeoff que se manda
+    var entries = null, corridas = null, codos = null;   // (PL-F2) las corridas del MISMO takeoff que se manda, (N34) y los codos dibujados de cada una
     var piezasR = null;                    // (F86) y sus piezas por tamaño, para comparar con el envío de antes
     var zona = null, unaHoja = '';         // (N5) la zona que se manda sola, o la hoja escogida en el cuadro de las zonas; null y '' = lo de siempre
     var deHoja = false;                    // solo la hoja abierta, y no todo el set
@@ -25671,12 +25711,12 @@
         if (q.hoja) unaHoja = (state.sheets[state.curSheet] || {}).no || 'H' + (state.curSheet + 1);
         deUna(!!q.hoja); return;
       }
-      zona = q; entries = q.entries; corridas = entries.corridas || null;
+      zona = q; entries = q.entries; corridas = entries.corridas || null; codos = entries.codos || null;
       avisaAntes(false, function () { if (!sbAuth()) askLogin(go); else go(); }, q.id);
     });
     else deSiempre();
     function deUna(soloHoja) {
-      entries = buildTakeoffEntries(!!soloHoja); corridas = entries.corridas || null;
+      entries = buildTakeoffEntries(!!soloHoja); corridas = entries.corridas || null; codos = entries.codos || null;
       if (!entries.length) { uiAlert((soloTierra(entries) ? (soloHoja ? 'En esta hoja solo' : 'Solo') + ' hay signos de tierra: son dibujo, no van al estimador.' : 'No hay nada que contar en ' + (soloHoja ? 'esta hoja' : 'el set') + '.') + sinCatSolas(!!soloHoja) + fueraSolas(!!soloHoja) + soloAjenos(!!soloHoja)); return; }
       deHoja = !!soloHoja;
       avisaAntes(!!soloHoja, go);   // (F61) lo que va dos veces; (P1, 17/12) y las marcas dudosas y rutas propuestas de lo que se manda
@@ -25686,7 +25726,7 @@
         uiConfirm('¿Qué se manda al estimador?\n\nOK = SOLO ESTA HOJA (lo mismo que ve Materiales)\nCancelar = TODO EL SET (' + state.sheets.length + ' hojas; ojo: una planta repetida en dos hojas se cuenta dos veces)', deUna);
         return;
       }
-      entries = buildTakeoffEntries(true); corridas = entries.corridas || null;
+      entries = buildTakeoffEntries(true); corridas = entries.corridas || null; codos = entries.codos || null;
       if (!entries.length) { uiAlert((soloTierra(entries) ? 'Solo hay signos de tierra: son dibujo, no van al estimador.' : 'El plano no tiene nada que contar todavía — coloca símbolos, paredes o cableado primero.') + sinCatSolas(true) + fueraSolas(true) + soloAjenos(true)); return; }
       // (P1, 17/12) antes de nada, el aviso de lo del cerebro sin revisar (si no hay, sigue igual que siempre)
       deHoja = true;
@@ -25734,6 +25774,7 @@
         // (PL-F2) las corridas van con el nombre del renglón del CATÁLOGO que las cobra
         // (el estimador no conoce los nombres de Planos); las que no llegan a un renglón, no van
         var corrMap = {}, corrYa = {};
+        var codMap = {}, codN = 0, codT = 0;   // (N34) la gemela de corrMap: los codos dibujados de cada corrida; cuántos son y en cuántas corridas
         var deRecFit = {};   // (PL-F2) conectores y grapas de las recetas COMPLETAS de luz abiertas, por renglón del catálogo
         var aManoMap = {};   // (PL-F2) los pies de tubo puestos a mano en Planos, por renglón del catálogo y partida
         var mermaMap = {};   // (PL-F2) los pies de merma de un alias (factor > 1) sobre el tubo medido
@@ -25837,6 +25878,11 @@
             corrYa[kCorr] = 1;
             var porC = corrMap[target.item] || (corrMap[target.item] = {});
             porC[cod] = (porC[cod] || []).concat(runsE);
+            // (N34) y sus codos, por el mismo camino y en el mismo orden. Si no cuadran uno a uno, esas corridas van sin ellos
+            var cE = codos && codos[e.name] && codos[e.name][e.codigo || CODIGO_DEFECTO], porD = codMap[target.item] || (codMap[target.item] = {});
+            if (!cE || cE.length !== runsE.length) cE = runsE.map(function () { return 0; });
+            porD[cod] = (porD[cod] || []).concat(cE);
+            cE.forEach(function (c) { if (c > 0) { codN += c; codT++; } });
           }
           /* (revisión 28/11) los pies de tubo puestos A MANO en Planos se juntan al renglón del
              tubo medido (v35.I) y el estimador no los distingue de los de las tiradas: van
@@ -25930,6 +25976,8 @@
           if (Object.keys(deRecFit).length) cabecera.corridas.__deReceta = deRecFit;
           if (Object.keys(aManoMap).length) cabecera.corridas.__aMano = aManoMap;
           if (Object.keys(mermaMap).length) cabecera.corridas.__merma = mermaMap;
+          // (N34) los codos dibujados, solo si hay alguno: sin vueltas, la cabecera es la de siempre. El estimador los enseña, y no los usa hasta que él lo pide
+          if (codN) cabecera.corridas.__codos = codMap;
         }
         var creaEst = function (body) { return sbFetch('/rest/v1/estimados', { method: 'POST', prefer: 'return=representation', body: [body] }); };
         /* Los dos campos que un estimador viejo puede no tener: se quita el que nombre
@@ -25970,6 +26018,9 @@
           else envioApunta(estId, unaHoja);
           porTamanoApunta(estId);      // (F86)
           scheduleAutosave();
+          // (N34) en el cuadro y en la barra, que lo corta. Si la base no tiene la columna de las corridas, los codos tampoco llegaron.
+          // No nombra el botón de allí: con solo tubo de 1" o menos, o solo IMC, no sale, porque nada cambia
+          var codosTxt = !codN || sinColumnaCorridas ? '' : 'Lleva ' + codN + (codN === 1 ? ' codo dibujado en ' : ' codos dibujados en ') + codT + (codT === 1 ? ' tirada' : ' tiradas') + '. ' + (codN === 1 ? 'No cambia nada solo' : 'No cambian nada solos') + ': en el estimador se ve el antes y el después, si cambia algo.';
           var pphTxt = textoLinealesPorHoja(zona ? zona.entries.porHoja : null);
           var porCod = resumenPorPartida(items.map(function (it) { return { codigo: it.codigo, qty: it.cantidad }; }));
           /* MENOS TEXTO (19/09). Edgar: «las pantallas de resultado dicen el
@@ -26002,8 +26053,9 @@
             (recSin.length ? '\n\n⚠ RECETAS QUE NO EXISTEN (no se enviaron):\n• ' + recSin.join('\n• ') : '') +
             (unmapped.length ? '\n\n⚠ SIN MAPEAR (no se enviaron — agrégalos como alias en el estimador):\n• ' + unmapped.join('\n• ') : '') +
             '\n\nPor partida: ' + porCod.map(function (r) { return r.codigo + ' ×' + r.renglones; }).join(' · ') +
+            (codosTxt && '\n\n' + codosTxt) +
             '\n\nÁbrelo en tu panel de Max Power → Estimador para elegir escenario y sacar el BID.');
-          setHint('✔ Estimado ' + estId + ' creado como borrador en el estimador');
+          setHint('✔ Estimado ' + estId + ' creado como borrador en el estimador' + (codosTxt && ' · ' + codosTxt));
         }).catch(handleErr);
         }
         comparaConAnterior(manda);
