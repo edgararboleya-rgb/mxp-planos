@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#071A2E">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=v37.D">
+<link rel="stylesheet" href="css/app.css?v=v38.A">
 </head>
 <body>
 <div id="app">
@@ -795,6 +795,16 @@
   </div>
 </div>
 
+<!-- ======= D18 (2/1/2027): «Cambiar por…», el buscador de símbolos ======= -->
+<div id="cambiaModal" class="modal" hidden style="z-index:76">
+  <div class="modalBox camBox" role="dialog" aria-modal="true" aria-labelledby="camTit">
+    <div class="modalHead"><b id="camTit">Cambiar por…</b><button type="button" id="camNo" aria-label="Cerrar" title="Cerrar (Esc)">✕</button></div>
+    <input id="camBusca" type="text" placeholder="Buscar: gfci, dimmer, queen bed…" aria-label="Buscar un símbolo" aria-controls="camLista" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+    <div id="camLista" role="listbox" aria-label="Símbolos"></div>
+    <div class="camPie"><div id="camCuenta" aria-live="polite"></div><button type="button" id="camSi" title="Cambiar (Enter)">Cambiar</button></div>
+  </div>
+</div>
+
 <!-- ======= N5 (22/12/2026): AL ESTIMADOR, con zonas en la obra — todo junto, o una sola ======= -->
 <div id="zonaEnvioModal" class="modal" hidden style="z-index:79">
   <div class="modalBox" role="dialog" aria-modal="true" aria-labelledby="zonaEnvioTit" style="width:min(460px,94vw)">
@@ -975,19 +985,19 @@
 <!-- ======= HOJA DE IMPRESIÓN ======= -->
 <div id="printSheet" hidden></div>
 
-<script src="js/icons.js?v=v37.D"></script>
-<script src="js/vendor/pdf.min.js?v=v37.D"></script>
-<script src="js/logo.js?v=v37.D"></script>
-<script src="js/config.js?v=v37.D"></script>
-<script src="js/symbols.js?v=v37.D"></script>
-<script src="js/takeoff-lib.js?v=v37.D"></script>
-  <script src="js/nec.js?v=v37.D"></script>
-  <script src="js/dxf.js?v=v37.D"></script>
-  <script src="js/riser-equipos.js?v=v37.D"></script>
-  <script src="js/riser.js?v=v37.D"></script>
-  <script src="js/riser-notas.js?v=v37.D"></script>
-  <script src="js/riser-casa.js?v=v37.D"></script>
-  <script src="js/aberturas.js?v=v37.D"></script>
-<script src="js/app.js?v=v37.D"></script>
+<script src="js/icons.js?v=v38.A"></script>
+<script src="js/vendor/pdf.min.js?v=v38.A"></script>
+<script src="js/logo.js?v=v38.A"></script>
+<script src="js/config.js?v=v38.A"></script>
+<script src="js/symbols.js?v=v38.A"></script>
+<script src="js/takeoff-lib.js?v=v38.A"></script>
+  <script src="js/nec.js?v=v38.A"></script>
+  <script src="js/dxf.js?v=v38.A"></script>
+  <script src="js/riser-equipos.js?v=v38.A"></script>
+  <script src="js/riser.js?v=v38.A"></script>
+  <script src="js/riser-notas.js?v=v38.A"></script>
+  <script src="js/riser-casa.js?v=v38.A"></script>
+  <script src="js/aberturas.js?v=v38.A"></script>
+<script src="js/app.js?v=v38.A"></script>
 </body>
 </html>

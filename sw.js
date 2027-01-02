@@ -1,7 +1,7 @@
 /* MXP Planos — service worker
    Estrategia: RED PRIMERO (siempre busca la versión nueva); la copia en
    caché se usa solo sin internet. Así cada actualización llega sola. */
-var CACHE = 'mxp-v126';
+var CACHE = 'mxp-v127';
 var CORE = [
   './', 'index.html', 'css/app.css', 'js/config.js', 'js/logo.js',
   'js/symbols.js', 'js/icons.js', 'js/takeoff-lib.js', 'js/nec.js', 'js/dxf.js', 'js/riser-equipos.js', 'js/riser.js', 'js/riser-notas.js', 'js/riser-casa.js', 'js/aberturas.js', 'js/app.js',

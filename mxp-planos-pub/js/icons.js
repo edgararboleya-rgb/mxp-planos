@@ -30,6 +30,10 @@
     wire: '<circle cx="4.2" cy="17.4" r="1.5"/><circle cx="19.8" cy="6.6" r="1.5"/><path d="M6 16.4c3.6 0 2.4-5.2 6-5.2s2.4-5.2 6-5.2"/>',
     dim: '<path d="M5 8v8.5M19 8v8.5"/><path d="M5 12h14"/><path d="M7.6 10.6 5 12l2.6 1.4"/><path d="M16.4 10.6 19 12l-2.6 1.4"/>',
     measure: '<path d="m4 17 13-13 3 3-13 13H4z"/><path d="m8.5 12.5 1.5 1.5M11.5 9.5l1.5 1.5M14.5 6.5 16 8"/>',
+    /* (N28) medir lo redondo: el círculo con su diámetro, el arco con sus tres puntos y el ángulo con su arquito */
+    medCirc: '<circle cx="12" cy="12" r="8.4"/><path d="M3.6 12h16.8"/>',
+    medArc: '<path d="M4 17.5a8.6 8.6 0 0 1 16 0"/><circle cx="4" cy="17.5" r="1.3" fill="currentColor"/><circle cx="20" cy="17.5" r="1.3" fill="currentColor"/><circle cx="12" cy="11.9" r="1.3" fill="currentColor"/>',
+    medAng: '<path d="M17.6 4.6 4.5 19.2H20"/><path d="M10.4 12.6a9 9 0 0 1 3 6.6"/>',
     text: '<path d="M6 19 12 5l6 14"/><path d="M8 14.4h8"/>',
     callout: '<path d="M7.6 18.1 4.5 19.5 5.4 16.2"/><path d="M4.5 19.5 11.8 10.5h7.7"/><path d="M13.2 6.6h6.3"/>',
     calibrate: '<circle cx="12" cy="8.6" r="4"/><path d="M12 4.6v8M8 8.6h8"/><path d="M4.5 19.5h15"/><circle cx="4.5" cy="19.5" r="1.2" fill="currentColor"/><circle cx="19.5" cy="19.5" r="1.2" fill="currentColor"/>',
@@ -82,6 +86,7 @@
     cofre: '<path d="M3.5 9.5h17v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M3.5 9.5 6 4.2a1.6 1.6 0 0 1 1.45-.9h9.1a1.6 1.6 0 0 1 1.45.9l2.5 5.3"/><path d="M12 3.3v6.2"/><path d="M9.6 13.6h4.8"/>',
     pincel: '<rect x="9.4" y="3.4" width="11.2" height="5" rx="1.6"/><path d="M9.4 5.9H6.3a1.7 1.7 0 0 0-1.7 1.7v2.3a1.7 1.7 0 0 0 1.7 1.7h5.7"/><rect x="9.6" y="11.6" width="4.8" height="3.6" rx="1.3"/><path d="M12 15.2v5.4"/>',
     count: '<circle cx="6.8" cy="6.8" r="2.6"/><circle cx="16.4" cy="6.8" r="2.6"/><circle cx="6.8" cy="16.4" r="2.6"/><path d="M12.8 16.9 15.4 19.5 20.4 13.9"/>',
+    cambiar: '<path d="M4 8.5h13M13.5 5l3.5 3.5-3.5 3.5"/><path d="M20 15.5H7M10.5 12 7 15.5l3.5 3.5"/>',
     varita: '<path d="M3.5 20.5 14.5 9.5"/><path d="M9.6 12.6 11.4 14.4"/><path d="M16.5 4.7v5.6M13.7 7.5h5.6"/><path d="M20 11.6v2.8M18.6 13h2.8"/>',
     recibo: '<path d="M18.5 3.5v17l-2.6-1.8-2.6 1.8-2.6-1.8-2.6 1.8-2.6-1.8V3.5z"/><path d="M8.5 8h7M8.5 11.5h7M8.5 15h4"/>',
     brujula: '<circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5 13.6 13.6 8.5 15.5 10.4 10.4z"/>',

@@ -377,6 +377,10 @@ body.touch .pbody .txtBar input.n { height: 32px !important; width: 50px !import
 body.touch .cotaFmt .sw { width: 36px; height: 36px; }
 body.touch .pbody .cotaFmt input[type=color], body.touch .pbody #prMasColorOtro { width: 48px; height: 36px; min-height: 36px; }
 body.touch .pbody .cotaFmt .cotaNum button { flex: 1 1 36px; min-width: 36px; padding: 8px 2px !important; }
+/* (N28) cuál de los números de un círculo medido se escribe: cada botón, del ancho de su palabra */
+.pbody .cotaFmt #prRdo button { flex: 1 1 auto; padding: 5px 4px; font-size: 11px; }
+body.touch .pbody .cotaFmt #prRdo button { flex: 1 1 auto; padding: 8px 6px !important; font-size: 13px; }
+.redDatos { line-height: 1.35; }
 
 /* pestañas de hojas (multi-hoja, estilo Bluebeam sets) */
 #sheetTabs { position: absolute; left: 10px; bottom: 10px; z-index: 40; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; max-width: min(70%, calc(100% - 210px)); } /* deja sitio a «Al lado» y a la burbuja 💬 */
@@ -2665,6 +2669,7 @@ body.touch .pbody .numDos button { min-height: 40px; }
 #toolMenu .tmFila > label { width: 62px; font-size: 11.5px; color: var(--mp-ink-2); flex: none; }
 #toolMenu .tmFila button, #toolMenu .tmFila select { border: 1px solid var(--mp-line); background: #fff; border-radius: 8px; min-height: 30px; min-width: 32px; padding: 3px 9px; font: inherit; font-size: 12.5px; color: var(--mp-ink); cursor: pointer; }
 #toolMenu .tmFila button.on { background: var(--mp-navy); color: #fff; border-color: var(--mp-navy); }
+#toolMenu .tmFila button[data-rdo] { flex: 1 1 auto; padding: 3px 6px; }
 #toolMenu .tmFila button.mGr { flex: 1; display: flex; align-items: center; justify-content: center; gap: 7px; font-weight: 600; padding: 4px 6px; white-space: nowrap; }
 #toolMenu .tmFila button.mGr.on { background: #EAF3FF; color: var(--mp-navy); border-color: var(--mp-blue); box-shadow: 0 0 0 1px var(--mp-blue); }
 #toolMenu .mu { border: 1px solid var(--mp-line); }
@@ -2785,3 +2790,46 @@ body.touch .symBtn svg.abDib { width: 92px; height: 52px; }
 /* la pestaña Puertas, sin costarle un renglón a nadie: en la computadora cabe al lado de Techos; en el iPad, en el hueco que queda después de Riser */
 body.touch #catTabs .cat[data-cat="riser"] ~ .cat:not([data-cat="aberturas"]) { order: 1; }
 body.touch #catTabs .cat[data-cat="aberturas"] { padding: 8px 11px; }
+
+/* ============================================================
+   D18 (2/1/2027) · «CAMBIAR POR…» Y «OTRO IGUAL»
+   Los dos botones, juntos y arriba en Propiedades; y el buscador de símbolos.
+   ============================================================ */
+.prD18 { display: flex; gap: 6px; }
+.prD18 button { flex: 1 1 0; min-width: 0; padding: 5px 6px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.prD18 button svg { flex: none; }
+body.touch .pbody .prD18 button { padding: 8px 6px !important; }
+.modalBox.camBox { display: flex; flex-direction: column; overflow: hidden; width: min(600px, 94vw); height: min(680px, 92vh); height: min(680px, 92dvh); padding: 12px 14px 14px; }
+.camBox > * { flex: none; }
+.camBox .modalHead { gap: 10px; margin-bottom: 8px; }
+.camBox .modalHead b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#camNo { flex: none; width: 36px; height: 36px; border: 1px solid rgba(27,60,140,.18); border-radius: 9px; background: #fff; color: var(--mp-navy); font-size: 14px; cursor: pointer; }
+#camBusca { width: 100%; padding: 9px 11px; font-size: 14px; border: 1.5px solid var(--mp-line); border-radius: 9px; background: #fff; color: var(--mp-ink); }
+#camBusca:focus { outline: none; border-color: var(--mp-blue); box-shadow: 0 0 0 3px rgba(42,91,215,.14); }
+#camLista { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; position: relative; margin: 8px 0 0; padding: 2px 2px 8px; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; align-content: start; grid-auto-rows: minmax(min-content, max-content); }
+.camSec { grid-column: 1 / -1; font-size: 11px; font-weight: 650; color: var(--mp-teal-text); margin-top: 4px; }
+.camNada { grid-column: 1 / -1; padding: 14px 4px; }
+.camBtn { position: relative; min-height: 78px; padding: 6px 4px 5px; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; border: 1px solid rgba(27,60,140,.16); border-radius: 12px; background: linear-gradient(180deg, #FFFFFF 0%, #F7FBFE 100%); color: var(--mp-ink); }
+.camBtn:hover { border-color: var(--mp-blue); }
+.camBtn.on { border-color: var(--mp-blue); background: var(--mp-sky-2); box-shadow: 0 0 0 2px rgba(42,91,215,.35); }
+.camBtn svg { width: 56px; height: 42px; flex: none; }
+.camBtn .nm { font-size: 11px; line-height: 1.15; text-align: center; overflow-wrap: anywhere; }
+.camBtn .camN { position: absolute; top: 4px; right: 5px; min-width: 17px; padding: 1px 4px; border-radius: 9px; background: var(--mp-sky-3); color: var(--mp-navy); font-size: 10px; font-weight: 650; text-align: center; }
+.camPie { display: flex; align-items: flex-end; gap: 10px; border-top: 1px solid var(--mp-line); padding-top: 9px; }
+#camCuenta { flex: 1 1 auto; min-width: 0; min-height: 50px; max-height: 30vh; overflow-y: auto; font-size: 12px; line-height: 1.35; color: var(--mp-ink-2); }
+#camCuenta b { color: var(--mp-ink); font-weight: 650; }
+#camCuenta .camC { color: var(--mp-ink); font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#camCuenta .camO { color: #7A4B00; }
+#camSi { flex: none; min-height: 40px; padding: 8px 18px; font-size: 13.5px; font-weight: 650; border: 1px solid rgba(27,60,140,.55); border-radius: 9px; background: linear-gradient(180deg, #2E62E0 0%, var(--mp-navy) 100%); color: #F4FBFF; cursor: pointer; }
+#camSi:disabled { opacity: .45; cursor: default; }
+#camNo:focus-visible, #camSi:focus-visible { outline: 2px solid var(--mp-blue); outline-offset: 2px; }
+body.touch #camNo { width: 44px; height: 44px; }
+body.touch #camBusca { min-height: 46px; font-size: 16px; }
+body.touch .camBtn { min-height: 92px; justify-content: center; }
+body.touch .camBtn .nm { font-size: 12.5px; }
+body.touch .camBtn .camN { font-size: 12px; }
+body.touch .camSec { font-size: 12.5px; }
+body.touch #camCuenta { font-size: 13.5px; }
+body.touch #camCuenta .camC { font-size: 15px; }
+body.touch #camSi { min-height: 48px; font-size: 15px; }
+@media (max-width: 480px) { .camPie { flex-direction: column; align-items: stretch; gap: 8px; } #camLista { grid-template-columns: repeat(3, 1fr); } }

@@ -7,7 +7,7 @@
 
   // versión visible abajo a la derecha — para saber QUÉ build está corriendo
   // cuando se depura a distancia. Subirla en cada entrega.
-  var APP_VERSION = 'v37.D';
+  var APP_VERSION = 'v38.A';
   try { var _vt = document.getElementById('verTag'); if (_vt) _vt.textContent = APP_VERSION; } catch (e) {}
 
   // Si js/symbols.js no cargó (subida incompleta o cache a medias), la app no
@@ -1019,6 +1019,7 @@
     if ((state.bg || state.bg2) && sh && typeof sh.data === 'string') {
       st = Object.assign({}, state, { bg: null, bg2: null, bgEnHoja: 1 });
     }
+    if (igualAntes) st = Object.assign({}, st, { circDefaults: corridaSinIgual() });      // (D18) lo que «Otro igual» le prestó a Corrida ▾ no se guarda en la obra
     return JSON.stringify({ app: 'mxp-planos', version: 1, state: st, view: view });
   }
   window.__payloadDbg = function () { return payloadProyecto(); };
@@ -1068,6 +1069,7 @@
       return Object.assign({}, sh, { data: JSON.stringify(d) });
     });
     var st = Object.assign({}, state, { bg: pela(state.bg), bg2: pela(state.bg2), sheets: hojas, sinFondos: 1 });
+    if (igualAntes) st.circDefaults = corridaSinIgual();      // (D18)
     return JSON.stringify({ app: 'mxp-planos', version: 1, state: st, view: view });
   }
   /* El payload que SIEMPRE devuelve algo: el completo si cabe, y si no, el de
@@ -2639,12 +2641,21 @@
       }
     });
     state.wires.forEach(function (w) { if (w === menos) return; cand(w.x1, w.y1, 'end'); cand(w.x2, w.y2, 'end'); });
-    state.areas.forEach(function (a) { if (a !== menos && !esTecho(a) && !a.rd) a.pts.forEach(function (q) { cand(q[0], q[1], 'end'); }); });      // (D15) un techo no llama a lo que se dibuja debajo · (N40) ni el edificio del riser
+    state.areas.forEach(function (a) {      // (D15) un techo no llama a lo que se dibuja debajo · (N40) ni el edificio del riser
+      if (a === menos || esTecho(a) || a.rd) return;
+      var R = redondaDe(a), m = a.pts.length / 4, cA;
+      // (F89) de lo redondo llaman el centro y los cuatro cuadrantes: los otros puntos no son ninguna esquina
+      if (R) cand(R.c[0], R.c[1], 'center');
+      else if ((cA = centroArco(a))) cand(cA[0], cA[1], 'center');      // (N28) un arco medido, su centro
+      a.pts.forEach(function (q, i) { if (!R || i % m === 0) cand(q[0], q[1], 'end'); });
+    });
     state.dims.forEach(function (d) { cand(d.x1, d.y1, 'end'); cand(d.x2, d.y2, 'end'); });
     return best;
   }
   var HERR_MIDE = { measure: 1, dim: 1, calibrate: 1 };      // las que sacan una medida
-  // (D10) y Recorrido y Área, que por dentro son la polilínea y la superficie: 'rec' | 'area' | ''
+  // (N28) Círculo, Arco y Ángulo: cuántos toques lleva cada una. Por dentro van con la polilínea, como Recorrido, pero acaban solas en el último
+  var MED_RED = { circ: 2, arc: 3, ang: 3 };
+  // (D10) y Recorrido y Área, que por dentro son la polilínea y la superficie: 'rec' | 'area' | '' · (N28) o 'circ' | 'arc' | 'ang'
   function medCadena() { return (tool === 'pline' || tool === 'area') && pendingAreaLabel || ''; }
   function midiendo() { return !!HERR_MIDE[tool] || !!medCadena(); }
   var SNAP_TOOLS = { measure: 1, dim: 1, calibrate: 1, wire: 1, leader: 1, pline: 1, line: 1, homerun: 1, ruta: 1, area: 1, rect: 1, ellipse: 1, cloud: 1 };
@@ -3016,6 +3027,7 @@
     var H = !x && !IMAN_PLANO[tool] || gabTraza || techoAct || ev && ev.altKey ? null : lineasDeHoja(); if (!H) return null;
     var d = x ? null : drawing, G2 = pasaPlano(H), dedo = !!ev && ev.pointerType === 'touch', mide = x ? !!x.mide : midiendo(), a = x && x.desde || null, q = x && x.q || null, duro = !!(x && x.duro), u = null;
     if (d && d.mode === 'twopoint') { if (d.kind === 'leader') return null; a = d.a; duro = wantOrtho(ev); q = autoStraight(p, ev); }
+    else if (d && d.mode === 'areachain' && MED_RED[medCadena()]) { }      // (N28) suelto: sin dirección, y sin primer punto en el que cerrar
     else if (d && d.mode === 'areachain') {
       // a 14 px de su primer punto, ahí cierra (areaDown): el plano no se lleva ese toque a otra raya, que ya no cerraba y ponía un punto de más
       if (d.pts.length > 1 && tool !== 'homerun' && tool !== 'ruta' && Math.hypot(p[0] - d.pts[0][0], p[1] - d.pts[0][1]) * view.z < 14) return null;
@@ -3059,7 +3071,7 @@
   function miPared(p) { if (tool !== 'pline' && tool !== 'area' && tool !== 'homerun' && tool !== 'ruta' || midiendo()) return null; snapWallPt(p); return paredCogida; }
   // PARED: en el plano va con dos rayas y en la app por su centro. El eje entre las dos, si miden lo que la pared escogida
   function ejePlano(p) {
-    var t = (WALL_TYPES[$('#wallType').value] || {}).t || 0, H = t >= 2.5 && escalaDeHoja().est === 'si' ? lineasDeHoja() : null; if (!H || kDeSitio(p)) return null;      // (N29) en un recuadro de escala las paredes van con los pies de la hoja: ese ancho no es el de sus rayas
+    var t = gruesoPared($('#wallType').value), H = t >= 2.5 && escalaDeHoja().est === 'si' ? lineasDeHoja() : null; if (!H || kDeSitio(p)) return null;      // (N29) en un recuadro de escala las paredes van con los pies de la hoja: ese ancho no es el de sus rayas
     var G2 = pasaPlano(H), c = G2.pt(p), r = IMAN_PX.traza[punteroDedo ? 'touch' : 'mouse'];
     var m = imanEje(H, c[0], c[1], { z: G2.z, rP: r[0], rL: r[1], min: punteroDedo ? 16 : 10, gMin: Math.max(t * 0.6, t - 1.25) / G2.kx, gMax: (t + 1.75) / G2.kx }), w = m && G2.mu([m.x, m.y]);
     return m && !hayMio(p, { x: w[0], y: w[1] }) ? { x: Math.round(w[0] * 64) / 64, y: Math.round(w[1] * 64) / 64, k: m.k } : null;      // (y si esa pared ya la dibujó él, no: la suya ya llama)
@@ -3603,7 +3615,7 @@
         // ENTERRADO en el bloque — se fundía con la línea de cara y no se veía
         // (auditoría 08/30). Solo cuando la nueva es más fina que la anfitriona.
         var tNva = 0;
-        try { tNva = (WALL_TYPES[$('#wallType').value] || {}).t || 0; } catch (e9) {}
+        try { tNva = gruesoPared($('#wallType').value); } catch (e9) {}
         var apoyo = hm + (tNva > 0 && tNva < (w2.t || 0) ? tNva / 2 : 0);
         eje = { d: dCara, w: w2, t: Math.max(0, Math.min(1, alo / Lw2)), off: (lat >= 0 ? 1 : -1) * apoyo };
       }
@@ -4014,6 +4026,18 @@
     sincronizaNums(d, null, true);      // (dos en el tubo, y el número en curso era uno: el segundo no se coge de los que ya están en otra hoja)
     normalizaCirc(d); scheduleAutosave();
   }
+  // (D18) lo que hay en Corrida ▾ de eso mismo, escrito siempre igual: trazar una corrida no lo cambia. `corridaCon`: una copia de `d` con ese material y, si viene, ese circuito (guardadoDe)
+  function materialPuesto() {
+    var d = circDefaults(), o = {}; CIRC_MATERIAL.forEach(function (k) { o[k] = d[k]; });
+    o.mat = matCirc(d); o.gnd = d.gnd || 'si'; o.gndCal = d.gndCal || null; o.tam = d.tam || null;
+    return JSON.stringify(o);
+  }
+  function corridaCon(d, mat, ckt) {
+    var m = JSON.parse(mat), k = ckt && JSON.parse(ckt); d = Object.assign({}, d);
+    CIRC_MATERIAL.forEach(function (c) { if (m[c] === undefined) delete d[c]; else d[c] = m[c]; });
+    if (k) { d.panel = k[0]; d.num = k[1]; d.nums = k[2]; } else sincronizaNums(d, null, true);
+    return d;
+  }
   // con qué sale la próxima corrida, como se compra: «12/2, 20 A, drop 15'» · «3/4" EMT · 3#10 + #10 G, 30 A, 2 polos, drop 25'»
   function diceCorrida(d) {
     var r = resumenNEC(d), n = +d.ckts || 1;
@@ -4070,6 +4094,8 @@
     if (c.num) { d.num = +c.num; d.nums = numsCirc(c).slice(); }
     rehaceCofre();      // (Propiedades de otra corrida cambia con qué sale la próxima)
   }
+  // el color y el grosor de las próximas. (D18) Con «Otro igual» puesto mandan los de la escogida, hasta que él los cambie a mano
+  function trazoCorrida(k, v) { circDefaults()[k] = v; if (cofrePend && cofrePend.igual && tool === 'homerun') cofrePend.props[k] = v; }
   // las claves 'PANEL#número' de los circuitos que van por un tramo: las mismas para sus breakers y (N5) para su zona
   function clavesDeCkt(ar) {
     var c = ar.circ, pan = clavePanelDe(c);
@@ -6249,7 +6275,7 @@
     else { curDoorType = type; curDoorW = w; ponDoorSize(type === 'door' ? w : 0); }      // el ancho de la puerta va en curDoorW
   }
   function usaAbertura(cual, type, mod, w) {
-    escogeAb(cual, type, mod, w); setTool(cual);      // (se recuerda mientras la app está abierta. Al volver a abrirla, la de 3'-0" y la ventana de siempre: la de ayer salía sin que él la escogiera)
+    sueltaIgual(); escogeAb(cual, type, mod, w); setTool(cual);      // (se recuerda mientras la app está abierta. Al volver a abrirla, la de 3'-0" y la ventana de siempre: la de ayer salía sin que él la escogiera)
     setHint(modPuesto(cual).es + ' de ' + fmtFtIn(anchoPuesto(cual)) + ' — ' + (document.body.classList.contains('touch') ? 'toca' : 'haz clic en') + ' una pared para ponerla');
   }
 
@@ -6294,7 +6320,7 @@
     return a.bul.map(function (sag, i) {
       var A = a.pts[i], B = a.pts[(i + 1) % a.pts.length]; if (!sag || !A || !B) return sag;
       var dx = B[0] - A[0], dy = B[1] - A[1], c = Math.hypot(dx, dy), c2 = Math.hypot(dx * sx, dy * sy);
-      return c && c2 ? justa ? sag * (sx * sy * c / c2) : Math.round(sag * (sx * sy * c / c2) * 100) / 100 : sag;
+      return c && c2 ? justa ? sag * (sx * sy * c / c2) : Math.round(sag * (sx * sy * c / c2) * 1e4) / 1e4 : sag;      // (F89) a la centésima, las 24 flechas de un círculo se comían un 0.1 % al achicar la hoja
     });
   }
   // punto medio de un lado, ya corrido por su flecha (donde va el rombo)
@@ -6308,10 +6334,12 @@
   // el rombo de curvatura solo cabe en lados que miden más de dos asas
   function ladoConRombo(a, i, avr) {
     var n = a.pts.length, A = a.pts[i], B = a.pts[(i + 1) % n];
-    if (esGab(a) || a.rd) return false;      // (D14) un gabinete no se curva · (N40) ni un tubo del riser
+    if (esGab(a) || a.rd || a.rdo && /circ|ang/.test(formaMed(a))) return false;      // (D14) un gabinete no se curva · (N40) ni un tubo del riser · (N28) ni un círculo o un ángulo medidos
     if (esTecho(a) && ladoDePuente(a.pts, i)) return false;      // (D15) el puente a un bloque del medio no es un lado
     return Math.hypot(B[0] - A[0], B[1] - A[1]) >= 2.2 * avr;
   }
+  // (N28) ¿el punto i lleva su asa? De un círculo medido, solo los dos que se tocaron: los demás son de la curva
+  function puntoConAsa(a, i) { return !a.rdo || i % (a.pts.length / 2) === 0 || formaMed(a) !== 'circ'; }
   // recorte del pico para la esquina redondeada: hasta donde llega cada lado
   function filete(a, i) {
     var rc = +(a.rc || 0);
@@ -6382,6 +6410,7 @@
   function fileteDelta(a) {
     var out = { perim: 0, area: 0 };
     if (!(+(a.rc || 0) > 0) || !a.pts || a.pts.length < 3) return out;
+    if (!a.open && redondaDe(a)) return out;      // (F89) lo redondo no tiene esquinas: areaPath tampoco se las pinta
     var n = a.pts.length;
     for (var i = 0; i < n; i++) {
       var f = filete(a, i);
@@ -6810,23 +6839,102 @@
      campos más: med ('rec' | 'area'), numC (el color del número), numT (su tamaño) y numCaja (lleva su cajita: 1 = número chico,
      2 = número grande). La que no los lleva se dibuja como siempre, y una versión de antes los abre y pinta su número de 9.
      El número va encima de la raya, en medio del lado más largo: por eso lleva cajita siempre, también el grande. */
-  function txtMedida(a) { return a.open ? fmtFtIn(perimDe(a)) : seCruza(a.pts) ? '⚠ contorno cruzado' : (areaDe(a) / 144).toFixed(1) + ' sq ft'; }
-  function numTam(a) { return Math.max(COTA_SIZE_MIN, Math.min(COTA_SIZE_MAX, numSeguro(a.numT, 0) || MED_FAB[numCual(a)].numT)); }
+  function txtMedida(a) { var f = formaMed(a); return f ? txtRedonda(a, f, a.rdo) : a.open ? fmtFtIn(perimDe(a)) : seCruza(a.pts) ? '⚠ contorno cruzado' : (areaDe(a) / 144).toFixed(1) + ' sq ft'; }
+  function numTam(a) {
+    var n = numSeguro(a.numT, 0), f = n || !a.rdo ? '' : formaMed(a);
+    return f ? tamRedonda(a, f, txtRedonda(a, f, a.rdo)) : Math.max(COTA_SIZE_MIN, Math.min(COTA_SIZE_MAX, n || MED_FAB[numCual(a)].numT));
+  }
+  /* (N28) El número de un círculo, un arco o un ángulo sin tamaño puesto a mano (no llevan `numT`) va según lo que miden: el de fábrica si cabe, y si no más chico, sin
+     bajar de lo que se lee en el papel de esta hoja (3/32" el chico; el grande, el suyo de 1/4"=1'). Con uno fijo, en una columna o un tubo la cajita tapaba el círculo entero */
+  function tamRedonda(a, f, t) {
+    var P = a.pts, b = state.bg, g = numCual(a), fab = MED_FAB[g].numT, q = f === 'circ' ? P[P.length / 2] : P[1], L = Math.hypot(q[0] - P[0][0], q[1] - P[0][1]);
+    if (f === 'ang') L = Math.min(L, Math.hypot(P[2][0] - q[0], P[2][1] - q[1]));
+    return Math.min(fab, Math.max(f === 'ang' ? L * 0.25 : L * 0.7 / (t.length * 0.62 + 0.7), (g === 'chico' ? 4.5 : fab) * (papelAncho(b) ? Math.max(0.25, Math.min(1.5, b.w / papelAncho(b) / 48)) : 1)));
+  }
   function numCual(a) { return +a.numCaja === 2 ? 'grande' : 'chico'; }
-  // la caja del número: su centro, medio ancho y medio alto (null si no lleva la suya)
+  /* (N28, 2/1/2027) EL CÍRCULO, EL ARCO Y EL ÁNGULO hechos con Medir. Son un área y un recorrido de Medir con un campo más, `rdo`:
+       círculo  med 'area', los puntos y las flechas de un círculo (redondoDe); el primero y el de la mitad son los dos toques. rdo: cuál de sus números
+                se escribe, 'd' (diámetro), 'r' (radio), 'v' (la vuelta) o 'a' (el área)
+       arco     med 'rec', sus dos puntas y la flecha del lado · rdo 'arco'
+       ángulo   med 'rec', un punto de una línea, la esquina y un punto de la otra · rdo 'ang'
+     Una versión de antes no conoce `rdo`: los abre como un área y unos recorridos medidos, con su número de siempre. Y si dejan de tener esa forma (un punto
+     movido, la hoja estirada), aquí también: formaMed contesta ''. */
+  var RDO_NOM = { d: 'Diámetro', r: 'Radio', v: 'Vuelta', a: 'Área' };
+  function formaMed(a) {
+    var r = a && a.med && a.rdo, E; if (!r || !Array.isArray(a.pts)) return '';
+    if (r === 'ang') return a.open && a.pts.length === 3 ? 'ang' : '';
+    if (r === 'arco') return a.open && a.pts.length === 2 && a.bul && Math.abs(a.bul[0]) >= 0.01 ? 'arc' : '';
+    E = RDO_NOM[r] ? redondaDe(a) : null;
+    return E && Math.abs(E.ru - E.rv) <= Math.max(0.03, 0.002 * E.ru) && E.A > Math.PI * E.ru * E.rv * 0.999 ? 'circ' : '';
+  }
+  // lo que miden, con su escala: d, r, v (la vuelta; de un arco, su largo), a (sq in) y g (grados)
+  function midaRedonda(a, f) {
+    var P = a.pts, k = kDe(a), q;
+    if (f === 'ang') return { g: angEn(P[0], P[1], P[2]) };
+    if (f === 'arc') { q = arcoDe(Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]), a.bul[0]) || { R: 0, th: 0 }; return { r: q.R * k, v: perimDe(a), g: q.th * 180 / Math.PI }; }
+    q = P[P.length / 2]; q = Math.hypot(q[0] - P[0][0], q[1] - P[0][1]) * k;
+    return { d: q, r: q / 2, v: perimDe(a), a: areaDe(a) };
+  }
+  function gradosTxt(g) { return String(Math.round(g * 10) / 10) + '°'; }      // un decimal, y solo si hace falta
+  // como va en el plano, en inglés de obra
+  function txtRedonda(a, f, que) {
+    var V = midaRedonda(a, f);
+    return f === 'ang' ? gradosTxt(V.g) : f === 'arc' || que === 'r' ? 'R ' + fmtFtIn(V.r) : que === 'v' ? 'CIRC ' + fmtFtIn(V.v) : que === 'a' ? (V.a / 144).toFixed(1) + ' sq ft' : 'Ø ' + fmtFtIn(V.d);
+  }
+  // el centro de un arco medido, o null
+  function centroArco(a) {
+    if (!a.rdo || formaMed(a) !== 'arc') return null;
+    var A = a.pts[0], B = a.pts[1], s = a.bul[0], c = Math.hypot(B[0] - A[0], B[1] - A[1]), q = arcoDe(c, s), k; if (!q) return null;
+    k = s - (s > 0 ? q.R : -q.R); return [(A[0] + B[0]) / 2 - (B[1] - A[1]) / c * k, (A[1] + B[1]) / 2 + (B[0] - A[0]) / c * k];
+  }
+  // el arquito de un ángulo: su radio, hacia dónde abre (b) y su trazo. Crece con las líneas, sin irse lejos del número
+  function arquitoDe(a, fs) {
+    var P = a.pts, V = P[1], l1 = Math.hypot(P[0][0] - V[0], P[0][1] - V[1]) || 1, l2 = Math.hypot(P[2][0] - V[0], P[2][1] - V[1]) || 1, L = Math.min(l1, l2);
+    var u = [(P[0][0] - V[0]) / l1, (P[0][1] - V[1]) / l1], w = [(P[2][0] - V[0]) / l2, (P[2][1] - V[1]) / l2], r = Math.min(Math.max(fs * 2, L * 0.25), fs * 6, L * 0.8);
+    var b = [u[0] + w[0], u[1] + w[1]], m = Math.hypot(b[0], b[1]); b = m > 1e-6 ? [b[0] / m, b[1] / m] : [-u[1], u[0]];
+    return { r: r, b: b, V: V, d: 'M' + (V[0] + u[0] * r).toFixed(3) + ',' + (V[1] + u[1] * r).toFixed(3) + ' A' + r.toFixed(3) + ',' + r.toFixed(3) + ' 0 0 ' + (u[0] * w[1] - u[1] * w[0] > 0 ? 1 : 0) + ' ' + (V[0] + w[0] * r).toFixed(3) + ',' + (V[1] + w[1] * r).toFixed(3) };
+  }
+  // lo que llevan además de su contorno: la raya del diámetro (hasta su número, si va fuera), o el arquito. cj: su cajaNumArea
+  function rayaRedonda(a, col, lw, cj) {
+    var f = a.rdo ? formaMed(a) : '', P = a.pts, q = f === 'circ' ? cj && cj.raya || [P[0], P[P.length / 2]] : null, d = q ? 'M' + q[0][0] + ',' + q[0][1] + ' L' + q[1][0] + ',' + q[1][1] : f === 'ang' ? arquitoDe(a, numTam(a)).d : '';
+    return d ? '<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="' + lw + '"' + opAttr(a) + ' style="pointer-events:none"/>' : '';
+  }
+  // la caja del número: su centro, medio ancho y medio alto (null si no lleva la suya). raya: en un círculo con el número fuera, su diámetro alargado hasta él
   function cajaNumArea(a) {
     if (!a.numCaja || !a.showLabel || !a.pts || a.pts.length < 2) return null;
-    var fs = numTam(a), t = txtMedida(a), c, L = -1;
-    if (a.open) {
-      for (var i = 0; i < nLados(a); i++) { var d = Math.hypot(a.pts[i + 1][0] - a.pts[i][0], a.pts[i + 1][1] - a.pts[i][1]); if (d > L + 0.01) { L = d; c = medioLado(a, i); } }
-    } else c = puntoInterior(a.pts);
-    return { x: c[0], y: c[1], hw: (t.length * fs * 0.62 + fs * 0.7) / 2, hh: fs * 0.775, fs: fs, txt: t };
+    var P = a.pts, f = formaMed(a), t = f ? txtRedonda(a, f, a.rdo) : txtMedida(a), fs = f && !numSeguro(a.numT, 0) ? tamRedonda(a, f, t) : numTam(a), c, L = -1, hw = (t.length * fs * 0.62 + fs * 0.7) / 2, hh = fs * 0.775, q, e, u, D, raya = null;
+    // (N28) el de un círculo, en medio de su diámetro o, si ahí lo taparía, al lado; el de un arco, por fuera; el de un ángulo, pasado el arquito, hacia donde abre
+    if (f === 'circ') {
+      q = P[P.length / 2]; D = Math.hypot(q[0] - P[0][0], q[1] - P[0][1]); c = [(P[0][0] + q[0]) / 2, (P[0][1] + q[1]) / 2];
+      if (hw * 2 > D * 0.72) {
+        u = [(q[0] - P[0][0]) / D, (q[1] - P[0][1]) / D]; if (Math.abs(u[0]) < 0.05 ? u[1] > 0 : u[0] < 0) u = [-u[0], -u[1]];      // a la derecha; si va de arriba abajo, arriba
+        e = D / 2 + fs * 0.5 + Math.abs(u[0]) * hw + Math.abs(u[1]) * hh;
+        if (!cabeEnHoja(c[0] + u[0] * e, c[1] + u[1] * e, hw, hh) && cabeEnHoja(c[0] - u[0] * e, c[1] - u[1] * e, hw, hh)) u = [-u[0], -u[1]];      // en la orilla de la hoja, al otro lado
+        D /= 2; L = e - Math.min(hw / Math.max(1e-6, Math.abs(u[0])), hh / Math.max(1e-6, Math.abs(u[1])));
+        raya = [[c[0] - u[0] * D, c[1] - u[1] * D], [c[0] + u[0] * L, c[1] + u[1] * L]]; c = [c[0] + u[0] * e, c[1] + u[1] * e];
+      }
+    }
+    else if (f === 'arc') {
+      q = medioLado(a, 0); D = Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]) * (a.bul[0] < 0 ? -1 : 1); u = [(P[0][1] - P[1][1]) / D, (P[1][0] - P[0][0]) / D];
+      e = fs * 0.45 + Math.abs(u[0]) * hw + Math.abs(u[1]) * hh; c = [q[0] + u[0] * e, q[1] + u[1] * e];
+    }
+    else if (f === 'ang') { q = arquitoDe(a, fs); e = q.r + Math.abs(q.b[0]) * hw + Math.abs(q.b[1]) * hh + fs * 0.25; c = [q.V[0] + q.b[0] * e, q.V[1] + q.b[1] * e]; }
+    else if (a.open) {
+      for (var i = 0; i < nLados(a); i++) { var d = Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]); if (d > L + 0.01) { L = d; c = medioLado(a, i); } }
+    } else c = puntoInterior(P);
+    return { x: c[0], y: c[1], hw: hw, hh: hh, fs: fs, txt: t, raya: raya };
   }
-  function rotuloMedida(a) {
-    var c = cajaNumArea(a); if (!c) return '';
+  function cabeEnHoja(x, y, hw, hh) { var b = state.bg; return !b || x - hw >= b.x && x + hw <= b.x + b.w && y - hh >= b.y && y + hh <= b.y + b.h; }
+  // (N28) la letra del número (numF), negrita (numN) y cursiva (numI): las mismas de una cota. Sin ellas, Arial, y en negrita el chico
+  function letraNum(a) {
+    var f = TEXT_FONTS[a.numF];
+    return { font: f ? a.numF : 'arch', ff: f ? f.ff : 'Arial, sans-serif', bold: a.numN == null ? numCual(a) === 'chico' : !!a.numN, italic: !!a.numI };
+  }
+  function rotuloMedida(a, c) {      // c: su cajaNumArea
+    if (!c) return ''; var l = letraNum(a);
     return '<rect x="' + (c.x - c.hw) + '" y="' + (c.y - c.hh) + '" width="' + c.hw * 2 + '" height="' + c.hh * 2 + '" rx="' + c.fs * 0.3 + '" fill="#ffffff" fill-opacity="0.92" stroke="none" style="pointer-events:none"/>' +
-      '<text x="' + c.x + '" y="' + (c.y + c.fs * 0.36) + '" font-size="' + c.fs + '"' + (numCual(a) === 'chico' ? ' font-weight="bold"' : '') + ' text-anchor="middle" fill="' + colorSeguro(a.numC || a.color) +
-      '" stroke="none" style="pointer-events:none" font-family="Arial, sans-serif">' + esc(c.txt) + '</text>';
+      '<text x="' + c.x + '" y="' + (c.y + c.fs * 0.36) + '" font-size="' + c.fs + '"' + (l.bold ? ' font-weight="bold"' : '') + (l.italic ? ' font-style="italic"' : '') + ' text-anchor="middle" fill="' + colorSeguro(a.numC || a.color) +
+      '" stroke="none" style="pointer-events:none" font-family="' + l.ff + '">' + esc(c.txt) + '</text>';
   }
 
   /* ================== (D14, 26/12/2026) EL GABINETE CORRIDO ==================
@@ -7401,7 +7509,8 @@
           // la banda del coping queda en blanco (es el borde de concreto) y el
           // agua solo llena el poligono de adentro
           out += '<path d="' + d + '" fill="#ffffff" stroke="none"' + opAttr(a) + '/>';
-          out += '<path d="M' + inner.map(function (q) { return q[0] + ',' + q[1]; }).join(' L') + ' Z" fill="' + fill + '"' + fillOpA +
+          // (F89) en una piscina redonda el borde de adentro también es redondo
+          out += '<path d="' + areaPath({ pts: inner, bul: redondaDe(a) && flechasRedondas(inner, ejesRedondos(inner).A) }) + '" fill="' + fill + '"' + fillOpA +
             ' stroke="' + col + '" stroke-width="' + Math.max(0.6, lw * 0.8) + '" stroke-linejoin="round"' + opAttr(a) + '/>';
           fill = 'none';
           lw = Math.max(lw, 1.5);
@@ -7413,7 +7522,9 @@
       if (a.open && a.circ) out += rotuloHomerun(a, col);
       if (esRuta(a)) out += rotuloRuta(a, col);
       if (a.open) out += plineCaps(a);
-      if (a.showLabel && a.numCaja) out += rotuloMedida(a);      // (D10) la que se hizo con Medir
+      var cjN = a.numCaja ? cajaNumArea(a) : null;
+      if (a.rdo) out += rayaRedonda(a, col, lw, cjN);      // (N28)
+      if (a.showLabel && a.numCaja) out += rotuloMedida(a, cjN);      // (D10) la que se hizo con Medir
       else if (a.showLabel) {
         // medida escrita en el plano, estilo Bluebeam: sq ft en áreas, longitud en polilíneas
         var cx = 0, cy = 0;
@@ -8523,7 +8634,7 @@
   }
   // el que se pone sale como el último de su clase en esta hoja. Sin memoria aparte: la hoja manda, y mañana sigue igual
   function cobHereda(e) {
-    if (e.cob || !cobTabla(e.key)) return;
+    if (e.cob || !cobTabla(e.key) || cofrePend && cofrePend.igual) return;      // (D18) «Otro igual» de uno sin círculo sale sin él
     for (var i = state.symbols.length - 1; i >= 0; i--) if (state.symbols[i].key === e.key) { var c = cobSana(state.symbols[i].cob); if (c) e.cob = c; return; }
   }
   function cobDice(c) { return c.ang && c.ang < 360 ? 'cuña de ' + c.ft + ' ft y ' + c.ang + '°' : 'círculo de ' + c.ft + ' ft'; }
@@ -8810,9 +8921,9 @@
      nada: al tocarlo se suelta la del cofre y se sigue con la misma herramienta. Devuelve lo que hay que añadir al aviso. */
   function sueltaCofreCota(meas) {
     if (!cofrePend || cofrePend.kind !== 'dim' || tool !== (meas ? 'measure' : 'dim')) return '';
-    cofrePend = null;
+    var ig = cofrePend.igual; cofrePend = null;
     $$('.dock .cofreBtn.active').forEach(function (b) { b.classList.remove('active'); });
-    return ' · soltaste la herramienta de Mi cofre';
+    return ig ? ' · soltaste «Otro igual»' : ' · soltaste la herramienta de Mi cofre';
   }
   function estrenaCota(d) {
     var f = fmtCotaNueva(d.meas);
@@ -9895,7 +10006,7 @@
           // (Edgar, 08/30: "al cerrar el poligono que yo pueda editar cada punta")
           var ahr = (document.body.classList.contains('touch') ? 9 : 5) / view.z + 2;
           if (!e.rd) e.pts.forEach(function (q, qi) {      // (N40) un tubo o el edificio del riser no se estiran por sus puntas
-            s += '<circle class="handle" data-v="' + qi + '" cx="' + q[0] + '" cy="' + q[1] + '" r="' + ahr + '"/>';
+            if (puntoConAsa(e, qi)) s += '<circle class="handle" data-v="' + qi + '" cx="' + q[0] + '" cy="' + q[1] + '" r="' + ahr + '"/>';
           });
           // ROMBO en el medio de cada lado: arrastralo y el lado se curva
           // (Edgar, 08/30: "convertir una linea recta de un poligono en curva")
@@ -10295,6 +10406,9 @@
     dim: 'Medir con número grande: toca dos puntos · doble clic en una medida la edita',
     rec: 'Recorrido: toca cada quiebre · Terminar, Enter o doble toque al final',
     marea: 'Área: toca cada esquina · Terminar, Enter o doble toque al final',
+    circ: 'Círculo: toca un borde y luego el de enfrente, pasando por el centro',
+    arc: 'Arco: toca una punta, la otra y un punto del arco',
+    ang: 'Ángulo: toca un punto de una línea, la esquina y un punto de la otra',
     trim: 'RECORTAR: toca el pedazo de pared, cable o línea que SOBRA y se va (tiene que cruzarlo algo) · el ▾ cambia a Alargar o Partir · Esc para salir',
     match: 'COPIAR FORMATO: toca la marca cuyo aspecto quieres copiar y después las que quieras dejar iguales · SHIFT+toque cambia el origen · Esc para salir',
     vsearch: 'BUSCAR IGUALES: encierra en un marco UN símbolo del plano del ingeniero (dos toques, esquina y esquina) y te busco todos los que se ven igual',
@@ -10334,7 +10448,7 @@
     state.eqNameOff = eqNameOff || undefined;
   }
 
-  // opc (D10, solo lo usa ponMedir): { med: 'rec' | 'area', num } = la polilínea o la superficie, para medir
+  // opc (D10, solo lo usa ponMedir): { med: 'rec' | 'area', num } = la polilínea o la superficie, para medir · (N28) med también 'circ' | 'arc' | 'ang', con la polilínea
   function setTool(t, opc) {
     /* (N24-2) con el marco de «una parte» a medias, la manita mueve el plano sin perderlo y la flecha vuelve a marcar.
        Cualquier otra herramienta lo deja, sin volver al cuadro. */
@@ -10368,6 +10482,7 @@
     if (antes && !mide && t !== 'select' && t !== 'pan' && t !== 'match' && t !== 'parte' && sel && esMedida(sel)) { sel = null; renderSel(); }
     if (!mide && t !== 'parte') cotasNuevas = [];
     cotaTocada = null;
+    if (!cofreEncendiendo) sueltaIgual();      // (D18) lo que «Otro igual» le puso a su herramienta vuelve a lo que había
     tool = t; panelPorPoner = null;
     /* entrar a Count es escoger lo que dice la barra. (Cuarta ronda) También si no había ninguna escogida: quedaba «la primera que haya», y
        con Deshacer, o al entrar otra obra, el toque siguiente contaba otra. No se crea ninguna: si no hay, nace con el primer toque */
@@ -11002,7 +11117,7 @@
       // con el dedo o el Pencil, dos quiebres cerca y seguidos no son un doble toque: solo si cayeron en el mismo sitio (los márgenes de bajaPuntero)
       var u2 = clicUlt || {}, mg = { touch: 14, pen: 8 }[u2.tipo], entre = clicAntes ? Math.hypot(u2.x - clicAntes.x, u2.y - clicAntes.y) : 1e9;
       if (mg && clicAntes && entre >= mg) return;
-      if (u2.puso && clicAntes && clicAntes.fin && drawing.pts.length === 1) { finishAreaChain(); return; }      // el primero cerró el trazo de antes: el segundo no empieza otro
+      if (u2.puso && clicAntes && clicAntes.fin && drawing.pts.length === 1) { if (MED_RED[medCadena()]) { drawing = null; G.prev.innerHTML = ''; cartelLuego(); vuelveLaHecha(); } else finishAreaChain(); return; }      // el primero cerró el trazo de antes: el segundo no empieza otro
       /* (24/12/2026, sexta ronda) EL DOBLE CLIC LENTO. Pasado medio segundo, el segundo clic ya había puesto su punto: si la mano tembló, con ORTHO
          era un tramo entero que nadie trazó. El navegador dice ahora que era un doble clic: ese punto se quita. */
       if (u2.puso && entre < (mg || 6) && drawing.pts.length > 1) { drawing.pts.pop(); drawing.cursor = drawing.pid = null; drawing.clic = clicAntes; pintaTrazo(); }
@@ -11077,6 +11192,7 @@
       case 'wall': wallDown(p, ev); if (ejeVisto && drawing && drawing.last && Math.hypot(drawing.last[0] - ejeVisto.x, drawing.last[1] - ejeVisto.y) < 1) cayoPlano = ejeVisto; return;      // (N31) para la marca, con el dedo
       case 'area': case 'pline':
         if (medCadena() && !drawing && escogeMedida(rawP, ev, pVerde)) return;
+        if (MED_RED[medCadena()]) return redDown(exacto || (so && so.sn ? so.p : rawP), ev);      // (N28) círculo, arco y ángulo: donde cayó, o el punto al que se pegó
         if (techoAct && tool === 'area' && !drawing && ponTechoEnCuarto(rawP)) return;      // (D15) dentro de un cuarto cerrado, el techo lo llena solo
         return areaDown(p, ev, exacto, rawP);
       case 'rect': case 'ellipse': return shapeDown(p, tool, ev, !!enP);
@@ -11232,7 +11348,7 @@
       var b = wantOrtho(ev) ? orthoLock(drawing.last, raw) : orthoSnap(drawing.last, raw);
       var len = Math.hypot(b[0] - drawing.last[0], b[1] - drawing.last[1]);
       var wtPrev = WALL_TYPES[$('#wallType').value];
-      var t = wtPrev.t / 2;
+      var t = gruesoPared($('#wallType').value) / 2;
       // en el bloque forrado, el fantasma enseña de qué LADO va a caer la línea
       // fina ANTES de soltar el clic: el drySide sale a la derecha del avance y
       // trazar el perímetro al revés lo dejaba todo por fuera de la casa
@@ -11253,10 +11369,15 @@
       G.prev.innerHTML = '<g class="preview"><rect x="' + vx + '" y="' + vy + '" width="' + Math.abs(p[0] - drawing.a[0]) +
         '" height="' + Math.abs(p[1] - drawing.a[1]) + '" fill="rgba(11,132,255,.10)" stroke="#0b84ff" stroke-width="1.2" stroke-dasharray="5 4"/></g>';
     } else if (drawing && drawing.mode === 'shape2') {
-      var spts = shapePts(drawing.kind === 'cloud' ? 'rect' : drawing.kind, drawing.a, enPm ? p : [Math.round(p[0]), Math.round(p[1])], ev && ev.shiftKey);
+      var bS = enPm ? p : [Math.round(p[0]), Math.round(p[1])], spts = shapePts(drawing.kind === 'cloud' ? 'rect' : drawing.kind, drawing.a, bS, ev && ev.shiftKey);
       var d2 = drawing.kind === 'cloud' ? cloudPath(spts, true, cloudR({ arco: curCloudArc }))
+        : drawing.kind === 'ellipse' ? areaPath(elipseDe(drawing.a, ev && ev.shiftKey ? cajaPareja(drawing.a, bS) : bS))      // (F89)
         : 'M' + spts.map(function (q) { return q[0] + ',' + q[1]; }).join(' L') + ' Z';
       G.prev.innerHTML = '<g class="preview"><path d="' + d2 + '" fill="none" stroke="#0b84ff" stroke-width="1.2"' + (drawing.kind === 'cloud' ? '' : ' stroke-dasharray="5 4"') + '/></g>';
+    } else if (MED_RED[medCadena()]) {      // (N28) sin 90° ni guías: el punto va donde está la mano, o donde se pega
+      puntoGuiado = null;
+      if (drawing) { drawing.cursor = redPunto(enPm ? p : verdeM || pCrudo); cartelLuego(); G.prev.innerHTML = redVista(drawing.pts.concat([drawing.cursor]), drawing); }
+      else G.prev.innerHTML = '';
     } else if (techoAct && tool === 'area' && !drawing && previaTecho(p)) {      // (D15) encima de un cuarto cerrado, el techo se ve antes de ponerlo
       puntoGuiado = null; snapMark = '';
     } else if ((tool === 'area' || tool === 'pline' || tool === 'homerun' || tool === 'ruta') && !drawing) {
@@ -11452,7 +11573,7 @@
         // la PUNTA manda sobre el rombo: en un lado de 30" el rombo se comía el
         // vértice y no había forma de mover la esquina (auditoría áreas 03/09)
         for (var vi = 0; vi < asel.pts.length; vi++) {
-          if (Math.hypot(p[0] - asel.pts[vi][0], p[1] - asel.pts[vi][1]) < avr) {
+          if (Math.hypot(p[0] - asel.pts[vi][0], p[1] - asel.pts[vi][1]) < avr && puntoConAsa(asel, vi)) {
             drag = { mode: 'areaVtx', e: asel, i: vi, snap: snapshot(), moved: false,
                      ox: asel.pts[vi][0], oy: asel.pts[vi][1], start: p };
             return;
@@ -11726,7 +11847,7 @@
     } else if (ref.kind === 'area' && esAreaMedida(e)) {
       // (D10) un recorrido, los otros recorridos; un área medida, las otras. Por el patrón se llevaba también las corridas
       nom = nombreDe(ref);
-      if (LV.areas) state.areas.forEach(function (ar) { if (esAreaMedida(ar) && !!ar.open === !!e.open) out.push({ kind: 'area', id: ar.id }); });
+      if (LV.areas) state.areas.forEach(function (ar) { if (esAreaMedida(ar) && !!ar.open === !!e.open && formaMed(ar) === formaMed(e)) out.push({ kind: 'area', id: ar.id }); });      // (N28) un círculo, los otros círculos
     } else if (ref.kind === 'area' && esGab(e)) {
       nom = nombreDe(ref);      // (D14) los otros del mismo tipo
       if (LV.areas) state.areas.forEach(function (ar) { if (esGab(ar) && ar.lineStyle === e.lineStyle) out.push({ kind: 'area', id: ar.id }); });
@@ -12019,10 +12140,10 @@
       // SHIFT = medio punto exacto (semicirculo): el bullnose del mostrador
       if (ev && ev.shiftKey) sag = (sag >= 0 ? 1 : -1) * cb / 2;
       // pegado al medio = vuelve a ser recto (asi se deshace sin menus)
-      if (Math.abs(sag) < PX(4)) sag = 0;
+      if (Math.abs(sag) < PX(4)) { if (eb.rdo) { setHint('Así queda en línea recta: un arco necesita su curva'); return; } sag = 0; }      // (N28) un arco medido no se endereza: dejaba de tener radio
       eb.bul = eb.bul || [];
       while (eb.bul.length < nLados(eb)) eb.bul.push(0);
-      eb.bul[ib] = +sag.toFixed(2);
+      eb.bul[ib] = +sag.toFixed(eb.rdo ? 4 : 2);
       drag.moved = true;
       var R2 = Math.abs(sag) > 0.01 ? (cb * cb / 4 + sag * sag) / (2 * Math.abs(sag)) : 0;
       setHint(sag === 0
@@ -12043,6 +12164,11 @@
       var iV = !yaSeAparto(p) || enCara || esGab(ea) || esTecho(ea) || finoOn(ev) || ev && ev.shiftKey ? null : imanPlano(p, ev, { mide: !!ea.med });      // (N31)
       if (iV && !ea.med) iV = ganaPlano(iV, null, p, ev, ea);      // (una medida va de cara a cara; lo demás, como al trazarlo)
       if (iV) pv = [iV.x, iV.y];
+      if (ea.rdo && formaMed(ea)) {      // (N28) un círculo, un arco o un ángulo medidos
+        if (!estiraRedonda(ea, ia, redPunto(pv))) return;
+        G.prev.innerHTML = iV ? marcaIman(iV) : ''; drag.moved = true;
+        setHint(valorMedida({ kind: 'area', id: ea.id })); renderAreas(); renderSel(); return;
+      }
       // las dos puntas vecinas (en una polilinea abierta los extremos solo
       // tienen una, y entonces no hay esquina que poner en escuadra)
       var Aq = (ia > 0) ? ea.pts[ia - 1] : (ea.open ? null : ea.pts[na - 1]);
@@ -12329,7 +12455,7 @@
     if (Math.hypot(b[0] - drawing.last[0], b[1] - drawing.last[1]) > minSeg) {
       pushUndo();
       var wt = $('#wallType').value;
-      var wNueva = { id: uid(), x1: drawing.last[0], y1: drawing.last[1], x2: b[0], y2: b[1], type: wt, t: WALL_TYPES[wt].t };
+      var wNueva = { id: uid(), x1: drawing.last[0], y1: drawing.last[1], x2: b[0], y2: b[1], type: wt, t: gruesoPared(wt) };
       miraPared(drawing, wNueva);      // (N29) ¿entra en un recuadro de escala?
       if (absorbeEnBloque(wNueva) || absorbeColineal(wNueva)) {
         drawing.last = b; drawing.cursor = b;
@@ -12338,7 +12464,7 @@
         return;
       }
       recortaPuntas(wNueva);
-      estampaCofre('wall', wNueva);
+      estampaCofre('wall', wNueva); if (wt) wNueva.type = wt;      // (D18) el tipo lo dice la barra: si escogió otro después, salía con el grueso de ese y en el renglón del de antes
       state.walls.push(wNueva);
       ajustaVecinas(wNueva);
       // en cuanto la vuelta cierra, el forro del bloque salta solo al interior
@@ -12400,11 +12526,12 @@
     drawing.pts.push(np); alineaTrazo();
   }
   /* --- rectángulo y elipse (se guardan como superficies: patrón, área y movibles) --- */
+  function cajaPareja(a, b) {      // (Shift) la caja, igual de ancha que de alta
+    var side = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+    return [a[0] + side * (b[0] >= a[0] ? 1 : -1), a[1] + side * (b[1] >= a[1] ? 1 : -1)];
+  }
   function shapePts(kind, a, b, square) {
-    if (square) {
-      var side = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
-      b = [a[0] + side * (b[0] >= a[0] ? 1 : -1), a[1] + side * (b[1] >= a[1] ? 1 : -1)];
-    }
+    if (square) b = cajaPareja(a, b);
     if (kind === 'rect') {
       return [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]];
     }
@@ -12423,15 +12550,77 @@
       }
       return out;
     }
-    // elipse aproximada con 24 puntos
-    var cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
-    var rx = Math.abs(b[0] - a[0]) / 2 || 1, ry = Math.abs(b[1] - a[1]) / 2 || 1;
-    var pts = [];
-    for (var i = 0; i < 24; i++) {
-      var an = (i / 24) * Math.PI * 2;
-      pts.push([+(cx + rx * Math.cos(an)).toFixed(2), +(cy + ry * Math.sin(an)).toFixed(2)]);
+    return elipseDe(a, b).pts;
+  }
+  /* (F89, 2/1/2027) LO REDONDO ES REDONDO. La elipse era un polígono de 24 lados rectos: un círculo de 10 pies decía 77.7 sq ft y son 78.5, y la vuelta
+     31'-4" y son 31'-5". Sigue llevando sus puntos, y además la flecha de cada lado (`bul`), que es lo que ya entendían el área, la vuelta, el papel, el PDF,
+     el DXF y una versión de antes. La flecha no es la del círculo que toca los puntos: es la que hace que a cada lado le toque su parte justa de π·a·b (en una
+     elipse son todas iguales). Así el área sale exacta aunque los puntos se guarden con dos decimales; la vuelta, exacta en el círculo y a menos de 0.1 % en la elipse. */
+  var REDONDO_N = [24, 16, 12, 8];      // con una muy chica, 24 flechas no llegan a la centésima que la app pinta como curva: va con menos lados (todos traen los cuatro cuadrantes)
+  function elipseDe(a, b) {
+    return redondoDe((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2 || 1, Math.abs(b[1] - a[1]) / 2 || 1, 0, 2);
+  }
+  // giro: desde dónde empieza (radianes); dec: decimales de los puntos. bul null: ni con 8 lados llega (un puntito), y va de lados rectos, como siempre
+  function redondoDe(cx, cy, rx, ry, giro, dec) {
+    var C = Math.cos(giro), S = Math.sin(giro);
+    return redondoDeEjes({ c: [cx, cy], u: [rx * C, ry * S], v: [-rx * S, ry * C], A: Math.PI * rx * ry }, dec);
+  }
+  function redondoDeEjes(E, dec) {      // E: su centro, sus dos medios ejes y su área, como los da ejesRedondos
+    var k, i, n, C, S, pts, bul, r = [];
+    for (k = 0; k < REDONDO_N.length && !bul; k++) {
+      n = REDONDO_N[k]; pts = [];
+      for (i = 0; i < n; i++) { C = Math.cos((i / n) * Math.PI * 2); S = Math.sin((i / n) * Math.PI * 2); pts.push([+(E.c[0] + E.u[0] * C + E.v[0] * S).toFixed(dec), +(E.c[1] + E.u[1] * C + E.v[1] * S).toFixed(dec)]); }
+      if (!k) r = pts;
+      bul = flechasRedondas(pts, E.A);
     }
-    return pts;
+    return { pts: bul ? pts : r, bul: bul };
+  }
+  /* La hoja tomó su escala (o se pegó en otra) y una redonda quedó tan chica que sus flechas ya no llegan a la centésima que se pinta curva: un tubo de 2" medido antes de poner
+     3"=1'-0" perdía su Ø y decía «0.0 sq ft». Se arma otra vez, con menos lados. E: sus ejes de antes (redondaDe) · c: dónde queda su centro · sx, sy: lo que se estiró */
+  function rehazRedonda(e, E, c, sx, sy) {
+    if (!E || redondaDe(e)) return;
+    var r = redondoDeEjes({ c: c, u: [E.u[0] * sx, E.u[1] * sy], v: [E.v[0] * sx, E.v[1] * sy], A: E.A * sx * sy }, 4); if (r.bul) { e.pts = r.pts; e.bul = r.bul; }
+  }
+  // las flechas de un contorno de lados parejos en lo redondo, para que mida A. null si alguna queda tan corta que se pintaría recta
+  function flechasRedondas(pts, A) {
+    var n = pts.length, S = (A - polyArea(pts)) / n, s2 = 0, out = [], i, k, p, q, c, h, ar;
+    if (!(S > 0)) return null;
+    for (i = 0; i < n; i++) { p = pts[i]; q = pts[(i + 1) % n]; s2 += p[0] * q[1] - q[0] * p[1]; }
+    for (i = 0; i < n; i++) {
+      p = pts[i]; q = pts[(i + 1) % n]; c = Math.hypot(q[0] - p[0], q[1] - p[1]); h = 1.5 * S / c;
+      for (k = 0; k < 12 && h >= 0.01; k++) { ar = arcoDe(c, h); if (!ar) return null; h *= S / (ar.R * ar.R / 2 * (ar.th - Math.sin(ar.th))); }
+      if (!(h >= 0.0105)) return null;
+      out.push(+(s2 > 0 ? -h : h).toFixed(4));
+    }
+    return out;
+  }
+  /* ¿Son estos los puntos de una elipse, repartidos parejo? Devuelve su centro, sus dos medios ejes (u, hacia el primer punto; v, a un cuarto de vuelta), lo que mide y lo más
+     que se aparta un punto de ella. Vale movida, girada, estirada y pasada por la escala de la hoja */
+  function ejesRedondos(pts) {
+    var n = pts.length, c = [0, 0], u = [0, 0], v = [0, 0], err = 0, i, t, C, S;
+    for (i = 0; i < n; i++) {
+      t = i / n * Math.PI * 2; C = Math.cos(t) * 2 / n; S = Math.sin(t) * 2 / n;
+      c[0] += pts[i][0] / n; c[1] += pts[i][1] / n; u[0] += pts[i][0] * C; u[1] += pts[i][1] * C; v[0] += pts[i][0] * S; v[1] += pts[i][1] * S;
+    }
+    for (i = 0; i < n; i++) { t = i / n * Math.PI * 2; C = Math.cos(t); S = Math.sin(t); err = Math.max(err, Math.hypot(c[0] + u[0] * C + v[0] * S - pts[i][0], c[1] + u[1] * C + v[1] * S - pts[i][1])); }
+    return { c: c, u: u, v: v, ru: Math.hypot(u[0], u[1]), rv: Math.hypot(v[0], v[1]), A: Math.PI * Math.abs(u[0] * v[1] - u[1] * v[0]), err: err };
+  }
+  // sus ejes, si de verdad es una elipse con los puntos donde nacieron (lo que se apartan es el redondeo); si movió uno, null
+  function siEsRedonda(pts) {
+    if (!Array.isArray(pts) || REDONDO_N.indexOf(pts.length) < 0) return null;
+    var E = ejesRedondos(pts); return E.A > 0 && E.err <= Math.max(0.03, Math.min(0.25, 0.002 * Math.max(E.ru, E.rv))) ? E : null;
+  }
+  // una redonda de las de ahora, con sus lados curvos todavía todos hacia afuera: sus ejes, o null
+  function redondaDe(a) {
+    if (!a || a.open || !a.bul || !a.pts || a.bul.length !== a.pts.length || REDONDO_N.indexOf(a.pts.length) < 0) return null;
+    var s = a.bul[0] < 0 ? -1 : 1; return a.bul.every(function (h) { return h * s >= 0.0099; }) ? siEsRedonda(a.pts) : null;
+  }
+  /* UN CÍRCULO DE ANTES: 24 lados rectos, tal como nació. No cambia de número solo (puede estar en un trabajo ya cotizado): Propiedades lo dice y lo ofrece.
+     Devuelve { area, vuelta }, lo que va a medir, y las flechas; o null. Una nube o un techo no */
+  function redondaVieja(a) {
+    if (!a || a.open || a.bul || a.rc > 0 || a.med || a.circ || a.ruta || a.lineStyle === 'cloud' || esTecho(a) || !a.pts || a.pts.length !== 24) return null;
+    var E = siEsRedonda(a.pts), b = E && flechasRedondas(a.pts, E.A); if (!b) return null;
+    var q = Object.assign({}, a, { bul: b }); return { bul: b, area: areaDe(q), vuelta: perimDe(q) };
   }
   // exacto (N31): el punto cayó en una línea del plano, y ahí se queda: sin redondear a la pulgada
   function shapeDown(p, kind, ev, exacto) {
@@ -12448,10 +12637,12 @@
       setHint('Forma demasiado chica: haz el segundo clic más lejos del primero');
       return;
     }
-    var pts = shapePts(isCloud ? 'rect' : drawing.kind, drawing.a, np, ev && ev.shiftKey), vk = kDeSitio(drawing.a);
+    var sq = ev && ev.shiftKey, redo = drawing.kind === 'ellipse' ? elipseDe(drawing.a, sq ? cajaPareja(drawing.a, np) : np) : null;      // (F89)
+    var pts = redo ? redo.pts : shapePts(isCloud ? 'rect' : drawing.kind, drawing.a, np, sq), vk = kDeSitio(drawing.a);
     drawing = null; G.prev.innerHTML = '';
     pushUndo();
     var e = { id: uid(), pts: pts, pattern: 'none', rot: 0 };
+    if (redo && redo.bul) e.bul = redo.bul;
     if (isCloud) { e.lineStyle = 'cloud'; e.arco = curCloudArc; }
     estampaCofre('area', e); ponEsv(e, vk);      // (N29)
     state.areas.push(e);
@@ -12459,8 +12650,88 @@
     refresh(); if (!isCloud) avisaBorde('area', e, vk);
   }
 
+  /* --- (N28, 2/1/2027) CÍRCULO, ARCO Y ÁNGULO, con Medir ▾ ---
+     Círculo: dos toques, de borde a borde. Arco: una punta, la otra y un punto del arco. Ángulo: un punto de una línea, la esquina y un punto de la otra.
+     El punto va donde se toca, o al que se pega (el verde y las líneas del plano, los imanes de siempre): sin 90° ni «casi derecho», que aquí torcían la medida.
+     Acaban solas con el último toque, y se sigue midiendo. */
+  function redPunto(p) { return [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]; }
+  // el círculo que va de A a B. Los dos toques quedan exactos: son el primer punto y el de enfrente
+  function circuloPor(A, B) {
+    var r = Math.hypot(B[0] - A[0], B[1] - A[1]) / 2, C = redondoDe((A[0] + B[0]) / 2, (A[1] + B[1]) / 2, r, r, Math.atan2(A[1] - B[1], A[0] - B[0]), 4);
+    if (!C.bul) return null;
+    C.pts[0] = A.slice(); C.pts[C.pts.length / 2] = B.slice(); return C;
+  }
+  // la flecha del arco que va de A a B pasando por T. 0: los tres van en línea recta (a menos de 3 px de la raya)
+  function flechaPor(A, B, T) {
+    var dx = B[0] - A[0], dy = B[1] - A[1], c = Math.hypot(dx, dy), mx = T[0] - (A[0] + B[0]) / 2, my = T[1] - (A[1] + B[1]) / 2; if (c < 0.01) return 0;
+    var x = (mx * dx + my * dy) / c, y = (my * dx - mx * dy) / c, k, s; if (Math.abs(y) < Math.max(3 / (view.z || 1), c * 0.002)) return 0;
+    k = (x * x + y * y - c * c / 4) / (2 * y); s = k + (y > 0 ? 1 : -1) * Math.hypot(c / 2, k);
+    return Math.abs(s) < 0.01 ? 0 : Math.round(s * 1e6) / 1e6;
+  }
+  // la pieza que sale de esos puntos, o null si todavía no alcanzan: la misma que se ve antes de tocar y la que queda
+  function redPieza(m, P, vk) {
+    var e = { pattern: 'none', rot: 0, med: m === 'circ' ? 'area' : 'rec', rdo: m === 'circ' ? medCirc() : m === 'arc' ? 'arco' : 'ang' }, r;
+    if (P.length < MED_RED[m]) return null;
+    if (m === 'circ') { r = circuloPor(P[0], P[1]); if (!r) return null; e.pts = r.pts; e.bul = r.bul; }
+    else {
+      e.open = true; e.pts = P.slice(0, 3);
+      if (m === 'arc') { r = flechaPor(P[0], P[1], P[2]); if (!r) return null; e.pts.pop(); e.bul = [r]; }
+      else if (Math.min(Math.hypot(P[0][0] - P[1][0], P[0][1] - P[1][1]), Math.hypot(P[2][0] - P[1][0], P[2][1] - P[1][1])) < 0.01) return null;
+    }
+    return vk > 0 ? ponEsv(e, vk) : e;
+  }
+  /* Estirar una ya hecha por su punto i, hasta q. El círculo: la otra punta del diámetro se queda. El arco: la otra punta y el medio que tenía al agarrarlo. false si ahí no
+     puede quedar (encima de otro de sus puntos, o en línea recta): se queda como iba */
+  function estiraRedonda(e, i, q) {
+    var f = formaMed(e), P = e.pts, h = P.length / 2, o = P[f === 'circ' ? i ? 0 : h : f === 'ang' ? i === 1 ? 0 : 1 : 1 - i], r, lim = 6 / (view.z || 1);
+    if (Math.hypot(q[0] - o[0], q[1] - o[1]) < lim || f === 'ang' && i === 1 && Math.hypot(q[0] - P[2][0], q[1] - P[2][1]) < lim) return false;
+    if (f === 'circ') { r = i ? circuloPor(o, q) : circuloPor(q, o); if (!r) return false; e.pts = r.pts; e.bul = r.bul; return true; }
+    if (f === 'arc') {
+      if (!drag.medio) drag.medio = medioLado(e, 0);
+      r = i ? flechaPor(o, q, drag.medio) : flechaPor(q, o, drag.medio); if (!r) return false;
+      e.bul = [r];
+    }
+    P[i] = q; return true;
+  }
+  // lo que se ve mientras se toca. P: los puntos puestos y, con el ratón, el de la mano
+  function redVista(P, d) {
+    var m = medCadena(), e = redPieza(m, P, d && d.vk), z = view.z || 1, az = ' fill="none" stroke="#0b84ff" stroke-width="1.2" stroke-dasharray="5 4"', cj;
+    if (e) { e.numCaja = 1; e.showLabel = true; e.numT = Math.max(numTam(e), 11 / z); e.numC = '#0b84ff'; cj = cajaNumArea(e); }
+    return '<g class="preview">' + (e ? '<path d="' + areaPath(e) + '"' + az + '/>' + rayaRedonda(e, '#0b84ff', 0.8, cj) + rotuloMedida(e, cj)
+      : P.length > 1 ? '<path d="M' + P.map(function (q) { return q[0] + ',' + q[1]; }).join(' L') + '"' + az + '/>' : '') +
+      (d ? d.pts : P).map(function (q) { return '<circle class="trazoPt" cx="' + q[0] + '" cy="' + q[1] + '" r="' + 4 / z + '" fill="#fff" stroke="#0a8f3c" stroke-width="' + 1.8 / z + '"/>'; }).join('') + '</g>';
+  }
+  // ese segundo clic soltaba la recién hecha (escogeMedida), y su cartel con sus números se iba: queda escogida, como un recorrido
+  function vuelveLaHecha() {
+    var r = cotasNuevas[cotasNuevas.length - 1]; if (!r || sel || selGroup || !entityOf(r)) return;
+    sel = r; renderSel(); showProps(); cartelLuego();
+  }
+  function redDown(p, ev) {
+    var m = medCadena(), d = drawing, q = redPunto(p), px = ev && ev.pointerType === 'touch' ? 12 : 6, lim = px / (view.z || 1), e, P, u0 = clicAntes, u1 = clicUlt;
+    // acabar con doble clic no empieza otra: al escoger la recién hecha cambia lo que hay debajo de la mano, y el navegador ya no dice que fue doble
+    if (!d && ev && u0 && u1 && u0.fin && u1.t - u0.t < 450 && Math.hypot(u1.x - u0.x, u1.y - u0.y) < px) { vuelveLaHecha(); return; }
+    if (!d) { enciendeCapa('areas', 'Áreas'); drawing = { mode: 'areachain', pts: [q], vk: kDeSitio(q) }; return; }
+    d.recta = false;
+    // encima de otro de sus puntos no es uno nuevo: es el segundo clic de un doble clic, o la mano que no se movió
+    if (d.pts.some(function (k) { return Math.hypot(k[0] - q[0], k[1] - q[1]) < lim; })) { setHint('Ese toque cae encima de otro punto: toca más lejos'); return; }
+    P = d.pts.concat([q]);
+    if (P.length < MED_RED[m]) { d.pts = P; d.cursor = null; cartelLuego(); return; }
+    e = redPieza(m, P, d.vk);
+    if (!e) { if (m === 'arc') { d.recta = true; setHint('Los tres puntos van en línea recta: toca otro punto del arco'); } else setHint('Quedó demasiado chico: toca más lejos'); cartelLuego(); return; }
+    drawing = null; lastTap = null; G.prev.innerHTML = '';
+    pushUndo();
+    e = Object.assign({ id: uid() }, e);
+    estrenaMedida(e, e.med); estampaCofre('area', e); saneaAreaMedida(e);
+    state.areas.push(e);
+    sel = { kind: 'area', id: e.id }; cotasNuevas.push(sel); cotaTocada = null; if (clicUlt && ev) clicUlt.fin = true;      // (tecleado, no lo terminó un toque)
+    refresh();
+    if (m !== 'ang') { avisaBorde('area', e, d.vk || 0); avisaOtraEscala(e); }      // (unos grados no dependen de la escala)
+    setHint(MED_NOM[m] + ': ' + txtMedida(e) + ' — quedó en el plano · toca para empezar otro');
+  }
+
   function finishAreaChain(cerrado) {
     if (!drawing || drawing.mode !== 'areachain') return;
+    if (MED_RED[medCadena()]) { setHint('Faltan puntos: toca el siguiente'); pintaTrazo(); return; }      // (N28) estas acaban solas; Enter o el botón derecho no las terminan ni las tiran
     alineaTrazo();      // (D14) sin el punto por donde iba la mano
     var pts = drawing.pts, vk = drawing.vk || 0;      // (N29)
     var esHomerun = tool === 'homerun';
@@ -12526,6 +12797,8 @@
       var dCol = circDefaults();
       if (dCol.color) e.color = dCol.color;
       if (dCol.lw > 0) e.lw = dCol.lw;
+      // (D18) con «Otro igual», el color y el grosor de la escogida; los de las próximas no cambian
+      if (cofrePend && cofrePend.igual) { if (cofrePend.props.color) e.color = cofrePend.props.color; else delete e.color; if (+cofrePend.props.lw > 0) e.lw = cofrePend.props.lw; }
     }
     if (esRutaT && e.ruta && e.ruta.tipo) {
       // y la ruta manda sobre lo del cofre igual que el homerun: si no, una
@@ -12971,9 +13244,9 @@
     return false;
   }
   /* (D24) Lo que se pone de ahora en adelante, a su tamaño. Menos una herramienta de Mi cofre guardada de una luz de antes que él ya había estirado:
-     esa medida se escribió sobre el 50 %, y a su tamaño saldría el doble. Sale como la guardó */
+     esa medida se escribió sobre el 50 %, y a su tamaño saldría el doble. Sale como la guardó. (D18) Y con «Otro igual», siempre del tamaño de la que se tocó */
   function ponReal(e) {
-    var suya = (e.scale || 1) !== 1 || (e.sx || 1) !== 1 || (e.sy || 1) !== 1;
+    var suya = (e.scale || 1) !== 1 || (e.sx || 1) !== 1 || (e.sy || 1) !== 1 || !!cofrePend && !!cofrePend.igual;
     if (!(SYMBOLS[e.key] || {}).ras || (suya && cofrePend && cofrePend.kind === 'symbol' && !(cofrePend.props || {}).real)) delete e.real; else e.real = 1;
   }
   function placeDown(p) {
@@ -13274,7 +13547,10 @@
     if (suya) d.esv = [d.esv[0] / k, b ? b.w : d.esv[1], esvClave(b)];
     if (parecido(k, 1, 1e-6)) return;
     X = function (x) { return cien(clipboard.ref[0] + (x - clipboard.ref[0]) * k); }; Y = function (y) { return cien(clipboard.ref[1] + (y - clipboard.ref[1]) * k); };
-    if (d.pts) { if (d.bul) d.bul = flechasAlCambiar(d, k, k, suya); d.pts = d.pts.map(function (q) { return [X(q[0]), Y(q[1])]; }); }
+    if (d.pts) {
+      var dR = redondaDe(d), R0 = clipboard.ref; if (d.bul) d.bul = flechasAlCambiar(d, k, k, suya);
+      d.pts = d.pts.map(function (q) { return [X(q[0]), Y(q[1])]; }); if (dR) rehazRedonda(d, dR, [R0[0] + (dR.c[0] - R0[0]) * k, R0[1] + (dR.c[1] - R0[1]) * k], k, k);      // (F89)
+    }
     if (d.pos != null) d.pos = Math.round(d.pos * k * 100) / 100;
     ['x', 'x0', 'x1', 'x2', 'tx'].forEach(function (c) { if (d[c] != null) d[c] = X(d[c]); }); ['y', 'y0', 'y1', 'y2', 'ty'].forEach(function (c) { if (d[c] != null) d[c] = Y(d[c]); });
   }
@@ -13684,10 +13960,12 @@
     (refs || []).forEach(function (r) {
       var e = entityOf(r);
       if (!e) return;
-      var raw = [];
+      var raw = [], re = r.kind === 'area' ? redondaDe(e) : null;
       if (e.x1 != null) raw.push([e.x1, e.y1, e.x2, e.y2]);
+      else if (re) raw.push([re.c[0] - re.u[0], re.c[1] - re.u[1], re.c[0] + re.u[0], re.c[1] + re.u[1]]);      // (F89) una redonda está derecha cuando lo está su eje: sus 24 lados van para todas partes
       else if (e.pts) for (var i = 0; i < e.pts.length; i++) {
         var q = e.pts[(i + 1) % e.pts.length];
+        if (e.rdo === 'ang' && i === e.pts.length - 1) continue;      // (N28) un ángulo son dos líneas
         if (r.kind === 'area' && esTecho(e) && ladoDePuente(e.pts, i)) continue;      // (D15) el puente a un bloque del medio no dice hacia dónde va
         raw.push([e.pts[i][0], e.pts[i][1], q[0], q[1]]);
       }
@@ -13753,12 +14031,19 @@
       var ox = x - cx, oy = y - cy;
       return [Math.round((cx + ox * cr - oy * sr) * paso) / paso, Math.round((cy + ox * sr + oy * cr) * paso) / paso];
     }
+    /* (F89) Lo que lleva lados curvos, y lo redondo que se midió, se gira siempre justo: a la pulgada, los puntos de un círculo bailaban y ya no era redondo.
+       A escuadra, con la misma corrida entera que lo demás: no se despega de lo que tenía al lado */
+    function justo(q) {
+      var u = ((Math.round(deg / 90) % 4) + 4) % 4, c = [1, 0, -1, 0][u], s = [0, 1, 0, -1][u], ox = q[0] - cx, oy = q[1] - cy;
+      if (Math.abs(deg - Math.round(deg / 90) * 90) < 1e-4) return [Math.round(cx - cx * c + cy * s) + q[0] * c - q[1] * s, Math.round(cy - cx * s - cy * c) + q[0] * s + q[1] * c].map(function (v) { return Math.round(v * 1e6) / 1e6; });
+      return [Math.round((cx + ox * cr - oy * sr) * 1e6) / 1e6, Math.round((cy + ox * sr + oy * cr) * 1e6) / 1e6];
+    }
     refs.forEach(function (r) {
       var e = entityOf(r);
       if (!e) return;
       if (e.pts) {
         var roT = r.kind === 'area' && esTecho(e) ? sitioRotuloTecho(e) : null;
-        e.pts = e.pts.map(function (q) { return rot(q[0], q[1]); });
+        e.pts = e.pts.map(!fino && r.kind === 'area' && (e.rdo || (e.bul || []).some(Boolean)) ? justo : function (q) { return rot(q[0], q[1]); });
         if (roT) { roT = rot(roT[0], roT[1]); ponRotuloTecho(e, roT[0], roT[1]); }      // (D15) y su rótulo, si se puso a mano
         if (r.kind === 'area' && esTecho(e)) e.rot = +(((numSeguro(e.rot, 0) + deg) % 360 + 360) % 360).toFixed(4);      // (D15) la rejilla gira con su cuarto
       } else if (e.x1 != null) {
@@ -13992,14 +14277,31 @@
     out.push([+ult[2].toFixed(2), +ult[3].toFixed(2)]);
     return out;
   }
+  /* (F89) el paralelo de una redonda, redondo también (con sus puntos y lados rectos volvía a salir corto): cada punto se corre por su perpendicular y cada lado
+     guarda su centro, con el radio más corto (d, hacia dentro) o más largo. null si no es una redonda; false si a esa distancia se da la vuelta */
+  function offsetRedonda(a, d) {
+    var E = redondaDe(a), n = a.pts.length, pts, bul = [], i, t, x, y, L, q, c, r; if (!E) return null;
+    pts = a.pts.map(function (p, j) {
+      t = j / n * Math.PI * 2; x = E.v[1] * Math.cos(t) - E.u[1] * Math.sin(t); y = E.u[0] * Math.sin(t) - E.v[0] * Math.cos(t); L = Math.hypot(x, y) || 1;
+      if (x * (p[0] - E.c[0]) + y * (p[1] - E.c[1]) < 0) L = -L;
+      return [+(p[0] - x / L * d).toFixed(2), +(p[1] - y / L * d).toFixed(2)];
+    });
+    for (i = 0; i < n; i++) {
+      q = a.pts[(i + 1) % n]; r = arcoDe(Math.hypot(q[0] - a.pts[i][0], q[1] - a.pts[i][1]), a.bul[i]); r = r ? r.R - d : 0;
+      q = pts[(i + 1) % n]; c = Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1]) / 2; if (!(r > c)) return false;
+      bul.push(+((a.bul[i] < 0 ? -1 : 1) * (r - Math.sqrt(r * r - c * c))).toFixed(4)); if (Math.abs(bul[i]) < 0.0099) return false;      // (de la pieza no queda nada: un puntito)
+    }
+    return { pts: pts, bul: bul };
+  }
   function offsetArea(a, d) {
     if (!a || !a.pts || !d) return null;
-    var pts;
-    if (a.open) pts = offsetPolyAbierta(a.pts, d);
+    var pts, redO = offsetRedonda(a, d); if (redO === false) return null;
+    if (redO) pts = redO.pts;
+    else if (a.open) pts = offsetPolyAbierta(a.pts, d);
     else pts = d > 0 ? offsetPolyIn(a.pts, d) : offsetPolyIn(a.pts, -d, true);
     if (!pts) return null;
     var nuevo = JSON.parse(JSON.stringify(a));
-    nuevo.id = uid(); nuevo.pts = pts; delete nuevo.bul; delete nuevo.showLabel; delete nuevo.coping; yaNoMide(nuevo);
+    nuevo.id = uid(); nuevo.pts = pts; delete nuevo.bul; if (redO) nuevo.bul = redO.bul; delete nuevo.showLabel; delete nuevo.coping; yaNoMide(nuevo);
     return nuevo;
   }
   function pideRepetir() {
@@ -14899,6 +15201,7 @@
         '<button id="prFlipDryG" style="width:100%;margin-bottom:6px" title="Cambia de lado la línea fina del drywall en TODAS las paredes de bloque seleccionadas — un clic en vez de una por una">↕ Lado del drywall (grupo)</button>' +
         botonesCad(false) +
         '<button class="danger" id="prDelGroup" style="margin-top:6px">' + ICO.svg('papelera') + ' Borrar todo el grupo</button>';
+      botonesD18(body, selGroup);
       engancharCad();
       enganchaParecidos();
       enganchaFormato(selGroup);
@@ -15266,11 +15569,13 @@
           (sinPies(e) ? ' <b>' + (state.bg ? 'Este plano no está calibrado' : 'Se dibujó sobre un plano sin escala') + '</b>: los pies son los del dibujo, no los de la obra.' : '') + '</div>';
       } else if (esAreaMedida(e)) {
         // (D10) hecho con Medir: lo que mide, y su número. Lo demás es lo de cualquier línea o superficie
-        html += '<div><b>' + (e.open ? 'Recorrido: ' + fmtFtIn(perimDe(e)) : 'Área: ' + esc(txtMedida(e)) + '</b> · la vuelta: <b>' + fmtFtIn(perimDe(e))) + '</b></div>';
-        html += '<div class="cotaFmt">' + filaNumero(numCual(e)) + '<div class="row"><label>Tamaño</label><div class="cotaNum">' +
-          '<button id="prMedMenos" title="Número más chico">A−</button><input id="prMedTam" type="number" inputmode="decimal" min="' + COTA_SIZE_MIN + '" max="' + COTA_SIZE_MAX + '" step="0.5" value="' + numTam(e) + '" title="Tamaño del número">' +
-          '<button id="prMedMas" title="Número más grande">A+</button></div></div></div>';
-        if (e.open) html += '<button id="prToCirc" style="width:100%;margin:4px 0 6px" title="Este recorrido es un homerun: le pone panel, circuito, cable, breaker y drop, y entra al takeoff de cable">' + ICO.svg('homerun') + ' Convertir en corrida de conduit</button>' +
+        var fRd = formaMed(e), leRd = fRd ? letraNum(e) : null;      // (N28) un círculo, un arco o un ángulo
+        html += fRd ? datosRedonda(e, fRd) : '<div><b>' + (e.open ? 'Recorrido: ' + fmtFtIn(perimDe(e)) : 'Área: ' + esc(txtMedida(e)) + '</b> · la vuelta: <b>' + fmtFtIn(perimDe(e))) + '</b></div>';
+        html += '<div class="cotaFmt">' + (fRd === 'circ' ? '<div class="row" title="Cuál de sus números se escribe en el plano"><label>Escribe</label><div class="cotaNum" id="prRdo">' + botonesRdo(e) + '</div></div>' : '') + filaNumero(numCual(e)) +
+          (fRd ? '<div class="row"><label>Fuente</label><select id="prMedFont" title="La letra del número">' + Object.keys(TEXT_FONTS).map(function (k) { return '<option value="' + k + '"' + (leRd.font === k ? ' selected' : '') + '>' + esc(TEXT_FONTS[k].corto) + '</option>'; }).join('') + '</select></div>' : '') + '<div class="row"><label>Tamaño</label><div class="cotaNum">' +
+          '<button id="prMedMenos" title="Número más chico">A−</button><input id="prMedTam" type="number" inputmode="decimal" min="' + COTA_SIZE_MIN + '" max="' + COTA_SIZE_MAX + '" step="0.5" value="' + +numTam(e).toFixed(1) + '" title="Tamaño del número">' +
+          '<button id="prMedMas" title="Número más grande">A+</button>' + (fRd ? '<button id="prMedBold" class="' + (leRd.bold ? 'on' : '') + '" style="font-weight:800" title="Negrita">B</button><button id="prMedItal" class="' + (leRd.italic ? 'on' : '') + '" style="font-style:italic" title="Cursiva">I</button>' : '') + '</div></div></div>';
+        if (e.open && fRd !== 'ang') html += '<button id="prToCirc" style="width:100%;margin:4px 0 6px" title="Este recorrido es un homerun: le pone panel, circuito, cable, breaker y drop, y entra al takeoff de cable">' + ICO.svg('homerun') + ' Convertir en corrida de conduit</button>' +
           '<button id="prToRuta" style="width:100%;margin:0 0 6px" title="Este recorrido es una corrida de conduit: le pone tipo de tubo, zona, drop y unidades, y su largo entra al takeoff lineal por tipo">' + ICO.svg('ruta') + ' Convertir en ruta de conduit</button>';
       } else if (e.open) {
         html += '<div><b>Length: ' + fmtFtIn(perimDe(e)) + '</b></div>';
@@ -15342,8 +15647,9 @@
         var trm = +e.tramo || LINE_STYLES[e.lineStyle].pieza;
         html += '<div class="row" title="Largo de cada luminaria: lo medido se pasa a tramos enteros de este largo"><label>Tramo</label><select id="prTramo">' +
           [2, 4, 8].map(function (t) { return '<option value="' + t + '"' + (trm === t ? ' selected' : '') + '>' + t + ' ft por luminaria</option>'; }).join('') + '</select></div>';
-        var jE = e.tirada ? comoSeCobra(state.areas).filter(function (q) { return q.junta === vE.junta; }) : [e], LE = jE.reduce(function (s, q) { return s + perimDe(q); }, 0);
-        html += '<div class="muted small">' + fmtFtIn(LE) + ' medidos' + (jE.length > 1 ? ' en ' + jE.length + ' pedazos que se tocan' : '') + ' → ' + luminariasDe(LE, trm) + ' luminaria(s) de ' + trm + ' ft al takeoff</div>';
+        // (N28) con la cuenta del takeoff, que va de punto a punto: por la curva decía 8 luminarias y mandaba 7
+        var jE = e.tirada ? comoSeCobra(state.areas).filter(function (q) { return q.junta === vE.junta; }) : [e], LE = jE.reduce(function (s, q) { return s + polyPerim(q.pts, q.open) * kDe(q); }, 0);
+        html += '<div class="muted small">' + fmtFtIn(LE) + ' medidos' + (jE.some(function (q) { return q.bul && perimDe(q) - polyPerim(q.pts, q.open) * kDe(q) > 0.05; }) ? ' de punta a punta, sin la curva' : '') + (jE.length > 1 ? ' en ' + jE.length + ' pedazos que se tocan' : '') + ' → ' + luminariasDe(LE, trm) + ' luminaria(s) de ' + trm + ' ft al takeoff</div>';
       }
       if (e.lineStyle === 'ledstrip' || e.lineStyle === 'ledlinear') {
         html += '<div class="row"><label>Rótulo LED</label><select id="prLedRot">' +
@@ -15362,17 +15668,18 @@
       // las puntas SOLO tienen sentido en la polilínea abierta: un polígono
       // cerrado no tiene principio ni final
       if (e.open && !gabE) html += filasPuntas(e, 'prAreaCap');
-      if (!gabE) html += '<div class="row"><label>Esquinas</label><select id="prRc">' +
+      var fRq = formaMed(e);      // (N28) lo redondo que se midió no tiene esquinas que redondear, ni se endereza o se convierte en paredes: dejaría de ser lo que dice
+      if (!gabE && !fRq) html += '<div class="row"><label>Esquinas</label><select id="prRc">' +
         [['0', '∟ Rectas'], ['2', 'Redondeadas r 2\"'], ['4', 'r 4\"'], ['6', 'r 6\"'], ['9', 'r 9\"'],
          ['12', 'r 12\" (1 ft)'], ['18', 'r 18\"'], ['24', 'r 24\" (2 ft)'], ['36', 'r 36\" (3 ft)']].map(function (rr9) {
           return '<option value="' + rr9[0] + '"' + ((+(e.rc || 0)) === parseFloat(rr9[0]) ? ' selected' : '') + '>' + rr9[1] + '</option>';
         }).join('') + '</select></div>';
-      if (e.bul && e.bul.some(function (v9) { return Math.abs(v9 || 0) > 0.01; })) {
+      if (!fRq && e.bul && e.bul.some(function (v9) { return Math.abs(v9 || 0) > 0.01; })) {
         html += '<button id="prSinCurva" title="Todos los lados vuelven a ser rectos">' + ICO.svg('line') + ' Enderezar los lados curvos</button>';
       }
       if (!gabE) html += '<div class="row"><label style="flex:1">Mostrar medida</label><input id="prAreaLbl" type="checkbox"' + (e.showLabel ? ' checked' : '') + ' title="Escribe el sq ft (o la longitud) en el plano"></div>';
-      html += vueltasHtml(e) + cruceBoton(e);      // (N34) (N41) detrás del último campo: iban en medio, y los 31 de debajo bajaban
-      if (gabE) { /* nada en que convertirlo: de gabinete a línea se pasa en «Line» */ }
+      html += vueltasHtml(e) + cruceBoton(e) + redondoHtml(e);      // (N34) (N41) (F89) detrás del último campo: iban en medio, y los 31 de debajo bajaban
+      if (gabE || fRq) { /* nada en que convertirlo: de gabinete a línea se pasa en «Line» */ }
       else if (e.open) {
         // Edgar, 08/30: "hice un dibujo de un counter, que permita convertir
         // en poligono, para poner una isla o peninsula como un counter"
@@ -15403,6 +15710,7 @@
     if (!e.rd) html += '<button id="prCofre" style="width:100%;margin-top:2px" title="Guarda esta marca YA CONFIGURADA como herramienta tuya: después es un solo toque y sale otra igual. Se guarda en este aparato y sirve en todos tus proyectos.">' + ICO.svg('cofre') + ' Guardar como herramienta</button>';
     if (e.bb) html = html.replace('<button class="danger" id="prDelete">', function (b) { return bbHtml(e) + b; });      // (N36) de qué PDF vino, encima de los botones
     body.innerHTML = html;
+    botonesD18(body, [sel]);
     agrupaProps(body);
     engancharCad();
     enganchaParecidos();
@@ -15615,7 +15923,17 @@
     on('prTextStyle', 'change', function (n) { pushUndo(); e.style = n.value; refresh(); });
     on('prFlipDim', 'click', function () { pushUndo(); e.off = -(e.off == null ? 14 : e.off); refresh(); });
     if (sel.kind === 'dim') enganchaFmtCota();
+    on('prRedondo', 'click', function () {      // (F89) un círculo de antes, al redondo: un solo paso de Ctrl+Z
+      var qR = redondaVieja(e), hay; if (!qR) return;
+      pushUndo(); hay = undoStack.length > 0; e.bul = qR.bul; refresh(); refreshCounts(); showProps();      // (una hoja que pesa demasiado no guarda el paso: no se promete)
+      setHint('✔ Ya es redondo: ' + (areaDe(e) / 144).toFixed(1) + ' sq ft y ' + fmtFtIn(perimDe(e)) + ' de vuelta — ' + (hay ? 'Ctrl+Z lo deja como estaba' : 'esta hoja pesa demasiado para el Deshacer'));
+    });
     if (sel.kind === 'area' && esAreaMedida(e)) {
+      // (N28) cuál de los números de un círculo se escribe, y la letra del número
+      $$('#prRdo button').forEach(function (b) { b.addEventListener('click', function () { ponRdo(b.dataset.rdo); }); });
+      on('prMedFont', 'change', function (n) { cambiaMedidas(function (q) { ponLetraNum(q, { font: n.value }); }); });
+      on('prMedBold', 'click', function () { var v = letraNum(e).bold ? 0 : 1; cambiaMedidas(function (q) { ponLetraNum(q, { bold: v }); }); });
+      on('prMedItal', 'click', function () { var v = letraNum(e).italic ? 0 : 1; cambiaMedidas(function (q) { ponLetraNum(q, { italic: v }); }); });
       enganchaNumero();
       on('prMedMenos', 'click', function () { tamMedidas(-1); });
       on('prMedMas', 'click', function () { tamMedidas(1); });
@@ -15652,16 +15970,16 @@
       if (!et.pattern || et.pattern === 'none') et.pattern = 'countertop';
       delete et.lineStyle;
       refresh(); showProps();
-      setHint('Cerrado — ' + (polyArea(et.pts) * kDe(et) * kDe(et) / 144).toFixed(1) + ' sq ft de counter. Cambia el relleno en Propiedades.');
+      setHint('Cerrado — ' + (areaDe(et) / 144).toFixed(1) + ' sq ft de counter. Cambia el relleno en Propiedades.');
     });
     var bTL = $('#prToLine');
     if (bTL) bTL.addEventListener('click', function () {
       var et2 = findSel(); if (!et2) return;
       pushUndo(); et2.open = true; et2.pattern = 'none'; et2.rc = 0;
-      if (et2.med) et2.med = 'rec';
+      if (et2.med) { et2.med = 'rec'; delete et2.rdo; }
       if (cobraDoble(et2)) et2.lineStyle = rayaDeCorrida(et2);      // (F61) era una corrida y vuelve a serlo: con la raya de LED que se le puso cerrada iba dos veces
       refresh(); showProps();
-      setHint('Abierto — ahora es una polilínea (' + fmtFtIn(polyPerim(et2.pts, true) * kDe(et2)) + ')');
+      setHint('Abierto — ahora es una polilínea (' + fmtFtIn(perimDe(et2)) + ')');
     });
     var bSC = $('#prSinCurva');
     if (bSC) bSC.addEventListener('click', function () { pushUndo(); e.bul = null; refresh(); showProps(); });
@@ -15691,7 +16009,7 @@
       sw.addEventListener('click', function () {
         pushUndo(); e.color = sw.dataset.c;
         if (e.numCaja) e.numC = e.color;                        // (D10) en una medida, la raya y su número
-        if (e.open && e.circ) circDefaults().color = e.color;   // las próximas corridas salen con este color
+        if (e.open && e.circ) trazoCorrida('color', e.color);   // las próximas corridas salen con este color
         refresh(); showProps();
       });
     });
@@ -15703,7 +16021,7 @@
       });
     });
     on('prFillOp', 'change', function (n) { pushUndo(); e.rellenoOp = Math.max(0.05, Math.min(1, parseFloat(n.value) || 0.3)); refresh(); });
-    on('prAreaLw', 'change', function (n) { pushUndo(); e.lw = parseFloat(n.value) || 0.9; if (e.open && e.circ) circDefaults().lw = e.lw; refresh(); });
+    on('prAreaLw', 'change', function (n) { pushUndo(); e.lw = parseFloat(n.value) || 0.9; if (e.open && e.circ) trazoCorrida('lw', e.lw); refresh(); });
     on('prAreaLbl', 'change', function (n) { pushUndo(); e.showLabel = n.checked; refresh(); });
     on('prToWall', 'click', function () {
       // convierte cada tramo de la polilínea en una pared del tipo actual
@@ -18438,7 +18756,7 @@
       tr.addEventListener('click', function () {
         if (tr.dataset.ls) { tlibTraza(tr.dataset.ls); return; }   // (v35.V) lo medido en pies: seguir midiendo
         if (!tr.dataset.cat) return;
-        catActiva = tr.dataset.cat;
+        sueltaIgual(); catActiva = tr.dataset.cat;      // (D18) escogida a mano, también si es la de «Otro igual»
         setTool('count');
         var c = catCount(catActiva);
         refreshCounts();
@@ -18480,7 +18798,7 @@
   function tlibTraza(ls) {
     var est = LINE_STYLES[ls]; if (!est) return false;
     if (!est.lib && !lucesModo()) lucesPregunta(null, 'vas a medir ' + est.name.replace(/^[^A-Za-zÁ-ú0-9]+/, '').split(' — ')[0]);   // (v35.Y)
-    curLineStyle = ls;
+    sueltaIgual(); curLineStyle = ls;
     setTool('line');
     cierraTlib();
     setHint('📏 Midiendo ' + est.name.replace(/^[^A-Za-zÁ-ú0-9]+/, '').split(' — ')[0] + ' — clic donde empieza y clic donde termina (Polyline si dobla)' +
@@ -18595,7 +18913,7 @@
     var c = tlibEnProyecto()[pr.it.subj.toUpperCase()] || null, nuevo = false;
     if (!c) { pushUndo(); c = tlibAnade([pr])[0] || null; nuevo = !!c; }
     if (!c) return null;
-    catActiva = c.id;
+    sueltaIgual(); catActiva = c.id;      // (D18)
     setTool('count');
     cierraTlib();
     refresh(); refreshCounts(); pintaTlib();
@@ -18658,7 +18976,7 @@
         var fr = ev.target.closest && ev.target.closest('.tlRuta');
         if (fr) {
           ev.preventDefault();
-          rutaActiva = fr.dataset.rt;
+          sueltaIgual(); rutaActiva = fr.dataset.rt;
           var tSel2 = rutaTipo(rutaActiva);
           setTool('ruta');
           cierraTlib();
@@ -19289,7 +19607,7 @@
 
     $$('#countsBody tr.rtFila').forEach(function (tr) {
       tr.addEventListener('click', function () {
-        rutaActiva = tr.dataset.k;
+        sueltaIgual(); rutaActiva = tr.dataset.k;
         setTool('ruta');
         var t = rutaTipo(rutaActiva);
         refreshCounts();
@@ -22080,7 +22398,7 @@
     leader:  ['size', 'font', 'color', 'align', 'bold', 'italic', 'op'],
     dim:     ['color', 'lw', 'font', 'size', 'bold', 'italic', 'op'],
     wire:    ['style', 'lw', 'capS', 'capE', 'op'],
-    area:    ['pattern', 'lineStyle', 'lw', 'color', 'relleno', 'rellenoOp', 'arco', 'op', 'numC', 'numT', 'numCaja', 'capS', 'capE', 'gabF', 'gabD', 'gabN', 'gabT'],
+    area:    ['pattern', 'lineStyle', 'lw', 'color', 'relleno', 'rellenoOp', 'arco', 'op', 'numC', 'numT', 'numCaja', 'numF', 'numN', 'numI', 'capS', 'capE', 'gabF', 'gabD', 'gabN', 'gabT'],
     ink:     ['modo', 'color', 'lw', 'op'],
     count:   ['cat', 'op']
   };
@@ -22088,7 +22406,7 @@
      una cosa en un texto (burbuja/hexágono), otra en un cable (EMT, PVC) y
      otra en una superficie. Pasarlos de una clase a otra sería un disparate
      silencioso. */
-  var FORMATO_SOLO_IGUAL = { style: 1, type: 1, pattern: 1, cat: 1, w: 1, modo: 1, arco: 1, relleno: 1, rellenoOp: 1, numC: 1, numT: 1, numCaja: 1, capS: 1, capE: 1 };
+  var FORMATO_SOLO_IGUAL = { style: 1, type: 1, pattern: 1, cat: 1, w: 1, modo: 1, arco: 1, relleno: 1, rellenoOp: 1, numC: 1, numT: 1, numCaja: 1, numF: 1, numN: 1, numI: 1, capS: 1, capE: 1 };
   ['mod'].concat(AB_OPC).forEach(function (k) { FORMATO_SOLO_IGUAL[k] = 1; });      // (D24)
   var FORMATO_NUMERO = { numC: 1, numT: 1, numCaja: 1 };      // (D10) el número de un recorrido o un área medidos
   // (D10, revisión del 23/12) lo que decide si va a Materiales: no pasa entre una medida y lo que no lo es. El pincel metía o sacaba renglones
@@ -22167,7 +22485,8 @@
       // (F61) la flecha de una corrida dice dónde está el panel: no se le quita. Y «sin punta» es lo mismo que no llevar nada puesto
       if (area && (k === 'capS' || k === 'capE') && ((v || 'none') === (e[k] || 'none') || e.circ && (v || 'none') === 'none')) return;
       // (D10) el número solo pasa de una medida a otra: una línea cualquiera no se lo quita, ni lo recibe si no enseña ninguno
-      if (FORMATO_NUMERO[k] && (v == null || !e.showLabel)) return;
+      if (FORMATO_NUMERO[k] && (v == null && !(k === 'numT' && e.rdo && deMedida) || !e.showLabel)) return;      // (N28: «sin tamaño» en lo redondo es el suyo de siempre, y pasa)
+      if (/^num[FNI]$/.test(k) && !(e.rdo && deMedida)) return;      // (N28) la letra, solo a un círculo, un arco o un ángulo, y de otra medida
       /* (N23) entre una cota y otra clase, lo que el origen NO lleva puesto no viaja: «sin tamaño» en una cota es su
          número automático, y en un texto son 9. Si no, una cota de fábrica le borraba el color y el tamaño al texto. */
       if (!mismo && v === null && k !== 'op' && (ref.kind === 'dim' || kindOrigen === 'dim')) return;
@@ -22190,7 +22509,7 @@
     if (ref.kind === 'leader') return 'nota';
     if (ref.kind === 'dim') return e.meas ? 'medida' : 'cota';
     if (ref.kind === 'wire') return WIRE_STYLE_NAMES[e.style || 'dashed'] || 'cable';
-    if (ref.kind === 'area' && esAreaMedida(e)) return e.open ? 'recorrido' : 'área medida';
+    if (ref.kind === 'area' && esAreaMedida(e)) return { circ: 'círculo medido', arc: 'arco medido', ang: 'ángulo medido' }[formaMed(e)] || (e.open ? 'recorrido' : 'área medida');      // (N28)
     if (ref.kind === 'area' && esGab(e)) return LINE_STYLES[e.lineStyle].gab === 12 ? 'gabinete de pared' : 'gabinete corrido';      // (D14)
     if (ref.kind === 'area' && e.rd) return { ed: 'edificio del riser', rack: 'tubos agrupados del riser', hilo: 'hilo a tierra del riser', caida: 'cables de la compañía' }[e.rd.t] || 'tubo del riser';      // (N40)
     if (ref.kind === 'area') return e.open ? 'línea' : ((AREA_PATTERNS[e.pattern] || {}).name || 'superficie');
@@ -22247,16 +22566,19 @@
   var FORMATO_QUE_COBRA = { area: 'el material', wire: 'el material', wall: 'el tipo de pared', opening: 'el tipo', count: 'la categoría', symbol: 'el contorno' };      // (F84) el de un símbolo dice si es existente o futuro
   var pasoCobro = '';         // lo que hay que decir de la última pasada del pincel ('' = el takeoff no cambió)
   var pasoFuera = [];         // (F84) las que esa pasada dejó marcadas existentes o futuras: si se siguen cobrando el takeoff no cambia, y también hay que decirlo
-  function renglonesDeHoja() {
+  function renglonesDeHoja() { return renglonesDe(fuentesTakeoff(true)); }
+  function renglonesDe(fuentes) {
     var m = {};
-    buildTakeoffEntries(true, { fuentes: fuentesTakeoff(true) }).forEach(function (e) { var k = e.unit + '\u0001' + String(e.name).replace(/\s+/g, ' ').trim(); m[k] = (m[k] || 0) + e.qty; });
+    buildTakeoffEntries(true, { fuentes: fuentes }).forEach(function (e) { var k = e.unit + '\u0001' + String(e.name).replace(/\s+/g, ' ').trim(); m[k] = (m[k] || 0) + e.qty; });
     return m;
   }
-  function diceCobro(que, a, b) {
+  function diceCobro(que, a, b) { var t = listaCobro(a, b); return t && 'Pasó también ' + que + ': ' + t; }
+  // lo que cambia de `a` a `b` (renglonesDe): «+4 GFCI, −4 Duplex». '' si nada
+  function listaCobro(a, b) {
     var L = Object.keys(Object.assign({}, a, b)).map(function (k) { var i = k.indexOf('\u0001'); return { d: (b[k] || 0) - (a[k] || 0), u: k.slice(0, i), n: k.slice(i + 1) }; }).filter(function (q) { return Math.abs(q.d) >= 0.005; });
     // lo que sube va primero; de cada cosa, su número, su unidad y su nombre
     L.sort(function (x, y) { return (y.d > 0) - (x.d > 0) || Math.abs(y.d) - Math.abs(x.d); });
-    return !L.length ? '' : 'Pasó también ' + que + ': ' + L.slice(0, 3).map(function (q) { return (q.d > 0 ? '+' : '−') + Math.abs(q.d).toLocaleString() + (/^E/.test(q.u) ? ' ' : ' ' + q.u + ' de ') + q.n.slice(0, 40); }).join(', ') + (L.length > 3 ? '…' : '');
+    return !L.length ? '' : L.slice(0, 3).map(function (q) { return (q.d > 0 ? '+' : '−') + Math.abs(q.d).toLocaleString() + (/^E/.test(q.u) ? ' ' : ' ' + q.u + ' de ') + q.n.slice(0, 40); }).join(', ') + (L.length > 3 ? '…' : '');
   }
   /* Paso 2 del pincel: cada toque en el plano deja igual a la de origen. */
   function matchDown(p, ev) {
@@ -22612,7 +22934,7 @@
       if (e.circ) { cfg.circ = materialDeCorrida(e.circ); if (e.circ.spare) cfg.existente = 1; }      // («Breaker existente» no se copia: solo para decirlo, cktDeCofre)
       // (N41) ni el 0 que puso la app: el de una que viene de otra hoja es el que tenía; el de un pedazo separado no se sabe, y vale el que esté puesto (como en recuerdaCirc)
       if (e.circ && e.circ.sinDrop && !(+e.circ.drop > 0)) { if (vieneDe(e) && +e.viene.d > 0) cfg.circ.drop = +e.viene.d; else delete cfg.circ.drop; }
-      if (esAreaMedida(e)) cfg.med = e.open ? 'rec' : 'area';      // (D10) para que salga otra medida, y no una línea
+      if (esAreaMedida(e)) { var fM = formaMed(e); cfg.med = fM || (e.open ? 'rec' : 'area'); if (fM === 'circ') cfg.props.rdo = e.rdo; }      // (D10) para que salga otra medida, y no una línea · (N28) y un círculo, con el número que escribía
       if (esTecho(e)) ['tAlt', 'tOp', 'tRot'].forEach(function (k) { if (e[k] != null) cfg.props[k] = e[k]; });      // (D15) su altura, su transparencia, y si va sin rótulo
     }
     return cfg;
@@ -22642,9 +22964,13 @@
   /* Encender una herramienta del cofre: se ponen los "últimos usados" que ya
      usa cada herramienta, y lo que no tiene sitio en un global queda pendiente
      para estamparlo en la pieza que se cree ahora. */
-  function usaCofre(id) {
-    var it = cofreDe(id); if (!it) return;
-    var c = it.cfg || {}, t = it.tool, con = '', med = t === 'pline' && c.med === 'rec' || t === 'area' && c.med === 'area' ? c.med : '';
+  function usaCofre(id) { var it = cofreDe(id); if (it) enciendeMolde(it, id); }
+  // (D18) lo mismo con un molde que no está guardado: `it.igual` es el de «Otro igual» (otroIgual)
+  function enciendeMolde(it, id) {
+    sueltaIgual();
+    var c = it.cfg || {}, t = it.tool, con = '', med = t === 'pline' && c.med === 'rec' || t === 'area' && c.med === 'area' || MED_RED[c.med] ? c.med : '';
+    if (MED_RED[med]) t = 'pline';      // (N28) un círculo se mide con la misma herramienta que un arco
+    var habia = it.igual ? guardadoDe(t) : null;
     if (med) { /* (D10) una medida: no toca el patrón de Superficie ni el tipo de línea */ }
     else if (t === 'place') { if (!SYMBOLS[c.key]) { setHint('⚠ Ese símbolo ya no existe en el catálogo'); return; } placingKey = c.key; placingRot = c.rot || 0; }
     else if (t === 'wall') { var wt = $('#wallType'); if (wt && WALL_TYPES[c.type]) { wt.value = c.type; paredCambiada(); } }
@@ -22652,6 +22978,7 @@
     else if (t === 'area' && esPatronTecho(c.pattern)) { /* (D15) un techo: se enciende abajo, después de setTool, y no toca el patrón de Superficie */ }
     else if (t === 'area') { curAreaPattern = c.pattern || 'none'; }      // (su contorno va en props. Aquí se ponía en Línea ▾, callado: la línea siguiente salía LED y se cobraba)
     else if (t === 'cloud') { if (c.arco && CLOUD_ARCS[c.arco]) curCloudArc = c.arco; }
+    else if (t === 'rect') { curShapeKind = c.forma || 'rect'; }      // (D18) solo de «Otro igual»
     // (24/12/2026) una línea sale como se guardó: la lisa no lleva `lineStyle`, y salía con lo último que se hubiera usado (LED, y se cobraba por pie)
     else if (t === 'pline' && (LINE_STYLES[c.lineStyle] || {}).gab) { /* (D14) un gabinete: no toca Línea (abajo, gabTraza) */ }
     else if (t === 'line' || t === 'pline') { curLineStyle = LINE_STYLES[c.lineStyle] ? c.lineStyle : 'solid'; curLineCap = c.capE || 'none'; }
@@ -22676,23 +23003,32 @@
       if (cg.tablero) { armaPanel(cg); return; }
       catActiva = cg.id;
     }
+    if (habia) igualAntes = { t: t, gen: genProyecto, antes: habia, puso: guardadoDe(t) };
     cofreEncendiendo = true;
     try { if (t === 'area' && !med && esPatronTecho(c.pattern)) usaTecho(c.pattern); else setTool(t, med ? { med: med, num: numCual(c.props || {}) } : null); } finally { cofreEncendiendo = false; }
     if (t === 'pline' && (LINE_STYLES[c.lineStyle] || {}).gab) { empiezaGab(c.lineStyle); con = 'gabinete corrido'; }      // (D14)
-    cofrePend = { kind: it.kind, props: c.props || {}, texto: c.texto, nom: it.nom, hilos: t === 'ruta' && rutaTipo(c.tubo) ? c.hilos : null };
-    $$('.dock .cofreBtn').forEach(function (b) { b.classList.toggle('active', b.dataset.cofre === id); });
+    cofrePend = { kind: it.kind, props: c.props || {}, texto: c.texto, nom: it.nom, hilos: t === 'ruta' && rutaTipo(c.tubo) ? c.hilos : null, igual: it.igual, grueso: c.grueso };
+    $$('.dock .cofreBtn').forEach(function (b) { b.classList.toggle('active', !it.igual && b.dataset.cofre === id); });
     // con qué se va a cobrar, donde se ve: en el iPad la barra de abajo se corta, y el nombre del botón lo pone él
-    var ps = med ? null : diceMaterialCofre(t, c); if (ps) con = ps[0] + (ps[1] ? ' · ' + ps[1] : '');
-    setHint('Mi cofre: ' + it.nom + ' — ' + (con ? con + ' · ' : '') + (HINTS[med === 'area' ? 'marea' : med || t] || 'dibuja en el plano') );
+    var ps = med ? null : diceMolde(it); if (ps) con = ps[0] + (ps[1] ? ' · ' + ps[1] : '');
+    setHint(deMolde(it) + ' — ' + (con ? con + ' · ' : '') + (HINTS[med === 'area' ? 'marea' : med || t] || 'dibuja en el plano') );
     if (ps && !cartelAviso) avisaCofre(ps, t === 'homerun' ? it : null);
+  }
+  function deMolde(it) { return (it.igual ? 'Otro igual: ' : 'Mi cofre: ') + it.nom; }
+  // (D18) de «Otro igual» no hay nada guardado, y lo que se le puso a la herramienta es de esta vez (sueltaIgual). Una corrida dice siempre en qué circuito va
+  function diceMolde(it, otra) {
+    var t = it.tool, c = it.cfg || {}, ps = diceMaterialCofre(t, c, otra || it.igual), eq = (c.props || {}).label; if (!ps || !it.igual) return ps;
+    if (t === 'wire' && eq) ps[0] = 'sale con ' + eq;      // (es con lo que se cuenta)
+    if (t === 'wire' && c.sinEtq) ps[0] += ', sin la etiqueta «' + c.sinEtq + '»';
+    return [ps[0].replace('el tubo que está puesto', 'el tubo puesto'), t === 'homerun' ? ps[1].replace('la guardada', 'la escogida') + (corridaPrestada() ? '. Es solo ahora: al dejarla vuelve lo que tenías' : '. Corrida ▾ queda así') : t === 'ruta' && !rutaTipo(c.tubo) ? 'la escogida no tiene tubo: escógelo en Ruta ▾' : 'es solo ahora: al dejar la herramienta vuelve lo que tenías puesto', ps[2]];
   }
   function avisaCofre(ps, it) { ponAviso({ cls: ps[2] ? 'ojo' : '', t: ps[0].charAt(0).toUpperCase() + ps[0].slice(1), s: ps[1], cofre: it }); }
   /* (24/12/2026, quinta ronda) el cartel de una corrida de Mi cofre dice en qué ckt va, y se le dice que toque «sig.»: al tocarlo, o al cambiar algo
      en Corrida ▾ o en Propiedades, el cartel seguía con el número de antes. Mientras está, se rehace con lo que hay puesto */
   function rehaceCofre() {
     var it = cartelAviso && cartelAviso.cofre; if (!it) return;
-    var ps = diceMaterialCofre('homerun', it.cfg || {}, true);
-    setHint('Mi cofre: ' + it.nom + ' — ' + ps[0] + ' · ' + ps[1]); avisaCofre(ps, it);
+    var ps = diceMolde(it, true);
+    setHint(deMolde(it) + ' — ' + ps[0] + ' · ' + ps[1]); avisaCofre(ps, it);
   }
   // [con qué sale, qué queda puesto, ¿no lo traía guardado?] · null: no hay nada que decir · `otra`: ya se cambió algo desde que se encendió
   function diceMaterialCofre(t, c, otra) {
@@ -22707,7 +23043,7 @@
       var cab = (r ? r.nom : 'tipo sin elegir') + (R && R.tam ? ' ' + R.tam + ', ' + (R.h.fases + R.h.neu) + ' hilos ' + h.calibre + (R.mat === 'AL' ? ' AL' : '') + (R.gnd.n ? ' + tierra' : '') + (R.h.sets > 1 ? ', ' + R.h.sets + ' juegos' : '') : '') + ', drop ' + rutaDropUlt + "'";
       return suyo ? ['sale con ' + cab, 'Ruta ▾ queda así para las próximas' + (R && R.tam ? ' (los hilos, no)' : '')] : ['sale con el tubo que está puesto: ' + cab, 'se guardó sin su tubo: escógelo en Ruta ▾', 1];
     }
-    var L = t === 'line' || t === 'pline' || t === 'area' ? LINE_STYLES[c.lineStyle] : null;
+    var L = /^(line|pline|area|rect|ellipse)$/.test(t) ? LINE_STYLES[c.lineStyle] : null;      // (D18) un contorno de LED hecho con Rectángulo o con Elipse también se cobra por pie: salía callado
     if (!L || !L.ft) return null;
     // (el tramo no se ve en Línea ▾: las que se hagan desde la barra salen con el de fábrica)
     if (L.pieza) return ['sale con ' + L.ft + ', luminarias de ' + ((c.props || {}).tramo || L.pieza) + ' ft', t === 'area' ? '' : 'Línea ▾ queda en ' + L.ft + ', y desde la barra salen de ' + L.pieza + ' ft. Se cambia en Propiedades → Tramo'];
@@ -22748,10 +23084,11 @@
     Object.keys(pr).forEach(function (k) {
       var v = pr[k];
       if (v === null || v === undefined) return;
-      if (k === 'attrs') { e.attrs = JSON.parse(JSON.stringify(v)); return; }
-      e[k] = v;
+      e[k] = typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v;      // (attrs; y, D18, la cobertura: cada pieza con la suya)
     });
   }
+  // lo que mide de grueso la pared que se va a dibujar: lo de su tipo, o (D18) lo de la escogida con «Otro igual» (una del escaneo trae el suyo) mientras siga en ese tipo
+  function gruesoPared(wt) { var g = cofrePend && cofrePend.grueso; return g && g[0] === wt ? g[1] : (WALL_TYPES[wt] || {}).t || 0; }
   function textoDeCofre(kind) { return (cofrePend && cofrePend.kind === kind && cofrePend.texto) ? cofrePend.texto : ''; }
   function borraDeCofre(id) {
     var it = cofreDe(id); if (!it) return;
@@ -22777,6 +23114,314 @@
     var t = cofre[i]; cofre[i] = cofre[j]; cofre[j] = t;
     guardaCofre(); pintaBarras();
   }
+  /* ===== (D18, 2/1/2027) «OTRO IGUAL» =====
+     En Propiedades, con UNA pieza: enciende su herramienta con todo lo suyo (tipo, grosor, color, altura, línea, familia) y queda lista para dibujar, sin
+     guardarla en Mi cofre. Es el mismo camino del cofre (toolDePieza, cfgDePieza, enciendeMolde). Lo que es de cada pieza (circuito, nombre, nota, texto,
+     largo) no va. Y lo que le pone a la herramienta dura mientras esté puesta: al dejarla vuelve lo que había (igualAntes). Si no, la línea del día
+     siguiente salía de LED y se cobraba por pie, callada. De una corrida se queda solo el número en curso, y en Count se vuelve a la categoría que se estaba
+     contando. tools/prueba-v38a-cambiar.js */
+  var igualAntes = null;      // { t: la herramienta, gen: la obra, antes: lo que tenía guardado, puso: lo que le puso «Otro igual» }
+  function daIgual(r, e) {      // ¿esa pieza se puede volver a dibujar? (del riser no: la pone la app; un panel contado se pone, no se cuenta)
+    var d = r.kind === 'symbol' ? SYMBOLS[e.key] : null, c = r.kind === 'count' ? catCount(e.cat) : null;
+    return !(e.rd || e.one || r.kind === 'symbol' && (!d || d.rd || d.oculto) || r.kind === 'count' && (!c || esTablero(c))) && !!toolDePieza(r, e);
+  }
+  function moldeDe(r, e) {
+    var t = toolDePieza(r, e), c = JSON.parse(JSON.stringify(cfgDePieza(r, e))), p = c.props, f;
+    delete c.texto;
+    if (p.attrs) { ['ckt', 'tag', 'note', 'desc'].forEach(function (k) { delete p.attrs[k]; }); if (!Object.keys(p.attrs).some(function (k) { return String(p.attrs[k] || '').trim(); })) delete p.attrs; }
+    if (r.kind === 'symbol' && cobTabla(e.key) && cobSana(e.cob)) p.cob = cobSana(e.cob);
+    if (r.kind === 'text' && +e.rot) p.rot = e.rot;
+    if (r.kind === 'wire' && e.bulge != null) p.bulge = e.bulge;
+    // (la etiqueta de un cable es su renglón en el takeoff: la que dice el material va con él. Un nombre, o su circuito, no: es de ese cable, y el aviso lo dice)
+    if (r.kind === 'wire' && e.label) { if (etiquetaMaterial(e.label)) p.label = e.label; else c.sinEtq = e.label; }
+    if (r.kind === 'wall' && +e.t > 0 && Math.abs(e.t - (WALL_TYPES[e.type] || {}).t) > 0.01) { c.grueso = [e.type, +e.t]; if (e.manual) p.manual = 1; }      // (puesta a mano: Soldar no la cambia de tipo ni de grueso)
+    if (r.kind === 'area') {
+      ['rc', 'coping', 'ledRot', 'glifoK', 'cond'].forEach(function (k) { if (e[k] != null) p[k] = JSON.parse(JSON.stringify(e[k])); });
+      if (e.showLabel && !c.med && !esCorridaORuta(e)) p.showLabel = true;
+      if (e.open && !esGab(e)) ['capS', 'capE'].forEach(function (k) { if (e[k] && e[k] !== 'none') p[k] = e[k]; });      // (las puntas: el cofre solo pasa la del final, y solo en Línea)
+      if (!e.open && !esTecho(e) && +e.rot) p.rot = e.rot;
+      if (t === 'area' && !c.med && !esTecho(e) && (f = formaDe(e))) { t = f.t; c.forma = f.k; }
+    }
+    return { igual: 1, nom: nomIgual(r, e), kind: r.kind, tool: t, cfg: c };
+  }
+  function etiquetaMaterial(t) { t = String(t || '').toUpperCase(); return !/\bC(KT|IRC)/.test(t) && (ES_TUBO_TXT(t) || ES_LINEAL_CABLE_E(t) || /\b(ENT|L?FMC|NMB?|UF|SER|SEU)\b|(^|\s)(14|12|10|8|6|4|2)\/[234]\b|(^|[\s(])\d+\)?\s?#\s?\d/.test(t)); }      // «1" RMC CONDUIT», «12/2», «3 #10»; con un circuito escrito, no
+  // un contorno que salió de Rectángulo o de Elipse se vuelve a hacer con esa: { t: la herramienta, k: la forma }. null: a mano (o girado, o con una esquina corrida)
+  function formaDe(e) {
+    var P = e.pts, n = P.length, b = cajaDePuntos(P), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, rx = (b[2] - b[0]) / 2, ry = (b[3] - b[1]) / 2, a, R, cerca = function (u, v) { return Math.abs(u - v) < 0.1; };
+    if (!(rx > 0.1 && ry > 0.1)) return null;
+    /* (F89) lo redondo de ahora lleva sus lados curvos, y salía Superficie, a trazarla punto por punto. Y un círculo medido que pasó a LED (enTramos), 24 lados rectos que no
+       empiezan en un cuadrante. Una elipse girada, no: la de Elipse sale derecha */
+    R = redondaDe(e) || n === 24 && !e.bul && siEsRedonda(P);
+    if (R && (Math.abs(R.ru - R.rv) < 0.01 * R.ru || Math.min(Math.abs(R.u[0]), Math.abs(R.u[1])) < 0.01 * R.ru)) return { t: 'ellipse' };
+    if ((e.bul || []).some(function (v) { return Math.abs(v || 0) > 0.01; })) return null;
+    if (n === 4 && cerca(polyArea(P), 4 * rx * ry) && P.every(function (q) { return (cerca(q[0], b[0]) || cerca(q[0], b[2])) && (cerca(q[1], b[1]) || cerca(q[1], b[3])); })) return { t: 'rect', k: 'rect' };
+    if (n === 24 && P.every(function (q) { return Math.abs(Math.hypot((q[0] - cx) / rx, (q[1] - cy) / ry) - 1) < 0.01; })) return { t: 'ellipse' };
+    if (n < 3 || n === 4 || n > 12) return null;
+    // un polígono regular: el centro es el promedio de sus puntas, y la primera va arriba (shapePts)
+    cx = P.reduce(function (s, q) { return s + q[0]; }, 0) / n; cy = P.reduce(function (s, q) { return s + q[1]; }, 0) / n; a = -Math.PI / 2 + 2 * Math.PI / n;
+    ry = cy - P[0][1]; rx = (P[1][0] - cx) / Math.cos(a);
+    return rx > 0 && ry > 0 && shapePts('poly' + n, [cx - rx, cy - ry], [cx + rx, cy + ry]).every(function (q, i) { return cerca(q[0], P[i][0]) && cerca(q[1], P[i][1]); }) ? { t: 'rect', k: 'poly' + n } : null;
+  }
+  // qué se va a dibujar, para la barra de abajo: «Duplex Receptacle, 48" AFF», «Puerta de bolsillo 2'8"», «línea Property line»
+  function nomIgual(r, e) {
+    var at = e.attrs || {}, est = LINE_STYLES[e.lineStyle], n = nombreDe(r);
+    if (r.kind === 'symbol') return [n, String(at.rating || '').trim(), String(at.h || '').trim(), e.raya === 'ex' ? 'existente' : e.raya === 'fut' ? 'futuro' : ''].filter(Boolean).join(', ');
+    if (r.kind === 'opening') return nomPropuesto(r, e);
+    if (r.kind === 'wall' && Math.abs(e.t - (WALL_TYPES[e.type] || {}).t) > 0.01) return n + ', con su grueso de ' + fmtFtIn(e.t).replace(/^0'-/, '');
+    if (r.kind !== 'area' || esAreaMedida(e) || esGab(e)) return n;
+    if (e.circ) return TIPO_CORRIDA_NOM[tipoCorrida(e.circ)] || 'corrida';
+    if (e.ruta) return 'ruta';
+    if (e.arco) return 'nube';
+    return e.open ? 'línea' + (est && e.lineStyle !== 'solid' ? ' ' + est.name.replace(/^[^A-Za-zÁ-ú0-9]+/, '').split(' — ')[0] : '') : e.pattern && e.pattern !== 'none' ? n : 'contorno';
+  }
+  function otroIgual() {
+    var r = selGroup ? null : sel, e = r && entityOf(r); if (!e || !daIgual(r, e)) return;
+    var it = moldeDe(r, e);
+    sel = null; selGroup = null; renderSel(); if (gavetaAbierta) gavetaAbierta();      // (la pieza queda suelta: con ella escogida, el panel seguía con lo suyo. Y en el iPad la gaveta se cierra, también acostado: abierta, el primer toque en el plano solo la cerraba y no dibujaba)
+    ultimoPushT = 0; enciendeMolde(it, '');      // (sin nada puesto todavía, Supr no se lleva lo último que se hizo: la escogida, si se acababa de dibujar)
+  }
+  /* LO QUE CADA HERRAMIENTA TIENE PUESTO PARA LA PRÓXIMA, cada cosa por su nombre. El material de una corrida va entero: cambiarle a mano una sola cosa (el breaker,
+     en Corrida ▾) ya es escogerlo */
+  function guardadoDe(t) {
+    if (t === 'wall') return { pared: ($('#wallType') || {}).value };
+    if (t === 'door') return { puerta: JSON.stringify([curAb.door || null, curDoorType, curDoorW, ($('#doorSize') || {}).value]) };
+    if (t === 'window') return { ventana: JSON.stringify([curAb.window || null, curWinType]) };
+    if (t === 'area') return { patron: curAreaPattern };
+    if (t === 'cloud') return { nube: curCloudArc };
+    if (t === 'rect') return { forma: curShapeKind };
+    if (t === 'line' || t === 'pline') return { linea: curLineStyle, punta: curLineCap };
+    if (t === 'ruta') return { ruta: rutaActiva, drop: rutaDropUlt };
+    if (t === 'homerun') { var d = circDefaults(); return { corrida: materialPuesto(), ckt: JSON.stringify([d.panel, d.num, d.nums]) }; }
+    if (t === 'count') return { cat: catActiva };
+    if (t === 'wire') return { cable: lastWireStyle, cableLw: lastWireLw, cableS: lastWireCapS, cableE: lastWireCapE };
+    if (t === 'pen' || t === 'hi') return { tinta: JSON.stringify([t, lastInk[t].color, lastInk[t].lw]) };
+    return {};
+  }
+  function poneGuardado(k, v) {
+    var q = k === 'puerta' || k === 'ventana' || k === 'tinta' ? JSON.parse(v) : null;
+    if (k === 'pared') { if ($('#wallType')) $('#wallType').value = v; }
+    else if (k === 'puerta') { curAb.door = q[0]; curDoorType = q[1]; curDoorW = q[2]; if (q[3] != null) ponDoorSize(q[3]); }
+    else if (k === 'ventana') { curAb.window = q[0]; curWinType = q[1]; }
+    else if (k === 'patron') curAreaPattern = v;
+    else if (k === 'nube') curCloudArc = v;
+    else if (k === 'forma') curShapeKind = v;
+    else if (k === 'linea') curLineStyle = v;
+    else if (k === 'punta') curLineCap = v;
+    else if (k === 'ruta') rutaActiva = v;
+    else if (k === 'drop') rutaDropUlt = v;
+    else if (k === 'cat') { catActiva = v; refreshCounts(); }      // (Materiales dice cuál es la activa)
+    else if (k === 'cable') lastWireStyle = v;
+    else if (k === 'cableLw') lastWireLw = v;
+    else if (k === 'cableS') lastWireCapS = v;
+    else if (k === 'cableE') lastWireCapE = v;
+    else if (k === 'tinta') { lastInk[q[0]].color = q[1]; lastInk[q[0]].lw = q[2]; }
+  }
+  // se deja la herramienta: vuelve lo que había, menos lo que él cambió a mano mientras tanto
+  function sueltaIgual() {
+    var g = igualAntes, hoy, d; if (!g) return;
+    if (g.gen !== genProyecto && (g.t === 'homerun' || g.t === 'count')) { igualAntes = null; return; }      // (lo de una corrida, y la categoría, son de su obra)
+    hoy = guardadoDe(g.t); d = g.t === 'homerun' ? corridaSinIgual() : null; igualAntes = null;
+    if (d) { state.circDefaults = d; scheduleAutosave(); }
+    else Object.keys(g.antes).forEach(function (k) { if (hoy[k] === g.puso[k] && hoy[k] !== g.antes[k]) poneGuardado(k, g.antes[k]); });
+    g.puso = hoy;      // (por si el trazo vuelve con Deshacer: con lo que llevaba al soltarlo)
+  }
+  /* CÓMO QUEDA CORRIDA ▾ AL DEJARLA: con el cable, el tubo, el breaker y el drop que tenía. Si no, el circuito siguiente salía en el 10/3 de 30 A de la secadora. Con el
+     número, lo de siempre: si no lo cambió (en «sig.» o a mano), el que estaba en curso; si lo cambió, ese. Y si le cambió el material, se queda entero lo que escogió.
+     También es lo que se guarda en la obra mientras dura (payloadProyecto) */
+  function corridaSinIgual() {
+    var g = igualAntes, d = state.circDefaults, hoy; if (!d || !corridaPrestada()) return d;
+    hoy = guardadoDe('homerun'); return corridaCon(d, g.antes.corrida, hoy.ckt === g.puso.ckt ? g.antes.ckt : '');
+  }
+  function corridaPrestada() { var g = igualAntes; return !!g && g.t === 'homerun' && g.gen === genProyecto && materialPuesto() === g.puso.corrida; }
+  // un trazo que vuelve con Deshacer (devuelveTrazo) trae otra vez lo suyo
+  function vuelveIgual(g) {
+    if (g.gen !== genProyecto) return;
+    igualAntes = { t: g.t, gen: g.gen, antes: guardadoDe(g.t), puso: g.puso };
+    if (g.t === 'homerun') { state.circDefaults = corridaCon(circDefaults(), g.puso.corrida, g.puso.ckt); scheduleAutosave(); }
+    else Object.keys(g.puso).forEach(function (k) { poneGuardado(k, g.puso[k]); });
+    pintaOpciones(tool);
+  }
+  // desde su propio ▾ se sigue con ella («Trazar con esto», la zona y el drop de una ruta): encenderla otra vez soltaba lo de la escogida
+  function sigueCon(t) { if (!igualAntes || igualAntes.t !== t || tool !== t) setTool(t); }
+
+  /* ===== (D18, 2/1/2027) «CAMBIAR POR…» =====
+     En Propiedades, con uno o varios símbolos escogidos: los vuelve otro símbolo sin borrarlos. Es la MISMA pieza (su id, su sitio, su giro, su orden) con
+     otra `key`: se queda con su circuito, su nota, su altura, su rating, su contorno (existente, futuro), su opacidad y lo de donde vino. La zona sale del
+     sitio, y los cables y las corridas no se enganchan de un símbolo: no hay enlace que romper. Ningún símbolo trae altura de fábrica: la que hay la escribió
+     él, y se queda. Lo que el nuevo no lleva (el círculo de cobertura, una medida estirada, un rating que no da renglón) se dice ANTES, con lo que cambia
+     en el conteo y en el estimador. Los del one-line no: los pone la app con los datos de los paneles. tools/prueba-v38a-cambiar.js */
+  function seCambia(e) { var d = e && SYMBOLS[e.key]; return !!d && !e.rd && !e.one && !d.rd && !d.oculto; }
+  function seOfrece(k) { var d = SYMBOLS[k]; return !!d && !d.viejo && !d.oculto && !d.rd; }
+  // ¿va a su medida de verdad? (un mueble, el riser, lo del sitio, una luz a su tamaño). Los demás son de medida convencional
+  function vaAMedida(d, s) { return esReal(d, s) || d.layer === 'furniture' || /^(site|siteplan|riser)$/.test(d.cat); }
+  var CAMBIA_CAMPOS = ['key', 'real', 'scale', 'sx', 'sy', 'esp', 'espR', 'cob'];      // lo único que se toca de la pieza
+  /* cómo queda `e` siendo `k`: una copia, la de verdad no se toca. `cob0`: la cobertura con que saldría uno nuevo en esta hoja (cobHereda) */
+  function comoSiFuera(e, k, cob0) {
+    var a = SYMBOLS[e.key], d = SYMBOLS[k], n = Object.assign({}, e, { key: k }), t = cobTabla(e.key), u = cobTabla(k), c = t ? cobSana(e.cob) : null;
+    if (d.ras) n.real = 1; else delete n.real;      // (ponReal: lo que se pone ahora, a su tamaño)
+    if (vaAMedida(a, e) || vaAMedida(d, n)) { n.scale = 1; delete n.sx; delete n.sy; }
+    if (d.layer !== 'furniture') delete n.esp;
+    if (d.cat !== 'riser') delete n.espR;
+    delete n.cob;
+    if (u && !t && cob0) n.cob = cobSana(cob0);
+    // la que escribió él se queda; si era la de fábrica del de antes, la de fábrica del nuevo
+    else if (u && c) n.cob = cobSana(c.ft === t.ft && (c.ang || t.ang) === t.ang ? u : u.ang && c.ang && c.ang !== t.ang ? c : { ft: c.ft, ang: u.ang });
+    return n;
+  }
+  // lo escogido, repartido: van (los que cambian), con (cómo quedan), ya (ya son ese), app (los pone la app), suel (del one-line, pero sueltos), otras (no son símbolos)
+  function planCambio(k) {
+    var P = { k: k, van: [], con: [], ya: 0, app: 0, suel: 0, otras: 0 }, q = { key: k }; if (!seOfrece(k)) return null;
+    selRefs().forEach(function (r) { var e = r.kind === 'symbol' ? entityOf(r) : null; if (!e || !SYMBOLS[e.key]) P.otras++; else if (!seCambia(e)) P[e.one ? 'app' : 'suel']++; else if (e.key === k) P.ya++; else P.van.push(e); });
+    cobHereda(q);
+    P.con = P.van.map(function (e) { return comoSiFuera(e, k, q.cob); });
+    return P;
+  }
+  // { c: lo que cambia en el conteo, e: y en el estimador, o: [lo que hay que saber antes] }
+  function diceCambio(P) {
+    var d = SYMBOLS[P.k], o = [], vistos = {}, n, A, E, va = function (s) { return !noSeCobra(s) && vaAlEstimador(SYMBOLS[s.key]) && !EST_NO_VA[s.key]; };
+    var cuenta = function (L) { var m = {}; L.forEach(function (s) { if (noSeCobra(s)) return; var q = 'EA\u0001' + SYMBOLS[s.key].name; m[q] = (m[q] || 0) + 1; }); return m; };
+    var cuantos = function (f) { return P.van.filter(function (e, i) { return f(e, P.con[i]); }).length; };
+    A = listaCobro(cuenta(P.van), cuenta(P.con)); E = listaCobro(renglonesDe([{ symbols: P.van }]), renglonesDe([{ symbols: P.con }]));
+    if (d.ajeno) o.push('Lo pone otro: es dibujo, no se cobra');
+    if ((n = cuantos(function (e, f) { return esFuera(f) && noSeCobra(f); }))) o.push(n === 1 && P.van.length === 1 ? 'Es existente o futuro: sigue sin contarse' : n + (n === 1 ? ' de ellos es existente o futuro: sigue' : ' de ellos son existentes o futuros: siguen') + ' sin contarse');
+    if ((n = cuantos(function (e, f) { return f.scale === 1 && !f.sx && !f.sy && ((e.scale || 1) !== 1 || (e.sx || 1) !== 1 || (e.sy || 1) !== 1); }))) o.push(n === 1 && P.van.length === 1 ? 'Estaba estirado: toma la medida del nuevo' : n + (n === 1 ? ' estaba estirado: toma' : ' estaban estirados: toman') + ' la medida del nuevo');
+    if ((n = cuantos(function (e, f) { return espejado(e) && !espejado(f); }))) o.push(n === 1 && P.van.length === 1 ? 'Estaba volteado con el Espejo: sale derecho' : n + (n === 1 ? ' estaba volteado con el Espejo: sale derecho' : ' estaban volteados con el Espejo: salen derechos'));
+    if ((n = cuantos(function (e, f) { return cobTabla(e.key) && cobSana(e.cob) && !f.cob; }))) o.push(n === 1 && P.van.length === 1 ? 'Pierde su círculo de cobertura: el nuevo no lleva' : n + (n === 1 ? ' pierde su' : ' pierden su') + ' círculo de cobertura: el nuevo no lleva');
+    P.van.forEach(function (e, i) {      // el rating, que escoge el renglón (F86)
+      var r = ratingDe(e), q = r && va(P.con[i]) && sinRenglon(P.k, r), t = q ? 'Rating «' + r + '»: ' + q.p + ', ' + q.v : r && claseEst(e.key) && !claseEst(P.k) ? 'El rating «' + r + '» se queda escrito, pero ya no escoge el renglón' : '';
+      if (t && !vistos[t] && Object.keys(vistos).length < 2) { vistos[t] = 1; o.push(t); }
+    });
+    if (P.ya) o.push(P.ya + (P.ya === 1 ? ' ya lo es' : ' ya lo son'));
+    if (P.app) o.push(P.app + ' del one-line no ' + (P.app === 1 ? 'cambia: sale' : 'cambian: salen') + ' de los paneles');
+    if (P.suel) o.push(P.suel + (P.suel === 1 ? ' es un dibujo suelto del one-line y no cambia: bórralo para poner otro' : ' son dibujos sueltos del one-line y no cambian: bórralos para poner otros'));
+    if (P.otras) o.push(P.otras === 1 ? 'La otra pieza escogida no es un símbolo: no cambia' : 'Las otras ' + P.otras + ' piezas escogidas no son símbolos: no cambian');
+    return { c: A || (P.van.length ? 'El conteo no cambia' : ''), e: !P.van.length ? '' : E ? (E === A ? 'Al estimador, lo mismo' : 'Al estimador: ' + E) : P.con.some(va) || P.van.some(va) ? 'Al estimador no cambia nada: van en el mismo renglón' : 'No va al estimador', o: o };
+  }
+  var SIN_PASO = 'esta hoja pesa demasiado para el Deshacer: si no era, vuelve a cambiarlos';
+  function cambiaPor(k) {
+    var P = planCambio(k), d = SYMBOLS[k], D, n, t, paso; if (!P) return false;
+    n = P.van.length; if (!n) { setHint('No cambió nada: ' + (P.ya ? P.ya === 1 ? 'ya es «' + d.name + '»' : 'ya son «' + d.name + '»' : 'no hay símbolos escogidos')); return false; }
+    D = diceCambio(P);
+    pushUndo(); paso = undoStack.length > 0; ultimoPushT = 0;      // (no es algo dibujado: el Supr de «quita lo último» no lo deshace. Y el paso de una hoja que pesa demasiado no se guarda: no se ofrece)
+    if (P.con.some(esFuera)) primeraFuera();      // (F84) uno que ponía otro y estaba marcado existente pasa a ser de los que cuentan
+    P.van.forEach(function (e, i) { var f = P.con[i]; CAMBIA_CAMPOS.forEach(function (c) { if (f[c] === undefined) delete e[c]; else e[c] = f[c]; }); });
+    enciendeCapa(d.layer, d.layer === 'furniture' ? 'Muebles y plomería' : 'Eléctrico');
+    refresh();
+    t = n === 1 ? 'Cambiado por «' + d.name + '»' : n + ' cambiados por «' + d.name + '»';
+    setHint('✔ ' + t + ': ' + D.c + ' · ' + (paso ? 'Ctrl+Z lo deshace' : SIN_PASO));
+    if (!drawing) ponAviso({ cls: D.o.length || !paso ? 'ojo' : 'bien', largo: 1, t: t, s: [D.c, D.e].concat(D.o, paso ? '' : SIN_PASO).filter(Boolean).join(' · '), b: paso ? ['deshaz', 'Deshacer'] : null, dura: 9000 });
+    return true;
+  }
+  /* LOS PARECIDOS A `k`, del más al menos: por el principio de su clave (recep_, sw_, bed_), su pestaña, las palabras de su nombre y sus sinónimos. Con lo mismo, primero el que
+     más hay en la hoja (`uso`) y luego el orden de la paleta */
+  function familiaDe(k, uso) {
+    var a = SYMBOLS[k], pal = function (t) { return palabrasDe(paraBuscar(t).replace(/[^a-z0-9]+/g, ' ')).filter(function (w, i, L) { return w.length > 1 && L.indexOf(w) === i; }); };
+    var pre = k.split('_')[0], N = pal(a.name + ' ' + (a.short || '')), B = pal(a.busca), comunes = function (X, t) { var Y = pal(t); return Math.min(3, X.filter(function (w) { return Y.indexOf(w) >= 0; }).length); };
+    return Object.keys(SYMBOLS).filter(function (q) { return q !== k && seOfrece(q); }).map(function (q, i) {
+      var d = SYMBOLS[q]; return [(q.split('_')[0] === pre ? 6 : 0) + (d.cat === a.cat ? d.sub === a.sub ? 3 : 2 : 0) + 2 * comunes(N, d.name + ' ' + (d.short || '')) + comunes(B, d.busca), uso[q] || 0, i, q];
+    }).filter(function (x) { return x[0] >= 3; }).sort(function (x, y) { return y[0] - x[0] || y[1] - x[1] || x[2] - y[2]; }).filter(function (x, i) { return i < 12 || x[0] >= 6 && i < 24; }).map(function (x) { return x[3]; });
+  }
+  // la misma búsqueda de la paleta (buildPalette): todas las palabras, en cualquier orden. Con la misma nota, primero los de la pestaña del que se cambia
+  function buscaSimbolos(q, de, menos) {
+    var P = palabrasDe(q), F, L = Object.keys(SYMBOLS).filter(function (k) { return seOfrece(k) && k !== menos; }), R; if (!P.length) P = q.split(/\s+/);
+    F = P.map(function (w) { return formasDe(w, P.length === 1); });
+    R = L.map(function (k, i) { return [casaBusca(SYMBOLS[k], k, F), SYMBOLS[k].cat === SYMBOLS[de].cat ? 0 : 1, i, k]; }).filter(function (x) { return x[0] >= 0; });
+    if (!R.length) R = L.map(function (k, i) { var h = pajarDe(SYMBOLS[k], k); return [P.every(function (w) { return h.indexOf(w) >= 0; }) ? 0 : -1, 0, i, k]; }).filter(function (x) { return x[0] >= 0; });
+    return R.sort(function (x, y) { return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; }).slice(0, 120).map(function (x) { return x[3]; });
+  }
+  /* EL CUADRO: arriba los de su familia, luego los que más hay en la hoja y los favoritos; al escribir, toda la biblioteca. El primero sale marcado, y abajo se
+     lee lo que va a cambiar. Un toque marca; otro en el mismo, «Cambiar» o Enter lo hace. Escape cierra */
+  var cam = null;      // { de: el que más hay entre los escogidos, menos: el que no se ofrece, fam, uso, k: el marcado, toc: el que se tocó, t: lo que se está escribiendo }
+  function camAbierto() { var m = $('#cambiaModal'); return !!m && !m.hidden; }
+  function camAbre() {
+    var L = selRefs().map(function (r) { return r.kind === 'symbol' ? entityOf(r) : null; }).filter(seCambia), por = {}, uso = {}, K, hoja; if (!L.length) return;
+    L.forEach(function (e) { por[e.key] = (por[e.key] || 0) + 1; }); state.symbols.forEach(function (s) { uso[s.key] = (uso[s.key] || 0) + 1; });
+    K = Object.keys(por).sort(function (a, b) { return por[b] - por[a]; });
+    cam = { de: K[0], menos: K.length === 1 ? K[0] : '', uso: uso, k: '', toc: '', t: 0 };
+    cam.fam = familiaDe(K[0], uso); if (K.length > 1) cam.fam.unshift(K[0]);
+    hoja = Object.keys(uso).sort(function (a, b) { return uso[b] - uso[a]; }).concat(loadFavs());
+    cam.mas = hoja.filter(function (k, i) { return hoja.indexOf(k) === i && seOfrece(k) && k !== cam.menos && cam.fam.indexOf(k) < 0; }).slice(0, 8);
+    $('#camTit').textContent = 'Cambiar ' + (K.length > 1 ? L.length + ' símbolos' : (L.length > 1 ? L.length + ' ' : '') + '«' + SYMBOLS[K[0]].name + '»') + ' por…';
+    $('#camBusca').value = ''; $('#cambiaModal').hidden = false;
+    camPinta(); if (!isTouch) $('#camBusca').focus();      // (en el iPad el teclado tapaba media lista: sale al tocar la caja)
+  }
+  function camCierra(ev) {
+    var f = document.activeElement; if (!camAbierto()) return;
+    clearTimeout(cam && cam.t); cam = null; if (f && f.closest && f.closest('#cambiaModal')) f.blur();
+    $('#cambiaModal').hidden = true; $('#camLista').innerHTML = '';
+    if (ev && ev.detail > 0) calmaEn(ev.clientX, ev.clientY);      // (el segundo toque de un doble toque no le da al plano)
+  }
+  function camPinta() {
+    var q = paraBuscar($('#camBusca').value).trim(), b = function (k) {
+      var d = SYMBOLS[k], n = cam.uso[k];
+      return '<button type="button" class="camBtn" tabindex="-1" role="option" aria-selected="false" data-k="' + k + '" title="' + esc(d.name + (d.ajeno ? ' — lo pone otro: no se cobra' : '')) + '">' + symPreviewSvg(d) + '<span class="nm">' + esc(d.short || d.name) + '</span>' + (n ? '<span class="camN" title="En esta hoja">' + n + '</span>' : '') + '</button>';
+    }, S = q ? [['', buscaSimbolos(q, cam.de, cam.menos)]] : [['De la misma familia', cam.fam], ['En esta hoja y tus favoritos', cam.mas]], uno;
+    clearTimeout(cam.t); cam.t = 0; cam.toc = '';
+    $('#camLista').innerHTML = S.map(function (x) { return !x[1].length ? '' : (x[0] ? '<div class="camSec">' + x[0] + '</div>' : '') + x[1].map(b).join(''); }).join('') || '<div class="camNada muted">' + (q ? 'Sin resultados' : 'Escribe qué símbolo buscas') + '</div>';
+    $('#camLista').scrollTop = 0; uno = S.filter(function (x) { return x[1].length; })[0];
+    camMarca(uno ? uno[1][0] : '');
+  }
+  function camMarca(k, ve) {
+    var P = k ? planCambio(k) : null, D = P && diceCambio(P), n = P ? P.van.length : 0;
+    cam.k = k;
+    $$('#camLista .camBtn').forEach(function (b) { var si = b.dataset.k === k; b.classList.toggle('on', si); b.setAttribute('aria-selected', si ? 'true' : 'false'); if (si && ve) b.scrollIntoView({ block: 'nearest' }); });
+    $('#camCuenta').innerHTML = !D ? '' : '<b>' + esc(SYMBOLS[k].name) + '</b>' + (D.c ? '<div class="camC">' + esc(D.c) + '</div>' : '') + (D.e ? '<div>' + esc(D.e) + '</div>' : '') + D.o.map(function (t) { return '<div class="camO">' + esc(t) + '</div>'; }).join('');
+    $('#camSi').disabled = !n; $('#camSi').textContent = n > 1 ? 'Cambiar los ' + n : 'Cambiar';
+  }
+  function camHaz(ev) { if (cam.t) camPinta(); var k = cam.k; if (!k || $('#camSi').disabled) return; camCierra(ev); cambiaPor(k); }
+  (function () {
+    var m = $('#cambiaModal'); if (!m) return;
+    $('#camNo').addEventListener('click', camCierra);
+    $('#camSi').addEventListener('click', camHaz);
+    m.addEventListener('click', function (ev) { if (ev.target === m) camCierra(ev); });
+    $('#camBusca').addEventListener('input', function () { clearTimeout(cam.t); cam.t = setTimeout(camPinta, 120); });
+    $('#camLista').addEventListener('click', function (ev) {
+      var b = ev.target.closest && ev.target.closest('.camBtn'); if (!b) return;
+      if (isTouch) $('#camBusca').blur();      // (el teclado del iPad tapaba la cuenta y «Cambiar»)
+      if (cam.toc === b.dataset.k) { camHaz(ev); return; }
+      camMarca(b.dataset.k); cam.toc = b.dataset.k;
+    });
+    /* LAS TECLAS son del cuadro mientras está: sin esto, Supr, Ctrl+Z o una letra le daban al plano de debajo */
+    window.addEventListener('keydown', function (ev) {
+      if (!cam || !camAbierto() || !$('#askModal').hidden) return;
+      var k = ev.key, f = document.activeElement, L, i, n, col; ev.stopPropagation(); if (ev.isComposing) return;
+      if (k === 'Escape') { ev.preventDefault(); camCierra(); return; }
+      if (k === 'Tab') {
+        L = [$('#camBusca'), $('#camSi'), $('#camNo')].filter(function (x) { return !x.disabled; }); i = L.indexOf(f);
+        ev.preventDefault(); L[(i + (ev.shiftKey ? i < 0 ? 0 : -1 : 1) + L.length) % L.length].focus(); return;
+      }
+      if (k === 'Enter') { if (f === $('#camNo')) return; ev.preventDefault(); if (!ev.repeat) camHaz(); return; }
+      if (!/^Arrow/.test(k) || /Left|Right/.test(k) && f === $('#camBusca') && f.value) return;
+      L = [].slice.call($$('#camLista .camBtn')); if (!L.length) return;
+      ev.preventDefault(); i = L.map(function (b) { return b.dataset.k; }).indexOf(cam.k);
+      // arriba y abajo: el de la fila de al lado que queda más derecho (las secciones cortan la cuadrícula)
+      if (/Left|Right/.test(k)) n = i + (k === 'ArrowRight' ? 1 : -1);
+      else {
+        col = L[i < 0 ? 0 : i].offsetLeft; n = -1;
+        for (var j = i + (k === 'ArrowDown' ? 1 : -1), y = null, d = k === 'ArrowDown' ? 1 : -1; i >= 0 && j >= 0 && j < L.length; j += d) {
+          if (L[j].offsetTop === L[i].offsetTop) continue;
+          if (y === null) y = L[j].offsetTop; if (L[j].offsetTop !== y) break;
+          if (n < 0 || Math.abs(L[j].offsetLeft - col) < Math.abs(L[n].offsetLeft - col)) n = j;
+        }
+      }
+      if (n >= 0 && n < L.length) { camMarca(L[n].dataset.k, true); cam.toc = ''; }
+    }, true);
+  })();
+  /* LOS DOS BOTONES, arriba en Propiedades: detrás del nombre de la pieza (o lo primero, si no lo tiene) y con varias, detrás de «Los parecidos». Van en su fila,
+     los dos juntos: los de siempre siguen en su orden */
+  function botonesD18(body, refs) {
+    var e = refs.length === 1 ? entityOf(refs[0]) : null, d = document.createElement('div'), h = '', p = body.firstElementChild, par = $('#prParecidos');
+    if (refs.some(function (r) { return r.kind === 'symbol' && seCambia(entityOf(r)); })) h += '<button type="button" id="prCambia" title="Otro símbolo en el mismo sitio, con su circuito, su altura y su nota. Antes de cambiar se ve cómo queda el conteo">' + ICO.svg('cambiar') + ' Cambiar por…</button>';
+    if (e && daIgual(refs[0], e)) h += '<button type="button" id="prIgual" title="Pone la herramienta con todo lo de esta pieza, lista para dibujar otra. Su circuito, su nombre y su nota no se copian">' + ICO.svg('mas') + ' Otro igual</button>';
+    if (!h) return;
+    d.className = 'prD18'; d.id = 'prD18'; d.innerHTML = h;
+    if (!e) body.insertBefore(d, par && par.parentNode === body ? par.nextSibling : p && p.nextSibling);
+    else body.insertBefore(d, p && p.tagName === 'DIV' && p.firstElementChild && p.firstElementChild.tagName === 'B' ? p.nextSibling : p);
+    if ($('#prCambia')) $('#prCambia').addEventListener('click', camAbre);
+    if ($('#prIgual')) $('#prIgual').addEventListener('click', otroIgual);
+  }
+  window.__cambiaDbg = { abre: camAbre, cuenta: function (k) { var P = planCambio(k); return P && diceCambio(P); }, cambia: cambiaPor, otro: otroIgual, familia: function (k) { return familiaDe(k, {}); }, busca: function (q, de) { return buscaSimbolos(paraBuscar(q).trim(), de || 'recep_duplex', ''); }, renglones: renglonesDeHoja, puesto: function (t) { return guardadoDe(t); }, igual: function () { return igualAntes; } };      // gancho de pruebas
+
   /* El botón de cada herramienta del cofre: si es un símbolo se ve el SÍMBOLO,
      que es como se reconoce de un vistazo; si no, el icono de su herramienta
      teñido de su color. */
@@ -22989,24 +23634,25 @@
        showToolMenu('measure', boton) · showToolMenu('calibrate', boton) · abreEscala()
      ================================================================== */
   var MED_FAB = { chico: { color: '#1c5fa8', lw: 0.8, numT: 7 }, grande: { color: '#8a2f2f', lw: 0.6, numT: 10 } };      // el recorrido y el área, de fábrica
-  var MED_NOM = { dist: 'Entre 2 puntos', rec: 'Recorrido', area: 'Área' };
+  var MED_NOM = { dist: 'Entre 2 puntos', rec: 'Recorrido', area: 'Área', circ: 'Círculo', arc: 'Arco', ang: 'Ángulo' };      // (N28) las tres últimas
   var medNum = 'chico';      // el número del recorrido o el área que se está midiendo
   var medAntes = null;       // lo que se medía al ir a poner la escala: se sigue con eso
   var medSuelto = '';        // y lo que iba a medias, que al cambiar la escala ya no vale: lo dice el aviso (antes se perdía callado)
   var medTrazo = null;       // ese mismo trazo entero (guardaTrazo): si la hoja al final no cambia, sigue donde iba
 
   function medEst() { return layout && layout.medEst === 'grande' ? 'grande' : 'chico'; }
+  function medCirc() { return layout && RDO_NOM[layout.medCirc] ? layout.medCirc : 'd'; }      // (N28) cuál de sus números escribe un círculo nuevo
   function queMide() {
     if (HERR_COTA[tool]) return { tipo: 'dist', num: tool === 'dim' ? 'grande' : 'chico' };
     var m = medCadena(); return m ? { tipo: m, num: medNum } : null;
   }
   function ponMedir(tipo, num) {
     var q = queMide();
-    tipo = tipo === 'rec' || tipo === 'area' ? tipo : 'dist';
+    tipo = tipo === 'rec' || tipo === 'area' || MED_RED[tipo] ? tipo : 'dist';
     num = num === 'chico' || num === 'grande' ? num : q ? q.num : medEst();
     if (drawing && q && q.tipo === tipo && q.num === num) return;      // ya se está midiendo así: volver a pedirlo no tira lo que iba a medias
     if (tipo === 'dist') setTool(num === 'grande' ? 'dim' : 'measure');
-    else setTool(tipo === 'rec' ? 'pline' : 'area', { med: tipo, num: num });
+    else setTool(tipo === 'area' ? 'area' : 'pline', { med: tipo, num: num });
   }
   function tocaMedir(b, flecha) {
     var tm = $('#toolMenu'), q = queMide(), ya = !!q && (q.tipo !== 'dist' || q.num === medEst()), abierto = !tm.hidden && tm.dataset.kind === 'measure';
@@ -23020,7 +23666,7 @@
   // q = lo que se medía (queMide), o null si era otro trazo
   function seSuelta(q) {
     if (!drawing || !q && !trazoLargo()) return '';
-    return (q ? { dist: 'la medida', rec: 'el recorrido', area: 'el área' }[q.tipo] : 'el trazo') + ' que llevabas se soltó: ' + (q && q.tipo !== 'rec' ? 'empiézala' : 'empiézalo') + ' otra vez';
+    return (q ? { dist: 'la medida', rec: 'el recorrido', area: 'el área', circ: 'el círculo', arc: 'el arco', ang: 'el ángulo' }[q.tipo] : 'el trazo') + ' que llevabas se soltó: ' + (q && (q.tipo === 'dist' || q.tipo === 'area') ? 'empiézala' : 'empiézalo') + ' otra vez';
   }
   function conSuelto(s) { var m = medSuelto; medSuelto = ''; medTrazo = null; return m ? (s ? s + ' · ' : '') + m : s; }
   /* (comprobación de la v36.N) se escogió «Dejarla como está», la misma de antes o «Ya está bien»: la hoja no cambió, y lo que iba a medias
@@ -23051,6 +23697,13 @@
     e.med = tipo; e.showLabel = true;
     e.color = e.numC = f.color || fab.color; e.lw = f.lw || fab.lw;
     e.numT = f.size || fab.numT; e.numCaja = medNum === 'grande' ? 2 : 1;
+    if (e.rdo) { ponLetraNum(e, f); if (!f.size) delete e.numT; }      // (N28) el recorrido y el área siguen con la suya · y sin tamaño a mano, el que le toca a cada uno (tamRedonda)
+  }
+  // (N28) letra, negrita y cursiva del número, con los nombres de una cota (font, bold, italic). Lo que es de fábrica no se apunta
+  function ponLetraNum(e, f) {
+    if (f.font != null) { if (f.font === 'arch') delete e.numF; else e.numF = f.font; }
+    if (f.bold != null) { if (!!f.bold === (numCual(e) === 'chico')) delete e.numN; else e.numN = f.bold ? 1 : 0; }
+    if (f.italic != null) { if (f.italic) e.numI = 1; else delete e.numI; }
   }
   // lo que venga de un archivo: van dentro de atributos del dibujo
   function saneaAreaMedida(o) {
@@ -23058,6 +23711,10 @@
     if (o.numC != null) { var c = colorSeguro(o.numC, '-'); if (c === '-' || !esColorVisible(c)) delete o.numC; else o.numC = c; }
     if (o.numT != null) { var t = numSeguro(o.numT, 0); if (t > 0) o.numT = Math.max(COTA_SIZE_MIN, Math.min(COTA_SIZE_MAX, t)); else delete o.numT; }
     if (o.numCaja != null) { if (+o.numCaja === 1 || +o.numCaja === 2) o.numCaja = +o.numCaja; else delete o.numCaja; }
+    if (o.numF != null && !Object.prototype.hasOwnProperty.call(TEXT_FONTS, o.numF)) delete o.numF;      // (N28) la letra
+    if (o.numN != null) o.numN = +o.numN ? 1 : 0;
+    if (o.numI != null) { if (+o.numI) o.numI = 1; else delete o.numI; }
+    if (o.rdo != null && !(o.med === 'area' && typeof o.rdo === 'string' && /^[drva]$/.test(o.rdo) || o.med === 'rec' && (o.rdo === 'arco' || o.rdo === 'ang'))) delete o.rdo;
   }
   // se convirtió en otra cosa (una corrida, una superficie): deja de ser una medida
   function yaNoMide(e) {
@@ -23065,10 +23722,24 @@
     var fab = MED_FAB[numCual(e)];
     if (e.color === fab.color) delete e.color;
     if (e.lw === fab.lw) delete e.lw;
-    ['med', 'numC', 'numT', 'numCaja'].forEach(function (k) { delete e[k]; });
+    ['med', 'numC', 'numT', 'numCaja', 'numF', 'numN', 'numI', 'rdo'].forEach(function (k) { delete e[k]; });
   }
   // se le puso un relleno o una línea que sí va a Materiales: ya no es una medida, es eso
-  function siSeCobra(e) { if (esAreaMedida(e) && (!e.open && e.pattern && e.pattern !== 'none' || (LINE_STYLES[e.lineStyle] || {}).ft)) yaNoMide(e); }
+  function siSeCobra(e) {
+    var ft = (LINE_STYLES[e.lineStyle] || {}).ft; if (!esAreaMedida(e) || !ft && (e.open || !e.pattern || e.pattern === 'none')) return;
+    if (ft) enTramos(e); yaNoMide(e);
+  }
+  /* (N28) Lo que se cobra por pie (LED) se cuenta de punto a punto, sin mirar las curvas: un arco medido de media vuelta entraba con un 36 % de menos. Al ponerle esa línea, un arco
+     o un círculo medidos pasan a tramitos rectos de 15° como mucho, apartados de la curva lo justo (menos de un 0.3 % del radio) para que sumen lo que mide de verdad */
+  function enTramos(e) {
+    var f = formaMed(e), P = e.pts, arco = f === 'arc', L = perimDib(e), q = P[P.length / 2], C = arco ? centroArco(e) : f === 'circ' ? [(P[0][0] + q[0]) / 2, (P[0][1] + q[1]) / 2] : null; if (!C) return;
+    var R = Math.hypot(P[0][0] - C[0], P[0][1] - C[1]), a0 = Math.atan2(P[0][1] - C[1], P[0][0] - C[0]), th = arco ? L / R * (e.bul[0] > 0 ? -1 : 1) : Math.PI * 2, n = arco ? Math.max(2, Math.ceil(Math.abs(th) * 12 / Math.PI - 1e-6)) : 24;
+    var pon = function (g) {      // g: cuánto se apartan del centro los de en medio. Las puntas de un arco no se mueven
+      var out = [], i, r, t; for (i = 0; i < n + (arco ? 1 : 0); i++) { r = arco && (!i || i === n) ? R : R * g; t = a0 + th * i / n; out.push([C[0] + r * Math.cos(t), C[1] + r * Math.sin(t)]); }
+      return out;
+    }, l0 = polyPerim(pon(1), arco), g1 = L / l0, l1 = polyPerim(pon(g1), arco);
+    e.pts = pon(l1 - l0 > 1e-9 ? g1 + (L - l1) * (g1 - 1) / (l1 - l0) : g1).map(function (z) { return [+z[0].toFixed(4), +z[1].toFixed(4)]; }); delete e.bul;
+  }
   // f(pieza, clase) en cada medida escogida: UN paso de Ctrl+Z, y ninguno si no cambia nada
   function cambiaMedidas(f) {
     var L = selRefs().filter(esMedida); if (!L.length) return;
@@ -23087,7 +23758,8 @@
       if (!e.color || e.color === de.color) e.color = a.color;
       if (!e.numC || e.numC === de.color) e.numC = a.color;
       if (!e.lw || e.lw === de.lw) e.lw = a.lw;
-      e.numT = a.numT; e.numCaja = num === 'grande' ? 2 : 1;
+      if (e.rdo) delete e.numT; else e.numT = a.numT;
+      e.numCaja = num === 'grande' ? 2 : 1;
     });
   }
   function otroTam(z, d) { return Math.max(COTA_SIZE_MIN, Math.min(COTA_SIZE_MAX, Math.round((z + d * (z + d < 8 ? 0.5 : 1)) * 2) / 2)); }
@@ -23109,11 +23781,14 @@
       f = {};
       if (e.color && e.color !== fab.color) f.color = e.color;
       if (e.lw && e.lw !== fab.lw) f.lw = e.lw;
-      if (numTam(e) !== fab.numT) f.size = numTam(e);
+      if (e.rdo ? e.numT : numTam(e) !== fab.numT) f.size = numTam(e);
+      if (e.numF) f.font = e.numF;      // (N28)
+      if (e.numN != null) f.bold = e.numN;
+      if (e.numI) f.italic = 1;
       f = fmtCota(f);
     }
     ponFmtProx(num === 'chico', f); sueltaCofreCota(num === 'chico');
-    layout.medEst = num; guardaLayout();
+    layout.medEst = num; if (formaMed(e) === 'circ') layout.medCirc = e.rdo === 'd' ? '' : e.rdo; guardaLayout();      // (N28) y el número que escribe un círculo
     if (q && !drawing && q.num !== num) ponMedir(q.tipo, num);
     showProps();
     ponAviso({ cls: 'bien', t: 'Las próximas salen igual que esta', s: 'para quitarlo: toca Medir otra vez' });
@@ -23141,7 +23816,7 @@
   /* Cuántas de estas medidas no valen todavía. Lo dice cada pieza (F52), no la hoja: la de un escaneo o la de un plano de antes trae
      sus pies aunque esta hoja no tenga escala, y la que se midió sin escala sigue sin ella aunque se quite el plano. */
   function medidasSinPies(L) {
-    var sin = escalaDeHoja().est === 'sin', n = function () { return L.filter(function (r) { var p = entityOf(r).plano; return p === PL_PEND || p === undefined && sin; }).length; };
+    var sin = escalaDeHoja().est === 'sin', n = function () { return L.filter(function (r) { var e = entityOf(r), p = e.plano; return formaMed(e) !== 'ang' && (p === PL_PEND || p === undefined && sin); }).length; };      // (N28) los grados valen sin escala
     return n() && ((state.escaneos || []).length || state.walls.some(function (w) { return w.plano > 0 || Array.isArray(w.f38); })) ? conPiesDeParedes(n) : n();
   }
   // la lista de escalas, desde cualquier sitio: con la herramienta puesta, tocar el plano es el punto 1 de «con dos puntos»
@@ -23198,10 +23873,13 @@
     // (N29) lo de un recuadro de escala (`esv`) no cambia de pies: no es el ejemplo
     function raya(q) { if (q.plano === undefined && !q.esv) mira(Math.hypot(q.x2 - q.x1, q.y2 - q.y1), Math.hypot((q.x2 - q.x1) * kx, (q.y2 - q.y1) * ky), fmtFtIn); }
     function linea(q) { if (q.plano === undefined && !q.esv && q.open) mira(perimDe(q), perimDe(Object.assign({}, q, { bul: q.bul && flechasAlCambiar(q, kx, ky), pts: q.pts.map(function (p) { return [p[0] * kx, p[1] * ky]; }) })), fmtFtIn); }
-    var medidas = state.areas.filter(esAreaMedida);
-    state.dims.forEach(raya); medidas.forEach(linea);
-    if (!mejor) medidas.forEach(function (q) { if (q.plano === undefined && !q.esv && !q.open && !seCruza(q.pts)) mira(areaDe(q), areaDe(q) * kx * ky, sqft); });
-    if (!mejor) state.areas.forEach(linea);
+    // (N28) un círculo, su diámetro; un arco, su radio; un ángulo no cambia
+    function redonda(q) { var f = formaMed(q), V = f && f !== 'ang' && !torcida && q.plano === undefined && !q.esv && midaRedonda(q, f); if (V) mira(V.d || V.r, (V.d || V.r) * kx, fmtFtIn); }
+    var medidas = state.areas.filter(esAreaMedida), otras = medidas.filter(function (q) { return !formaMed(q); });
+    state.dims.forEach(raya); otras.forEach(linea);
+    if (!mejor) medidas.forEach(redonda);
+    if (!mejor) otras.forEach(function (q) { if (q.plano === undefined && !q.esv && !q.open && !seCruza(q.pts)) mira(areaDe(q), areaDe(q) * kx * ky, sqft); });
+    if (!mejor) state.areas.forEach(function (q) { if (!formaMed(q)) linea(q); });
     if (!mejor) state.walls.forEach(raya);
     return { van: van, quietas: conSusPies(), mejor: mejor };
   }
@@ -23327,10 +24005,15 @@
       itemD10('mperim', 'Recorrido', 'varios tramos seguidos, suma todo', { ico: 'pline', cur: q.tipo === 'rec' }) +
       itemD10('marea', 'Área', 'los pies cuadrados (sq ft)', { ico: 'area', cur: q.tipo === 'area' }) + '<div class="tmSep"></div>' +
       itemD10('grande', 'Entre 2 puntos, número grande', 'para leerla en el papel · es la «Cota»', { ico: 'dim', key: 'C', cur: gr }) +
-      (medEst() === 'grande' || fmtProx.meas || fmtProx.dim ? itemD10('__fabrica', 'Volver a las medidas de fábrica', 'ahora salen como tú dijiste', { cls: 'link' }) : '') +
+      (medEst() === 'grande' || medCirc() !== 'd' || fmtProx.meas || fmtProx.dim ? itemD10('__fabrica', 'Volver a las medidas de fábrica', 'ahora salen como tú dijiste', { cls: 'link' }) : '') +
       '<div class="tmPie">Todas quedan en el plano y salen en el papel.</div>' +
       (e.est === 'sinplano' ? '' : '<div class="tmHead">Escala de esta hoja</div>' +
-        (e.est === 'sin' ? itemD10('__escala', 'No tiene escala', 'toca aquí para ponerla', { cls: 'ojo', ico: 'escala' }) : itemD10('__escala', esc(e.f ? e.largo : 'Puesta a mano'), 'cambiarla…', { ico: 'escala', key: 'K' })));
+        (e.est === 'sin' ? itemD10('__escala', 'No tiene escala', 'toca aquí para ponerla', { cls: 'ojo', ico: 'escala' }) : itemD10('__escala', esc(e.f ? e.largo : 'Puesta a mano'), 'cambiarla…', { ico: 'escala', key: 'K' }))) +
+      // (N28) debajo de lo de siempre: nada de arriba se corre
+      '<div class="tmHead">Redondo y ángulos</div>' +
+      itemD10('circ', 'Círculo', 'de borde a borde: diámetro, radio, vuelta y área', { ico: 'medCirc', cur: q.tipo === 'circ' }) +
+      itemD10('arc', 'Arco', 'sus dos puntas y un punto del arco: el radio', { ico: 'medArc', cur: q.tipo === 'arc' }) +
+      itemD10('ang', 'Ángulo', 'una línea, la esquina y la otra línea', { ico: 'medAng', cur: q.tipo === 'ang' });
   }
   function htmlMenuEscala() {
     var e = escalaDeHoja();
@@ -23350,20 +24033,21 @@
   }
   // todo lo de una medida en un sitio: lo abren «Cambiar ▾» (la recién hecha) y «Más ▾» (la que se tocó)
   function htmlMenuMedida() {
-    var L = selRefs(), r = L[0], e = entityOf(r), n = L.length, dim = r.kind === 'dim', num = numDe(r), v = dim ? cotaVista(e) : null, conDim = L.some(function (q) { return q.kind === 'dim'; });
+    var L = selRefs(), r = L[0], e = entityOf(r), n = L.length, dim = r.kind === 'dim', num = numDe(r), fR = dim ? '' : formaMed(e), v = dim ? cotaVista(e) : fR ? letraNum(e) : null, conDim = L.some(function (q) { return q.kind === 'dim'; });
     var col = dim ? v.color : colorSeguro(e.color), lw = dim ? v.lw || cotaFabrica(e.meas).lw : numSeguro(e.lw, 0.8), raya = lw < 0.5 ? 0.4 : lw < 1.2 ? 0 : 1.6;
     var bt = function (k, i, t) { return '<button type="button" data-acc="' + k + '">' + ICO.svg(i) + '<span>' + t + '</span></button>'; };
     return '<div class="tmMedida"><div class="tmHead">' + (n > 1 ? n + ' medidas escogidas' : 'Esta medida · ' + esc(valorMedida(r))) + '</div>' +
       '<div class="tmFila">' + ['chico', 'grande'].map(function (k) { return '<button type="button" data-num="' + k + '" class="mGr' + (num === k ? ' on' : '') + '">' + muestraNum(k) + 'Número ' + k + '</button>'; }).join('') + '</div>' +
       '<div class="tmNota">Usa el grande si se va a leer en el papel.</div>' +
-      '<div class="tmFila"><label>Tamaño</label><button type="button" data-tam="-1" title="Número más chico">A−</button><span class="tmVal">' + (dim && !e.size && e.meas ? 'auto' : +(dim ? v.size : numTam(e)).toFixed(1)) + '</span><button type="button" data-tam="1" title="Número más grande">A+</button></div>' +
+      '<div class="tmFila"><label>Tamaño</label><button type="button" data-tam="-1" title="Número más chico">A−</button><span class="tmVal">' + ((dim ? !e.size && e.meas : fR && !e.numT) ? 'auto' : +(dim ? v.size : numTam(e)).toFixed(1)) + '</span><button type="button" data-tam="1" title="Número más grande">A+</button></div>' +
       '<div class="tmFila"><label>Color</label><span class="swRow">' + COLOR_PRESETS.map(function (c) { return '<span class="sw' + (col === c[0] ? ' cur' : '') + '" data-c="' + c[0] + '" title="' + c[1] + '" style="background:' + c[0] + '"></span>'; }).join('') + '</span></div>' +
       '<div class="tmFila"><label>Raya</label>' + [[0.4, 'Fina'], [0, 'Normal'], [1.6, 'Gruesa']].map(function (o) { return '<button type="button" data-lw="' + o[0] + '" class="' + (raya === o[0] ? 'on' : '') + '">' + o[1] + '</button>'; }).join('') + '</div>' +
-      (dim ? '<div class="tmFila"><label>Letra</label><select data-font title="La letra del número">' + Object.keys(TEXT_FONTS).map(function (k) { return '<option value="' + k + '"' + (v.font === k ? ' selected' : '') + '>' + esc(TEXT_FONTS[k].corto) + '</option>'; }).join('') +
+      (v ? '<div class="tmFila"><label>Letra</label><select data-font title="La letra del número">' + Object.keys(TEXT_FONTS).map(function (k) { return '<option value="' + k + '"' + (v.font === k ? ' selected' : '') + '>' + esc(TEXT_FONTS[k].corto) + '</option>'; }).join('') +
         '</select><button type="button" data-b="bold" class="' + (v.bold ? 'on' : '') + '" title="Negrita"><b>B</b></button><button type="button" data-b="italic" class="' + (v.italic ? 'on' : '') + '" title="Cursiva"><i>I</i></button></div>' : '') +
+      (fR === 'circ' ? '<div class="tmFila" title="Cuál de sus números se escribe en el plano"><label>Escribe</label>' + botonesRdo(e) + '</div>' : '') +      // (N28)
       '<div class="tmSep"></div><div class="tmAcc">' + bt('fmt', 'pincel', 'Copiar formato') + bt('igual', 'varita', 'Los parecidos') + bt('dup', 'copiar', 'Duplicar') + bt('gira', 'girar', 'Girar') + '</div><div class="tmSep"></div>' +
       (conDim ? itemD10('lado', 'Pasarla al otro lado') : '') + itemD10('prox', 'Que las próximas salgan igual', '', { cls: 'link' }) +
-      itemD10('props', 'Todo lo demás en Propiedades', dim ? 'largo exacto, alinear, repetir, guardar en Mi cofre' : 'convertir en corrida, repetir, guardar en Mi cofre') + '<div class="tmSep"></div>' + itemD10('borra', 'Borrar', '', { cls: 'mal' }) + '</div>';
+      itemD10('props', 'Todo lo demás en Propiedades', dim ? 'largo exacto, alinear, repetir, guardar en Mi cofre' : fR === 'circ' || fR === 'ang' ? 'sus números, repetir, guardar en Mi cofre' : 'convertir en corrida, repetir, guardar en Mi cofre') + '<div class="tmSep"></div>' + itemD10('borra', 'Borrar', '', { cls: 'mal' }) + '</div>';
   }
   function menuMedida(anchor) {
     var tm = $('#toolMenu'), st = !tm.hidden && tm.dataset.kind === 'medida' ? tm.scrollTop : 0;
@@ -23377,16 +24061,39 @@
       else if ((b = q('[data-tam]'))) tamMedidas(+b.dataset.tam);
       else if ((b = q('.sw'))) cambiaMedidas(function (e, k) { e.color = b.dataset.c; if (k === 'area') e.numC = e.color; });
       else if ((b = q('[data-lw]'))) cambiaMedidas(function (e, k) { var w = +b.dataset.lw; if (w) e.lw = w; else if (k === 'dim') delete e.lw; else e.lw = MED_FAB[numCual(e)].lw; });
-      else if ((b = q('[data-b]'))) { var on = cotaVista(entityOf(selRefs()[0]))[b.dataset.b]; cambiaMedidas(function (e, k) { if (k === 'dim') e[b.dataset.b] = on ? 0 : 1; }); }
+      else if ((b = q('[data-b]'))) {
+        var r0 = selRefs()[0], e0 = entityOf(r0), on = (r0.kind === 'dim' ? cotaVista(e0) : letraNum(e0))[b.dataset.b], oN = {}; oN[b.dataset.b] = on ? 0 : 1;
+        cambiaMedidas(function (e, k) { if (k === 'dim') e[b.dataset.b] = on ? 0 : 1; else if (e.rdo) ponLetraNum(e, oN); });
+      }
+      else if ((b = q('[data-rdo]'))) ponRdo(b.dataset.rdo);
       else if ((b = q('[data-acc]') || q('.tmItem'))) { cierraToolMenu(); accionMedida(b.dataset.acc || b.dataset.k, ev); return; }
       else return;
       menuMedida();
     });
     tm.firstChild.addEventListener('change', function (ev) {
       if (!ev.target.matches('[data-font]')) return;
-      var f = ev.target.value; cambiaMedidas(function (e, k) { if (k === 'dim') e.font = f; }); menuMedida();
+      var f = ev.target.value; cambiaMedidas(function (e, k) { if (k === 'dim') e.font = f; else if (e.rdo) ponLetraNum(e, { font: f }); }); menuMedida();
     });
   }
+  // (N28) lo que mide, en Propiedades
+  function datosRedonda(e, f) {
+    var V = midaRedonda(e, f), d = function (n, t) { return n + ': <b>' + esc(t) + '</b>'; };
+    return '<div class="redDatos">' + (f === 'ang' ? d('Ángulo', gradosTxt(V.g)) : f === 'arc' ? d('Radio', fmtFtIn(V.r)) + ' · ' + d('ángulo', gradosTxt(V.g)) + '<br>' + d('Largo del arco', fmtFtIn(V.v))
+      : d('Diámetro', fmtFtIn(V.d)) + ' · ' + d('radio', fmtFtIn(V.r)) + '<br>' + d('Vuelta', fmtFtIn(V.v)) + ' · ' + d('área', (V.a / 144).toFixed(1) + ' sq ft')) + '</div>';
+  }
+  /* (F89) Un círculo de antes: que se guardó con 24 lados rectos y da menos, y su botón, con el número de antes y el de después. No cambia solo: puede estar en un
+     trabajo ya cotizado, y si su relleno va a Materiales, ahí también sube */
+  function redondoHtml(e) {
+    var q = redondaVieja(e), E, a, l, pt = AREA_PATTERNS[e.pattern]; if (!q) return '';
+    E = siEsRedonda(e.pts); a = [areaDe(e), q.area].map(function (v) { return (v / 144).toFixed(1); }); l = [perimDe(e), q.vuelta].map(fmtFtIn);
+    return '<div class="muted small vueltas" id="prRedVieja">' + (Math.abs(E.ru - E.rv) < 0.005 * E.ru ? 'Este círculo' : 'Esta elipse') + ' se guardó con 24 lados rectos y da un poco menos.' + (pt && e.pattern !== 'none' && !pt.nocobra ? ' Al hacerlo redondo <b>también sube en Materiales</b>.' : '') +
+      '<button type="button" id="prRedondo" title="Pone curvos sus lados: el número pasa a ser el de lo redondo. Ctrl+Z lo deshace">Hacerlo redondo: ' + a[0] + ' → <b>' + a[1] + ' sq ft</b><br>vuelta ' + l[0] + ' → <b>' + l[1] + '</b></button></div>';
+  }
+  // (N28) cuál de los números de un círculo medido se escribe en el plano: en el menú y en Propiedades
+  function botonesRdo(e) {
+    return ['d', 'r', 'v', 'a'].map(function (k) { return '<button type="button" data-rdo="' + k + '" class="' + (e.rdo === k ? 'on' : '') + '" title="' + esc(txtRedonda(e, 'circ', k)) + '">' + (k === 'd' ? 'Ø' : RDO_NOM[k]) + '</button>'; }).join('');
+  }
+  function ponRdo(k) { cambiaMedidas(function (e, c) { if (c === 'area' && formaMed(e) === 'circ') e.rdo = k; }); }
   function accionMedida(k, ev) {
     if (!soloMedidas()) return;
     if (k === 'fmt') { if (selGroup) ponSel([selGroup[0]]); setTool('match'); showProps(); }      // el pincel coge el formato de la escogida
@@ -23496,13 +24203,14 @@
 
   function puedeTerminar() {
     var d = drawing; if (!d) return false;
-    return d.mode === 'wallchain' || d.mode === 'areachain' && d.pts.length >= (tool === 'area' ? 3 : 2);
+    return d.mode === 'wallchain' || d.mode === 'areachain' && !MED_RED[medCadena()] && d.pts.length >= (tool === 'area' ? 3 : 2);      // (N28) círculo, arco y ángulo acaban solos
   }
   /* Lo que ya se tocó, dibujado: con el dedo no hay «pasar por encima» que lo enseñe, y un pellizco borra la vista previa. */
   function pintaTrazo() {
     var d = drawing; if (!d || d.mode === 'parte') return;
     if (d.mode === 'zona') { pintaZonaPrevia(); return; }      // (N5) el recuadro de una zona se pinta con su color
     if (d.mode === 'vista') { pintaVistaPrevia(); return; }    // (N29) y el de escala, con el suyo
+    if (d.mode === 'areachain' && MED_RED[medCadena()]) { G.prev.innerHTML = redVista(d.pts, d); return; }      // (N28)
     alineaTrazo();      // (D14)
     var P = d.pts || (d.a ? [d.a] : d.last ? [d.last] : d.base ? [d.base] : []), z = view.z || 1; if (!P.length) return;
     G.prev.innerHTML = '<g class="preview">' + (gabTraza && P.length > 1 ? gabPrevia(P) : '') + (P.length > 1 ? '<path d="M' + P.map(function (q) { return q[0] + ',' + q[1]; }).join(' L') + '" fill="none" stroke="#0b84ff" stroke-width="1.2" stroke-dasharray="5 4"/>' : '') +
@@ -23516,16 +24224,16 @@
     cartelLuego();
   }
   // lo que se ofrece devolver si se deja por otro camino (Esc, Seleccionar, otra herramienta): dos tramos o más
-  function trazoLargo() { return !!drawing && drawing.mode === 'areachain' && drawing.pts.length > 2; }
+  function trazoLargo() { return !!drawing && drawing.mode === 'areachain' && drawing.pts.length > (MED_RED[medCadena()] ? 1 : 2); }      // (N28) a un arco o un ángulo, con dos puntos, le falta uno
   // el aviso de un trazo que se deja: con lo que hace falta para devolverlo tal como iba
   function avisoDeTrazo() {
     var d = drawing, m = queMide(), n = d.mode === 'areachain' ? d.pts.length - 1 : 0;
-    return { t: m ? { dist: 'Medida cancelada', rec: 'Recorrido cancelado', area: 'Área cancelada' }[m.tipo] : 'Trazo cancelado',
-      s: n > 1 ? 'llevaba ' + (tool === 'area' ? n + 1 + ' esquinas' : n + ' tramos') : '',
+    return { t: m ? { dist: 'Medida cancelada', rec: 'Recorrido cancelado', area: 'Área cancelada' }[m.tipo] || MED_NOM[m.tipo] + ' cancelado' : 'Trazo cancelado',
+      s: m && MED_RED[m.tipo] ? n ? 'llevaba 2 puntos' : '' : n > 1 ? 'llevaba ' + (tool === 'area' ? n + 1 + ' esquinas' : n + ' tramos') : '',
       b: ['revive', 'Deshacer'], vuelta: guardaTrazo() };
   }
   // el trazo a medias tal como va, y el plano en que se tocaron sus puntos (el mismo, y en el mismo sitio)
-  function guardaTrazo() { return drawing ? { d: drawing, tool: tool, gab: gabTraza, med: queMide(), pend: cofrePend, bg: state.bg, sitio: cajaDelPlano() } : null; }
+  function guardaTrazo() { return drawing ? { d: drawing, tool: tool, gab: gabTraza, med: queMide(), pend: cofrePend, igual: igualAntes, bg: state.bg, sitio: cajaDelPlano() } : null; }
   function cajaDelPlano() { var b = state.bg; return b ? [b.x, b.y, b.w, b.h].join() : ''; }
   function cancelaTrazo() {
     if (!drawing) return;
@@ -23544,6 +24252,7 @@
     else if (tool !== v.tool) setTool(v.tool);
     if (v.gab) { gabTraza = v.gab; pintaOpciones(tool); }      // (D14) era un gabinete, y sigue siéndolo
     drawing = v.d; cofrePend = v.pend;
+    if (v.igual && !igualAntes) vuelveIgual(v.igual);      // (D18) y con lo que «Otro igual» le había puesto: si no, seguía el trazo y salía con otro material
     drawing.cursor = drawing.mode === 'wallchain' ? drawing.last : null; drawing.ahora = drawing.pid = drawing.clic = null;
     if (drawing.mode === 'zona') { drawing.abajo = false; drawing.b = null; drawing.puesta = true; zonaDi = 'Ahora toca la esquina de enfrente'; if (zonasAbierto()) pintaZonas(); }      // (N5)
     if (drawing.mode === 'vista') { drawing.abajo = false; drawing.b = null; drawing.puesta = true; }      // (N29)
@@ -23582,6 +24291,14 @@
       : !d && vistaDos ? punto + txt('Toca dos puntos de algo que conozcas', 'dentro del detalle · después escribes cuánto mide')      // (N29)
       : !d ? (function (E) { return punto + txt('Toca dos puntos de algo que conozcas', E ? E.t : 'una pared, una puerta, la raya de la escala') + bts((E && E.f ? bt('escLeida', 'Poner ' + esc(E.corto), 'pri', 'La que está escrita en esta hoja') : '') + bt('escrita', 'Escala escrita ▾')); })(diceEscrita())      // (N29) lo que dice el plano
       : punto + txt('Toca el otro punto', pego || 'después escribes cuánto mide') + cancela };
+    // (N28) círculo, arco y ángulo: cuántos toques van, y el número corriendo
+    if (d && d.mode === 'areachain' && q && MED_RED[q.tipo]) {
+      var nR = d.pts.length, vaR = punteroDedo ? null : d.cursor, PR = d.pts.concat(vaR ? [vaR] : []), eR = redPieza(q.tipo, PR, d.vk), recta = q.tipo === 'arc' && nR === 2 && !eR && (!!vaR || !!d.recta), sinR = sin && q.tipo !== 'ang';
+      var diR = recta ? 'Los tres puntos van en línea recta' : q.tipo === 'circ' ? 'Toca el borde de enfrente' : q.tipo === 'arc' ? nR < 2 ? 'Toca la otra punta del arco' : 'Toca un punto del arco' : nR < 2 ? 'Ahora toca la esquina' : 'Toca un punto de la otra línea';
+      var abR = recta ? 'toca otro punto del arco' : sinR ? 'la hoja no tiene escala: los pies no valen' : pego || (q.tipo === 'circ' ? 'pasando por el centro' : q.tipo === 'arc' ? nR < 2 ? 'después, un punto del medio' : 'mejor hacia el medio' : nR < 2 ? 'donde se juntan las dos líneas' : 'y salen los grados');
+      if (d.vk > 0 && q.tipo !== 'ang') abR = 'detalle a ' + cortoDeR(d.vk * state.bg.w) + ' · ' + abR;
+      return { cls: recta || sinR ? 'ojo' : '', s: (eR ? num(txtMedida(eR)) : punteroDedo ? punto : num('—')) + txt(diR, abR) + (MED_RED[q.tipo] > 2 ? bts(bt('menos', 'Quitar último', '', '', nR < 2) + '<span class="cHueco"></span>' + bt('cancela', 'Cancelar', 'mal')) : cancela) };
+    }
     if (d && (d.mode === 'areachain' || q && d.mode === 'twopoint')) {
       var va = punteroDedo ? null : d.mode === 'twopoint' ? d.ahora : d.cursor, n = d.mode === 'twopoint' ? 1 : d.pts.length, tramos = n === 2 ? '1 tramo' : n - 1 + ' tramos';
       // el ratón ya está encima del primer punto: ahí se cierra (areaDown), y el número que corre es el que va a quedar
@@ -23601,8 +24318,10 @@
     if (d) return { s: isTouch || d.mode === 'vista' ? punto + txt((d.mode === 'zona' || d.mode === 'vista') && tool === 'pan' ? 'Moviendo el plano: la flecha vuelve a marcar' : d.mode === 'mover' ? (d.base ? 'Toca a dónde va' : 'Toca el punto de donde lo coges') : d.mode === 'twopoint' ? 'Toca el segundo punto' : 'Toca la esquina de enfrente') + cancela : '' };
     if ((q || tool === 'select' || tool === 'pan') && soloMedidas()) {
       var L = selRefs(), r = L[0], x = entityOf(r), k = numDe(r), malas = medidasSinPies(L), nL = L.length, poner = malas && state.bg ? bt('escala', 'Poner escala', 'pri') : '', toc = !q || !!selGroup || r.id === cotaTocada;
-      var det = L.length > 1 ? 'medidas escogidas' : r.kind === 'dim' ? '2 puntos' : x.open ? 'Recorrido · ' + (x.pts.length === 2 ? '1 tramo' : x.pts.length - 1 + ' tramos') : 'La vuelta: ' + fmtFtIn(perimDe(x));
-      var h = (L.length > 1 ? num(L.length) : num(valorMedida(r))) + txt(det, !malas ? nL > 1 ? 'salen en el papel' : 'sale en el papel' : nL === 1 ? 'sin escala: este número no vale' : malas === nL ? 'sin escala: estos números no valen' : malas + ' sin escala: ' + (malas > 1 ? 'esos números no valen' : 'ese número no vale'));
+      var fR = nL === 1 && r.kind === 'area' ? formaMed(x) : '', vR = fR && midaRedonda(x, fR);      // (N28) de un círculo, los cuatro números: el que se escribe, en grande, y al lado los otros tres
+      var tresR = fR === 'circ' ? [['d', 'Ø ' + fmtFtIn(vR.d)], ['r', 'radio ' + fmtFtIn(vR.r)], ['v', 'vuelta ' + fmtFtIn(vR.v)], ['a', (vR.a / 144).toFixed(1) + ' sq ft']].filter(function (o) { return o[0] !== x.rdo; }).map(function (o) { return o[1]; }) : null;
+      var det = L.length > 1 ? 'medidas escogidas' : r.kind === 'dim' ? '2 puntos' : tresR ? tresR[0] + ' · ' + tresR[1] : fR === 'arc' ? 'Arco de ' + gradosTxt(vR.g) : fR ? 'Ángulo' : x.open ? 'Recorrido · ' + (x.pts.length === 2 ? '1 tramo' : x.pts.length - 1 + ' tramos') : 'La vuelta: ' + fmtFtIn(perimDe(x));
+      var h = (L.length > 1 ? num(L.length) : num(valorMedida(r))) + txt(det, !malas ? nL > 1 ? 'salen en el papel' : tresR ? tresR[2] + ' · sale en el papel' : fR === 'arc' ? 'largo del arco: ' + fmtFtIn(vR.v) : 'sale en el papel' : nL === 1 ? 'sin escala: este número no vale' : malas === nL ? 'sin escala: estos números no valen' : malas + ' sin escala: ' + (malas > 1 ? 'esos números no valen' : 'ese número no vale'));
       if (!toc) return { cls: malas ? 'ojo' : '', corto: 1, s: h + bts(poner + bt('masmenu', 'Cambiar ▾', '', 'Número chico o grande, color, copiar formato, borrar')) };
       return { cls: malas ? 'ojo' : '', s: h + bts((poner ? poner + RAYA : '') + ['chico', 'grande'].map(function (m) {
         return bt(m, muestraNum(m) + (m === 'chico' ? 'Chico' : 'Grande'), 'muestra' + (k === m ? ' on' : ''), m === 'chico' ? 'Número chico, en su cajita' : 'Número grande, para leerlo en el papel: el de la «Cota»');
@@ -23612,8 +24331,8 @@
     if (tool === 'vistaRect') return { s: punto + txt('Toca una esquina del detalle', 'y luego la de enfrente · ' + (medSuelto || 'también arrastrando')) };      // (N29) medSuelto: lo que iba a medias al venir de Escala ▾
     if (techoAct && tool === 'area' && !d) return { s: punto + txt('Techo ' + AREA_PATTERNS[techoAct].cod + ': toca dentro del cuarto', 'se llena solo · si no hay cuarto cerrado, toca sus esquinas') };      // (D15)
     if (!q) return { s: '' };
-    if (sin) return { cls: 'ojo', s: punto + txt('Esta hoja no tiene escala', 'los pies no valen hasta que la pongas') + bts(bt('escala', 'Poner escala', 'pri')) };
-    return { s: punto + txt({ dist: 'Toca el primer punto', rec: 'Toca donde empieza', area: 'Toca la primera esquina' }[q.tipo],
+    if (sin && q.tipo !== 'ang') return { cls: 'ojo', s: punto + txt('Esta hoja no tiene escala', 'los pies no valen hasta que la pongas') + bts(bt('escala', 'Poner escala', 'pri')) };      // (N28: los grados valen sin escala)
+    return { s: punto + txt({ dist: 'Toca el primer punto', rec: 'Toca donde empieza', area: 'Toca la primera esquina', circ: 'Toca un borde del círculo', arc: 'Toca una punta del arco', ang: 'Toca un punto de una de las líneas' }[q.tipo],
       MED_NOM[q.tipo] + (q.num === 'grande' ? ' · número grande' : '') + (e.est !== 'si' ? '' : e.f ? ' · hoja a ' + e.largo : ' · escala ' + e.largo)) };
   }
 
@@ -23754,7 +24473,8 @@
     });
   })();
   window.__medDbg = { mide: queMide, pon: ponMedir, est: medEst, escala: escalaDeHoja, tocada: function () { return cotaTocada; }, aviso: function () { return cartelAviso && { t: cartelAviso.t, s: cartelAviso.s, b: cartelAviso.b }; },
-    trazo: function () { return drawing && { mode: drawing.mode, kind: drawing.kind, pts: drawing.pts && drawing.pts.length, a: drawing.a }; }, globales: function () { return { patron: curAreaPattern, linea: curLineStyle }; } };      // gancho de pruebas (D10)
+    trazo: function () { return drawing && { mode: drawing.mode, kind: drawing.kind, pts: drawing.pts && drawing.pts.length, a: drawing.a }; }, globales: function () { return { patron: curAreaPattern, linea: curLineStyle }; },
+    redonda: function (id) { var e = entityOf({ kind: 'area', id: id }), f, v; if (!e) return null; f = formaMed(e); v = redondaVieja(e); return { f: f, m: f ? midaRedonda(e, f) : null, t: txtMedida(e), area: areaDe(e), vuelta: perimDe(e), redonda: !!redondaDe(e), vieja: v && { area: v.area, vuelta: v.vuelta } }; } };      // gancho de pruebas (D10, F89, N28)
 
   /* ---------------- conteo de materiales ----------------
      OJO (auditoría 08/28): las aberturas cuyo muro ya no existe seguían
@@ -24107,6 +24827,10 @@
       if (a.open && a.circ) {
         var Lh = largoHomerun(a);
         out.push({ kind: 'area', tipo: 'circ', id: a.id, nombre: rotuloCirc(a.circ), det: (a.circ.panel || '') + ' · drop ' + (a.circ.drop || 0) + '\'', medida: fmtFtIn(Lh), num: Lh });
+      } else if (esAreaMedida(a) && formaMed(a)) {      // (N28)
+        var fRd = formaMed(a), vR = midaRedonda(a, fRd);
+        out.push({ kind: 'area', tipo: fRd === 'circ' ? 'area' : 'line', id: a.id, nombre: 'Medición · ' + { circ: 'círculo', arc: 'arco', ang: 'ángulo' }[fRd], det: '',
+          medida: fRd === 'circ' ? 'Ø ' + fmtFtIn(vR.d) + ' · ' + (vR.a / 144).toFixed(1) + ' sq ft · ' + fmtFtIn(vR.v) : txtMedida(a) + (fRd === 'arc' ? ' · ' + fmtFtIn(vR.v) : ''), num: fRd === 'circ' ? vR.a / 144 : vR.v || 0 });
       } else if (esAreaMedida(a)) {
         out.push({ kind: 'area', tipo: a.open ? 'line' : 'area', id: a.id, nombre: a.open ? 'Medición · recorrido' : 'Medición · área', det: a.open ? 'polilínea ' + a.pts.length + ' pts' : '', medida: txtMedida(a) + (a.open ? '' : ' · ' + fmtFtIn(perimDe(a))), num: a.open ? perimDe(a) : areaDe(a) / 144 });
       } else if (a.open) {
@@ -39602,8 +40326,8 @@
      10/20 es donde empieza de verdad, para el programa que no mira el anclaje */
   function dxfTexto(capa, x, y, alto, txt, rot, anc, ancho) {
     // el DXF R12 no lleva acentos fuera de ASCII con garantías: se pasan a su
-    // letra sin tilde antes que salga un símbolo raro en AutoCAD. (N40) El Ø es %%c en todos los CAD, y la raya larga es un guion: «3Ø» salía «3»
-    var t = String(txt).replace(/\r?\n/g, ' ').replace(/×/g, 'x').replace(/[·•–—]/g, '-').replace(/[Øø⌀]/g, '%%c').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, '');
+    // letra sin tilde antes que salga un símbolo raro en AutoCAD. (N40) El Ø es %%c en todos los CAD, y la raya larga es un guion: «3Ø» salía «3». (N28) Y el de los grados es %%d: «45°» salía «45»
+    var t = String(txt).replace(/\r?\n/g, ' ').replace(/×/g, 'x').replace(/[·•–—]/g, '-').replace(/[Øø⌀]/g, '%%c').replace(/°/g, '%%d').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, '');
     if (!t) return '';
     var j = anc === 'middle' ? 1 : anc === 'end' ? 2 : 0, atras = j * (ancho || 0) / 2, g = (rot || 0) * Math.PI / 180;
     return '0\nTEXT\n' + dxfPar(8, capa) +
@@ -44588,7 +45312,7 @@
      si todo lo medido trae sus propios pies (un escaneo, lo dibujado antes de poner el plano): esos sí valen. `h`: el state, o los datos de otra hoja. */
   function hojaSinEscala(h) {
     // de lo dibujado con líneas, lo que lleva pies: una nube de revisión, una raya o un recuadro sin material no miden nada
-    var mide = function (e) { return !!e && !esGab(e) && !esTecho(e) && (esCorridaORuta(e) || !!porPieDe(e.lineStyle) || !!e.med || !!e.showLabel || !e.open && e.pattern !== 'none' && !!AREA_PATTERNS[e.pattern]); };      // un gabinete (D14) y un techo (D15) no son medidas
+    var mide = function (e) { return !!e && !esGab(e) && !esTecho(e) && e.rdo !== 'ang' && (      /* (N28) unos grados valen igual */esCorridaORuta(e) || !!porPieDe(e.lineStyle) || !!e.med || !!e.showLabel || !e.open && e.pattern !== 'none' && !!AREA_PATTERNS[e.pattern]); };      // un gabinete (D14) y un techo (D15) no son medidas
     var L = ['dims', 'areas', 'walls', 'wires'].reduce(function (a, k) { var q = Array.isArray(h[k]) ? h[k] : []; return a.concat(k === 'areas' ? q.filter(mide) : q); }, []);
     return !!h.bg && !aEscala(h.bg) && L.some(function (e) { return !(e && e.plano > 0); });
   }
@@ -46942,7 +47666,11 @@
     if (e.open && e.circ) r.subj = tipoCorrida(e.circ) === 'feeder' ? 'Feeder' : 'Homerun';
     else if (e.open && e.ruta) r.subj = T ? T.nom : 'Conduit';
     else if (e.lineStyle === 'cloud') { r.subj = 'Cloud'; r.ex += (cerrada ? ' /IT /PolygonCloud' : '') + ' /BE << /S /C /I 1 >>'; }
-    else if (esAreaMedida(e)) {
+    else if (esAreaMedida(e) && formaMed(e) && e.rdo !== 'a') {
+      /* (N28) un diámetro, un radio, la vuelta o unos grados: con /Measure, al moverla allá le cambiaban el número por unos pies cuadrados o un largo. Va sin él: su dibujo, su
+         asunto y su número escrito. (El que escribe el área sí lo lleva: ese número es el mismo) */
+      r.subj = { d: 'Diameter', r: 'Radius', v: 'Circumference', arco: 'Radius', ang: 'Angle' }[e.rdo] + ' Measurement';
+    } else if (esAreaMedida(e)) {
       r.subj = e.open ? 'Polylength Measurement' : 'Area Measurement';
       if (D.med && (e.open || !seCruza(e.pts))) r.ex += ' /IT /' + (e.open ? 'PolyLineDimension' : 'PolygonDimension') + ' /Measure ' + D.med;
     } else if (cerrada) r.subj = 'Polygon';
@@ -47660,7 +48388,7 @@
   }
   // ¿la movió él desde que se trajo? (o la partió, o le cambió la forma)
   function marSitio(e, b) { var P = puntosDePieza(e), n = P.length || 1, s = P.reduce(function (a, p) { return [a[0] + p[0], a[1] + p[1]]; }, [0, 0]); return [+((s[0] / n - b.x) / b.w).toFixed(5), +((s[1] / n - b.y) / b.h).toFixed(5)]; }
-  function marTocada(e, b) { var s = e.bb.s, q = s && marSitio(e, b); return !!e.tirada || !!e.bul || !!q && (Math.abs(q[0] - s[0]) > 0.0002 || Math.abs(q[1] - s[1]) > 0.0002); }
+  function marTocada(e, b) { var s = e.bb.s, q = s && marSitio(e, b); return !!e.tirada || !!e.bul && !redondaDe(e) ||      /* (F89) una redonda trae sus flechas de nacimiento */ !!q && (Math.abs(q[0] - s[0]) > 0.0002 || Math.abs(q[1] - s[1]) > 0.0002); }
   /* ¿ES OTRA MARCA CON EL MISMO NOMBRE? Hay programas que en cada página empiezan otra vez los nombres. `sh`: una hoja que tiene una traída que se llama como `m`. Es otra si
      salió de otra página DEL MISMO PDF; de otro archivo (la revisión, o el mismo importado dos veces) es la misma marca, y contarla otra vez la cobraría doble */
   function marOtraPag(m, sh) {
@@ -47840,7 +48568,8 @@
       if (m.op != null && m.op < 1) q.op = Math.max(3, Math.round(m.op * 100));
     });
     else {      // una forma, y las que Planos no mide (volumen, diámetro, radio, ángulo): su dibujo, con su número al lado
-      if (m.redonda) q = linea({ pts: shapePts('ellipse', P[0], P[2]), color: col, lw: lw }); else q = linea({ color: col, lw: lw });
+      q = linea({ color: col, lw: lw });
+      if (m.redonda) { var reM = elipseDe(P[0], P[2]); q.pts = reM.pts; if (reM.bul) q.bul = reM.bul; }      // (F89)
       if (m.redonda || /^(Polygon|Square)$/.test(m.sub) && m.it !== 'PolygonRadius') { delete q.open; if (m.rel) { q.relleno = m.rel; q.rellenoOp = m.op == null ? 1 : Math.max(0.05, Math.min(1, m.op)); } }
       else { q.lineStyle = m.raya ? 'dashed' : 'solid'; if (MAR_PUNTAS[m.le[0]]) q.capS = MAR_PUNTAS[m.le[0]]; if (MAR_PUNTAS[m.le[1]]) q.capE = MAR_PUNTAS[m.le[1]]; }
       if (m.num) { n = marCaja([].concat.apply([], m.P)); pon('texts', { x: X((n[0] + n[2]) / 2), y: Y((n[1] + n[3]) / 2), text: m.num, size: +Math.max(0.5, 10 * e).toFixed(2), color: col, align: 'center' }); }
@@ -50696,13 +51425,13 @@
   // (Propiedades) de dónde sale lo escrito en una pieza del dibujo, y a dónde se va a cambiarlo de verdad
   function onePropsHtml(e) {
     var d = oneNumero(e) || e.pts ? oneDeQuien(e) : null, q = oneClave(d ? d.k : e.one ? e.one.k : ''), p = null, n, t, i, b;
-    if (!e.one) return '<div class="muted small">Es un dibujo suelto: no cambia con los paneles.</div>';
+    if (!e.one) return '<div class="muted small">Es un dibujo suelto: no cambia con los paneles.' + (e.pts ? '' : ' Para poner otro símbolo en su sitio, bórralo.') + '</div>';      // (D18) «Cambiar por…» no es para estos, y se dice por qué
     if (/^[el]$/.test(q.pre)) { i = q.id.lastIndexOf('_'); n = +q.id.slice(i + 1); p = psPanel(q.id.slice(0, i)); t = p && 'Sale del circuito #' + n + ' del panel ' + psNombre(p); }
     else if (q.pre === 'p') { p = psPanel(q.id); t = p && 'Sale del panel ' + psNombre(p); }
     else if (q.pre === 'tf' && (i = psPanel(q.id) ? psPadre(psPanel(q.id)) : q.id.lastIndexOf('_') > 0 && psPanel(q.id.slice(0, q.id.lastIndexOf('_'))))) { p = i; t = 'El breaker y el circuito salen del panel ' + psNombre(p); }
     else t = q.pre === 'tit' || q.pre === 'notas' ? 'Lo escribe la app' : /^(tabla|rnotas)$/.test(q.pre) ? 'Sale de los paneles y de la ventana del one-line' : 'Sale de lo que contestaste en la ventana del one-line';
     b = !t ? '' : '<button type="button" id="prOneVa" data-a="' + (p ? 'panel' : 'one') + '" data-id="' + esc(p ? p.id : '') + '" style="width:100%;margin:4px 0 6px">' + (p ? 'Abrir el panel' : 'Abrir One-line…') + '</button>';
-    return '<div class="muted small">' + esc(t || 'Su panel ya no está en la lista') + '. Lo que escribas aquí se queda aquí.</div>' + b;
+    return '<div class="muted small">' + esc(t || 'Su panel ya no está en la lista') + '. Lo que escribas aquí se queda aquí.' + (b && !e.pts && !d && !/^(tit|notas|tabla|rnotas)$/.test(q.pre) ? ' Para cambiarlo por otro equipo, ábrelo.' : '') + '</div>' + b;
   }
   // (Propiedades) las letras de una pieza, con el nombre de cada una (RISER.CAMPOS). También las vacías: ahí se escribe lo que falte
   function oneLetrasHtml(e) {
@@ -51275,6 +52004,7 @@
   function dinPuntoInicio() {
     if (!drawing) return null;
     if (drawing.mode === 'wallchain') return drawing.last;
+    if (drawing.mode === 'areachain' && /^(arc|ang)$/.test(medCadena())) return null;      // (N28) un largo no dice dónde va la otra línea. En un círculo sí: es su diámetro
     if (drawing.mode === 'areachain' && drawing.pts && drawing.pts.length) return drawing.pts[drawing.pts.length - 1];
     if (drawing.mode === 'twopoint') return drawing.a;
     if (drawing.mode === 'mover' && drawing.base) return drawing.base;
@@ -51342,6 +52072,7 @@
       wallDown(B, evF);
     } else if (drawing.mode === 'areachain') {
       drawing.cursor = B;         // areaDown guarda el punto YA GUIADO (drawing.cursor), no el que se le pasa
+      if (MED_RED[medCadena()]) { redDown(B); lastMouseWorld = B; return; }      // (N28) el diámetro, tecleado. Lo que quedó ya lo dice redDown
       areaDown(B); if (drawing) drawing.clic = null;      // (ese punto no lo puso un clic)
     } else if (drawing.mode === 'twopoint') {
       twoPointDown(B, drawing.kind);
@@ -51567,7 +52298,7 @@
     { id: 'homerun', grp: 'elec', ico: 'homerun', es: 'Corrida', nom: 'Conduit', tip: 'CORRIDA DE CONDUIT: traza el tramo y dile en qué circuito va. Las siguientes salen con EL MISMO ckt, así que los switch legs y los tramos entre tomas no suman más breakers. Si el tubo lleva 2 circuitos, se ponen los 2 números y son 2 breakers. Ckt derivado o Feeder, y ya.', menu: 'homerun', menuTip: 'Antes de trazar: en qué ckt va, qué tubo, qué calibre, cuántos circuitos — con el llenado y el 80 % del NEC delante' },
     { id: 'wire', grp: 'elec', ico: 'wire', es: 'Cable', nom: 'Wire', key: 'X', tip: 'Cableado / línea de circuito curva (X)' },
     { id: 'dim', grp: 'med', ico: 'dim', es: 'Cota', nom: 'Dim', key: 'C', tip: 'Cota / dimensión (C)' },
-    { id: 'measure', grp: 'med', ico: 'measure', es: 'Medir', nom: 'Measure', key: 'M', tip: 'Medir (M): entre dos puntos, un recorrido o un área', menu: 'measure', menuTip: 'Entre 2 puntos, un recorrido o un área · y la escala de la hoja' },
+    { id: 'measure', grp: 'med', ico: 'measure', es: 'Medir', nom: 'Measure', key: 'M', tip: 'Medir (M): entre dos puntos, un recorrido o un área', menu: 'measure', menuTip: 'Entre 2 puntos, un recorrido o un área · la escala de la hoja · un círculo, un arco o un ángulo' },
     { id: 'match', grp: 'note', ico: 'pincel', es: 'Formato', nom: 'Match', key: 'F', tip: 'Match Properties / Copiar formato (F): coge el aspecto de una marca — color, grosor, tamaño, tipo — y pásaselo a las demás con un toque cada una. SHIFT+toque cambia el origen.', menu: 'match', menuTip: 'Qué formato está copiado, y coger otro origen' },
     { id: 'count', grp: 'elec', ico: 'count', nom: 'Count', key: 'O', tip: 'Count (O): cuenta lo que YA trae el plano del ingeniero — cada toque marca uno y el total va corriendo por hoja y por set', menu: 'count', menuTip: 'Elegir qué se está contando' },
     { id: 'text', grp: 'note', ico: 'text', es: 'Texto', nom: 'Text', key: 'T', tip: 'Texto (T)' },
@@ -51610,6 +52341,7 @@
     modo: 'simple',     // simple = solo lo de siempre · todo = todas las herramientas (v34.G)
     opcSegun: true,     // (D4) la fila 1 enseña solo los ajustes de la herramienta encendida; false = la barra de antes
     medEst: 'chico',    // (D10) con qué número abre Medir: 'chico' o 'grande' («Que las próximas salgan igual»)
+    medCirc: '',        // (N28) qué número escribe un círculo medido: '' (el diámetro), 'r', 'v' o 'a'. También lo pone «Que las próximas salgan igual»
     tocadas: []         // las que se pueden esconder pero Edgar ya usó alguna vez
   };
   /* LO DE SIEMPRE (v34.G, 18/09). Edgar: «hay muchas informaciones, muchas
@@ -51619,8 +52351,9 @@
      y la geometría fina. NO desaparecen — se encienden en ⋮⋮ Barras →
      «Mostrar todo», y además NUNCA se esconde una que Edgar haya usado (la app
      ya lleva la cuenta en layout.uso) ni una que tenga en Mis herramientas.
-     Se esconde por DATO, no por opinión. */
-  var SIMPLE_FUERA = ['wall', 'door', 'window', 'area', 'ellipse', 'pline', 'trim', 'match'];
+     Se esconde por DATO, no por opinión.
+     (N28, 2/1/2027) Pidió «también círculos»: la Elipse sale en Formas sin buscarla. Polilínea y Superficie siguen como estaban. */
+  var SIMPLE_FUERA = ['wall', 'door', 'window', 'area', 'pline', 'trim', 'match'];
   /* LA RED DE SEGURIDAD, DE VERDAD (revisión 18/09). La primera versión decía
      «nunca se esconde una que hayas usado» y era MENTIRA: miraba layout.uso, y
      uso solo se apunta al elegir la herramienta en una barra o en un
@@ -51682,7 +52415,7 @@
      grupo tiene TODAS sus herramientas en la lista, no se esconde ninguna.
      Si dependiera del uso, al tocar Pared desaparecerían Puerta y Ventana a
      media sesión — que es exactamente lo que hacía el primer intento. Con esto,
-     lo que se esconde de verdad es la geometría fina (superficie, elipse,
+     lo que se esconde de verdad es la geometría fina (superficie,
      polilínea, recortar) y copiar formato, que conviven con hermanas visibles. */
   var GRUPO_INTOCABLE = null;
   function grupoIntocable(grp) {
@@ -51800,6 +52533,7 @@
     if (TAM_BARRAS.indexOf(g.tam) >= 0) L.tam = g.tam;
     if (g.modo === 'simple' || g.modo === 'todo' || g.modo === 'usadas') L.modo = g.modo;   // «Solo lo que uso» se olvidaba al recargar
     if (g.medEst === 'grande') L.medEst = 'grande';
+    if (/^[rva]$/.test(g.medCirc)) L.medCirc = g.medCirc;      // (N28)
     L.tocadas = (Array.isArray(g.tocadas) ? g.tocadas : []).filter(function (id) { return !!defDe(id); });
     var pw = +g.panelW; L.panelW = (isFinite(pw) && pw >= PANEL_W_MIN && pw <= PANEL_W_MAX) ? Math.round(pw) : null;
     L.palOculta = !!g.palOculta; L.rpOculta = !!g.rpOculta;
@@ -52234,7 +52968,8 @@
     /* (D12) en la fila con Grupos tienen el sitio que quede, contando la raya de #grpOpc: apretados si no caben con su aire (junto; css) y,
        si ni así —una PC de 1100, el iPad en un tercio de pantalla—, un solo botón que dice cuál está puesta y abre el menú de Medir.
        En el iPad de 11" caben justos, 156 de 157: sin apretarlos, «Área» salía cortado */
-    var seg = $('#segMedir'), qm = queMide(), uno = !!qm && fija && opcAncho < (document.body.classList.contains('touch') ? 156 : 137);
+    // (N28) con Círculo, Arco y Ángulo, que no son ninguna de las tres, también el botón único: dice cuál está puesta y abre el menú
+    var seg = $('#segMedir'), qm = queMide(), uno = !!qm && (!!MED_RED[qm.tipo] || fija && opcAncho < (document.body.classList.contains('touch') ? 156 : 137));
     if (seg) {
       seg.hidden = !qm || uno;
       seg.classList.toggle('junto', fija && opcAncho < 184);
@@ -53490,7 +54225,11 @@
       // (N29) lo de un recuadro de escala no cambia de pies: su escala la dijo el recuadro, no la hoja (en una foto torcida manda el ancho). Y sus puntos no se
       // redondean: con la centésima, 20' justos quedaban en 20.0003, y el total subía un pie o una luminaria al calibrar la hoja
       var suya = esvSana(e.esv), pX = suya ? fX : X, pY = suya ? fY : Y; if (suya) e.esv = [e.esv[0] / sx, n.w, e.esv[2]];
-      if (Array.isArray(e.pts)) { if (e.bul) e.bul = flechasAlCambiar(e, sx, sy, suya); e.pts = e.pts.map(function (q) { return [pX(q[0]), pY(q[1])]; }); cnt++; return; }
+      if (Array.isArray(e.pts)) {
+        var eR = redondaDe(e); if (e.bul) e.bul = flechasAlCambiar(e, sx, sy, suya);
+        e.pts = e.pts.map(function (q) { return [pX(q[0]), pY(q[1])]; }); if (eR) rehazRedonda(e, eR, [fX(eR.c[0]), fY(eR.c[1])], sx, sy);      // (F89)
+        cnt++; return;
+      }
       if (e.x1 != null && e.y1 != null) { e.x1 = pX(e.x1); e.y1 = pY(e.y1); e.x2 = pX(e.x2); e.y2 = pY(e.y2); cnt++; return; }
       if (e.x != null && e.y != null) { e.x = X(e.x); e.y = Y(e.y); if (e.tx != null) { e.tx = X(e.tx); e.ty = Y(e.ty); } cnt++; }
     };
@@ -53987,7 +54726,7 @@
       // el color de las próximas corridas: se elige aquí y se queda
       $$('#tmCircColor .sw').forEach(function (sw) {
         sw.addEventListener('click', function () {
-          circDefaults().color = sw.dataset.c;
+          trazoCorrida('color', sw.dataset.c);
           scheduleAutosave();
           showToolMenu('homerun', anchor);
         });
@@ -54007,6 +54746,8 @@
     $$('#toolMenu .tmItem').forEach(function (it) {
       it.addEventListener('click', function () {
         var k = it.dataset.k;
+        // (D18) con «Otro igual» puesto: al escoger aquí otra cosa (o la misma, a propósito) vuelve primero lo que había
+        if (igualAntes && k.indexOf('__') !== 0 && /^(wall|area|rect|cloud|pline|line|ruta|count)$/.test(kind)) sueltaIgual();
         if (kind === 'wall') {
           $('#wallType').value = k;
           setTool('wall');
@@ -54054,12 +54795,12 @@
         } else if (kind === 'measure') {
           if (k === '__escala') { abreEscala(); return; }
           if (k === '__fabrica') {
-            ponFmtProx(true, null); ponFmtProx(false, null); layout.medEst = 'chico'; guardaLayout();
+            ponFmtProx(true, null); ponFmtProx(false, null); layout.medEst = 'chico'; layout.medCirc = ''; guardaLayout();
             ponMedir('dist', 'chico');
             ponAviso({ cls: 'bien', t: 'Medidas de fábrica', s: 'número chico, en azul' });
           } else if (k === 'length') ponMedir('dist', medEst());      // lo mismo que la M
           else if (k === 'grande') ponMedir('dist', 'grande');        // lo mismo que la C
-          else ponMedir(k === 'marea' ? 'area' : 'rec');
+          else ponMedir(k === 'marea' ? 'area' : MED_RED[k] ? k : 'rec');      // (N28) circ, arc, ang
         } else if (kind === 'trim') {
           if (TRIM_NOM[k]) trimModo = k;
           setTool('trim');
@@ -54101,7 +54842,7 @@
           setHint('Contando ' + (cSel ? cSel.nom : '') + ' — toca cada uno en el plano · Esc para salir');
         } else if (kind === 'homerun') {
           if (k === '__trazar') {
-            tm.hidden = true; setTool('homerun');
+            tm.hidden = true; sigueCon('homerun');
             var dT = circDefaults();
             var resT = resumenNEC(dT) ? rotuloCirc(Object.assign({}, dT, { num: '', nums: null })).replace(/^[^·]*· /, '') : dT.cable;
             setHint((TIPO_CORRIDA_NOM[tipoCorrida(dT)] || 'Corrida').toUpperCase() + ' ckt ' + rotuloNums(dT) +
@@ -54114,7 +54855,7 @@
             uiPrompt('Zona o piso de las próximas rutas\n(ejemplos:  Piso 1  ·  Ala Este  ·  Mech Room)', rutaZonaPegada(), function (v) {
               if (v === null) return;
               rutaZonaUlt = String(v).trim().slice(0, 40);
-              setTool('ruta');
+              sigueCon('ruta');
               var esZ = zonaConNombre(rutaZonaUlt);      // (N5) una zona de la obra no se pega: manda el sitio donde se traza
               setHint(esZ ? '⚠ «' + esZ.nom + '» es una zona de la obra: cada ruta va a la zona donde la traces. Si una no cae donde toca, cámbiala en Propiedades'
                 : rutaZonaNoSePega(rutaZonaUlt) ? '⚠ «' + rutaZonaUlt + '» es una zona que borraste: no se escribe en las rutas. Crea la zona otra vez en el panel Zonas, o escribe otro nombre'
@@ -54128,7 +54869,7 @@
               if (v === null) return;
               var d = parseFloat(String(v).replace(',', '.'));
               rutaDropUlt = (isFinite(d) && d >= 0) ? Math.min(200, d) : 0;
-              setTool('ruta');
+              sigueCon('ruta');
               setHint("Las próximas rutas salen con " + rutaDropUlt + "' de drop");
             });
             return;
